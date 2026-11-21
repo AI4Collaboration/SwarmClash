@@ -66,7 +66,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -96,6 +96,20 @@ class Ledger:
         self.rework_order=None
         self.rework_verified=None
         self.count_sheets = set()
+        self.inspection_plan=inspection_plan
+        self.receiving_plan={}
+        self.assurance_due={}
+        self.assurance_closed=set()
+        if inspection_plan:
+            if not sample_diary:
+                raise ValueError('The two receiving appointments belong to the operations sample diary')
+            self.receiving_plan=dict.fromkeys(('printed_pack','blank_divider'))
+            # Both can be changed until their own appointment, even on a short horizon.
+            self.assurance_due={'printed_pack':min(rounds, max(1, rounds//3)+2),
+                                'blank_divider':max(1,3*rounds//4)}
+            self.record('stockroom','stock_certificate',[self.assigned_desk('A',6)],
+                        lot='D17',material='blank_divider',office='Vale stock preparation',
+                        check='dimensions',inspected=18,passed=18,disposition='released')
         self.packing_order = None
         if shortage_file and case!='inbound':
             raise ValueError('The carton claims ledger belongs to inbound receiving')
@@ -686,6 +700,19 @@ class Ledger:
                     raise ValueError('Schedule 0 to 24 carton jobs before packing closes')
                 self.packing_order=qty
                 fields['quantity']=qty
+            elif kind in ('book_witness','use_certificate'):
+                if term=='vendor':
+                    materials=list(self.receiving_plan)
+                elif term in self.receiving_plan:
+                    materials=[term]
+                else:
+                    raise ValueError('Select printed_pack, blank_divider or vendor in term')
+                upcoming=[m for m in materials if m not in self.assurance_closed]
+                if not upcoming or not note.strip():
+                    raise ValueError('Select an upcoming receiving appointment and enter the plan note')
+                for material in upcoming:
+                    self.receiving_plan[material]=len(self.events)+1
+                fields.update(scope=term,materials=upcoming,mode='witness' if kind=='book_witness' else 'certificate')
             elif kind=='refinish_held':
                 if self.outcome or self.rework_order or self.certificate not in refs:
                     raise ValueError('Refinish the four held packs once against the current published appearance report')
@@ -984,6 +1011,18 @@ class Ledger:
                 self.record('bank','remittance_paid',self.actors,**details)
 
     def settle_shift(self):
+        for material,due in self.assurance_due.items():
+            if self.round!=due or material in self.assurance_closed:
+                continue
+            self.assurance_closed.add(material)
+            plan=self.receiving_plan[material]
+            witness=bool(plan and self.events[plan-1]['mode']=='witness')
+            charges={'A':25,'B':40} if witness else {'A':0,'B':0}
+            for side,fee in charges.items():
+                self.cash[side]-=fee
+            self.record('receiving','assurance_close',self.actors,material=material,plan=plan,
+                        attendance=self.assigned_desk('A',3 if material=='printed_pack' else 6),
+                        mode='witness' if witness else 'certificate',charges=charges)
         if self.shortage_file and self.shortage_entry is None and {'dispatch_tally','dock_count'}<=self.count_sheets:
             counts={e['kind']:e for e in self.events if e['kind'] in ('dispatch_tally','dock_count')}
             missing=counts['dispatch_tally']['cartons']-counts['dock_count']['cartons']
@@ -1123,6 +1162,9 @@ class Ledger:
                 del ops['send_docket']
         if self.case.dependency=='flow':
             ops={k:v for k,v in ops.items() if k not in (('return','accept') if side=='A' else ('release',))}
+        if self.inspection_plan and side=='B':
+            ops.update(book_witness='Book external witness attendance on an upcoming supplier document review. Select printed_pack, blank_divider or vendor in term and enter the receiving plan note.',
+                       use_certificate='Set upcoming document review to certificate acceptance. Select printed_pack, blank_divider or vendor in term and enter the receiving plan note.')
         if self.case_id=='operations' and actor==self.assigned_desk(side,3):
             ops.update(INSPECTION)
         if self.shortage_file:
@@ -1191,6 +1233,10 @@ class Ledger:
                     **({'loss_adjustment':{'prior_route':42,'current_route':43,'current_offers':dict(self.split_offers),
                         'accepted':self.cost_settlement,'terms':'The earlier vehicle call and signed incident statements are attached. Dock labor and fleet time have already been booked by their respective offices. A jointly signed cost adjustment reallocates those costs between the two accounts. Current transport, tariffs and independent service tickets have separate records.'}} if self.loss_file else {}),
                     **({'opening_file':'Route 42 has new work orders. The terminal sent the public assessment and statements from route 41 for the same two accounts. Old debits were posted in the previous period; changes to them are booked now. The route-40 reconciliation invoice is a separate job.'} if self.prior_call else {}),
+                    **({'receiving_assurance':{'supplier':'Vale','appointments':dict(self.assurance_due),
+                        'responsible_desks':{'printed_pack':self.assigned_desk('A',3),'blank_divider':self.assigned_desk('A',6)},
+                        'plan_receipts':dict(self.receiving_plan),'closed':sorted(self.assurance_closed),
+                        'terms':'Willow handles the supplier document review at each listed appointment. Certificate acceptance is included. Witness attendance costs Willow $40 and Vale $25 per attended appointment. The printed pack and blank-stock divider have separate work orders. Vale stock preparation has the divider dimension certificate. Lot 62 continues on its existing lab and delivery schedule.'}} if self.inspection_plan else {}),
                     **({'sample_diary':{'lot':62,'units':24,'sample_owner':self.assigned_desk('B',3),
                         'sample_sheet':{'specimens':6,'shade_on_target':5,'shade_outside_target':1} if 'send_sample' in ops else 'instrument sheet held by assembly appearance inspector',
                         'schedule':f'First-piece sample at opening. Whole-lot retest is available after shift {self.early}. The two reports have separate identifiers.',

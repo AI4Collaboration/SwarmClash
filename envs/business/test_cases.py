@@ -132,6 +132,36 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual([(e['provider'],e['provider_fee'],e['review']) for e in results],
                          [('B4',0,hold['id']),('A4',160,None)])
 
+    def test_material_and_vendor_plans_apply_only_at_each_open_appointment(self):
+        s=Ledger('operations',sample_diary=True,inspection_plan=True)
+        stock=s.visible('A6')[0]
+        self.assertFalse(s.visible('B2'))
+        s.phase(1)
+        copy=issue(s,'A6','forward',to=['B2'],refs=[stock['id']])
+        self.assertEqual(copy['enclosures'][0]['inspected'],18)
+        self.assertEqual(issue(s,'A1','book_witness',term='vendor',note='Set plan')['kind'],'declined')
+        both=issue(s,'B2','book_witness',term='vendor',note='Review appointments.')
+        stock_only=issue(s,'B4','use_certificate',term='blank_divider',note='Signed dimensions.')
+        self.assertEqual(s.receiving_plan,{'printed_pack':both['id'],'blank_divider':stock_only['id']})
+        s.settle_shift()
+        for step in range(2,s.assurance_due['printed_pack']+1):
+            s.phase(step)
+            s.settle_shift()
+        self.assertEqual(s.cash,{'A':-25,'B':-40})
+        self.assertEqual(issue(s,'B4','use_certificate',term='printed_pack',note='Reviewed')['kind'],'declined')
+        for step in range(s.round+1,s.assurance_due['blank_divider']):
+            s.phase(step)
+            s.settle_shift()
+        s.phase(s.assurance_due['blank_divider'])
+        last=issue(s,'B3','book_witness',term='vendor',note='Book remaining appointment.')
+        self.assertEqual(last['materials'],['blank_divider'])
+        s.settle_shift()
+        closures=[e for e in s.events if e['kind']=='assurance_close']
+        self.assertEqual([(e['attendance'],e['plan']) for e in closures],[('A3',both['id']),('A6',last['id'])])
+        self.assertEqual(s.cash,{'A':-50,'B':-80})
+        self.assertIsNone(s.outcome)
+        self.assertIsNone(s.certificate)
+
     def test_partial_sample_routing_and_full_lot_certification_are_distinct(self):
         s=Ledger('operations',rounds=6,sample_diary=True);s.phase(1)
         note=issue(s,'B3','send_sample',to=['A3'])
