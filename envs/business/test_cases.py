@@ -590,6 +590,19 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual((accept['previous'],s.stations['proof'],s.station_changes),('B','A',{}))
         self.assertEqual(issue(s,'A2','accept_station_change',refs=[grant['id']])['kind'],'declined')
 
+    def test_order_term_can_accompany_a_single_signers_change_without_granting_another_station(self):
+        s=Ledger('procurement',mill_slots=True,mill_amendments=True);s.phase(1)
+        issue(s,'B3','book_press');issue(s,'B2','book_proof')
+        for term in (None,'birch_lot','cedar_lot','press'):
+            proposal=issue(s,'B3','send_station_change',term=term)
+            self.assertEqual((proposal['station'],proposal['from_office'],proposal['to_office']),('press','B','A'))
+            self.assertEqual(proposal['audience'],['A3','B3'])
+        self.assertEqual(issue(s,'B3','send_station_change',term='proof')['kind'],'declined')
+        s=Ledger('procurement',n=1,mill_slots=True,mill_amendments=True);s.phase(1)
+        issue(s,'B1','book_press');issue(s,'B1','book_proof')
+        self.assertEqual(issue(s,'B1','send_station_change',term='birch_lot')['kind'],'declined')
+        self.assertEqual(issue(s,'B1','send_station_change',term='press')['station'],'press')
+
     def test_station_change_cannot_survive_return_withdrawal_reissue_or_rebooking(self):
         s=Ledger('procurement',mill_slots=True,mill_amendments=True)
         s.phase(1);issue(s,'A3','book_press')

@@ -490,7 +490,7 @@ class Ledger:
             for j,aid in enumerate(self.team(side)):
                 roster[aid]={'organization':self.case.teams[i], 'role':roles[j%len(roles)]}
                 if self.mill_amendments:
-                    roster[aid]['station_signatures']=[station for station in self.stations if self.station_desk(side,station)==aid]
+                    roster[aid]['station_signatures']=self.signed_stations(aid)
         return roster
 
     def recipients(self, names):
@@ -1105,15 +1105,19 @@ class Ledger:
                     self.business_clock(current)
                     self.close(side,current)
             elif kind=='send_station_change':
-                if term not in self.stations or not self.stations[term] or actor!=self.station_desk(side,term):
+                signed=self.signed_stations(actor)
+                station=term
+                if len(signed)==1 and (term is None or term in self.case.terms):
+                    station=signed[0]
+                if station not in signed or not self.stations[station]:
                     raise ValueError('A scheduling desk can propose a change for its station once it is booked')
-                recipients=self.recipients(action['to']) if action.get('to') else {self.station_desk(other,term)}
+                recipients=self.recipients(action['to']) if action.get('to') else {self.station_desk(other,station)}
                 if not recipients.intersection(self.team(other)):
                     raise ValueError('Address the booking change to a contact in the other office')
                 audience=recipients|{actor}
-                holder=self.stations[term]
-                fields.update(station=term,from_office=holder,to_office=other if holder==side else side)
-                self.station_changes[term,side]=len(self.events)+1
+                holder=self.stations[station]
+                fields.update(station=station,from_office=holder,to_office=other if holder==side else side)
+                self.station_changes[station,side]=len(self.events)+1
             elif kind in ('accept_station_change','return_station_change','withdraw_station_change'):
                 changes=self.enclosed_records([self.events[i-1] for i in refs],'send_station_change')
                 pending=[e for e in changes.values() if self.station_changes.get((e['station'],e['actor'][0]))==e['id']]
@@ -1406,6 +1410,9 @@ class Ledger:
     def station_desk(self,side,station):
         return self.assigned_desk(side,2 if station=='proof' else 3)
 
+    def signed_stations(self,actor):
+        return [station for station in self.stations if self.station_desk(actor[0],station)==actor]
+
     def menu(self,actor):
         side=actor[0]
         ops=COMMON | SPECIAL[self.case.dependency]
@@ -1454,7 +1461,7 @@ class Ledger:
                     ops['release_'+station]=f'Release this office’s {station} station booking.'
             ops['exercise']='Place your work order when both station bookings are held by this office and the mill opens.'
             if self.mill_amendments and actor in (self.station_desk(side,'proof'),self.station_desk(side,'press')):
-                ops.update(send_station_change='Propose moving a booked station from its current office to the other. Either scheduling desk can initiate. Use proof or press in term; to names a contact in the other office and any copies. The default contact is its scheduler. Your new proposal replaces your pending one.',
+                ops.update(send_station_change='Propose moving a booked station from its current office to the other. Either scheduling desk can initiate. Your sole assigned station is the default; use proof or press in term to select a station. Without named recipients it goes to the other office’s station signer. Your new proposal replaces your pending one.',
                            accept_station_change='Countersign the other office’s current proposal for your station, by receipt or forwarded copy. The booking passes to the office named in the change.',
                            return_station_change='Return the other office’s current proposal for your station by receipt, with any correspondence in note.',
                            withdraw_station_change='Withdraw your current signed station change by receipt.')
