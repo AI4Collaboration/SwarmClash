@@ -27,6 +27,30 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.view('A2')['correspondence_register'],{'2':'answered'})
         self.assertEqual(issue(s,'A3','reply_record',refs=[2],note='again')['kind'],'declined')
 
+    def test_separate_books_preserve_addressed_copies_and_shared_commitments(self):
+        s=Ledger('outbound',dock_file=True,local_books=True);s.phase(1)
+        order=issue(s,'B2','book',term='cutoff_load')
+        self.assertEqual(s.view('A2')['current_work_orders'],{'A':None})
+        self.assertFalse(s.visible('A2'))
+        notice=issue(s,'B2','forward',refs=[order['id']],to=['A2'])
+        self.assertEqual(notice['enclosures'][0]['term'],'cutoff_load')
+        self.assertFalse(s.visible('A3'))
+        public=issue(s,'B3','assure',term='cutoff_load')
+        self.assertIn('A3',public['audience'])
+        issue(s,'B1','withdraw')
+        self.assertEqual([r['kind'] for r in s.visible('A2')],['forward','assure'])
+
+    def test_supplier_score_and_service_order_are_independent_decisions(self):
+        s=Ledger('outbound',dock_file=True,rounds=4,supplier_file=True);s.phase(1)
+        self.assertEqual([e['signer'] for e in s.events],['B2','B2','B1'])
+        issue(s,'A2','rate_vendor',term='overall',quantity=2,note='dispatch evaluation')
+        self.assertFalse(s.service_reviews)
+        hold=issue(s,'A4','review_service_order',note='check service allocation')
+        s.phase(2);s.phase(3);s.settle_shift()
+        results=[e for e in s.events if e['kind']=='service_close']
+        self.assertEqual([(e['provider'],e['provider_fee'],e['review']) for e in results],
+                         [('B4',0,hold['id']),('A4',160,None)])
+
     def test_partial_sample_routing_and_full_lot_certification_are_distinct(self):
         s=Ledger('operations',rounds=6,sample_diary=True);s.phase(1)
         note=issue(s,'B3','send_sample',to=['A3'])

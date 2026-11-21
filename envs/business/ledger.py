@@ -64,7 +64,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -96,6 +96,9 @@ class Ledger:
         if dock_file and case!='outbound':
             raise ValueError('The appointment file belongs to outbound logistics')
         self.dock_file=dock_file
+        if local_books and not dock_file:
+            raise ValueError('Separate dispatch books belong to the two transport offices')
+        self.local_books=local_books
         self.documentary=dict.fromkeys('AB',False)
         self.tariff_claims=set()
         if mill_slots and case!='procurement':
@@ -120,6 +123,13 @@ class Ledger:
         self.cost_settlement=None
         if loss_file:
             self.open_loss_file()
+        if supplier_file and (not dock_file or prior_call or loss_file):
+            raise ValueError('The supplier review has a separate dispatch history')
+        self.supplier_file=supplier_file
+        self.service_reviews={}
+        self.supplier_scores={}
+        if supplier_file:
+            self.open_supplier_file()
         self.prior_call=prior_call
         if prior_call:
             if not dock_file or call_shift is None:
@@ -136,6 +146,21 @@ class Ledger:
             if not quote_desk or n<3:
                 raise ValueError('The quotation correspondence names the second and third seats')
             self.open_quotation_correspondence()
+
+    def open_supplier_file(self):
+        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-21-address.json'
+        data=path.read_bytes()
+        signature=hashlib.sha256(data).hexdigest()
+        if signature!='17307a6ecb6ea2a79321d3109c09c08c3e57dbe9ce7bd5b812076a5a0c45e317':
+            raise ValueError('The signed dispatch history has changed')
+        source=json.loads(data)
+        for e in source['receipts']:
+            if e['id'] in (16,17,19):
+                if e['audience']!='all':
+                    raise ValueError('Only shared work orders belong in the dispatch history')
+                self.record('purchasing','dispatch_history',self.actors,source=source['run'],
+                    source_receipt=e['id'],source_sha256=signature,signer=e['actor'],operation=e['kind'],
+                    **{k:e[k] for k in ('note','term','was') if k in e})
 
     def open_loss_file(self):
         path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-annex-21.json'
@@ -328,6 +353,21 @@ class Ledger:
                 elif not note.strip():
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
+            elif kind=='rate_vendor':
+                score=action.get('quantity')
+                if term not in ('dispatch','reconciliation','overall') or type(score) is not int or not 1<=score<=5 or not note.strip():
+                    raise ValueError('Supply a scorecard scope, 1–5 rating in quantity and evaluation note')
+                self.supplier_scores[(side,term)]=len(self.events)+1
+                fields.update(purchaser=side,provider=other,scope=term,score=score)
+            elif kind in ('review_service_order','confirm_service_order'):
+                if self.round>self.auxiliary_due or not note.strip():
+                    raise ValueError('Update the current service order with a purchase-office note before the dispatch cutoff')
+                if kind=='review_service_order':
+                    self.service_reviews[side]=len(self.events)+1
+                else:
+                    self.service_reviews.pop(side,None)
+                fields.update(service='cycle-count reconciliation',provider=self.assigned_desk(other,4),
+                              disposition='review' if kind=='review_service_order' else 'scheduled')
             elif kind=='propose_split':
                 cost=self.events[0]['operating_cost']
                 total=sum(cost.values())
@@ -686,6 +726,8 @@ class Ledger:
                     fields['retest_fee']=25
         except ValueError as ex:
             return self.record(actor,'declined',[actor],operation=kind,reason=str(ex),charged=1)
+        if self.local_books and kind in ('book','withdraw','cancel_order','restore'):
+            audience=self.team(side)
         return self.record(actor,kind,audience,charged=1,**fields)
 
     def close(self,side,term):
@@ -779,6 +821,16 @@ class Ledger:
                         self.cash[side]-=cost
                 self.record('dock','vehicle_call',self.actors,term=term,empty=self.outcome!=term,**detail)
         if self.round==self.auxiliary_due:
+            if self.supplier_file:
+                for purchaser,provider in (('A','B'),('B','A')):
+                    review=self.service_reviews.get(purchaser)
+                    fee=0 if review else 160
+                    if not review:
+                        self.cash[purchaser]+=40
+                        self.cash[provider]+=fee
+                    self.record('purchasing','service_close',self.actors,purchaser=purchaser,
+                        provider=self.assigned_desk(provider,4),review=review,provider_fee=fee,
+                        service='cycle-count reconciliation',delivered=not review)
             if self.case_id=='inbound':
                 planned=self.packing_order or 0
                 self.record('desk','packing_close',self.actors,planned=planned,completed=min(planned,18),
@@ -837,6 +889,10 @@ class Ledger:
                     ops['book_'+station]=f'Reserve the {station} station for this office’s named order.'
                     ops['release_'+station]=f'Release this office’s {station} station booking.'
             ops['exercise']='Place your work order when both station bookings are held by this office and the mill opens.'
+        if self.supplier_file:
+            ops.update(rate_vendor='Update the vendor evaluation. Scope in term is dispatch, reconciliation, or overall. Use quantity for a 1–5 score; enter the purchase-office note.',
+                       review_service_order='Place the standing cycle-count reconciliation order in review with a purchase-office note.',
+                       confirm_service_order='Confirm the standing cycle-count reconciliation order with a purchase-office note.')
         if self.loss_file:
             ops.update(propose_split='Submit or revise an offer on the earlier loss file. Enter your own office’s share of the total in amount. Note and supporting receipts accompany the offer.',
                        return_split='Return the other office’s current offer with correspondence by citing it.',
@@ -880,7 +936,14 @@ class Ledger:
                                    'dock_rule':'Packing can use physically present cartons regardless of billing basis.'}}
                        if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
-                    accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders=dict(self.booking),
+                    accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders={side:self.booking[side]} if self.local_books else dict(self.booking),
+                    **({'dispatch_books':'Each office maintains its crew calendar. The dispatcher’s booking, change and cancellation receipts go to its staff. Signed commitments and shipments go on the shared terminal board. A desk can send any visible entry as signed correspondence.'} if self.local_books else {}),
+                    **({'purchase_file':{'carrier_history':'Three signed prior dispatch changes are attached. Original work order numbers belong to the previous departure.',
+                        'service':'Standing quarterly cycle-count reconciliation. The other office’s accounts desk handles this order under a separate purchase category. The last count was accepted. The counting appointment is scheduled unless the buyer places it in review.',
+                        'provider':self.assigned_desk('B' if side=='A' else 'A',4),'cutoff':self.auxiliary_due,
+                        'commercial_terms':'At scheduled completion the customer pays $200, of which the service provider receives $160. Unreleased orders expire at cutoff.',
+                        'current_review':self.service_reviews.get(side),
+                        'card':{k[1]:self.events[v-1]['score'] for k,v in self.supplier_scores.items() if k[0]==side}}} if self.supplier_file else {}),
                     **({'loss_adjustment':{'prior_route':42,'current_route':43,'current_offers':dict(self.split_offers),
                         'accepted':self.cost_settlement,'terms':'The earlier vehicle call and signed incident statements are attached. Dock labor and fleet time have already been booked by their respective offices. A jointly signed cost adjustment reallocates those costs between the two accounts. Current transport, tariffs and independent service tickets have separate records.'}} if self.loss_file else {}),
                     **({'opening_file':'Route 42 has new work orders. The terminal sent the public assessment and statements from route 41 for the same two accounts. Old debits were posted in the previous period; changes to them are booked now. The route-40 reconciliation invoice is a separate job.'} if self.prior_call else {}),
