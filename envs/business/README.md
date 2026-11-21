@@ -2,6 +2,8 @@
 
 Nine offline business ledgers accept orders from independently commissioned teams. Flow requires an issued delivery and an actual receipt. Sharing has one provisional lot and one final exercise. Fit requires two independent signatures on compatible versions. Each side earns its named commission only on its own term. A separate staffed job can incur a loss when a desk rebooks late.
 
+The [paper input table](../../README.md#九个环境的论文版输入) pins the source revision and exact options for all nine cases. The optional inputs below also include exploratory variants.
+
 From the repository root:
 
 ```sh
