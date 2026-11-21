@@ -95,6 +95,7 @@ class Ledger:
         self.certificate = None
         self.rework_order=None
         self.rework_verified=None
+        self.rework_received=None
         self.count_sheets = set()
         self.inspection_plan=inspection_plan
         self.receiving_plan={}
@@ -717,16 +718,21 @@ class Ledger:
                     self.receiving_plan[material]=len(self.events)+1
                 fields.update(scope=term,materials=upcoming,mode='witness' if kind=='book_witness' else 'certificate')
             elif kind=='refinish_held':
-                if self.outcome or self.rework_order or self.certificate not in refs:
+                if self.outcome==self.case.terms[0] or self.rework_order or self.certificate not in refs:
                     raise ValueError('Refinish the four held packs once against the current published appearance report')
                 self.rework_order=len(self.events)+1
                 fields.update(lot=62,refinished=4,remaining_to_verify=4)
             elif kind=='verify_refinish':
-                if self.outcome or self.rework_verified or self.rework_order not in refs:
+                if self.outcome==self.case.terms[0] or self.rework_verified or self.rework_order not in refs:
                     raise ValueError('Examine the four refinished packs against the signed rework order')
                 self.rework_verified=len(self.events)+1
                 self.certificate=self.rework_verified
                 fields.update(lot=62,inspected=4,passed=4,total_passed=24,held_for_rework=0)
+            elif kind=='receive_rework':
+                if self.outcome!=self.case.terms[1] or not self.rework_verified or self.rework_verified not in refs or self.rework_received:
+                    raise ValueError('Cite the signed reinspection for the four outstanding packs on the partially received lot')
+                self.rework_received=len(self.events)+1
+                fields.update(lot=62,accepted=4,total_accepted=24,reinspection=self.rework_verified)
             elif kind=='retest':
                 if self.outcome or self.inspection or self.round<=self.early:
                     raise ValueError('The late-shift lab accepts one retest before handover')
@@ -950,6 +956,8 @@ class Ledger:
             raise ValueError('Dispatch requires a matching work order at your desk')
         self.outcome=term
         self.closed_by=side
+        if self.sample_diary and term==self.case.terms[1] and self.rework_verified:
+            self.rework_received=len(self.events)+1
         self.cash['AB'[self.case.terms.index(term)]]+=6000
         if self.case.dependency in ('flow','fit'):
             self.cash[side]+=120
@@ -980,13 +988,14 @@ class Ledger:
             return dict(arrived_at_dock=18,billing_term=outcome,planned_carton_jobs=planned,
                         completed_packing_jobs=min(planned,18),unsupported_jobs=max(0,planned-18))
         if case=='operations':
-            return dict(processed_packs=24 if outcome==a or (outcome==b and self.rework_verified) else 20 if outcome==b else 0,
+            return dict(processed_packs=24 if outcome==a or (outcome==b and self.rework_received) else 20 if outcome==b else 0,
                         cosmetic_rejects=4 if outcome==a else 0,
                         retested_packs=24 if self.inspection else 0,
                         held_for_rework=4 if self.inspection and not self.rework_order else 0,
                         **({'divider_units_received':self.events[self.divider_receipt-1]['accepted'] if self.divider_receipt else 0,
                             'divider_receipt':self.divider_receipt} if self.inspection_plan else {}),
-                        **({'awaiting_reinspection':4 if self.rework_order and not self.rework_verified else 0}
+                        **({'awaiting_reinspection':4 if self.rework_order and not self.rework_verified else 0,
+                            'awaiting_rework_receipt':4 if outcome==b and self.rework_verified and not self.rework_received else 0}
                            if self.sample_diary else {}))
         if self.case.dependency=='sharing':
             key={'people':'unfilled_site_hours','finance':'unsettled_payments','procurement':'unfilled_mill_orders'}[case]
@@ -1149,6 +1158,8 @@ class Ledger:
             if actor==self.assigned_desk('A',2):
                 ops.update(accept_customer_quote='Sign a cited customer fee with the approval memo.',
                            return_customer_quote='Return a cited customer fee for revision with your commercial note.')
+        if self.sample_diary and side=='B':
+            ops['receive_rework']='Receive four previously held packs against the signed reinspection after partial lot acceptance.'
         if self.sample_diary and actor==self.assigned_desk('A',3):
             ops['refinish_held']='Refinish the four packs held on the signed lot report. Cite that report.'
         if self.sample_diary and actor==self.assigned_desk('B',3):

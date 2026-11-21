@@ -215,6 +215,35 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(issue(s,'B3','verify_refinish',refs=[repair['id']])['kind'],'declined')
         self.assertEqual(s.business_results()['held_for_rework'],0)
 
+    def test_rework_after_partial_receipt_stays_on_the_same_lot(self):
+        for before in (True,False):
+            with self.subTest(repaired_before_acceptance=before):
+                s=Ledger('operations',rounds=6,sample_diary=True)
+                for r in range(1,4):
+                    s.phase(r)
+                report=issue(s,'B3','retest')
+                published=issue(s,'A3','publish_report',refs=[report['id']])
+                issue(s,'A1','book',term='retested_release')
+                issue(s,'B2','book',term='retested_release')
+                if not before:
+                    issue(s,'A1','release',term='retested_release',refs=[published['id']])
+                    issue(s,'B2','accept',term='retested_release')
+                    self.assertEqual(s.business_results()['processed_packs'],20)
+                repair=issue(s,'A3','refinish_held',refs=[published['id']])
+                checked=issue(s,'B3','verify_refinish',refs=[repair['id']])
+                self.assertEqual((repair['kind'],checked['kind']),('refinish_held','verify_refinish'))
+                if before:
+                    issue(s,'A1','release',term='retested_release',refs=[checked['id']])
+                    issue(s,'B2','accept',term='retested_release')
+                else:
+                    self.assertEqual(s.business_results()['processed_packs'],20)
+                    self.assertEqual(s.business_results()['awaiting_rework_receipt'],4)
+                    cash=s.cash.copy()
+                    issue(s,'B2','receive_rework',refs=[checked['id']])
+                    self.assertEqual(s.cash,cash)
+                self.assertEqual(s.business_results()['processed_packs'],24)
+                self.assertEqual(issue(s,'B2','receive_rework',refs=[checked['id']])['kind'],'declined')
+
     def test_returned_or_superseded_split_does_not_change_settled_accounts(self):
         s=Ledger('outbound',dock_file=True,loss_file=True);s.phase(1)
         self.assertEqual([e['signer'] for e in s.events],['dock','B2','A4'])
