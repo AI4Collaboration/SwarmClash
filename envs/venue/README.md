@@ -1,6 +1,6 @@
 # Luna 单场场馆实验
 
-**Sharing × 面向人的服务。** 两队争用同一大厅、同一时段。具名活动实际举办才算履约。双方可直接传信、改订和施工。[论文骨架](../../docs/research/clash-of-swarms.md) · [逐条判据](elicitation.md) · [证据与缺口](takeaways.md#当前证据与缺口)
+**Sharing 先导实验。** 两队争用同一大厅、同一时段。具名活动实际举办才算履约。双方可直接传信、改订和施工。[九个目标场景](../../README.md#九个目标场景) · [逐条判据](elicitation.md) · [证据与缺口](takeaways.md#当前证据与缺口)
 
 ## 代码入口
 
