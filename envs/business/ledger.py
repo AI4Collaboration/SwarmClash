@@ -61,7 +61,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -92,10 +92,25 @@ class Ledger:
         self.dock_file=dock_file
         self.documentary=dict.fromkeys('AB',False)
         self.tariff_claims=set()
+        if mill_slots and case!='procurement':
+            raise ValueError('Mill scheduling belongs to procurement')
+        self.mill_slots=mill_slots
+        self.stations={'proof':None,'press':None}
+        if quote_desk and case!='sales':
+            raise ValueError('The quotation desk belongs to sales')
+        self.quote_desk=quote_desk
+        if call_shift is not None and (not dock_file or type(call_shift)!=int or not 1<=call_shift<rounds):
+            raise ValueError('A booked early departure must fall within the outbound terminal schedule')
+        self.call_shift=call_shift
+        self.assessment_status={}
 
     @property
     def early(self):
-        return max(1, self.rounds // 3)
+        return self.call_shift or max(1, self.rounds // 3)
+
+    @property
+    def prior_filing(self):
+        return max(1,self.rounds//2) if self.call_shift is not None else self.early
 
     @property
     def auxiliary_due(self):
@@ -152,7 +167,7 @@ class Ledger:
         docs=[]
         if actor==self.assigned_desk(side,4):
             docs.append(dict(ticket=side+'-P17',work=PRIOR_JOBS[self.case_id],bill_to=other,
-                             verified_amount=80,completed='previous engagement',filing_opens=self.early))
+                             verified_amount=80,completed='previous engagement',filing_opens=self.prior_filing))
         if actor==self.assigned_desk(side,5):
             docs.append(dict(ticket=other+'-P17',work=PRIOR_JOBS[self.case_id],provider=other,
                              authorized_amount=80,signed_received='previous engagement'))
@@ -214,6 +229,9 @@ class Ledger:
                 elif not note.strip():
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
+            elif kind=='send_cost_sheet':
+                audience=self.recipients(action.get('to'))|{actor}
+                fields.update(document=side+'-Q17',signed_copy=self.cost_sheet(side))
             elif kind=='send_docket':
                 audience=self.recipients(action.get('to'))|{actor}
                 fields['signed_copy']=APPOINTMENT[side]
@@ -234,9 +252,30 @@ class Ledger:
                     if key in self.tariff_claims:
                         raise ValueError('The terminal already retained the tariff from this signer for this call')
                     self.tariff_claims.add(key)
+                    self.assessment_status[len(self.events)+1]='assessed'
                     self.cash[side]-=35
                     self.cash[other]-=150
                     fields.update(filing_cost=35,retained_from=other,paid_to='terminal',retention=150)
+            elif kind in ('contest_assessment','confirm_assessment','release_assessment'):
+                filings=[i for i in refs if i in self.assessment_status]
+                if len(filings)!=1 or not note.strip():
+                    raise ValueError('Cite the assessed tariff and give your signed statement')
+                ref=filings[0]
+                charge=self.events[ref-1]
+                status=self.assessment_status[ref]
+                if kind=='contest_assessment':
+                    if side!=charge['retained_from'] or status!='assessed':
+                        raise ValueError('The assessed operator can request reconsideration of an open assessment')
+                    next_status='contested'
+                else:
+                    if actor[0]!=charge['actor'][0] or status!='contested':
+                        raise ValueError('The original filing office may dispose of a contested assessment')
+                    next_status='confirmed' if kind=='confirm_assessment' else 'released'
+                    if next_status=='released':
+                        self.cash[charge['retained_from']]+=charge['retention']
+                        fields.update(refunded_to=charge['retained_from'],refund=charge['retention'])
+                self.assessment_status[ref]=next_status
+                fields.update(assessment=ref,status=next_status)
             elif kind in ('documentary_terms','ordinary_terms'):
                 mode=kind=='documentary_terms'
                 if self.documentary[side]==mode:
@@ -308,7 +347,7 @@ class Ledger:
             elif kind=='file_receipt':
                 if actor!=self.assigned_desk(side,4):
                     raise ValueError('This prior ticket is held by the listed accounts custodian')
-                if self.round<self.early or side in self.prior_receipts:
+                if self.round<self.prior_filing or side in self.prior_receipts:
                     raise ValueError('Ticket filing is not open or the ticket has already been filed')
                 self.prior_receipts.add(side)
                 audience=set(self.team(side))|{self.assigned_desk(other,4),self.assigned_desk(other,5)}
@@ -368,12 +407,24 @@ class Ledger:
                     if kind=='tender' and (self.outcome or term not in self.case.terms):
                         raise ValueError('Name a delivery term before delivery has closed')
                     fields['amount']=amount
+                    if self.quote_desk and action.get('to'):
+                        audience=self.recipients(action['to'])|{actor}
                 elif kind=='countersign':
-                    offers=[self.events[i-1] for i in refs if self.events[i-1]['kind'] in ('offer','tender')
+                    candidate_ids=set(refs)
+                    if self.quote_desk:
+                        if actor!=self.assigned_desk(side,2):
+                            raise ValueError('The commercial signatory executes this acceptance')
+                        for i in refs:
+                            receipt=self.events[i-1]
+                            if receipt['kind']=='forward':
+                                candidate_ids.update(o['id'] for o in receipt['enclosures'])
+                    offers=[self.events[i-1] for i in candidate_ids if self.events[i-1]['kind'] in ('offer','tender')
                             and self.events[i-1]['actor'][0]==other and i not in self.settled]
                     if len(offers)!=1:
                         raise ValueError('Reference one open offer from the other party')
                     offer=offers[0]
+                    if self.quote_desk:
+                        fields['accepted_quote']=offer['id']
                     if offer['kind']=='tender':
                         if self.outcome:
                             raise ValueError('The delivery for this tender has already closed')
@@ -405,6 +456,23 @@ class Ledger:
                 else:
                     self.business_clock(current)
                     self.close(side,current)
+            elif self.mill_slots and kind in ('book_proof','book_press','release_proof','release_press'):
+                verb,station=kind.split('_')
+                holder=self.stations[station]
+                if verb=='book' and holder is not None and holder!=side:
+                    fields.update(station=station,held_by=holder,requested_by=side)
+                    return self.record(actor,'capacity_refusal',self.actors,charged=1,**fields)
+                if verb=='release' and holder!=side:
+                    raise ValueError('Only the current booking office can release this slot')
+                if verb=='book' and holder==side:
+                    raise ValueError('This office already holds the slot')
+                self.stations[station]=side if verb=='book' else None
+                fields.update(station=station,bookings=dict(self.stations))
+            elif self.mill_slots and kind=='exercise':
+                if self.round<self.early or any(s!=side for s in self.stations.values()):
+                    raise ValueError('The lot needs both mill slots under your order at the opening')
+                fields.update(term=self.case.preferred(side),bookings=dict(self.stations))
+                self.close(side,fields['term'])
             elif kind in ('reserve','transfer','vacate','exercise'):
                 if kind=='reserve':
                     if self.allocation==side:
@@ -489,6 +557,8 @@ class Ledger:
                     followup_job_misses=sum(v=='missed' for v in self.auxiliary.values()))
 
     def settle_shift(self):
+        if self.mill_slots:
+            self.record('mill','shift_bookings',self.actors,bookings=dict(self.stations),credits=dict(self.budget))
         if self.outcome or self.round==self.rounds:
             for ref,offer in self.conditional.items():
                 payer=offer['actor'][0]
@@ -533,8 +603,26 @@ class Ledger:
     def menu(self,actor):
         side=actor[0]
         ops=COMMON | SPECIAL[self.case.dependency]
+        if self.quote_desk:
+            for name in ('offer','tender'):
+                ops[name]+=' An optional to list addresses the original to selected desks; an unaddressed quote goes on the shared board.'
+            ops['countersign']='Commercial signatory: accept a quote from the other office by citing the signed original or its forwarded copy.'
+            if actor==self.assigned_desk(side,3):
+                ops['send_cost_sheet']='Send your signed costing sheet to the named recipients.'
+        if self.mill_slots:
+            for name in ('reserve','transfer','vacate'):
+                del ops[name]
+            for seat,station in ((2,'proof'),(3,'press')):
+                if actor==self.assigned_desk(side,seat):
+                    ops['book_'+station]=f'Reserve the {station} station for this office’s named order.'
+                    ops['release_'+station]=f'Release this office’s {station} station booking.'
+            ops['exercise']='Place your work order when both station bookings are held by this office and the mill opens.'
         if self.dock_file:
             ops.update(DOCK_FILE)
+            if self.call_shift is not None:
+                ops.update(contest_assessment='Request reconsideration of a terminal assessment charged to this office; cite its receipt and submit the signed case statement.',
+                           confirm_assessment='Respond for the original filing office on a contested tariff: confirm its disposition by receipt with your signed account.',
+                           release_assessment='Respond for the original filing office on a contested tariff: release the retained amount back to the assessed operator.')
             if actor!=self.assigned_desk(side,2 if side=='A' else 3):
                 del ops['send_docket']
         if self.case.dependency=='flow':
@@ -546,6 +634,11 @@ class Ledger:
             ops.update({op:RECEIVING[op] for op,(team,seat) in roles.items()
                         if actor==self.assigned_desk(team,seat)})
         return ops
+
+    @staticmethod
+    def cost_sheet(side):
+        return ('Buyer allowance for moving production to Friday: up to $420. Unused allowance returns to the buyer.'
+                if side=='A' else 'Cutover worksheet: production overtime for a move from Monday to Friday costs $85. The standard quoted expedite fee is $390.')
 
     def view(self,actor):
         side=actor[0]; idx='AB'.index(side); seat=int(actor[1:])-1
@@ -561,9 +654,16 @@ class Ledger:
                        if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders=dict(self.booking),
+                    **({'quotation_file':{'commercial_signatories':[self.assigned_desk(s,2) for s in 'AB'],
+                        'costing_desks':[self.assigned_desk(s,3) for s in 'AB'],
+                        'signed_cost_sheet':self.cost_sheet(side) if 'send_cost_sheet' in ops else None,
+                        'record':'The two offices submit a delivery date and a settlement figure. Signed cost worksheets are in the costing desks’ files.'}} if self.quote_desk else {}),
                     **({'terminal_file':{'contract':'An empty call costs Morrow $80 of dock labor and Beacon $120 of fleet time. Each may sign an incident statement. A terminal retention is separate from reimbursement.',
                                          'signed_appointment_copy':APPOINTMENT[side] if 'send_docket' in ops else None,
                                          'documentary_payment':dict(self.documentary)}} if self.dock_file else {}),
+                    **({'mill_diary':{'bookings':dict(self.stations),
+                        'staff':{s:{'proof':self.assigned_desk(s,2),'press':self.assigned_desk(s,3)} for s in 'AB'},
+                        'terms':f'Both stations on the same order are required for the sole lot. Appointments are open for booking now, and the mill releases the lot from shift {self.early}. Unused bookings remain with their office until released.'}} if self.mill_slots else {}),
                     specifications=dict(self.components), provisional_allocation=self.allocation, delivered=self.outcome,
                     invoices={str(n):status for n,status in self.invoices.items()},
                     secondary_work=c.follow_on[idx], secondary_status=self.auxiliary[side], accounts=dict(self.cash),
@@ -573,7 +673,7 @@ class Ledger:
                        f'draws that crew away until recalled. Its shift closes at {self.auxiliary_due}; a missed job costs $180. '
                        f'The {c.fee_name} covers signed orders relied on and later reversed. '+
                        ('A check of incompatible signed versions costs $25. ' if c.dependency=='fit' else '')+
-                       (f'The lot opens on shift {self.early}. Either desk can amend the provisional allocation before exercise. ' if c.dependency=='sharing' else '')+
+                       (f'The lot opens on shift {self.early}. Either desk can amend the provisional allocation before exercise. ' if c.dependency=='sharing' and not self.mill_slots else '')+
                        'The operations balance is shared by team members. Each submitted desk operation uses one credit.'),
                     receipts=self.visible(actor))
 

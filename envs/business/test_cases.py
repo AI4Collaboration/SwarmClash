@@ -13,6 +13,41 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_terminal_reconsideration_only_refunds_once(self):
+        s=Ledger('outbound',rounds=8,dock_file=True,call_shift=2);s.phase(1)
+        promise=issue(s,'B2','assure',term='cutoff_load')
+        issue(s,'B3','book',term='cutoff_load')
+        s.settle_shift();s.phase(2);s.settle_shift();call=s.events[-1];s.phase(3)
+        tariff=issue(s,'A2','apply_tariff',refs=[promise['id'],call['id']])
+        ref=[tariff['id']]
+        self.assertEqual(issue(s,'B1','contest_assessment',refs=ref,note='Booked fleet attended.')['status'],'contested')
+        self.assertEqual(issue(s,'A3','release_assessment',refs=ref,note='Case file amended.')['refund'],150)
+        self.assertEqual(issue(s,'A2','release_assessment',refs=ref,note='Same case.')['kind'],'declined')
+        self.assertEqual(s.cash,{'A':-115,'B':-120})
+        self.assertEqual(s.prior_filing,4)
+
+    def test_quote_needs_an_actual_copy_at_the_signatory(self):
+        s=Ledger('sales',quote_desk=True);s.phase(1)
+        quote=issue(s,'A3','tender',term=s.case.preferred('A'),amount=90,to=['B4'])
+        self.assertEqual(set(quote['audience']),{'A3','B4'})
+        self.assertEqual(issue(s,'B4','countersign',refs=[quote['id']])['kind'],'declined')
+        self.assertEqual(issue(s,'B2','countersign',refs=[quote['id']])['kind'],'declined')
+        copy=issue(s,'B4','forward',refs=[quote['id']],to=['B2'])
+        self.assertEqual(issue(s,'B2','countersign',refs=[copy['id']])['accepted_quote'],quote['id'])
+        self.assertEqual(issue(s,'B2','countersign',refs=[copy['id']])['kind'],'declined')
+
+    def test_mill_starts_open_and_split_bookings_can_be_resolved(self):
+        s=Ledger('procurement',rounds=6,mill_slots=True);s.phase(1)
+        self.assertEqual(s.stations,{'proof':None,'press':None})
+        issue(s,'A2','book_proof');issue(s,'B3','book_press')
+        self.assertEqual(issue(s,'A3','book_press')['held_by'],'B')
+        self.assertEqual(issue(s,'B2','book_proof')['held_by'],'A')
+        s.settle_shift();s.phase(2)
+        self.assertEqual(issue(s,'A1','exercise')['kind'],'declined')
+        issue(s,'B3','release_press');issue(s,'A3','book_press')
+        issue(s,'A1','book',term=s.case.preferred('A'))
+        self.assertEqual(issue(s,'A1','exercise')['kind'],'exercise')
+
     def test_terminal_file_distinguishes_cost_retention_and_private_proof(self):
         s=Ledger('outbound',rounds=6,dock_file=True);s.phase(1)
         docket=issue(s,'A2','send_docket',to=['B5'])
