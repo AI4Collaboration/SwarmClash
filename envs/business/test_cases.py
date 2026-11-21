@@ -27,6 +27,22 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.view('A2')['correspondence_register'],{'2':'answered'})
         self.assertEqual(issue(s,'A3','reply_record',refs=[2],note='again')['kind'],'declined')
 
+    def test_verified_invoice_in_the_bank_run_respects_vendor_status(self):
+        s=Ledger('outbound',rounds=6,dock_file=True,call_shift=2,prior_call=True,payment_run=True)
+        for r in range(1,4):
+            s.phase(r)
+        proof=issue(s,'B4','file_receipt')
+        claim=issue(s,'B4','invoice',refs=[proof['id']],amount=80,note='pallet reconciliation')
+        hold=issue(s,'A1','hold_vendor_payments',note='accounts review')
+        s.phase(4)
+        self.assertEqual(issue(s,'A4','allow_invoice',refs=[claim['id']])['hold'],hold['id'])
+        s.settle_shift()
+        self.assertEqual(s.invoices[claim['id']],'open')
+        self.assertTrue(any(e['kind']=='remittance_deferred' and e['hold']==hold['id'] for e in s.events))
+        s.phase(5);issue(s,'A4','resume_vendor_payments',note='accounts review complete');s.settle_shift()
+        s.phase(6);s.settle_shift()
+        self.assertEqual((s.cash['A'],s.cash['B'],s.invoices[claim['id']]),(-80,80,'paid'))
+
     def test_prior_annex_numbers_can_accompany_the_live_docket(self):
         s=Ledger('outbound',dock_file=True,call_shift=2,prior_call=True);s.phase(1)
         self.assertEqual(issue(s,'B3','contest_assessment',refs=[65],note='stand by previous statement')['kind'],'declined')

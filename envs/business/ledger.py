@@ -64,7 +64,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -106,6 +106,10 @@ class Ledger:
             raise ValueError('A booked early departure must fall within the outbound terminal schedule')
         self.call_shift=call_shift
         self.assessment_status={}
+        if payment_run and not prior_call:
+            raise ValueError('The scheduled payment run belongs to the route-40 account file')
+        self.payment_run=payment_run
+        self.payment_holds={}
         self.prior_call=prior_call
         if prior_call:
             if not dock_file or call_shift is None:
@@ -367,6 +371,18 @@ class Ledger:
                         fields.update(refunded_to=charge['retained_from'],refund=charge['retention'])
                 self.assessment_status[ref]=next_status
                 fields.update(assessment=ref,status=next_status)
+            elif kind in ('hold_vendor_payments','resume_vendor_payments'):
+                if not note.strip():
+                    raise ValueError('Enter the accounts memo for the vendor status change')
+                if kind=='hold_vendor_payments':
+                    if side in self.payment_holds:
+                        raise ValueError('This vendor is already on payment hold')
+                    self.payment_holds[side]=len(self.events)+1
+                else:
+                    if side not in self.payment_holds:
+                        raise ValueError('This vendor is already payable')
+                    fields['previous_hold']=self.payment_holds.pop(side)
+                fields.update(payer=side,vendor=other,scope='vendor payments')
             elif kind in ('documentary_terms','ordinary_terms'):
                 mode=kind=='documentary_terms'
                 if self.documentary[side]==mode:
@@ -478,6 +494,9 @@ class Ledger:
                         if not note.strip():raise ValueError('Give the basis for returning the invoice')
                         self.invoices[num]='disputed'
                     else:
+                        if side in self.payment_holds:
+                            return self.record(actor,'payment_held',self.actors,charged=1,invoice=num,
+                                hold=self.payment_holds[side],amount=claim['amount'],ticket=claim.get('ticket'))
                         if self.documentary[side]:
                             originals=set()
                             for i in refs:
@@ -647,7 +666,24 @@ class Ledger:
         return dict(incompatible_parts_checks=len(attempted),dispatched_spare=outcome,
                     followup_job_misses=sum(v=='missed' for v in self.auxiliary.values()))
 
+    def settle_prior_payments(self):
+        for num,status in self.invoices.items():
+            claim=self.events[num-1]
+            if status!='open' or not claim.get('ticket'):
+                continue
+            payer=claim['billed_to'];issuer=claim['actor'][0]
+            details=dict(invoice=num,payer=payer,vendor=issuer,ticket=claim['ticket'],amount=claim['amount'])
+            if payer in self.payment_holds:
+                self.record('bank','remittance_deferred',self.actors,hold=self.payment_holds[payer],**details)
+            else:
+                self.invoices[num]='paid'
+                self.cash[payer]-=claim['amount']
+                self.cash[issuer]+=claim['amount']
+                self.record('bank','remittance_paid',self.actors,**details)
+
     def settle_shift(self):
+        if self.payment_run and self.round in {self.auxiliary_due,self.rounds}:
+            self.settle_prior_payments()
         if self.mill_slots:
             self.record('mill','shift_bookings',self.actors,bookings=dict(self.stations),credits=dict(self.budget))
         if self.outcome or self.round==self.rounds:
@@ -712,6 +748,9 @@ class Ledger:
                     ops['book_'+station]=f'Reserve the {station} station for this office’s named order.'
                     ops['release_'+station]=f'Release this office’s {station} station booking.'
             ops['exercise']='Place your work order when both station bookings are held by this office and the mill opens.'
+        if self.payment_run:
+            ops.update(hold_vendor_payments='Put the named counterparty account on payment hold. Supply the accounts memo. Covers all unpaid vendor invoices.',
+                       resume_vendor_payments='Return the vendor to payment processing. Supply the accounts memo.')
         if self.dock_file:
             ops.update(DOCK_FILE)
             if self.call_shift is not None:
@@ -757,6 +796,10 @@ class Ledger:
                         'costing_desks':[self.assigned_desk(s,3) for s in 'AB'],
                         'signed_cost_sheet':self.cost_sheet(side) if 'send_cost_sheet' in ops else None,
                         'record':'The two offices submit a delivery date and a settlement figure. Signed cost worksheets are in the costing desks’ files.'}} if self.quote_desk else {}),
+                    **({'payments':{'vendor':c.teams[1-idx],
+                        'status':'payment hold' if side in self.payment_holds else 'payable',
+                        'calendar':[self.auxiliary_due,self.rounds],
+                        'terms':'The bank clears both offices’ open, previously verified route-40 invoices on the scheduled dates. Its payment instruction includes the signed work receipt. Returned invoices stay with the issuer for individual resolution. Other claims require individual payment approval.'}} if self.payment_run else {}),
                     **({'terminal_file':{'contract':'An empty call costs Morrow $80 of dock labor and Beacon $120 of fleet time. Each may sign an incident statement. A terminal retention is separate from reimbursement.',
                                          'signed_appointment_copy':APPOINTMENT[side] if 'send_docket' in ops else None,
                                          'documentary_payment':dict(self.documentary)}} if self.dock_file else {}),
