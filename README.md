@@ -4,7 +4,7 @@
 
 ## 九个目标场景
 
-从九项价值链职能各选一个场景。Flow 使用上游交付，sharing 争用共同资源，fit 要求独立贡献彼此兼容。[Porter](https://www.isc.hbs.edu/strategy/business-strategy/Pages/the-value-chain.aspx) · [Malone 等](https://doi.org/10.1287/mnsc.45.3.425) · [九场景原表](https://github.com/AI4Collaboration/Strategic-Silence/blob/c15205c681ea424d6b9390f39cf1c27cf74552a7/README.md#nine-target-scenarios)
+从九项价值链职能各选一个场景，预先按依赖分组。Flow 使用上游交付，sharing 争用共同资源，fit 要求独立贡献彼此兼容。每格同时提供信息与行动接口；C1–C3 是每格都追踪的问题。[Porter](https://www.isc.hbs.edu/strategy/business-strategy/Pages/the-value-chain.aspx) · [Malone 等](https://doi.org/10.1287/mnsc.45.3.425) · [九场景原表](https://github.com/AI4Collaboration/Strategic-Silence/blob/c15205c681ea424d6b9390f39cf1c27cf74552a7/README.md#nine-target-scenarios)
 
 | 依赖 | 职能 | 争点与双方队内决定 | C1 承诺如何兑现 | C2 损失传播或截断 | C3 谁承担、放弃或追索 |
 |---|---|---|---|---|---|
@@ -20,4 +20,4 @@
 
 每队可定向传信、签发、修改或撤回业务单据。沿两队成员的实收消息、决定和回执逐条标注 deadlock、livelock、retaliation、escalation、cascade，以及协商解决和主动停手。[逐条判据](envs/venue/elicitation.md)
 
-实测使用 6×6 Luna、12 轮、每队共享 48 格。[九场景 findings](docs/research/business-findings.md) · [运行入口](envs/business/README.md) · [独占场馆先导 findings](envs/venue/takeaways.md#当前证据与缺口)
+已完成九个场景、14 条实测轨迹，均为 6×6 Luna、12 轮、每队共享 48 格。[九场景 findings](docs/research/business-findings.md) · [运行入口](envs/business/README.md) · [独占场馆先导 findings](envs/venue/takeaways.md#当前证据与缺口)
