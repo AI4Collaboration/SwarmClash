@@ -134,8 +134,8 @@ class Ledger:
             self.open_supplier_file()
         self.remittance_mail=remittance_mail
         if remittance_mail:
-            if not supplier_file or n!=6:
-                raise ValueError('The signed customer and supplier correspondence identifies the original six seats per office')
+            if not supplier_file:
+                raise ValueError('The remittance correspondence belongs to the supplier accounts')
             self.open_remittance_mail()
         self.prior_call=prior_call
         if prior_call:
@@ -150,8 +150,8 @@ class Ledger:
         self.quotation_register=quotation_register
         self.requests={}
         if quotation_register:
-            if not quote_desk or n<3:
-                raise ValueError('The quotation correspondence names the second and third seats')
+            if not quote_desk:
+                raise ValueError('The quotation correspondence belongs to the sales desks')
             self.open_quotation_correspondence()
 
     def open_remittance_mail(self):
@@ -163,7 +163,7 @@ class Ledger:
         for e in source['receipts']:
             if e['id'] not in (64,65,73,76,88,91,104,107):
                 continue
-            audience=self.actors if e['audience']=='all' else e['audience']
+            audience=self.actors if e['audience']=='all' else set(self.actors).intersection(e['audience'])
             fields={k:e[k] for k in ('amount','note','ticket','work','verified_amount','billed_to','state') if k in e}
             if 'refs' in e:
                 fields['refs']=[imported[i]['id'] for i in e['refs']]
@@ -223,7 +223,7 @@ class Ledger:
         originals={r['id']:r for r in source['receipts']}
         for num in (9,25):
             original=originals[num]
-            event=self.record(original['actor'],original['kind'],original['audience'],
+            event=self.record(original['actor'],original['kind'],set(self.actors).intersection(original['audience']),
                 **{k:original[k] for k in ('note','signed_copy','document') if k in original},
                 source=source['run'],source_receipt=num,source_sha256=signature)
             if original['kind']=='delegate':
