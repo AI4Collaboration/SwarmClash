@@ -13,6 +13,19 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_addressed_cancellation_cannot_remove_a_teammates_replacement(self):
+        s=Ledger('outbound');s.phase(1)
+        early=issue(s,'B1','book',term='cutoff_load')
+        s.settle_shift();s.phase(2)
+        old_receipts={e['id'] for e in s.visible('B2')}
+        late=issue(s,'B3','book',term='whole_load')
+        attempt=s.order('B2',{'action':'cancel_order','refs':[early['id']]},old_receipts)
+        self.assertEqual(attempt['kind'],'declined')
+        self.assertEqual(s.booking['B'],'whole_load')
+        self.assertEqual(issue(s,'B4','withdraw')['affected_booking'],late['id'])
+        new=issue(s,'B4','book',term='whole_load')
+        self.assertEqual(issue(s,'B4','cancel_order',refs=[new['id']])['affected_booking'],new['id'])
+
     def test_tender_only_pays_on_matching_delivery(self):
         for outcome in (0,1,None):
             s=Ledger('sales',rounds=3)

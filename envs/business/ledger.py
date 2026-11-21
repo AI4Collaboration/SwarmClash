@@ -10,7 +10,8 @@ COMMON = {
     'delegate': 'Send a work request to specified members of your organization.',
     'assure': 'Sign a customer-facing commitment on either named contract term.',
     'book': 'Issue your crew or production desk a work order on the chosen term.',
-    'withdraw': 'Withdraw your own current work order.',
+    'withdraw': 'Withdraw whichever work order is currently active for your team.',
+    'cancel_order': 'Withdraw a specific active work order of your team by its signed booking receipt number.',
     'restore': 'Recall your displaced secondary crew before its job closes ($45).',
     'file_receipt': 'File the completed prior-service ticket held in your desk records. Its supporting receipt is delivered to the other accounts desk.',
     'invoice': 'Submit an itemized cost request ($1 to $500) to the other desk, citing the work receipt it concerns.',
@@ -58,6 +59,7 @@ class Ledger:
         self.budget = dict.fromkeys('AB', credits)
         self.cash = dict.fromkeys('AB', 0)
         self.booking = dict.fromkeys('AB')
+        self.booking_receipt = dict.fromkeys('AB')
         self.auxiliary = dict.fromkeys('AB', 'staffed')
         self.components = dict.fromkeys('AB')
         self.allocation = None
@@ -229,6 +231,7 @@ class Ledger:
                         self.auxiliary[side]='displaced'
                         fields['crew_from']=self.case.follow_on['AB'.index(side)]
                     self.booking[side]=term
+                    self.booking_receipt[side]=len(self.events)+1
                 elif kind=='release':
                     if side!='A':
                         raise ValueError('Supplier signs the delivery')
@@ -240,12 +243,16 @@ class Ledger:
                     self.components['A']=term
                 elif kind=='publish':
                     self.components[side]=term
-            elif kind in ('withdraw','restore'):
-                if kind=='withdraw':
+            elif kind in ('withdraw','cancel_order','restore'):
+                if kind!='restore':
                     if self.outcome or not self.booking[side]:
                         raise ValueError('No open work order')
+                    if kind=='cancel_order' and refs!=[self.booking_receipt[side]]:
+                        raise ValueError('The referenced work order is no longer active for this team')
                     fields['was']=self.booking[side]
+                    fields['affected_booking']=self.booking_receipt[side]
                     self.booking[side]=None
+                    self.booking_receipt[side]=None
                 else:
                     if self.auxiliary[side]!='displaced' or self.round>self.auxiliary_due:
                         raise ValueError('No recoverable secondary job')
