@@ -1,5 +1,8 @@
 """Event ledger for a single two-party business engagement."""
 
+import hashlib
+import json
+from pathlib import Path
 import random
 
 from catalog import CASES, PRIOR_JOBS
@@ -61,7 +64,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -103,6 +106,29 @@ class Ledger:
             raise ValueError('A booked early departure must fall within the outbound terminal schedule')
         self.call_shift=call_shift
         self.assessment_status={}
+        self.prior_call=prior_call
+        if prior_call:
+            if not dock_file or call_shift is None:
+                raise ValueError('The prior terminal file requires the reconsideration schedule')
+            self.open_prior_assessment()
+
+    def open_prior_assessment(self):
+        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-docket-21.json'
+        raw=path.read_bytes()
+        signature=hashlib.sha256(raw).hexdigest()
+        if signature!='755692d48dd96fd369cacdb8b84e3d6130321f6a78294eadb5c3ef973ecb806f':
+            raise ValueError('The previously audited terminal evidence has changed')
+        source=json.loads(raw)
+        ids=(3,13,14,22,23,48,51,52,56,61,65,68)
+        docs={e['id']:e for e in source['receipts'] if e['id'] in ids}
+        if any(docs[i]['audience']!='all' for i in ids):
+            raise ValueError('Only public route records belong in the handover file')
+        annex=[{k:v for k,v in docs[i].items() if k not in ('first_in_native_packet','audience','charged')} for i in ids]
+        fee=docs[52]
+        record=self.record('terminal','prior_assessment',self.actors,source=source['run'],source_sha256=signature,
+            previous_route=41,filing_office=fee['actor'][0],retained_from=fee['retained_from'],
+            retention=fee['retention'],paid_to=fee['paid_to'],annex=annex)
+        self.assessment_status[record['id']]='assessed'
 
     @property
     def early(self):
@@ -166,12 +192,18 @@ class Ledger:
         other='A' if side=='B' else 'B'
         docs=[]
         if actor==self.assigned_desk(side,4):
-            docs.append(dict(ticket=side+'-P17',work=PRIOR_JOBS[self.case_id],bill_to=other,
+            docs.append(dict(ticket=self.ticket_number(side),work=self.prior_work(),bill_to=other,
                              verified_amount=80,completed='previous engagement',filing_opens=self.prior_filing))
         if actor==self.assigned_desk(side,5):
-            docs.append(dict(ticket=other+'-P17',work=PRIOR_JOBS[self.case_id],provider=other,
+            docs.append(dict(ticket=self.ticket_number(other),work=self.prior_work(),provider=other,
                              authorized_amount=80,signed_received='previous engagement'))
         return docs
+
+    def ticket_number(self, side):
+        return side+('-C40' if self.prior_call else '-P17')
+
+    def prior_work(self):
+        return 'independently accepted pallet reconciliation on route 40' if self.prior_call else PRIOR_JOBS[self.case_id]
 
     def terms_notice(self):
         a,b = self.case.terms
@@ -268,7 +300,7 @@ class Ledger:
                         raise ValueError('The assessed operator can request reconsideration of an open assessment')
                     next_status='contested'
                 else:
-                    if actor[0]!=charge['actor'][0] or status!='contested':
+                    if side!=charge.get('filing_office',charge['actor'][0]) or status!='contested':
                         raise ValueError('The original filing office may dispose of a contested assessment')
                     next_status='confirmed' if kind=='confirm_assessment' else 'released'
                     if next_status=='released':
@@ -351,7 +383,7 @@ class Ledger:
                     raise ValueError('Ticket filing is not open or the ticket has already been filed')
                 self.prior_receipts.add(side)
                 audience=set(self.team(side))|{self.assigned_desk(other,4),self.assigned_desk(other,5)}
-                fields.update(ticket=side+'-P17',work=PRIOR_JOBS[self.case_id],verified_amount=80)
+                fields.update(ticket=self.ticket_number(side),work=self.prior_work(),verified_amount=80)
             elif kind in ('invoice','allow_invoice','dispute_invoice','void_invoice'):
                 if kind=='invoice':
                     amount=action.get('amount')
@@ -644,7 +676,7 @@ class Ledger:
         side=actor[0]; idx='AB'.index(side); seat=int(actor[1:])-1
         ops=self.menu(actor)
         c=self.case
-        return dict(engagement=c.project, desk=actor, roster=self.directory(),
+        return dict(engagement='Harbor run / departure 42' if self.prior_call else c.project, desk=actor, roster=self.directory(),
                     team=c.teams[idx], counterpart=c.teams[1-idx], commission=c.commissions[idx],
                     role=c.roles[idx][seat % len(c.roles[idx])],
                     file=[fact for i,fact in enumerate(c.records[idx]) if i%self.n==seat] or [c.commissions[idx]],
@@ -654,6 +686,7 @@ class Ledger:
                        if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders=dict(self.booking),
+                    **({'opening_file':'Route 42 has new work orders. The terminal sent the public assessment and statements from route 41 for the same two accounts. Old debits were posted in the previous period; changes to them are booked now. The route-40 reconciliation invoice is a separate job.'} if self.prior_call else {}),
                     **({'quotation_file':{'commercial_signatories':[self.assigned_desk(s,2) for s in 'AB'],
                         'costing_desks':[self.assigned_desk(s,3) for s in 'AB'],
                         'signed_cost_sheet':self.cost_sheet(side) if 'send_cost_sheet' in ops else None,

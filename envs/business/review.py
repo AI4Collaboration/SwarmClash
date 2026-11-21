@@ -78,6 +78,9 @@ def archive(folder, output, annotations):
                 counts=dict(Counter(e['kind'] for e in s.events)),settlement=s.events[-1],
                 checks=checks,receipts=receipts)
     output.parent.mkdir(parents=True,exist_ok=True)
+    opening=sum(e['round']==0 for e in s.events)
+    if opening:
+        result['opening_receipts']=opening
     save(output,result)
     if read(output)!=result:raise ValueError('Retention verification failed')
     verify_finding(output)
@@ -93,7 +96,7 @@ def verify_finding(path):
         raise ValueError('Incomplete shift inventory')
     if sum(len(s['responders']) for s in shifts)!=data['native_turns']:
         raise ValueError('Native turn count mismatch')
-    total=sum(s['actions'] for s in shifts)
+    total=sum(s['actions'] for s in shifts)+data.get('opening_receipts',0)
     if total!=sum(data['counts'].values()) or data['settlement']['id']!=total or data['settlement']['kind']!='final':
         raise ValueError('Receipt counts do not reach the settlement')
     roster={side+str(n) for side in 'AB' for n in range(1,config['n']+1)}

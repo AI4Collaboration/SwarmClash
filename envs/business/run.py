@@ -136,6 +136,8 @@ def run(args, folder):
         inputs['quote_desk']=True
     if args.call_shift is not None:
         inputs['call_shift']=args.call_shift
+    if args.prior_call:
+        inputs['prior_call']=True
     meta=dict(input=inputs,model=MODEL,revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA),effort=args.effort)
     if meta_path.exists():
         if read(meta_path)!=meta:
@@ -185,6 +187,7 @@ def main():
     p.add_argument('--mill-slots',action='store_true',help='Use the mill’s proof and press booking diaries for the shared lot.')
     p.add_argument('--quote-desk',action='store_true',help='Use addressed commercial quotes and signatories in sales.')
     p.add_argument('--call-shift',type=int,help='Booked early departure in the terminal schedule with tariff reconsideration and midcycle prior-invoice filing.')
+    p.add_argument('--prior-call',action='store_true',help='Open the distinct next route with the audited public assessment from route 41.')
     args=p.parse_args()
     if args.verify:
         s=replay(args.folder)

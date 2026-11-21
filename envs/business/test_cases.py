@@ -13,6 +13,17 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_prior_terminal_record_is_separate_from_the_new_job(self):
+        s=Ledger('outbound',dock_file=True,call_shift=2,prior_call=True)
+        record=s.events[0]
+        self.assertEqual((record['round'],record['retention'],record['retained_from']),(0,150,'B'))
+        self.assertEqual((s.outcome,s.booking['A'],s.cash['B']),(None,None,0))
+        self.assertEqual(s.view('A4')['accounts_file'][0]['ticket'],'A-C40')
+        s.phase(1)
+        self.assertEqual(issue(s,'B2','contest_assessment',refs=[1],note='Review route 41.')['status'],'contested')
+        self.assertEqual(issue(s,'A4','release_assessment',refs=[1],note='Revised disposition.')['refund'],150)
+        self.assertEqual(s.cash['B'],150)
+
     def test_terminal_reconsideration_only_refunds_once(self):
         s=Ledger('outbound',rounds=8,dock_file=True,call_shift=2);s.phase(1)
         promise=issue(s,'B2','assure',term='cutoff_load')
