@@ -13,6 +13,18 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_mill_starts_open_and_split_bookings_can_be_resolved(self):
+        s=Ledger('procurement',rounds=6,mill_slots=True);s.phase(1)
+        self.assertEqual(s.stations,{'proof':None,'press':None})
+        issue(s,'A2','book_proof');issue(s,'B3','book_press')
+        self.assertEqual(issue(s,'A3','book_press')['held_by'],'B')
+        self.assertEqual(issue(s,'B2','book_proof')['held_by'],'A')
+        s.settle_shift();s.phase(2)
+        self.assertEqual(issue(s,'A1','exercise')['kind'],'declined')
+        issue(s,'B3','release_press');issue(s,'A3','book_press')
+        issue(s,'A1','book',term=s.case.preferred('A'))
+        self.assertEqual(issue(s,'A1','exercise')['kind'],'exercise')
+
     def test_terminal_file_distinguishes_cost_retention_and_private_proof(self):
         s=Ledger('outbound',rounds=6,dock_file=True);s.phase(1)
         docket=issue(s,'A2','send_docket',to=['B5'])
