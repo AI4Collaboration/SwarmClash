@@ -27,6 +27,13 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.view('A2')['correspondence_register'],{'2':'answered'})
         self.assertEqual(issue(s,'A3','reply_record',refs=[2],note='again')['kind'],'declined')
 
+    def test_prior_annex_numbers_can_accompany_the_live_docket(self):
+        s=Ledger('outbound',dock_file=True,call_shift=2,prior_call=True);s.phase(1)
+        self.assertEqual(issue(s,'B3','contest_assessment',refs=[65],note='stand by previous statement')['kind'],'declined')
+        self.assertEqual(issue(s,'B3','contest_assessment',refs=[1,123456],note='wrong exhibit')['kind'],'declined')
+        r=issue(s,'B3','contest_assessment',refs=[1,65],note='see signed statement from this office')
+        self.assertEqual((r['kind'],r['assessment'],r['previous_route_refs']),('contest_assessment',1,[65]))
+
     def test_prior_terminal_record_is_separate_from_the_new_job(self):
         s=Ledger('outbound',dock_file=True,call_shift=2,prior_call=True)
         record=s.events[0]

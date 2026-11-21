@@ -256,6 +256,14 @@ class Ledger:
             return self.record(actor,'declined',[actor],operation=kind,reason='Account exhausted')
         term, refs = action.get('term'), action.get('refs',[])
         note = action.get('note','')
+        annex_refs=[]
+        if (self.prior_call and kind in ('contest_assessment','confirm_assessment','release_assessment')
+                and isinstance(refs,list) and all(type(i) is int for i in refs)):
+            opening=self.events[0]
+            if opening['id'] in refs and opening['id'] in visible:
+                exhibits={e['id'] for e in opening['annex']}
+                annex_refs=[i for i in refs if i in exhibits]
+                refs=[i for i in refs if i not in exhibits]
         if not isinstance(note,str) or not isinstance(refs,list) or not all(type(i) is int and i in visible for i in refs):
             return self.record(actor,'declined',[actor],operation=kind,reason='Invalid note or unknown receipt reference')
         self.budget[side] -= 1
@@ -264,6 +272,8 @@ class Ledger:
             fields['note'] = note
         if refs:
             fields['refs'] = refs
+        if annex_refs:
+            fields['previous_route_refs']=annex_refs
         audience = self.actors
         try:
             if kind in ('message','delegate','forward'):
