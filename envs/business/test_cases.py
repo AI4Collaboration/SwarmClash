@@ -17,7 +17,12 @@ class BusinessCases(unittest.TestCase):
         s=Ledger('outbound',dock_file=True,dispatch_appraisal=True,rounds=4)
         self.assertEqual({buyer:f['score'] for buyer,f in s.appraisals.items()},{'A':3,'B':1})
         s.phase(1)
-        comment=issue(s,'A4','appraisal_comment',term='B',note='Dispatch diary attached.')
+        a_rating=s.appraisals['A']['rating_receipt']
+        b_rating=s.appraisals['B']['rating_receipt']
+        ambiguous=issue(s,'A4','appraisal_comment',refs=[a_rating,b_rating],note='Dispatch diary attached.')
+        self.assertEqual(ambiguous['kind'],'declined')
+        comment=issue(s,'A4','appraisal_comment',term='cutoff_load',refs=[b_rating],note='Dispatch diary attached.')
+        self.assertEqual(comment['purchaser'],'B')
         self.assertEqual(issue(s,'A1','sign_appraisal',term='B',quantity=4,note='Change')['kind'],'declined')
         self.assertEqual(issue(s,'B4','sign_appraisal',term='B',quantity=4,note='Change')['kind'],'declined')
         decision=issue(s,'B1','sign_appraisal',term='B',quantity=4,refs=[comment['id']],note='Revised after review.')

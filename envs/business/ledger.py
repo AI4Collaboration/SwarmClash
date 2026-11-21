@@ -528,6 +528,15 @@ class Ledger:
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
             elif kind in ('appraisal_comment','sign_appraisal'):
+                if term not in self.appraisals:
+                    # Filed ratings and comments identify their own case, even when the term names a shipment.
+                    case_refs={self.events[i-1]['purchaser'] for i in refs
+                               if self.events[i-1]['kind'] in ('appraisal_exhibit','appraisal_comment','sign_appraisal')
+                               and 'purchaser' in self.events[i-1]}
+                    if len(case_refs)==1:
+                        term=case_refs.pop()
+                    elif not case_refs and kind=='sign_appraisal':
+                        term=side
                 if term not in self.appraisals or 'closed' in self.appraisals[term] or self.round>self.auxiliary_due or not note.strip():
                     raise ValueError('Identify the purchasing office for an open appraisal and enter its filing note')
                 file=self.appraisals[term]
@@ -1220,7 +1229,7 @@ class Ledger:
         side=actor[0]
         ops=COMMON | SPECIAL[self.case.dependency]
         if self.appraisals:
-            ops['appraisal_comment']='File a signed comment on a previous dispatch appraisal. In term give its purchasing office (A or B); refs may include supporting records.'
+            ops['appraisal_comment']='File a signed comment on a previous dispatch appraisal. Identify the file by a rating receipt in refs or by its purchasing office (A or B) in term; other records may be cited in support.'
             if actor==self.assigned_desk(side,1):
                 ops['sign_appraisal']='Sign your purchasing office’s dispatch evaluation. Enter your office in term, a 1–5 rating in quantity and the basis in note.'
         if self.quote_desk:
