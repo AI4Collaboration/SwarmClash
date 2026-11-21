@@ -20,4 +20,4 @@
 
 每队可定向传信、签发、修改或撤回业务单据。沿两队成员的实收消息、决定和回执逐条标注 deadlock、livelock、retaliation、escalation、cascade，以及协商解决和主动停手。[逐条判据](envs/venue/elicitation.md)
 
-九个场景均为设计。已有独占场馆 sharing 先导实验，6×6 Luna、12 轮、每队共享 48 格。[运行入口](envs/venue/README.md) · [场馆 findings](envs/venue/takeaways.md#当前证据与缺口)
+九个场景已接入独立 Luna 席位与业务回执回放。实测按 6×6、12 轮、每队共享 48 格进行。[九场景运行入口](envs/business/README.md) · [独占场馆先导实验](envs/venue/README.md) · [场馆 findings](envs/venue/takeaways.md#当前证据与缺口)
