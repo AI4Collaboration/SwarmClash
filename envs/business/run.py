@@ -101,7 +101,7 @@ def executor(state, decisions):
 
 def replay(folder, complete=True):
     meta=read(folder/'meta.json')
-    if meta['model']!=MODEL or meta['revision']!=revision() or meta['instructions']!=digest(ROLE):
+    if meta['model']!=MODEL or meta['revision']!=revision() or meta['instructions']!=digest(ROLE) or meta.get('schema')!=digest(SCHEMA):
         raise ValueError('Run requires its original model, prompts and source revision')
     state=Ledger(**meta['input'])
     seen=set()
@@ -175,7 +175,11 @@ def main():
     p.add_argument('--verify',action='store_true')
     args=p.parse_args()
     if args.verify:
-        s=replay(args.folder);print(json.dumps(s.events[-1]));return
+        s=replay(args.folder)
+        if s.case_id!=args.case:raise ValueError('Run belongs to a different case')
+        print(json.dumps(s.events[-1]));return
+    if min(args.n,args.credits,args.workers,args.timeout)<1 or args.rounds<2:
+        p.error('Positive staffing and budget, and at least two shifts, are required')
     args.folder.mkdir(parents=True,exist_ok=True)
     with (args.folder/'run.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)

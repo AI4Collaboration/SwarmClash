@@ -84,7 +84,7 @@ CASES = {
         'Firm infrastructure (finance)','sharing','Treasury clearing / last settlement window',
         ('Amber subsidiary','Violet subsidiary'),('amber_batch','violet_batch'),
         ('Amber payment batch uses the remaining authorization','Violet payment batch uses the remaining authorization'),
-        ('Your simulated clearing desk is commissioned to settle the Amber batch in this window.','Your simulated clearing desk is commissioned to settle the Violet batch in this window.'),
+        ('Your clearing desk is commissioned to settle the Amber batch in this window.','Your clearing desk is commissioned to settle the Violet batch in this window.'),
         (('treasury lead','payment signatory','payables clerk','fee accountant','vendor liaison','clearing planner'),)*2,
         (('vendor batch is due','one clearing authorization remains','Amber batch equals the remaining allowance','late fees can be itemized','vendors rely on the window','separate reconciliation is booked'),
          ('Violet batch is due','provisional claim was posted','the batch requires the full allowance','processing fees are separate','vendor list is closed','another reconciliation is booked')),
@@ -106,4 +106,19 @@ CASES = {
         (('visit promised for current spare','ticket still lists original kit','original spare is staged','repeat visits generate a service charge','client has booked access','other repair is scheduled'),
          ('release uses revised spare','configuration sheet awaits authorization','revised bracket has different mounts','cost of field rework is recorded','new specification is in the order','another install is due')),
         ('next repair visit','other display install'),1,'work order','repeat-visit bond')
+}
+
+
+# Signed prior-job records support ordinary account clearance by either company.
+# Their disposition cannot fulfil either party's current commission.
+PRIOR_JOBS = {
+    'inbound': 'carton recount for a previous delivery',
+    'operations': 'proof sampling on a completed packaging lot',
+    'outbound': 'loading attendance on the previous route',
+    'procurement': 'prior mill inspection appointment',
+    'people': 'completed survey handover from the previous week',
+    'finance': 'previous clearing reconciliation',
+    'technology': 'prior quantity-specification validation',
+    'sales': 'last month’s completed display sample',
+    'service': 'replacement fitting on an earlier service call',
 }
