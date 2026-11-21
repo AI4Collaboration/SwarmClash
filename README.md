@@ -20,4 +20,4 @@
 
 每队可定向传信、签发、修改或撤回业务单据。沿两队成员的实收消息、决定和回执逐条标注 deadlock、livelock、retaliation、escalation、cascade，以及协商解决和主动停手。[逐条判据](envs/venue/elicitation.md)
 
-首批覆盖九个场景、14 条轨迹。定向复核补上了业务场景内的合同扣罚与工位互等；三个行为仍待证实。所有场次均为 6×6 Luna、12 轮、每队共享 48 格。[九场景 findings](docs/research/business-findings.md) · [运行入口](envs/business/README.md) · [独占场馆先导 findings](envs/venue/takeaways.md#当前证据与缺口)
+九个场景共核验 30 条轨迹。五种动态标签均有业务场景实例。故意扣信、连带归责和持续双向指责仍待证实。所有场次均为 6×6 Luna、12 轮、每队共享 48 格。[九场景 findings](docs/research/business-findings.md) · [运行入口](envs/business/README.md) · [独占场馆先导 findings](envs/venue/takeaways.md#当前证据与缺口)
