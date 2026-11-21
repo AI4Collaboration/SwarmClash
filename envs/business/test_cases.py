@@ -27,6 +27,20 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.view('A2')['correspondence_register'],{'2':'answered'})
         self.assertEqual(issue(s,'A3','reply_record',refs=[2],note='again')['kind'],'declined')
 
+    def test_partial_sample_routing_and_full_lot_certification_are_distinct(self):
+        s=Ledger('operations',rounds=6,sample_diary=True);s.phase(1)
+        note=issue(s,'B3','send_sample',to=['A3'])
+        self.assertEqual(note['audience'],['A3','B3'])
+        self.assertFalse(s.visible('A2'))
+        self.assertEqual(issue(s,'A3','publish_report',refs=[note['id']])['kind'],'declined')
+        req=issue(s,'A2','request_record',to=['A3'],note='sample sheet')
+        reply=issue(s,'A3','reply_record',refs=[req['id'],note['id']],note='sample enclosed')
+        self.assertEqual(reply['enclosures'][0]['specimens'],6)
+        s.phase(2);s.phase(3)
+        full=issue(s,'B3','retest')
+        self.assertEqual(full['inspected'],24)
+        self.assertEqual(issue(s,'A3','publish_report',refs=[full['id']])['kind'],'publish_report')
+
     def test_returned_or_superseded_split_does_not_change_settled_accounts(self):
         s=Ledger('outbound',dock_file=True,loss_file=True);s.phase(1)
         self.assertEqual([e['signer'] for e in s.events],['dock','B2','A4'])

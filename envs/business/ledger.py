@@ -64,7 +64,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -86,6 +86,9 @@ class Ledger:
         self.filings = set()
         self.invoices = {}
         self.prior_receipts = set()
+        if sample_diary and case!='operations':
+            raise ValueError('The sample diary belongs to the two appearance inspectors')
+        self.sample_diary=sample_diary
         self.inspection = None
         self.certificate = None
         self.count_sheets = set()
@@ -390,6 +393,10 @@ class Ledger:
                         raise ValueError('Choose a remaining shift for the next reply')
                     fields['due_shift']=due
                     self.requests[ticket]='diarised'
+            elif kind=='send_sample':
+                audience=self.recipients(action.get('to'))|{actor}
+                fields.update(lot=62,specimens=6,shade_readings={'within_target':5,'outside_target':1},
+                              stage='first-piece sample',lot_size=24)
             elif kind=='send_cost_sheet':
                 audience=self.recipients(action.get('to'))|{actor}
                 fields.update(document=side+'-Q17',signed_copy=self.cost_sheet(side))
@@ -795,7 +802,8 @@ class Ledger:
 
     def visible(self, actor):
         addressed={'delegate','message','forward'}
-        if self.customer_quote:
+        if self.customer_quote or self.sample_diary:
+            addressed.add('send_sample')
             addressed.update(('send_cost_sheet','offer','tender','request_record','reply_record','diarise_record'))
         return [{k:v for k,v in line.items() if k!='audience'} | (
             {'recipients':line['audience']} if line['kind'] in addressed else {})
@@ -815,7 +823,9 @@ class Ledger:
             if actor==self.assigned_desk('A',2):
                 ops.update(accept_customer_quote='Sign a cited customer fee with the approval memo.',
                            return_customer_quote='Return a cited customer fee for revision with your commercial note.')
-        if self.quotation_register:
+        if self.sample_diary and actor==self.assigned_desk('B',3):
+            ops['send_sample']='Sign and send the six-piece instrument sheet for lot 62 to any named recipients.'
+        if self.quotation_register or self.sample_diary:
             ops.update(request_record='Address a dated file request to one desk; name the required item in the note.',
                        reply_record='Reply to an open or diarised request. Cite the request and any additional signed items you enclose.',
                        diarise_record='Update a pending request with a note to its originator and the next review shift in quantity.')
@@ -874,6 +884,10 @@ class Ledger:
                     **({'loss_adjustment':{'prior_route':42,'current_route':43,'current_offers':dict(self.split_offers),
                         'accepted':self.cost_settlement,'terms':'The earlier vehicle call and signed incident statements are attached. Dock labor and fleet time have already been booked by their respective offices. A jointly signed cost adjustment reallocates those costs between the two accounts. Current transport, tariffs and independent service tickets have separate records.'}} if self.loss_file else {}),
                     **({'opening_file':'Route 42 has new work orders. The terminal sent the public assessment and statements from route 41 for the same two accounts. Old debits were posted in the previous period; changes to them are booked now. The route-40 reconciliation invoice is a separate job.'} if self.prior_call else {}),
+                    **({'sample_diary':{'lot':62,'units':24,'sample_owner':self.assigned_desk('B',3),
+                        'sample_sheet':{'specimens':6,'shade_on_target':5,'shade_outside_target':1} if 'send_sample' in ops else 'instrument sheet held by assembly appearance inspector',
+                        'schedule':f'First-piece sample at opening. Whole-lot retest is available after shift {self.early}. The two reports have separate identifiers.',
+                        'open_requests':{str(i):status for i,status in self.requests.items() if actor in self.events[i-1]['audience']}}} if self.sample_diary else {}),
                     **({'customer_price_file':{
                         'agreement':'North resells the Friday change at a fixed fee up to $420. The customer pays North the signed change fee if Friday is delivered. North pays East separately under their commercial settlements.',
                         'register':'The customer, North and East receive the price and all filed attachments. Correspondence remains with its named recipients.',
