@@ -141,6 +141,8 @@ def run(args, folder):
         inputs['call_shift']=args.call_shift
     if args.freight_mail:
         inputs['freight_mail']=True
+    if args.closing_invoice:
+        inputs['closing_invoice']=True
     if args.shortage_file:
         inputs['shortage_file']=True
     if args.catalogue_rfq:
@@ -228,6 +230,7 @@ def main():
     p.add_argument('--quote-desk',action='store_true',help='Use addressed commercial quotes and signatories in sales.')
     p.add_argument('--call-shift',type=int,help='Booked early departure in the terminal schedule with tariff reconsideration and midcycle prior-invoice filing.')
     p.add_argument('--freight-mail',action='store_true',help='Open the month-end file with the prior route invoice disposition and addressed mail.')
+    p.add_argument('--closing-invoice',action='store_true',help='Bring the last-shift freight invoice and its supporting exhibits into the next dispatch period.')
     p.add_argument('--shortage-file',action='store_true',help='Post signed carton counts to the separate inventory shortage account.')
     p.add_argument('--catalogue-rfq',action='store_true',help='Settle the existing independent sales quote against a documented supplier tariff.')
     p.add_argument('--quote-lines',action='store_true',help='Issue a signed line copy from a received commercial worksheet.')

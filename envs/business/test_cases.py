@@ -463,6 +463,25 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.cash,{'A':-120,'B':120})
         self.assertEqual(s.invoices[old_invoice],'void')
 
+    def test_last_shift_invoice_opens_once_without_recharging_previous_costs(self):
+        s=Ledger('outbound',dock_file=True,call_shift=2,closing_invoice=True)
+        old={e['source_receipt']:e for e in s.events}
+        self.assertEqual(s.invoices,{old[37]['id']:'paid',old[96]['id']:'open'})
+        self.assertEqual(s.cash,{'A':0,'B':0})
+        self.assertEqual(s.assessment_status,{})
+        self.assertEqual(old[48]['unattached_source_refs'],[17])
+        self.assertEqual(old[24]['audience'],['A2','B1','B2','B3'])
+        s.phase(1)
+        self.assertNotIn(old[24]['id'],[e['id'] for e in s.view('A4')['receipts']])
+        claim=old[96]['id']
+        issue(s,'A4','dispute_invoice',refs=[claim],note='Review the original crew diary.')
+        self.assertEqual(s.invoices[claim],'disputed')
+        issue(s,'A1','allow_invoice',refs=[claim])
+        self.assertEqual((s.invoices[claim],s.cash),('paid',{'A':-120,'B':120}))
+        self.assertEqual(issue(s,'A4','allow_invoice',refs=[claim])['kind'],'declined')
+        with self.assertRaises(ValueError):
+            Ledger('outbound',dock_file=True,freight_mail=True,closing_invoice=True)
+
     def test_prior_terminal_record_is_separate_from_the_new_job(self):
         s=Ledger('outbound',dock_file=True,call_shift=2,prior_call=True)
         record=s.events[0]
