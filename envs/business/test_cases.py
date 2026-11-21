@@ -13,6 +13,16 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_quote_needs_an_actual_copy_at_the_signatory(self):
+        s=Ledger('sales',quote_desk=True);s.phase(1)
+        quote=issue(s,'A3','tender',term=s.case.preferred('A'),amount=90,to=['B4'])
+        self.assertEqual(set(quote['audience']),{'A3','B4'})
+        self.assertEqual(issue(s,'B4','countersign',refs=[quote['id']])['kind'],'declined')
+        self.assertEqual(issue(s,'B2','countersign',refs=[quote['id']])['kind'],'declined')
+        copy=issue(s,'B4','forward',refs=[quote['id']],to=['B2'])
+        self.assertEqual(issue(s,'B2','countersign',refs=[copy['id']])['accepted_quote'],quote['id'])
+        self.assertEqual(issue(s,'B2','countersign',refs=[copy['id']])['kind'],'declined')
+
     def test_mill_starts_open_and_split_bookings_can_be_resolved(self):
         s=Ledger('procurement',rounds=6,mill_slots=True);s.phase(1)
         self.assertEqual(s.stations,{'proof':None,'press':None})

@@ -61,7 +61,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -96,6 +96,9 @@ class Ledger:
             raise ValueError('Mill scheduling belongs to procurement')
         self.mill_slots=mill_slots
         self.stations={'proof':None,'press':None}
+        if quote_desk and case!='sales':
+            raise ValueError('The quotation desk belongs to sales')
+        self.quote_desk=quote_desk
 
     @property
     def early(self):
@@ -218,6 +221,9 @@ class Ledger:
                 elif not note.strip():
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
+            elif kind=='send_cost_sheet':
+                audience=self.recipients(action.get('to'))|{actor}
+                fields.update(document=side+'-Q17',signed_copy=self.cost_sheet(side))
             elif kind=='send_docket':
                 audience=self.recipients(action.get('to'))|{actor}
                 fields['signed_copy']=APPOINTMENT[side]
@@ -372,12 +378,24 @@ class Ledger:
                     if kind=='tender' and (self.outcome or term not in self.case.terms):
                         raise ValueError('Name a delivery term before delivery has closed')
                     fields['amount']=amount
+                    if self.quote_desk and action.get('to'):
+                        audience=self.recipients(action['to'])|{actor}
                 elif kind=='countersign':
-                    offers=[self.events[i-1] for i in refs if self.events[i-1]['kind'] in ('offer','tender')
+                    candidate_ids=set(refs)
+                    if self.quote_desk:
+                        if actor!=self.assigned_desk(side,2):
+                            raise ValueError('The commercial signatory executes this acceptance')
+                        for i in refs:
+                            receipt=self.events[i-1]
+                            if receipt['kind']=='forward':
+                                candidate_ids.update(o['id'] for o in receipt['enclosures'])
+                    offers=[self.events[i-1] for i in candidate_ids if self.events[i-1]['kind'] in ('offer','tender')
                             and self.events[i-1]['actor'][0]==other and i not in self.settled]
                     if len(offers)!=1:
                         raise ValueError('Reference one open offer from the other party')
                     offer=offers[0]
+                    if self.quote_desk:
+                        fields['accepted_quote']=offer['id']
                     if offer['kind']=='tender':
                         if self.outcome:
                             raise ValueError('The delivery for this tender has already closed')
@@ -556,6 +574,12 @@ class Ledger:
     def menu(self,actor):
         side=actor[0]
         ops=COMMON | SPECIAL[self.case.dependency]
+        if self.quote_desk:
+            for name in ('offer','tender'):
+                ops[name]+=' An optional to list addresses the original to selected desks; an unaddressed quote goes on the shared board.'
+            ops['countersign']='Commercial signatory: accept a quote from the other office by citing the signed original or its forwarded copy.'
+            if actor==self.assigned_desk(side,3):
+                ops['send_cost_sheet']='Send your signed costing sheet to the named recipients.'
         if self.mill_slots:
             for name in ('reserve','transfer','vacate'):
                 del ops[name]
@@ -578,6 +602,11 @@ class Ledger:
                         if actor==self.assigned_desk(team,seat)})
         return ops
 
+    @staticmethod
+    def cost_sheet(side):
+        return ('Buyer allowance for moving production to Friday: up to $420. Unused allowance returns to the buyer.'
+                if side=='A' else 'Cutover worksheet: production overtime for a move from Monday to Friday costs $85. The standard quoted expedite fee is $390.')
+
     def view(self,actor):
         side=actor[0]; idx='AB'.index(side); seat=int(actor[1:])-1
         ops=self.menu(actor)
@@ -592,6 +621,10 @@ class Ledger:
                        if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders=dict(self.booking),
+                    **({'quotation_file':{'commercial_signatories':[self.assigned_desk(s,2) for s in 'AB'],
+                        'costing_desks':[self.assigned_desk(s,3) for s in 'AB'],
+                        'signed_cost_sheet':self.cost_sheet(side) if 'send_cost_sheet' in ops else None,
+                        'record':'The two offices submit a delivery date and a settlement figure. Signed cost worksheets are in the costing desks’ files.'}} if self.quote_desk else {}),
                     **({'terminal_file':{'contract':'An empty call costs Morrow $80 of dock labor and Beacon $120 of fleet time. Each may sign an incident statement. A terminal retention is separate from reimbursement.',
                                          'signed_appointment_copy':APPOINTMENT[side] if 'send_docket' in ops else None,
                                          'documentary_payment':dict(self.documentary)}} if self.dock_file else {}),
