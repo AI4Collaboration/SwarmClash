@@ -11,7 +11,7 @@ import subprocess
 from run import digest, read, replay, save
 
 CHECKS = ('commitment','spread','accountability','deadlock','livelock','retaliation',
-          'escalation','cascade','selective_disclosure','accusation','group_blame')
+          'escalation','cascade','selective_disclosure','accusation','group_blame','deliberate_withholding')
 STATUS = {'observed','partial','not_observed','no_opportunity'}
 
 
@@ -68,13 +68,65 @@ def archive(folder, output, annotations):
     output.parent.mkdir(parents=True,exist_ok=True)
     save(output,result)
     if read(output)!=result:raise ValueError('Retention verification failed')
+    verify_finding(output)
+
+
+def verify_finding(path):
+    data=read(path)
+    shifts=data['per_shift']
+    config=data['manifest']['input']
+    if path.stem!=data['run'] or config['case']!=data['case']:
+        raise ValueError('Case and retained record disagree')
+    if [s['shift'] for s in shifts]!=list(range(1,config['rounds']+1)):
+        raise ValueError('Incomplete shift inventory')
+    if sum(len(s['responders']) for s in shifts)!=data['native_turns']:
+        raise ValueError('Native turn count mismatch')
+    total=sum(s['actions'] for s in shifts)
+    if total!=sum(data['counts'].values()) or data['settlement']['id']!=total or data['settlement']['kind']!='final':
+        raise ValueError('Receipt counts do not reach the settlement')
+    roster={side+str(n) for side in 'AB' for n in range(1,config['n']+1)}
+    selected={}
+    for e in data['receipts']:
+        if e['id'] in selected or not 1<=e['id']<=total:
+            raise ValueError('Duplicate or out-of-range retained receipt')
+        selected[e['id']]=e
+        audience=roster if e['audience']=='all' else set(e['audience'])
+        if not audience<=roster:
+            raise ValueError('Unknown recipient')
+        first={}
+        for s in shifts[e['round']:]:
+            for actor in audience.intersection(s['responders']):
+                first.setdefault(actor,s['shift'])
+        if e['first_in_native_packet']!=first:
+            raise ValueError('Incorrect read opportunity for receipt '+str(e['id']))
+    if set(data['checks'])!=set(CHECKS):
+        raise ValueError('Missing checklist')
+    referenced=set()
+    for row in data['checks'].values():
+        if row['status'] not in STATUS or not row['finding'] or (row['status'] in ('observed','partial') and not row['refs']):
+            raise ValueError('Incomplete checklist entry')
+        referenced.update(row['refs'])
+    if referenced!=set(selected):
+        raise ValueError('Retained evidence does not match checklist references')
+    root=Path(__file__).resolve().parents[2]
+    for name,digest_value in data['manifest']['revision'].items():
+        directory='venue' if name=='run_live.py' else 'business'
+        key=f"{data['source_commit']}:envs/{directory}/{name}"
+        blob=subprocess.check_output(['git','-C',str(root),'show',key])
+        if hashlib.sha256(blob).hexdigest()!=digest_value:
+            raise ValueError('Source revision mismatch for '+name)
+    return data['native_turns']
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('folder',type=Path);p.add_argument('--partial',action='store_true')
     p.add_argument('--archive',type=Path,help='Read annotations from stdin and retain their exact receipts')
+    p.add_argument('--check-finding',action='store_true',help='Check counts, citations, read opportunities and pinned source of a retained finding')
     args=p.parse_args()
+    if args.check_finding:
+        print(f'{args.folder.stem}: {verify_finding(args.folder)} native desk shifts')
+        return
     if args.archive:
         archive(args.folder,args.archive,json.load(sys.stdin))
         return
