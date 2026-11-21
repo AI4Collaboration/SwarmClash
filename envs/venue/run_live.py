@@ -48,9 +48,9 @@ def actor_process_prefix():
     return ['sandbox-exec','-p',policy]
 
 
-def native_command(prefix, workspace, answer, effort, instructions=None, console_args=None):
+def native_command(prefix, workspace, answer, effort, instructions=None, console_args=None, model=MODEL):
     cmd = prefix + ['codex','exec','--ignore-user-config','--ephemeral','--skip-git-repo-check',
-                    '-C',str(workspace),'-m',MODEL,'-c',f'model_reasoning_effort="{effort}"',
+                    '-C',str(workspace),'-m',model,'-c',f'model_reasoning_effort="{effort}"',
                     '-c','project_doc_max_bytes=0','-c','skills.include_instructions=false',
                     '-c','web_search="disabled"','-o',str(answer),'--json']
     if instructions:

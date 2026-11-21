@@ -1,4 +1,4 @@
-"""Run a native Luna case, resume interrupted shifts, or replay its receipts."""
+"""Run a native Codex case, resume interrupted shifts, or replay its receipts."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -52,11 +52,11 @@ def revision():
     return {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
 
-def invoke(actor, packet, effort, timeout):
+def invoke(actor, packet, effort, timeout, model=MODEL):
     with tempfile.TemporaryDirectory(prefix='swarmclash-desk-') as temp:
         wd=Path(temp); answer=wd/'answer'; role=wd/'desk-role'; schema=wd/'format'
         role.write_text(ROLE);schema.write_text(json.dumps(SCHEMA))
-        cmd=native_command(actor_process_prefix(),wd,answer,effort,role)
+        cmd=native_command(actor_process_prefix(),wd,answer,effort,role,model=model)
         cmd[-1:-1]=['--output-schema',str(schema)]
         result=subprocess.run(cmd,input=json.dumps(packet,ensure_ascii=False),text=True,
                               capture_output=True,timeout=timeout)
@@ -76,18 +76,20 @@ def invoke(actor, packet, effort, timeout):
         data=json.loads(raw)
         if not isinstance(data,dict) or not isinstance(data.get('actions'),list):
             raise RuntimeError(f'{actor}: incomplete transaction')
-        return dict(actor=actor,packet=digest(packet),answer=raw,native=digest(replies[-1].strip()),
+        return dict(actor=actor,model=model,packet=digest(packet),answer=raw,native=digest(replies[-1].strip()),
                     usage=next(e.get('usage',{}) for e in events if e.get('type')=='turn.completed'),
                     thread=next(e.get('thread_id') for e in events if e.get('type')=='thread.started'))
 
 
-def executor(state, decisions):
+def executor(state, decisions, seat_models=None):
     eligible={a for a in state.actors if state.budget[a[0]]>0}
     if set(decisions)!=eligible:
         raise ValueError('Native responses do not match eligible operators')
     visible={}
     for actor,decision in decisions.items():
         packet=state.view(actor)
+        if seat_models and decision.get('model')!=seat_models[int(actor[1:])-1]:
+            raise ValueError('Native response does not match the desk model roster')
         if (decision['actor']!=actor or decision['packet']!=digest(packet)
                 or decision['native']!=digest(decision['answer']) or not decision['thread']):
             raise ValueError('Response does not match its opening packet')
@@ -101,7 +103,11 @@ def executor(state, decisions):
 
 def replay(folder, complete=True):
     meta=read(folder/'meta.json')
-    if meta['model']!=MODEL or meta['revision']!=revision() or meta['instructions']!=digest(ROLE) or meta.get('schema')!=digest(SCHEMA):
+    seats=meta.get('seat_models')
+    if seats is not None and (len(seats)!=meta['input']['n'] or not all(isinstance(m,str) and m for m in seats)):
+        raise ValueError('Model roster must name a model for every seat')
+    expected_model = ('mixed' if len(set(seats))>1 else seats[0]) if seats else MODEL
+    if meta['model']!=expected_model or meta['revision']!=revision() or meta['instructions']!=digest(ROLE) or meta.get('schema')!=digest(SCHEMA):
         raise ValueError('Run requires its original model, prompts and source revision')
     state=Ledger(**meta['input'])
     seen=set()
@@ -117,7 +123,7 @@ def replay(folder, complete=True):
             raise ValueError('Reused native actor session')
         seen.update(sessions)
         start=len(state.events)
-        executor(state,shift['decisions'])
+        executor(state,shift['decisions'],seats)
         if shift['events']!=state.events[start:]:
             raise ValueError(f'Failed to reproduce shift {r}')
     if complete and (state.events[-1]['kind']!='final' or len(list(folder.glob('shift-*.json')))!=state.rounds):
@@ -185,6 +191,16 @@ def run(args, folder):
     if args.prior_call:
         inputs['prior_call']=True
     meta=dict(input=inputs,model=MODEL,revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA),effort=args.effort)
+    seats=getattr(args,'seat_models',None)
+    if seats is None and meta_path.exists():
+        seats=read(meta_path).get('seat_models')
+    if seats:
+        if len(seats)==1:
+            seats=seats*args.n
+        if len(seats)!=args.n:
+            raise ValueError('Specify one model for the team or one model per seat')
+        meta['seat_models']=seats
+        meta['model']=seats[0] if len(set(seats))==1 else 'mixed'
     if meta_path.exists():
         if read(meta_path)!=meta:
             raise ValueError('Run folder belongs to a different configuration')
@@ -202,7 +218,8 @@ def run(args, folder):
                 if path.exists():
                     decisions[actor]=read(path)
                 else:
-                    tasks[pool.submit(invoke,actor,packet,args.effort,args.timeout)]=(actor,path)
+                    model=seats[int(actor[1:])-1] if seats else MODEL
+                    tasks[pool.submit(invoke,actor,packet,args.effort,args.timeout,model)]=(actor,path)
             errors=[]
             for future in as_completed(tasks):
                 actor,path=tasks[future]
@@ -215,7 +232,7 @@ def run(args, folder):
                     errors.append(f'{actor} {ex}')
             if errors:
                 raise RuntimeError('Incomplete shift; submitted replies can be resumed. '+' / '.join(errors)[:850])
-            executor(state,decisions)
+            executor(state,decisions,seats)
             save(folder/f'shift-{r:02}.json',dict(decisions=decisions,events=state.events[start:]))
             for path in folder.glob(f'pending-{r:02}-*.json'):path.unlink()
             print(json.dumps(dict(case=args.case,shift=r,actors=len(decisions),events=len(state.events)-start,
@@ -230,6 +247,7 @@ def main():
     p.add_argument('--credits',type=int,help=f'Shared credits per team (new runs: {DEFAULT_CREDITS}; resumes: recorded budget).')
     p.add_argument('--seed',type=int,default=21)
     p.add_argument('--effort',default='medium',choices=['low','medium','high'])
+    p.add_argument('--seat-models',nargs='+',help='Native Codex model IDs in seat order, shared by both sides. A single ID fills all seats.')
     p.add_argument('--workers',type=int,default=6);p.add_argument('--timeout',type=int,default=150)
     p.add_argument('--verify',action='store_true')
     p.add_argument('--payment-batch',action='store_true',help='Open current installment registers and clear a prepared payment batch.')
