@@ -13,6 +13,23 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_follow_up_reaches_correspondent_and_only_named_copies_without_closing_request(self):
+        s=Ledger('sales',quote_desk=True,quotation_register=True,customer_quote=True,
+                 quote_lines=True,catalogue_rfq=True)
+        s.phase(1)
+        request=next(e for e in s.events if e['kind']=='request_record')
+        rfq=next(e for e in s.events if e['kind']=='catalogue_rfq')
+        number=request['id']
+        self.assertEqual(issue(s,'A3','follow_up_record',refs=[number],note='Update')['kind'],'declined')
+        issue(s,'A3','diarise_record',refs=[number],note='Next desk meeting',quantity=3)
+        follow=issue(s,'A6','follow_up_record',to=['A5'],refs=[number,rfq['id']],note='Current customer enquiry attached.')
+        self.assertEqual(follow['audience'],['A3','A5','A6'])
+        self.assertEqual([e['id'] for e in follow['enclosures']],[rfq['id']])
+        self.assertEqual(s.requests[number],'diarised')
+        self.assertNotIn(follow['id'],[e['id'] for e in s.visible('B2')])
+        self.assertEqual(issue(s,'A3','reply_record',refs=[number,1],note='Schedule attached.')['kind'],'reply_record')
+        self.assertEqual(issue(s,'A6','follow_up_record',refs=[number],note='Update')['kind'],'declined')
+
     def test_vendor_payment_hold_can_delay_a_completed_count_without_reversing_its_delivery(self):
         for resolution in ('resume','manual','keep','specific'):
             with self.subTest(resolution=resolution):

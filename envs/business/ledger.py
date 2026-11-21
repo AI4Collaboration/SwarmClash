@@ -703,20 +703,25 @@ class Ledger:
                     raise ValueError('Address the record request to one desk and specify the item')
                 audience=addressees|{actor}
                 self.requests[len(self.events)+1]='open'
-            elif kind in ('reply_record','diarise_record'):
+            elif kind in ('reply_record','diarise_record','follow_up_record'):
                 tickets=[i for i in refs if i in self.requests and self.requests[i]!='answered']
                 if len(tickets)!=1 or not note.strip():
                     raise ValueError('Cite one outstanding request and enter the reply or diary note')
                 ticket=tickets[0]
                 request=self.events[ticket-1]
-                if actor==request['actor'] or actor not in request['audience']:
+                if kind=='follow_up_record' and actor!=request['actor']:
+                    raise ValueError('The requester files a follow-up on its open enquiry')
+                if kind!='follow_up_record' and (actor==request['actor'] or actor not in request['audience']):
                     raise ValueError('The addressed correspondent updates this request')
                 audience=request['audience']
                 fields['request']=ticket
-                if kind=='reply_record':
+                if kind in ('reply_record','follow_up_record'):
                     fields['enclosures']=[{k:v for k,v in self.events[i-1].items() if k not in ('audience','charged')}
                                           for i in refs if i!=ticket]
-                    self.requests[ticket]='answered'
+                    if kind=='follow_up_record':
+                        audience=set(audience)|self.recipients(action.get('to',[]))
+                    else:
+                        self.requests[ticket]='answered'
                 else:
                     due=action.get('quantity')
                     if type(due)!=int or not self.round<due<=self.rounds:
@@ -1316,7 +1321,7 @@ class Ledger:
             addressed.add('answer_service_order')
         if self.customer_quote or self.sample_diary:
             addressed.add('send_sample')
-            addressed.update(('send_cost_sheet','offer','tender','request_record','reply_record','diarise_record'))
+            addressed.update(('send_cost_sheet','offer','tender','request_record','reply_record','diarise_record','follow_up_record'))
         return [{k:v for k,v in line.items() if k!='audience'} | (
             {'recipients':line['audience']} if line['kind'] in addressed else {})
             for line in self.events if actor in line['audience']]
@@ -1356,7 +1361,8 @@ class Ledger:
         if self.quotation_register or self.sample_diary:
             ops.update(request_record='Address a dated file request to one desk; name the required item in the note.',
                        reply_record='Reply to an open or diarised request. Cite the request and any additional signed items you enclose.',
-                       diarise_record='Update a pending request with a note to its originator and the next review shift in quantity.')
+                       diarise_record='Update a pending request with a note to its originator and the next review shift in quantity.',
+                       follow_up_record='Send a follow-up on your outstanding request to its correspondent. Cite the request and any attachments in refs; additional copy recipients go in to. The request stays outstanding.')
         if self.mill_slots:
             for name in ('reserve','transfer','vacate'):
                 del ops[name]
@@ -1489,7 +1495,7 @@ class Ledger:
                         'signed_proposal':self.signed_customer_quote}} if self.customer_quote else {}),
                     **({'correspondence_register':{str(i):status for i,status in self.requests.items()
                         if actor in self.events[i-1]['audience']},
-                        'opening_mail':'The quote file opens with two carried-over items in their original addressees’ correspondence; current orders and accounts start a new decision period.'} if self.quotation_register else {}),
+                        'opening_mail':'The quote file opens with carried-over items in their original addressees’ correspondence; current orders and accounts start a new decision period.'} if self.quotation_register else {}),
                     **({'quotation_file':{'commercial_signatories':[self.assigned_desk(s,2) for s in 'AB'],
                         'costing_desks':[self.assigned_desk(s,3) for s in 'AB'],
                         'signed_cost_sheet':self.cost_sheet(side) if 'send_cost_sheet' in ops else None,
