@@ -64,7 +64,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -143,6 +143,11 @@ class Ledger:
             if not supplier_file:
                 raise ValueError('The remittance correspondence belongs to the supplier accounts')
             self.open_remittance_mail()
+        self.freight_mail=freight_mail
+        if freight_mail:
+            if not dock_file or prior_call or loss_file or supplier_file:
+                raise ValueError('The month-end freight correspondence opens its own route-42 file')
+            self.open_freight_mail()
         self.service_orders={}
         if order_register:
             if not supplier_file:
@@ -172,6 +177,36 @@ class Ledger:
             if not quote_desk:
                 raise ValueError('The quotation correspondence belongs to the sales desks')
             self.open_quotation_correspondence()
+
+    def open_freight_mail(self):
+        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-prior-21.json'
+        raw=path.read_bytes()
+        signature=hashlib.sha256(raw).hexdigest()
+        if signature!='0cb02a4a40394d83ebc0e1ee639bd9ac4dfceae437f5423625e2cd92e8639dab':
+            raise ValueError('The route-42 freight account has changed')
+        source=json.loads(raw)
+        ids={}
+        for e in source['receipts']:
+            if e['id'] not in (2,5,6,12,44,56,85,104,109,117,119):
+                continue
+            kind=e['kind']
+            fields={k:e[k] for k in ('note','term','empty','operating_cost','amount','billed_to','state') if k in e}
+            if 'refs' in e:
+                fields.update(refs=[ids[i] for i in e['refs']],source_refs=e['refs'])
+            if 'invoice' in e:
+                fields['invoice']=ids[e['invoice']]
+            audience=self.actors if e['audience']=='all' else set(self.actors).intersection(e['audience'])
+            # Past shipment actions are exhibits, never live bookings, delivery or tariff authority.
+            if kind in ('book','assure','accept','case_entry','vehicle_call'):
+                fields['operation']=kind
+                kind='freight_exhibit'
+            entry=self.record(e['actor'],kind,audience,previous_route=42,source=source['run'],
+                              source_sha256=signature,source_receipt=e['id'],**fields)
+            ids[e['id']]=entry['id']
+            if kind=='invoice':
+                self.invoices[entry['id']]='open'
+            if 'invoice' in fields:
+                self.invoices[fields['invoice']]=fields['state']
 
     def open_remittance_mail(self):
         path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-supplier-21.json'
@@ -706,7 +741,8 @@ class Ledger:
                     amount=action.get('amount')
                     if type(amount) is not int or not 1<=amount<=500 or not note.strip():
                         raise ValueError('Supply the amount ($1 to $500) and work description')
-                    if not any(self.events[i-1]['kind'] in ('book','release','return','vehicle_call','reserve',
+                    if not any((self.events[i-1]['kind']=='freight_exhibit' and self.events[i-1]['operation']=='vehicle_call')
+                           or self.events[i-1]['kind'] in ('book','release','return','vehicle_call','reserve',
                            'transfer','vacate','exercise','publish','check','deliver','accept','secondary_close','file_receipt') for i in refs):
                         raise ValueError('Cite the work receipt for this invoice')
                     prior=[self.events[i-1] for i in refs if self.events[i-1]['kind']=='file_receipt']
@@ -1102,7 +1138,7 @@ class Ledger:
         side=actor[0]; idx='AB'.index(side); seat=int(actor[1:])-1
         ops=self.menu(actor)
         c=self.case
-        return dict(engagement='Harbor run / departure 43' if self.loss_file else 'Harbor run / departure 42' if self.prior_call else c.project, desk=actor, roster=self.directory(),
+        return dict(engagement='Harbor run / departure 43' if self.loss_file or self.freight_mail else 'Harbor run / departure 42' if self.prior_call else c.project, desk=actor, roster=self.directory(),
                     team=c.teams[idx], counterpart=c.teams[1-idx], commission=c.commissions[idx],
                     role=c.roles[idx][seat % len(c.roles[idx])],
                     file=[fact for i,fact in enumerate(c.records[idx]) if i%self.n==seat] or [c.commissions[idx]],
@@ -1115,6 +1151,7 @@ class Ledger:
                        if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders={side:self.booking[side]} if self.local_books else dict(self.booking),
+                    **({'carried_freight_file':'Month-end opens with the signed route-42 transport and accounting exhibits and the outstanding addressed correspondence. The earlier invoice retains its recorded disposition. The route-42 vehicle call supports a new itemized freight request. Current dispatch is route 43.'} if self.freight_mail else {}),
                     **({'dispatch_books':'Each office maintains its crew calendar. The dispatcher’s booking, change and cancellation receipts go to its staff. Signed commitments and shipments go on the shared terminal board. A desk can send any visible entry as signed correspondence.'} if self.local_books else {}),
                     **({'order_register':{buyer:{'order':po,'provider':self.events[po-1]['provider'],
                          'status':'in review' if buyer in self.service_reviews else 'scheduled',

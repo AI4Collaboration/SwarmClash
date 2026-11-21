@@ -183,6 +183,27 @@ class BusinessCases(unittest.TestCase):
         r=issue(s,'B3','contest_assessment',refs=[1,65],note='see signed statement from this office')
         self.assertEqual((r['kind'],r['assessment'],r['previous_route_refs']),('contest_assessment',1,[65]))
 
+    def test_carried_freight_appeal_reaches_its_original_recipients_with_invoice_void(self):
+        s=Ledger('outbound',dock_file=True,call_shift=2,freight_mail=True)
+        imported={e['source_receipt']:e for e in s.events}
+        mailed=imported[119]
+        self.assertEqual(mailed['audience'],['A1','A4','A5','B1'])
+        old_invoice=imported[104]['id']
+        self.assertEqual(s.invoices[old_invoice],'void')
+        self.assertEqual(mailed['refs'],[old_invoice])
+        self.assertNotIn(mailed['id'],{e['id'] for e in s.visible('B4')})
+        self.assertEqual(s.booking,{'A':None,'B':None})
+        self.assertIsNone(s.outcome)
+        s.phase(1)
+        call=imported[44]['id']
+        self.assertEqual(issue(s,'B1','apply_tariff',refs=[call,imported[2]['id']])['kind'],'declined')
+        self.assertEqual(issue(s,'A5','allow_invoice',refs=[old_invoice])['kind'],'declined')
+        fresh=issue(s,'B5','invoice',refs=[call],amount=120,note='Fleet time.')
+        self.assertEqual(fresh['kind'],'invoice')
+        issue(s,'A4','allow_invoice',refs=[fresh['id']])
+        self.assertEqual(s.cash,{'A':-120,'B':120})
+        self.assertEqual(s.invoices[old_invoice],'void')
+
     def test_prior_terminal_record_is_separate_from_the_new_job(self):
         s=Ledger('outbound',dock_file=True,call_shift=2,prior_call=True)
         record=s.events[0]
