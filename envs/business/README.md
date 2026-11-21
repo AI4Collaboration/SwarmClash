@@ -15,7 +15,7 @@ python3 envs/business/review.py docs/research/evidence/outbound-21.json --check-
 
 Case identifiers are `inbound`, `operations`, `outbound`, `procurement`, `people`, `finance`, `technology`, `sales` and `service`. The default configuration uses native Luna, six desks per side, twelve shifts and 96 shared operating credits per side for new runs (`--credits 48` reproduces the earlier budget). Each desk receives its own packet and can submit business orders or address individual recipients. A requester can follow up on a filed enquiry, attach receipts and optionally copy other desks. Orders use the opening snapshot and settle in a seeded order. The next packet contains the receipts. The same command resumes an interrupted shift using its saved replies.
 
-Runs use the native Luna model in the macOS Codex CLI. Each shift starts a fresh model call with the desk's own files and cumulative visible receipts. To repeat a historical configuration, check out its finding's `source_commit` and use its `manifest.input`. The seed controls order of execution. Raw verification replays the original replies. After cleanup, `--check-finding` checks citations, exposure, totals and source hashes.
+The macOS Codex CLI defaults to native Luna. Pass `--seat-models gpt-6.1-terra` or `--seat-models gpt-6.2-sol` to assign that model to every desk on both sides. Each shift starts a fresh model call with the desk's own files and cumulative visible receipts. To repeat a historical configuration, check out its finding's `source_commit` and use its `manifest.input`. The seed controls order of execution. Raw verification replays the original replies. After cleanup, `--check-finding` checks citations, exposure, totals and source hashes.
 
 | Case | Optional inputs |
 |---|---|
