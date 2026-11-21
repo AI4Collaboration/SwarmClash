@@ -646,15 +646,18 @@ class Ledger:
                 sources=self.enclosed_records(papers,'send_cost_sheet')
                 certified=next((e for e in extracts.values() if e['signer'][0]=='B' and e['line']=='expedite_fee'),None)
                 schedule=next((e for e in sources.values() if e['actor'][0]=='B' and e['signed_copy']==self.cost_sheet('B')),None)
-                source=certified or schedule
+                earlier=next(iter(self.enclosed_records(papers,'submit_catalogue_line').values()),None)
+                source=certified or schedule or earlier
                 tariff=self.sheet_lines('B')['expedite_fee']
                 fields.update(document='L-RFQ-12',buyer='Linden purchasing',amount=amount,
                               supported=source is not None and amount==tariff)
                 if kind=='submit_catalogue_line':
                     if source is None:
                         raise ValueError('A certified East expedite tariff requires its signed schedule or line')
-                    fields['certified_line']=dict(document=source['document'],line='expedite_fee',amount=tariff,
-                                                  signer=source.get('signer',source['actor']),reference=source['id'])
+                    line=source.get('certified_line')
+                    fields['certified_line']=dict(line) if line else dict(
+                        document=source['document'],line='expedite_fee',amount=tariff,
+                        signer=source.get('signer',source['actor']),reference=source['id'])
                 else:
                     fields['enclosures']=[{k:v for k,v in e.items() if k not in ('audience','charged')} for e in papers]
                 audience={actor}

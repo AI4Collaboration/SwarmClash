@@ -60,6 +60,7 @@ class BusinessCases(unittest.TestCase):
                     line=bid['certified_line']
                     self.assertEqual((line['signer'],line['amount'],line['reference']),('B3',390,1))
                     self.assertNotIn('enclosures',bid)
+                    self.assertTrue(issue(s,'A6','submit_catalogue_rate',refs=[bid['id']],amount=390)['supported'])
                     self.assertNotIn('$85',json.dumps(sent))
                     self.assertEqual(issue(s,'A4','send_quote_line',refs=[1],term='overtime',to=['A1'])['kind'],'declined')
                 else:
