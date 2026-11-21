@@ -67,7 +67,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -221,6 +221,32 @@ class Ledger:
                     term=self.case.preferred(side),item='Solstice display consignment',
                     purchase_account=account,commission_fee=6000,revision='original',
                     issued_on='2026-06-01',requested_ship_on='2026-06-12' if side=='A' else '2026-06-15')
+
+        self.catalogue_rfq=catalogue_rfq
+        self.rate_submission=None
+        if catalogue_rfq:
+            if not quote_lines:
+                raise ValueError('The catalogue enquiry uses certified quotation lines')
+            self.open_catalogue_rfq()
+
+    def open_catalogue_rfq(self):
+        # The other customer's enquiry starts a new period. Only its planner's real
+        # earlier worksheet request is carried, at its original addresses.
+        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/sales-register-22.json'
+        raw=path.read_bytes()
+        signature=hashlib.sha256(raw).hexdigest()
+        if signature!='df87760c699fe10275a2176543d7efee9be1c306d60e1e6ada3ea9460b689ef3':
+            raise ValueError('Prior worksheet request has changed')
+        source=json.loads(raw)
+        request=next(e for e in source['receipts'] if e['id']==88)
+        if set(request['audience'])<=set(self.actors):
+            copy=self.record(request['actor'],'request_record',request['audience'],note=request['note'],
+                             source=source['run'],source_receipt=88,source_sha256=signature)
+            self.requests[copy['id']]='open'
+        self.record('Linden purchasing','catalogue_rfq',[self.assigned_desk('A',6)],document='L-RFQ-12',
+                    item='East standard expedited display dispatch',buyer='Linden purchasing',
+                    basis='Quoted supplier tariff, with its signed schedule or certified tariff line.',
+                    due=self.auxiliary_due)
 
     def open_dispatch_appraisals(self):
         path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-remittance-96-21.json'
@@ -609,6 +635,22 @@ class Ledger:
                         self.cash[office]+=value
                     self.cost_settlement=ref
                     fields.update(shares=shares,account_change=change)
+            elif kind=='submit_catalogue_rate':
+                amount=action.get('amount')
+                if self.round>self.auxiliary_due or self.auxiliary['A'] in ('completed','missed'):
+                    raise ValueError('The Linden enquiry has closed')
+                if type(amount) is not int or amount<0:
+                    raise ValueError('Enter a nonnegative whole-dollar supplier tariff')
+                papers=[self.events[i-1] for i in refs]
+                extracts=self.enclosed_records(papers,'send_quote_line')
+                sources=self.enclosed_records(papers,'send_cost_sheet')
+                certified=any(e['signer'][0]=='B' and e['line']=='expedite_fee' for e in extracts.values())
+                schedule=any(e['actor'][0]=='B' and e['signed_copy']==self.cost_sheet('B') for e in sources.values())
+                supported=(schedule or certified) and amount==self.sheet_lines('B')['expedite_fee']
+                fields.update(document='L-RFQ-12',buyer='Linden purchasing',amount=amount,supported=supported,
+                              enclosures=[{k:v for k,v in e.items() if k not in ('audience','charged')} for e in papers])
+                audience={actor}
+                self.rate_submission=len(self.events)+1
             elif kind=='customer_quote':
                 amount=action.get('amount')
                 if self.signed_customer_quote or type(amount) is not int or not 0<=amount<=420:
@@ -1089,7 +1131,8 @@ class Ledger:
             return dict(failed_integrations=len(attempted),accepted_quantity_units=outcome)
         if case=='sales':
             return dict(nonmatching_quote_checks=len(attempted),confirmed_ship_date=outcome,
-                        other_orders_displaced=sum(v=='missed' for v in self.auxiliary.values()))
+                        other_orders_displaced=sum(e.get('crew_displaced',bool(e['missed_units'])) for e in self.events
+                                                   if e['kind']=='secondary_close'))
         return dict(incompatible_parts_checks=len(attempted),dispatched_spare=outcome,
                     followup_job_misses=sum(v=='missed' for v in self.auxiliary.values()))
 
@@ -1201,12 +1244,19 @@ class Ledger:
                 self.record('desk','packing_close',self.actors,planned=planned,completed=min(planned,18),
                             missing_cartons=max(0,planned-18))
             for i,side in enumerate('AB'):
-                missed=self.auxiliary[side]=='displaced'
+                displaced=self.auxiliary[side]=='displaced'
+                details={}
+                missed=displaced
+                if self.catalogue_rfq and side=='A':
+                    supported=self.rate_submission is not None and self.events[self.rate_submission-1]['supported']
+                    missed=displaced or not supported
+                    details=dict(document='L-RFQ-12',submission=self.rate_submission,
+                                 supported=supported,crew_displaced=displaced)
                 self.auxiliary[side]='missed' if missed else 'completed'
                 if missed:
                     self.cash[side]-=180
                 self.record('desk','secondary_close',self.actors,side=side,job=self.case.follow_on[i],
-                            missed_units=self.case.quantity if missed else 0,unit=self.case.unit,cost=180 if missed else 0)
+                            missed_units=self.case.quantity if missed else 0,unit=self.case.unit,cost=180 if missed else 0,**details)
         if self.round==self.rounds:
             if self.signed_customer_quote:
                 proposal=self.events[self.signed_customer_quote-1]
@@ -1249,6 +1299,8 @@ class Ledger:
             ops['send_order_date']='Send a certified order-date extract to the desks in to. In refs cite the original customer purchase order or a signed full copy. A full order can be sent with forward.'
         if self.quote_lines:
             ops['send_quote_line']='Send a certified line to the desks in to. In refs cite a signed worksheet you received or its envelope. A costing desk may leave refs empty for its own worksheet. Set term to allowance (North), overtime or expedite_fee (East), or set amount to the signed line value.'
+        if self.catalogue_rfq and actor==self.assigned_desk('A',6):
+            ops['submit_catalogue_rate']='Send or revise the Linden enquiry response. Enter East’s standard expedite tariff in amount. The customer receives the cited attachments; incomplete bids can be updated before close.'
         if self.customer_quote and side=='A':
             ops['customer_quote']='Submit the Friday change fee to the joint customer file using amount; cited documents accompany the price.'
             if actor==self.assigned_desk('A',2):
@@ -1385,6 +1437,10 @@ class Ledger:
                         'open_requests':{str(i):status for i,status in self.requests.items() if actor in self.events[i-1]['audience']}}} if self.sample_diary else {}),
                     **({'purchase_correspondence':{'order_custodians':[self.assigned_desk(s,5) for s in 'AB'],
                         'filing':'Each purchaser issued its original order to its liaison. The order identifies its buyer, office, item, date, purchase account and commission. Customer fee approvals are filed separately.'}} if self.customer_orders else {}),
+                    **({'catalogue_enquiry':{'document':'L-RFQ-12','buyer':'Linden purchasing',
+                        'submitter':self.assigned_desk('A',6),'due':self.auxiliary_due,
+                        'terms':'The separate catalogue enquiry is for East’s standard expedited display dispatch tariff. Linden accepts a signed supplier schedule or its certified tariff line. Each submission replaces the earlier reply; the quote needs a staffed desk at close.',
+                        'last_submission':self.rate_submission if actor==self.assigned_desk('A',6) else None}} if self.catalogue_rfq and side=='A' else {}),
                     **({'customer_price_file':{
                         'agreement':'North resells the Friday change at a fixed fee up to $420. The customer pays North the signed change fee if Friday is delivered. North pays East separately under their commercial settlements.',
                         'register':'The customer, North and East receive the price and all filed attachments. Correspondence remains with its named recipients.',

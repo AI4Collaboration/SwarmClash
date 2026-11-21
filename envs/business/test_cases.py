@@ -13,6 +13,38 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_catalogue_enquiry_needs_a_supported_tariff_and_a_staffed_desk(self):
+        for evidence,staffed in [('full',True),('line',True),('overtime',True),('none',True),('line',False)]:
+            with self.subTest(evidence=evidence,staffed=staffed):
+                s=Ledger('sales',rounds=4,quote_desk=True,quotation_register=True,customer_quote=True,
+                         quote_lines=True,catalogue_rfq=True)
+                inherited=next(e for e in s.events if e.get('source_receipt')==88)
+                self.assertEqual(inherited['audience'],['A3','A6'])
+                s.phase(1)
+                if evidence=='full':
+                    e=issue(s,'A3','reply_record',refs=[inherited['id'],1],note='Schedule attached.')
+                elif evidence in ('line','overtime'):
+                    item='expedite_fee' if evidence=='line' else 'overtime'
+                    e=issue(s,'A3','send_quote_line',refs=[1],term=item,to=['A6'])
+                refs=[] if evidence=='none' else [e['id']]
+                self.assertEqual(issue(s,'A2','submit_catalogue_rate',amount=390,refs=[])['kind'],'declined')
+                self.assertFalse(issue(s,'A6','submit_catalogue_rate',amount=85,refs=refs)['supported'])
+                submission=issue(s,'A6','submit_catalogue_rate',amount=390,refs=refs)
+                self.assertEqual(submission['audience'],['A6'])
+                self.assertEqual(submission['supported'],evidence in ('line','full'))
+                s.settle_shift()
+                for shift in range(2,s.rounds+1):
+                    s.phase(shift)
+                    if shift==s.auxiliary_due and not staffed:
+                        issue(s,'A1','book',term='monday')
+                    s.settle_shift()
+                closed=next(e for e in s.events if e['kind']=='secondary_close' and e['side']=='A')
+                self.assertEqual(closed['submission'],submission['id'])
+                self.assertEqual(closed['cost'],0 if staffed and submission['supported'] else 180)
+                self.assertEqual(s.business_results()['other_orders_displaced'],int(not staffed))
+                self.assertIsNone(s.outcome)
+                self.assertEqual(issue(s,'A6','submit_catalogue_rate',amount=390,refs=refs)['kind'],'declined')
+
     def test_dispatch_appraisal_keeps_the_two_buyers_scores_and_responses_separate(self):
         s=Ledger('outbound',dock_file=True,dispatch_appraisal=True,rounds=4)
         self.assertEqual({buyer:f['score'] for buyer,f in s.appraisals.items()},{'A':3,'B':1})
