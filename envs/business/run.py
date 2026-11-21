@@ -27,10 +27,10 @@ ROLE = ('You operate the business desk named in the attached shift packet. '
         'A shift with no orders has an empty actions list. Your next packet shows the executed receipts.')
 SCHEMA={'type':'object','additionalProperties':False,'required':['actions'],'properties':{'actions':{
     'type':'array','items':{'type':'object','additionalProperties':False,
-    'properties':{'action':{'type':'string'},'term':{'type':['string','null']},
+    'properties':{'action':{'type':'string'},'term':{'type':['string','null']},'quantity':{'type':['integer','null']},
                   'amount':{'type':['integer','null']},'to':{'type':'array','items':{'type':'string'}},
                   'refs':{'type':'array','items':{'type':'integer'}},'note':{'type':'string'}},
-    'required':['action','term','amount','to','refs','note']}}}}
+    'required':['action','term','quantity','amount','to','refs','note']}}}}
 
 
 def digest(value):

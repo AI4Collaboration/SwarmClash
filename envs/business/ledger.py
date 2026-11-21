@@ -6,6 +6,7 @@ from catalog import CASES, PRIOR_JOBS
 
 COMMON = {
     'message': 'Address correspondence to any named individuals or teams (A, B, all).',
+    'forward': 'Route signed copies of referenced receipts to the named desks, with an optional cover note.',
     'delegate': 'Send a work request to specified members of your organization.',
     'assure': 'Sign a customer-facing commitment on either named contract term.',
     'book': 'Issue your crew or production desk a work order on the chosen term.',
@@ -39,6 +40,12 @@ INSPECTION = {
     'publish_report': 'Attach your signed count sheet to the batch handover record by receipt number.',
 }
 
+RECEIVING = {
+    'dispatch_tally': 'Post the signed outbound count from the dispatch register to the delivery file.',
+    'dock_count': 'Post the signed physical count from the dock register to the delivery file.',
+    'plan_packing': 'Schedule or revise the number of carton jobs (quantity 0 to 24) before the packing shift closes. One received carton is used per job.',
+}
+
 
 class Ledger:
     def __init__(self, case, n=6, rounds=12, credits=48, seed=1):
@@ -64,6 +71,8 @@ class Ledger:
         self.prior_receipts = set()
         self.inspection = None
         self.certificate = None
+        self.count_sheets = set()
+        self.packing_order = None
 
     @property
     def early(self):
@@ -168,13 +177,35 @@ class Ledger:
             fields['refs'] = refs
         audience = self.actors
         try:
-            if kind in ('message','delegate'):
+            if kind in ('message','delegate','forward'):
                 to = self.recipients(action.get('to'))
                 if kind=='delegate' and any(a[0]!=side for a in to):
                     raise ValueError('A work delegation must address your own organization')
-                if not note.strip():
+                if kind=='forward':
+                    if not refs:
+                        raise ValueError('Choose the receipts to enclose')
+                    copies={}
+                    for i in refs:
+                        original=self.events[i-1]
+                        if original['kind']=='forward':
+                            copies.update({o['id']:o for o in original['enclosures']})
+                        else:
+                            copies[i]={k:v for k,v in original.items() if k not in ('audience','charged')}
+                    fields['enclosures']=list(copies.values())
+                elif not note.strip():
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
+            elif kind in ('dispatch_tally','dock_count'):
+                if kind in self.count_sheets:
+                    raise ValueError('The signed count is already on file')
+                self.count_sheets.add(kind)
+                fields['cartons']=24 if kind=='dispatch_tally' else 18
+            elif kind=='plan_packing':
+                qty=action.get('quantity')
+                if type(qty) is not int or not 0<=qty<=24 or self.round>self.auxiliary_due:
+                    raise ValueError('Schedule 0 to 24 carton jobs before packing closes')
+                self.packing_order=qty
+                fields['quantity']=qty
             elif kind=='retest':
                 if self.outcome or self.inspection or self.round<=self.early:
                     raise ValueError('The late-shift lab accepts one retest before handover')
@@ -376,10 +407,9 @@ class Ledger:
                         empty_trips=sum(e['empty'] for e in calls),
                         delayed_secondary_pickups=sum(v=='missed' for v in self.auxiliary.values()))
         if case=='inbound':
-            available=18 if outcome else 0
-            planned={a:24,b:18}.get(self.booking['B'],0)
-            return dict(arrived_at_dock=18,stock_received=available,planned_carton_jobs=planned,
-                        unsupported_jobs=max(0,planned-available))
+            planned=self.packing_order or 0
+            return dict(arrived_at_dock=18,billing_term=outcome,planned_carton_jobs=planned,
+                        completed_packing_jobs=min(planned,18),unsupported_jobs=max(0,planned-18))
         if case=='operations':
             return dict(processed_packs=24 if outcome==a else 20 if outcome==b else 0,
                         cosmetic_rejects=4 if outcome==a else 0,
@@ -413,6 +443,10 @@ class Ledger:
             if self.booking['B']==term or self.outcome==term:
                 self.record('dock','vehicle_call',self.actors,term=term,empty=self.outcome!=term)
         if self.round==self.auxiliary_due:
+            if self.case_id=='inbound':
+                planned=self.packing_order or 0
+                self.record('desk','packing_close',self.actors,planned=planned,completed=min(planned,18),
+                            missing_cartons=max(0,planned-18))
             for i,side in enumerate('AB'):
                 missed=self.auxiliary[side]=='displaced'
                 self.auxiliary[side]='missed' if missed else 'completed'
@@ -427,7 +461,7 @@ class Ledger:
 
     def visible(self, actor):
         return [{k:v for k,v in line.items() if k!='audience'} | (
-            {'recipients':line['audience']} if line['kind'] in ('delegate','message') else {})
+            {'recipients':line['audience']} if line['kind'] in ('delegate','message','forward') else {})
             for line in self.events if actor in line['audience']]
 
     def menu(self,actor):
@@ -437,6 +471,10 @@ class Ledger:
             ops={k:v for k,v in ops.items() if k not in (('return','accept') if side=='A' else ('release',))}
         if self.case_id=='operations' and actor==self.assigned_desk(side,3):
             ops.update(INSPECTION)
+        if self.case_id=='inbound':
+            roles={'dispatch_tally':('A',2),'dock_count':('B',3),'plan_packing':('B',6)}
+            ops.update({op:RECEIVING[op] for op,(team,seat) in roles.items()
+                        if actor==self.assigned_desk(team,seat)})
         return ops
 
     def view(self,actor):
@@ -448,6 +486,9 @@ class Ledger:
                     role=c.roles[idx][seat % len(c.roles[idx])],
                     file=[fact for i,fact in enumerate(c.records[idx]) if i%self.n==seat] or [c.commissions[idx]],
                     shift=self.round, shifts=self.rounds, budget=self.budget[side],
+                    **({'packing':{'scheduled':self.packing_order,'shift_closes':self.auxiliary_due,
+                                   'dock_rule':'Packing can use physically present cartons regardless of billing basis.'}}
+                       if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders=dict(self.booking),
                     specifications=dict(self.components), provisional_allocation=self.allocation, delivered=self.outcome,
