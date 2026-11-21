@@ -13,6 +13,19 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_terminal_reconsideration_only_refunds_once(self):
+        s=Ledger('outbound',rounds=8,dock_file=True,call_shift=2);s.phase(1)
+        promise=issue(s,'B2','assure',term='cutoff_load')
+        issue(s,'B3','book',term='cutoff_load')
+        s.settle_shift();s.phase(2);s.settle_shift();call=s.events[-1];s.phase(3)
+        tariff=issue(s,'A2','apply_tariff',refs=[promise['id'],call['id']])
+        ref=[tariff['id']]
+        self.assertEqual(issue(s,'B1','contest_assessment',refs=ref,note='Booked fleet attended.')['status'],'contested')
+        self.assertEqual(issue(s,'A3','release_assessment',refs=ref,note='Case file amended.')['refund'],150)
+        self.assertEqual(issue(s,'A2','release_assessment',refs=ref,note='Same case.')['kind'],'declined')
+        self.assertEqual(s.cash,{'A':-115,'B':-120})
+        self.assertEqual(s.prior_filing,4)
+
     def test_quote_needs_an_actual_copy_at_the_signatory(self):
         s=Ledger('sales',quote_desk=True);s.phase(1)
         quote=issue(s,'A3','tender',term=s.case.preferred('A'),amount=90,to=['B4'])

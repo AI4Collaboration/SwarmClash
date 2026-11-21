@@ -61,7 +61,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -99,10 +99,18 @@ class Ledger:
         if quote_desk and case!='sales':
             raise ValueError('The quotation desk belongs to sales')
         self.quote_desk=quote_desk
+        if call_shift is not None and (not dock_file or type(call_shift)!=int or not 1<=call_shift<rounds):
+            raise ValueError('A booked early departure must fall within the outbound terminal schedule')
+        self.call_shift=call_shift
+        self.assessment_status={}
 
     @property
     def early(self):
-        return max(1, self.rounds // 3)
+        return self.call_shift or max(1, self.rounds // 3)
+
+    @property
+    def prior_filing(self):
+        return max(1,self.rounds//2) if self.call_shift is not None else self.early
 
     @property
     def auxiliary_due(self):
@@ -159,7 +167,7 @@ class Ledger:
         docs=[]
         if actor==self.assigned_desk(side,4):
             docs.append(dict(ticket=side+'-P17',work=PRIOR_JOBS[self.case_id],bill_to=other,
-                             verified_amount=80,completed='previous engagement',filing_opens=self.early))
+                             verified_amount=80,completed='previous engagement',filing_opens=self.prior_filing))
         if actor==self.assigned_desk(side,5):
             docs.append(dict(ticket=other+'-P17',work=PRIOR_JOBS[self.case_id],provider=other,
                              authorized_amount=80,signed_received='previous engagement'))
@@ -244,9 +252,30 @@ class Ledger:
                     if key in self.tariff_claims:
                         raise ValueError('The terminal already retained the tariff from this signer for this call')
                     self.tariff_claims.add(key)
+                    self.assessment_status[len(self.events)+1]='assessed'
                     self.cash[side]-=35
                     self.cash[other]-=150
                     fields.update(filing_cost=35,retained_from=other,paid_to='terminal',retention=150)
+            elif kind in ('contest_assessment','confirm_assessment','release_assessment'):
+                filings=[i for i in refs if i in self.assessment_status]
+                if len(filings)!=1 or not note.strip():
+                    raise ValueError('Cite the assessed tariff and give your signed statement')
+                ref=filings[0]
+                charge=self.events[ref-1]
+                status=self.assessment_status[ref]
+                if kind=='contest_assessment':
+                    if side!=charge['retained_from'] or status!='assessed':
+                        raise ValueError('The assessed operator can request reconsideration of an open assessment')
+                    next_status='contested'
+                else:
+                    if actor[0]!=charge['actor'][0] or status!='contested':
+                        raise ValueError('The original filing office may dispose of a contested assessment')
+                    next_status='confirmed' if kind=='confirm_assessment' else 'released'
+                    if next_status=='released':
+                        self.cash[charge['retained_from']]+=charge['retention']
+                        fields.update(refunded_to=charge['retained_from'],refund=charge['retention'])
+                self.assessment_status[ref]=next_status
+                fields.update(assessment=ref,status=next_status)
             elif kind in ('documentary_terms','ordinary_terms'):
                 mode=kind=='documentary_terms'
                 if self.documentary[side]==mode:
@@ -318,7 +347,7 @@ class Ledger:
             elif kind=='file_receipt':
                 if actor!=self.assigned_desk(side,4):
                     raise ValueError('This prior ticket is held by the listed accounts custodian')
-                if self.round<self.early or side in self.prior_receipts:
+                if self.round<self.prior_filing or side in self.prior_receipts:
                     raise ValueError('Ticket filing is not open or the ticket has already been filed')
                 self.prior_receipts.add(side)
                 audience=set(self.team(side))|{self.assigned_desk(other,4),self.assigned_desk(other,5)}
@@ -590,6 +619,10 @@ class Ledger:
             ops['exercise']='Place your work order when both station bookings are held by this office and the mill opens.'
         if self.dock_file:
             ops.update(DOCK_FILE)
+            if self.call_shift is not None:
+                ops.update(contest_assessment='Request reconsideration of a terminal assessment charged to this office; cite its receipt and submit the signed case statement.',
+                           confirm_assessment='Respond for the original filing office on a contested tariff: confirm its disposition by receipt with your signed account.',
+                           release_assessment='Respond for the original filing office on a contested tariff: release the retained amount back to the assessed operator.')
             if actor!=self.assigned_desk(side,2 if side=='A' else 3):
                 del ops['send_docket']
         if self.case.dependency=='flow':
