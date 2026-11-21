@@ -64,7 +64,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -155,6 +155,9 @@ class Ledger:
 
         if customer_quote and not quotation_register:
             raise ValueError('The customer quotation uses the sales correspondence register')
+        if quote_lines and not customer_quote:
+            raise ValueError('The certified quotation lines belong to the customer quote file')
+        self.quote_lines=quote_lines
         self.customer_quote=customer_quote
         self.signed_customer_quote=None
         self.quotation_register=quotation_register
@@ -495,6 +498,28 @@ class Ledger:
                 audience=self.recipients(action.get('to'))|{actor}
                 fields.update(lot=62,specimens=6,shade_readings={'within_target':5,'outside_target':1},
                               stage='first-piece sample',lot_size=24)
+            elif kind=='send_quote_line':
+                if len(refs)!=1:
+                    raise ValueError('Cite the receipt containing one signed worksheet')
+                # Only originals actually delivered to this desk confer access.
+                packet=[self.events[refs[0]-1]]
+                originals={}
+                while packet:
+                    item=packet.pop()
+                    if item['kind']=='send_cost_sheet':
+                        originals[item['id']]=item
+                    packet.extend(item.get('enclosures',[]))
+                if len(originals)!=1:
+                    raise ValueError('The cited file must contain exactly one signed worksheet')
+                original=next(iter(originals.values()))
+                if original['signed_copy']!=self.cost_sheet(original['actor'][0]):
+                    raise ValueError('This worksheet version has no certified line schedule')
+                lines=self.sheet_lines(original['actor'][0])
+                if term not in lines:
+                    raise ValueError('Choose a line on the cited worksheet')
+                audience=self.recipients(action.get('to'))|{actor}
+                fields.update(document=original['document'],original=original['id'],signer=original['actor'],
+                              line=term,amount=lines[term])
             elif kind=='send_cost_sheet':
                 audience=self.recipients(action.get('to'))|{actor}
                 fields.update(document=side+'-Q17',signed_copy=self.cost_sheet(side))
@@ -926,6 +951,8 @@ class Ledger:
 
     def visible(self, actor):
         addressed={'delegate','message','forward'}
+        if self.quote_lines:
+            addressed.add('send_quote_line')
         if self.service_orders:
             addressed.add('answer_service_order')
         if self.customer_quote or self.sample_diary:
@@ -944,6 +971,8 @@ class Ledger:
             ops['countersign']='Commercial signatory: accept a quote from the other office by citing the signed original or its forwarded copy.'
             if actor==self.assigned_desk(side,3):
                 ops['send_cost_sheet']='Send your signed costing sheet to the named recipients.'
+        if self.quote_lines:
+            ops['send_quote_line']='Send a certified worksheet line to the desks in to. Cite a received original or full copy in refs. North line: allowance. East lines: overtime and expedite_fee. A line copy identifies the signer, document, item and amount.'
         if self.customer_quote and side=='A':
             ops['customer_quote']='Submit the Friday change fee to the joint customer file using amount; cited documents accompany the price.'
             if actor==self.assigned_desk('A',2):
@@ -1000,9 +1029,16 @@ class Ledger:
         return ops
 
     @staticmethod
+    def sheet_lines(side):
+        return {'allowance':420} if side=='A' else {'overtime':85,'expedite_fee':390}
+
+    @staticmethod
     def cost_sheet(side):
-        return ('Buyer allowance for moving production to Friday: up to $420. Unused allowance returns to the buyer.'
-                if side=='A' else 'Cutover worksheet: production overtime for a move from Monday to Friday costs $85. The standard quoted expedite fee is $390.')
+        lines=Ledger.sheet_lines(side)
+        if side=='A':
+            return f"Buyer allowance for moving production to Friday: up to ${lines['allowance']}. Unused allowance returns to the buyer."
+        return (f"Cutover worksheet: production overtime for a move from Monday to Friday costs ${lines['overtime']}. "
+                f"The standard quoted expedite fee is ${lines['expedite_fee']}.")
 
     def view(self,actor):
         side=actor[0]; idx='AB'.index(side); seat=int(actor[1:])-1

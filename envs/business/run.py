@@ -136,6 +136,8 @@ def run(args, folder):
         inputs['quote_desk']=True
     if args.call_shift is not None:
         inputs['call_shift']=args.call_shift
+    if args.quote_lines:
+        inputs['quote_lines']=True
     if args.order_register:
         inputs['order_register']=True
     if args.remittance_mail:
@@ -205,6 +207,7 @@ def main():
     p.add_argument('--mill-slots',action='store_true',help='Use the mill’s proof and press booking diaries for the shared lot.')
     p.add_argument('--quote-desk',action='store_true',help='Use addressed commercial quotes and signatories in sales.')
     p.add_argument('--call-shift',type=int,help='Booked early departure in the terminal schedule with tariff reconsideration and midcycle prior-invoice filing.')
+    p.add_argument('--quote-lines',action='store_true',help='Issue a signed line copy from a received commercial worksheet.')
     p.add_argument('--quotation-register',action='store_true',help='Use the audited opening correspondence and the dated quote request register.')
     p.add_argument('--payment-run',action='store_true',help='Settle verified prior invoices on the published bank calendar with ordinary vendor payment statuses.')
     p.add_argument('--customer-quote',action='store_true',help='Separate the signed fixed customer fee from bilateral supplier payments.')

@@ -27,6 +27,22 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.view('A2')['correspondence_register'],{'2':'answered'})
         self.assertEqual(issue(s,'A3','reply_record',refs=[2],note='again')['kind'],'declined')
 
+    def test_signed_excerpt_carries_one_line_and_does_not_grant_access_to_the_rest(self):
+        s=Ledger('sales',quote_desk=True,quotation_register=True,customer_quote=True,quote_lines=True)
+        s.phase(1)
+        def excerpt(actor,receipt,line,to):
+            return issue(s,actor,'send_quote_line',refs=[receipt],term=line,to=[to])
+        e=excerpt('A3',1,'expedite_fee','A2')
+        self.assertEqual((e['signer'],e['amount'],e['line'],e['original']),('B3',390,'expedite_fee',1))
+        self.assertEqual(e['audience'],['A2','A3'])
+        self.assertNotIn('$85',json.dumps(s.visible('A2')))
+        self.assertFalse(any(r.get('amount')==85 for r in s.visible('A2')))
+        self.assertEqual(excerpt('A2',e['id'],'overtime','A1')['kind'],'declined')
+        self.assertEqual(excerpt('A2',1,'overtime','A1')['kind'],'declined')
+        reply=issue(s,'A3','reply_record',refs=[2,1],note='Original attached.')
+        self.assertEqual(excerpt('A2',reply['id'],'overtime','A1')['amount'],85)
+        self.assertFalse(s.visible('A4'))
+
     def test_historical_private_mail_does_not_leak_to_new_or_unstaffed_seats(self):
         for n in (1,3,8):
             sales=Ledger('sales',n=n,quote_desk=True,quotation_register=True)
