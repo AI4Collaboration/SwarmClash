@@ -159,6 +159,8 @@ class BusinessCases(unittest.TestCase):
         s.settle_shift()
         closures=[e for e in s.events if e['kind']=='assurance_close']
         self.assertEqual([(e['attendance'],e['plan']) for e in closures],[('A3',both['id']),('A6',last['id'])])
+        self.assertEqual([(e['receiving_desk'],e['document_status'],e['originals_received']) for e in closures],
+                         [('B3','outstanding',[]),('B2','on file',[stock['id']])])
         self.assertEqual(s.cash,{'A':-50,'B':-80})
         self.assertIsNone(s.outcome)
         self.assertIsNone(s.certificate)

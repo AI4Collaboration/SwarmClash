@@ -1021,9 +1021,15 @@ class Ledger:
             charges={'A':25,'B':40} if witness else {'A':0,'B':0}
             for side,fee in charges.items():
                 self.cash[side]-=fee
+            receiving=self.assigned_desk('B',3 if material=='printed_pack' else 2)
+            kind='retest' if material=='printed_pack' else 'stock_certificate'
+            office_file=[e for e in self.events if receiving in e['audience']]
+            originals=self.enclosed_records(office_file,kind)
             self.record('receiving','assurance_close',self.actors,material=material,plan=plan,
                         attendance=self.assigned_desk('A',3 if material=='printed_pack' else 6),
-                        mode='witness' if witness else 'certificate',charges=charges)
+                        mode='witness' if witness else 'certificate',charges=charges,
+                        receiving_desk=receiving,originals_received=sorted(originals),
+                        document_status='on file' if originals else 'outstanding')
         if self.shortage_file and self.shortage_entry is None and {'dispatch_tally','dock_count'}<=self.count_sheets:
             counts={e['kind']:e for e in self.events if e['kind'] in ('dispatch_tally','dock_count')}
             missing=counts['dispatch_tally']['cartons']-counts['dock_count']['cartons']
@@ -1236,6 +1242,7 @@ class Ledger:
                     **({'opening_file':'Route 42 has new work orders. The terminal sent the public assessment and statements from route 41 for the same two accounts. Old debits were posted in the previous period; changes to them are booked now. The route-40 reconciliation invoice is a separate job.'} if self.prior_call else {}),
                     **({'receiving_assurance':{'supplier':'Vale','appointments':dict(self.assurance_due),
                         'responsible_desks':{'printed_pack':self.assigned_desk('A',3),'blank_divider':self.assigned_desk('A',6)},
+                        'receiving_files':{'printed_pack':self.assigned_desk('B',3),'blank_divider':self.assigned_desk('B',2)},
                         'plan_receipts':dict(self.receiving_plan),'closed':sorted(self.assurance_closed),
                         'terms':'Willow handles the supplier document review at each listed appointment. Certificate acceptance is included. Witness attendance costs Willow $40 and Vale $25 per attended appointment. The printed pack and blank-stock divider have separate work orders. Vale stock preparation has the divider dimension certificate. Lot 62 continues on its existing lab and delivery schedule.'}} if self.inspection_plan else {}),
                     **({'sample_diary':{'lot':62,'units':24,'sample_owner':self.assigned_desk('B',3),
