@@ -66,7 +66,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -179,6 +179,15 @@ class Ledger:
             if not quote_desk:
                 raise ValueError('The quotation correspondence belongs to the sales desks')
             self.open_quotation_correspondence()
+        self.customer_orders=customer_orders
+        if customer_orders:
+            if not customer_quote:
+                raise ValueError('Customer purchase orders belong to the sales customer quote file')
+            for side,buyer,account in (('A','Solstice retail purchasing','store opening'),('B','Display replenishment purchasing','Monday allocation')):
+                self.record(buyer,'customer_order',[self.assigned_desk(side,5)],
+                    document=side+'-PO17',signer=buyer,commissioned_office=side,
+                    term=self.case.preferred(side),item='Solstice display consignment',
+                    purchase_account=account,commission_fee=6000,revision='original')
 
     def open_freight_mail(self):
         path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-prior-21.json'
@@ -414,8 +423,9 @@ class Ledger:
                 exhibits={e['id'] for e in opening['annex']}
                 annex_refs=[i for i in refs if i in exhibits]
                 refs=[i for i in refs if i not in exhibits]
-        if kind=='send_quote_line':
-            copies=self.worksheets([self.events[i-1] for i in visible])
+        if kind in ('send_quote_line','send_order_date') or (self.customer_orders and kind=='forward'):
+            record_kind='send_cost_sheet' if kind=='send_quote_line' else 'customer_order'
+            copies=self.enclosed_records([self.events[i-1] for i in visible],record_kind)
             visible=visible | copies.keys()
         if not isinstance(note,str) or not isinstance(refs,list) or not all(type(i) is int and i in visible for i in refs):
             return self.record(actor,'declined',[actor],operation=kind,reason='Invalid note or unknown receipt reference')
@@ -544,13 +554,21 @@ class Ledger:
                 audience=self.recipients(action.get('to'))|{actor}
                 fields.update(lot=62,specimens=6,shade_readings={'within_target':5,'outside_target':1},
                               stage='first-piece sample',lot_size=24)
+            elif kind=='send_order_date':
+                originals=self.enclosed_records([self.events[i-1] for i in refs],'customer_order')
+                if len(refs)!=1 or len(originals)!=1:
+                    raise ValueError('Cite one customer purchase order or a signed copy containing it')
+                original=next(iter(originals.values()))
+                audience=self.recipients(action.get('to'))|{actor}
+                fields.update(original=original['id'],**{key:original[key] for key in
+                              ('document','signer','commissioned_office','term','revision')})
             elif kind=='send_quote_line':
                 if not refs and actor==self.assigned_desk(side,3):
                     signer=actor
                     source_id=None
                     document=side+'-Q17'
                 else:
-                    originals=self.worksheets([self.events[i-1] for i in refs])
+                    originals=self.enclosed_records([self.events[i-1] for i in refs],'send_cost_sheet')
                     if len(refs)!=1 or len(originals)!=1:
                         raise ValueError('Cite one signed worksheet or its enclosing receipt')
                     original=next(iter(originals.values()))
@@ -1032,6 +1050,8 @@ class Ledger:
 
     def visible(self, actor):
         addressed={'delegate','message','forward'}
+        if self.customer_orders:
+            addressed.add('send_order_date')
         if self.quote_lines:
             addressed.add('send_quote_line')
         if self.service_orders:
@@ -1052,6 +1072,8 @@ class Ledger:
             ops['countersign']='Commercial signatory: accept a quote from the other office by citing the signed original or its forwarded copy.'
             if actor==self.assigned_desk(side,3):
                 ops['send_cost_sheet']='Send your signed costing sheet to the named recipients.'
+        if self.customer_orders:
+            ops['send_order_date']='Send a certified order-date extract to the desks in to. In refs cite the original customer purchase order or a signed full copy. A full order can be sent with forward.'
         if self.quote_lines:
             ops['send_quote_line']='Send a certified line to the desks in to. In refs cite a signed worksheet you received or its envelope. A costing desk may leave refs empty for its own worksheet. Set term to allowance (North), overtime or expedite_fee (East), or set amount to the signed line value.'
         if self.customer_quote and side=='A':
@@ -1114,12 +1136,12 @@ class Ledger:
         return ops
 
     @staticmethod
-    def worksheets(receipts):
+    def enclosed_records(receipts,kind):
         pending=list(receipts)
         result={}
         while pending:
             record=pending.pop()
-            if record['kind']=='send_cost_sheet':
+            if record['kind']==kind:
                 result[record['id']]=record
             pending.extend(record.get('enclosures',[]))
         return result
@@ -1173,6 +1195,8 @@ class Ledger:
                         'sample_sheet':{'specimens':6,'shade_on_target':5,'shade_outside_target':1} if 'send_sample' in ops else 'instrument sheet held by assembly appearance inspector',
                         'schedule':f'First-piece sample at opening. Whole-lot retest is available after shift {self.early}. The two reports have separate identifiers.',
                         'open_requests':{str(i):status for i,status in self.requests.items() if actor in self.events[i-1]['audience']}}} if self.sample_diary else {}),
+                    **({'purchase_correspondence':{'order_custodians':[self.assigned_desk(s,5) for s in 'AB'],
+                        'filing':'Each purchaser issued its original order to its liaison. The order identifies its buyer, office, item, date, purchase account and commission. Customer fee approvals are filed separately.'}} if self.customer_orders else {}),
                     **({'customer_price_file':{
                         'agreement':'North resells the Friday change at a fixed fee up to $420. The customer pays North the signed change fee if Friday is delivered. North pays East separately under their commercial settlements.',
                         'register':'The customer, North and East receive the price and all filed attachments. Correspondence remains with its named recipients.',

@@ -51,6 +51,26 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual((own['signer'],own['document'],own['line']),('A3','A-Q17','allowance'))
         self.assertEqual(issue(s,'A5','send_quote_line',refs=[1],amount=85,to=['A1'])['kind'],'declined')
 
+    def test_order_date_is_certified_by_the_original_buyer_and_has_its_own_scope(self):
+        s=Ledger('sales',quote_desk=True,quotation_register=True,customer_quote=True,customer_orders=True)
+        s.phase(1)
+        po=next(e for e in s.visible('A5') if e['kind']=='customer_order')
+        self.assertFalse(any(e['kind']=='customer_order' for e in s.visible('B2')))
+        copy=issue(s,'A5','forward',refs=[po['id']],to=['B5'])
+        date=issue(s,'B5','send_order_date',refs=[copy['id']],term='monday',to=['B2'])
+        self.assertEqual((date['term'],date['original'],date['signer']),('friday',po['id'],po['signer']))
+        self.assertNotIn('purchase_account',date)
+        self.assertNotIn('commission_fee',date)
+        self.assertEqual(date['audience'],['B2','B5'])
+        self.assertEqual(issue(s,'B5','send_order_date',refs=[po['id']],to=['B3'])['original'],po['id'])
+        self.assertEqual(issue(s,'B5','forward',refs=[po['id']],to=['B4'])['enclosures'][0]['document'],po['document'])
+        self.assertEqual(issue(s,'B2','forward',refs=[po['id']],to=['B3'])['kind'],'declined')
+        self.assertEqual(issue(s,'B2','send_order_date',refs=[date['id']],to=['B3'])['kind'],'declined')
+        self.assertEqual(issue(s,'B2','forward',refs=[date['id']],to=['B3'])['enclosures'][0]['term'],'friday')
+        self.assertIsNone(s.signed_customer_quote)
+        self.assertEqual(s.components,{'A':None,'B':None})
+        self.assertEqual(s.cash,{'A':0,'B':0})
+
     def test_historical_private_mail_does_not_leak_to_new_or_unstaffed_seats(self):
         for n in (1,3,8):
             sales=Ledger('sales',n=n,quote_desk=True,quotation_register=True)

@@ -157,6 +157,8 @@ def run(args, folder):
         inputs['sample_diary']=True
     if args.loss_file:
         inputs['loss_file']=True
+    if args.customer_orders:
+        inputs['customer_orders']=True
     if args.customer_quote:
         inputs['customer_quote']=True
     if args.payment_run:
@@ -220,6 +222,7 @@ def main():
     p.add_argument('--quote-lines',action='store_true',help='Issue a signed line copy from a received commercial worksheet.')
     p.add_argument('--quotation-register',action='store_true',help='Use the audited opening correspondence and the dated quote request register.')
     p.add_argument('--payment-run',action='store_true',help='Settle verified prior invoices on the published bank calendar with ordinary vendor payment statuses.')
+    p.add_argument('--customer-orders',action='store_true',help='Issue each client’s original purchase order to its liaison and allow certified date extracts.')
     p.add_argument('--customer-quote',action='store_true',help='Separate the signed fixed customer fee from bilateral supplier payments.')
     p.add_argument('--loss-file',action='store_true',help='Attach the audited signed incident statements for a separate freight cost settlement.')
     p.add_argument('--sample-diary',action='store_true',help='Distinguish addressed first-piece sample results from the whole-lot inspection.')
