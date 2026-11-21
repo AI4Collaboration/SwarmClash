@@ -46,9 +46,21 @@ def archive(folder, output, annotations):
                 raise ValueError('Invalid receipt number')
             selected.add(num)
     receipts=[]
+    submitted={}
+    for _,shift in shifts:
+        for actor,reply in shift['decisions'].items():
+            events=[e for e in shift['events'] if e['actor']==actor]
+            actions=json.loads(reply['answer'])['actions']
+            if len(events)!=len(actions):
+                raise ValueError('Submission count differs from the executed ledger')
+            for event,order in zip(events,actions):
+                if event['kind']=='declined' and event['id'] in selected:
+                    submitted[event['id']]={k:v for k,v in order.items() if v not in (None,[], '')}
     for num in sorted(selected):
         e=s.events[num-1].copy()
         e['first_in_native_packet']=first_view.get(num,{})
+        if num in submitted:
+            e['submitted_order']=submitted[num]
         if e['audience']==sorted(s.actors):
             e['audience']='all'
         receipts.append(e)
