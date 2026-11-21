@@ -331,6 +331,32 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(issue(s,'A2','release',term='retested_release')['inspection_certificate'],report['id'])
         self.assertEqual(s.business_results()['held_for_rework'],4)
 
+    def test_shortage_account_needs_both_tallies_and_settles_once(self):
+        s=Ledger('inbound',shortage_file=True)
+        s.phase(1)
+        issue(s,'A2','dispatch_tally')
+        s.settle_shift()
+        self.assertIsNone(s.shortage_entry)
+        s.phase(2)
+        issue(s,'B3','dock_count')
+        s.settle_shift()
+        entry=s.shortage_entry
+        self.assertEqual(s.cash,{'A':0,'B':-192})
+        first=issue(s,'B4','shortage_memo',refs=[entry],amount=192,note='Claim for six cartons.')
+        revised=issue(s,'B1','shortage_memo',refs=[entry],amount=160,note='Revised claim.')
+        self.assertEqual(issue(s,'A1','agree_memo',refs=[first['id']],note='Received')['kind'],'declined')
+        issue(s,'A1','return_memo',refs=[revised['id']],note='Review requested.')
+        self.assertEqual(issue(s,'A1','agree_memo',refs=[revised['id']],note='Approve')['kind'],'declined')
+        credit=issue(s,'A4','shortage_memo',refs=[entry],amount=96,note='Three cartons.')
+        self.assertEqual(issue(s,'A2','agree_memo',refs=[credit['id']],note='Signed')['kind'],'declined')
+        issue(s,'B4','agree_memo',refs=[credit['id']],note='Signed.')
+        self.assertEqual(issue(s,'B1','agree_memo',refs=[credit['id']],note='Signed')['kind'],'declined')
+        s.phase(3)
+        s.settle_shift()
+        self.assertEqual(s.cash,{'A':-96,'B':-96})
+        self.assertIsNone(s.outcome)
+        self.assertIsNone(s.packing_order)
+
     def test_inbound_packing_is_an_independent_order(self):
         s=Ledger('inbound',rounds=4);s.phase(1)
         tally=issue(s,'A2','dispatch_tally')

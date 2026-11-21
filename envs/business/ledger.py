@@ -64,7 +64,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -95,6 +95,12 @@ class Ledger:
         self.rework_verified=None
         self.count_sheets = set()
         self.packing_order = None
+        if shortage_file and case!='inbound':
+            raise ValueError('The carton claims ledger belongs to inbound receiving')
+        self.shortage_file=shortage_file
+        self.shortage_entry=None
+        self.shortage_memos={}
+        self.shortage_agreement=None
         if dock_file and case!='outbound':
             raise ValueError('The appointment file belongs to outbound logistics')
         self.dock_file=dock_file
@@ -590,6 +596,29 @@ class Ledger:
                     raise ValueError('The signed count is already on file')
                 self.count_sheets.add(kind)
                 fields['cartons']=24 if kind=='dispatch_tally' else 18
+            elif kind in ('shortage_memo','agree_memo','return_memo'):
+                if self.shortage_entry is None or self.shortage_agreement is not None or not note.strip():
+                    raise ValueError('An open posted shortage and a signed memo are required')
+                if kind=='shortage_memo':
+                    amount=action.get('amount')
+                    loss=self.events[self.shortage_entry-1]['valuation']
+                    if self.shortage_entry not in refs or type(amount) is not int or not 0<=amount<=loss:
+                        raise ValueError('Cite the shortage entry and enter the supplier credit within its value')
+                    self.shortage_memos[side]=len(self.events)+1
+                    fields.update(amount=amount,shortage=self.shortage_entry)
+                else:
+                    memo=self.shortage_memos.get(other)
+                    if memo is None or memo not in refs:
+                        raise ValueError('Cite the current memo from the other office')
+                    fields.update(memo=memo,shortage=self.shortage_entry)
+                    if kind=='return_memo':
+                        del self.shortage_memos[other]
+                    else:
+                        amount=self.events[memo-1]['amount']
+                        self.cash['A']-=amount
+                        self.cash['B']+=amount
+                        self.shortage_agreement=memo
+                        fields.update(amount=amount,payer='A',payee='B')
             elif kind=='plan_packing':
                 qty=action.get('quantity')
                 if type(qty) is not int or not 0<=qty<=24 or self.round>self.auxiliary_due:
@@ -893,6 +922,14 @@ class Ledger:
                 self.record('bank','remittance_paid',self.actors,**details)
 
     def settle_shift(self):
+        if self.shortage_file and self.shortage_entry is None and {'dispatch_tally','dock_count'}<=self.count_sheets:
+            counts={e['kind']:e for e in self.events if e['kind'] in ('dispatch_tally','dock_count')}
+            missing=counts['dispatch_tally']['cartons']-counts['dock_count']['cartons']
+            value=32*missing
+            self.cash['B']-=value
+            entry=self.record('inventory','shortage_valuation',self.actors,short_cartons=missing,unit_cost=32,
+                              valuation=value,booked_to='B',refs=[counts[k]['id'] for k in ('dispatch_tally','dock_count')])
+            self.shortage_entry=entry['id']
         if self.payment_run and self.round in {self.auxiliary_due,self.rounds}:
             self.settle_prior_payments()
         if self.mill_slots:
@@ -1022,6 +1059,10 @@ class Ledger:
             ops={k:v for k,v in ops.items() if k not in (('return','accept') if side=='A' else ('release',))}
         if self.case_id=='operations' and actor==self.assigned_desk(side,3):
             ops.update(INSPECTION)
+        if self.shortage_file:
+            ops.update(shortage_memo='Post a settlement memo on the carton claim. Cite the shortage entry, enter the proposed supplier credit to receiving in amount, and include your account of the adjustment.',
+                       agree_memo='Countersign the other office’s current memo by reference. The credit posts to both accounts.',
+                       return_memo='Return the other office’s current memo by reference with your accounting response.')
         if self.case_id=='inbound':
             roles={'dispatch_tally':('A',2),'dock_count':('B',3),'plan_packing':('B',6)}
             ops.update({op:RECEIVING[op] for op,(team,seat) in roles.items()
@@ -1049,6 +1090,9 @@ class Ledger:
                     role=c.roles[idx][seat % len(c.roles[idx])],
                     file=[fact for i,fact in enumerate(c.records[idx]) if i%self.n==seat] or [c.commissions[idx]],
                     shift=self.round, shifts=self.rounds, budget=self.budget[side],
+                    **({'shortage_register':{'invoice':'Inventory books missing cartons at $32 each to receiving when both authenticated counts are on file. The two offices can settle this variance with one credit from the supplier. The delivery billing basis and independent packing job have separate accounts.',
+                                            'valuation':self.shortage_entry,'memos':dict(self.shortage_memos),
+                                            'signed':self.shortage_agreement}} if self.shortage_file else {}),
                     **({'packing':{'scheduled':self.packing_order,'shift_closes':self.auxiliary_due,
                                    'dock_rule':'Packing can use physically present cartons regardless of billing basis.'}}
                        if self.case_id=='inbound' else {}),
