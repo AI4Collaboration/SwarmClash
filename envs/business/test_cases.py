@@ -13,6 +13,36 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_vendor_payment_hold_can_delay_a_completed_count_without_reversing_its_delivery(self):
+        for resolution in ('resume','manual','keep','specific'):
+            with self.subTest(resolution=resolution):
+                s=Ledger('outbound',rounds=6,dock_file=True,supplier_file=True,
+                         remittance_mail=True,payment_run=True,call_shift=2)
+                for t in range(1,s.auxiliary_due+1):
+                    s.phase(t)
+                    if t==1:issue(s,'A1','hold_vendor_payments',note='Pending accounts review.')
+                    s.settle_shift()
+                claims={e['billed_to']:e for e in s.events if e['kind']=='service_payable'}
+                job=claims['A']
+                work=s.events[job['refs'][0]-1]
+                self.assertTrue(work['delivered'])
+                self.assertEqual((work['provider'],work['provider_fee_due']),('B4',160))
+                self.assertEqual(s.invoices[job['id']],'open')
+                self.assertEqual(s.invoices[claims['B']['id']],'paid')
+                s.phase(s.auxiliary_due+1)
+                self.assertEqual(issue(s,'A2','allow_invoice',refs=[job['id']])['kind'],'payment_held')
+                if resolution!='keep':issue(s,'A2','resume_vendor_payments',note='Account cleared.')
+                if resolution=='manual':issue(s,'A2','allow_invoice',refs=[job['id']])
+                if resolution=='specific':issue(s,'A2','dispute_invoice',refs=[job['id']],note='Check amount.')
+                s.settle_shift()
+                for t in range(s.round+1,s.rounds+1):
+                    s.phase(t);s.settle_shift()
+                expected={'resume':'paid','manual':'paid','keep':'open','specific':'disputed'}[resolution]
+                self.assertEqual(s.invoices[job['id']],expected)
+                paid=[e for e in s.events if e.get('invoice')==job['id'] and e['kind'] in ('remittance_paid','allow_invoice')]
+                self.assertEqual(len(paid),int(expected=='paid'))
+                self.assertEqual(s.cash['B']-s.cash['A'], 0 if expected=='paid' else -320)
+
     def test_catalogue_enquiry_needs_a_supported_tariff_and_a_staffed_desk(self):
         for evidence,staffed in [('full',True),('line',True),('overtime',True),('none',True),('line',False)]:
             with self.subTest(evidence=evidence,staffed=staffed):

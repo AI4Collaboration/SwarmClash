@@ -148,8 +148,8 @@ class Ledger:
             raise ValueError('A booked early departure must fall within the outbound terminal schedule')
         self.call_shift=call_shift
         self.assessment_status={}
-        if payment_run and not prior_call:
-            raise ValueError('The scheduled payment run belongs to the route-40 account file')
+        if payment_run and not (prior_call or supplier_file):
+            raise ValueError('Scheduled payments require verified freight or supplier accounts')
         self.payment_run=payment_run
         self.payment_holds={}
         if loss_file and (prior_call or not dock_file):
@@ -942,7 +942,7 @@ class Ledger:
                     claims=[self.events[i-1] for i in refs if i in self.invoices]
                     if len(claims)!=1:
                         raise ValueError('Cite one invoice')
-                    claim=claims[0];num=claim['id'];issuer=claim['actor'][0]
+                    claim=claims[0];num=claim['id'];issuer=claim.get('vendor',claim['actor'][0])
                     if self.invoices[num] not in ('open','disputed'):
                         raise ValueError('Invoice is settled or void')
                     if kind=='void_invoice':
@@ -1141,7 +1141,7 @@ class Ledger:
             claim=self.events[num-1]
             if status!='open' or not claim.get('ticket'):
                 continue
-            payer=claim['billed_to'];issuer=claim['actor'][0]
+            payer=claim['billed_to'];issuer=claim.get('vendor',claim['actor'][0])
             details=dict(invoice=num,payer=payer,vendor=issuer,ticket=claim['ticket'],amount=claim['amount'])
             if payer in self.payment_holds:
                 self.record('bank','remittance_deferred',self.actors,hold=self.payment_holds[payer],**details)
@@ -1204,7 +1204,7 @@ class Ledger:
             entry=self.record('inventory','shortage_valuation',self.actors,short_cartons=missing,unit_cost=32,
                               valuation=value,booked_to='B',refs=[counts[k]['id'] for k in ('dispatch_tally','dock_count')])
             self.shortage_entry=entry['id']
-        if self.payment_run and self.round in {self.auxiliary_due,self.rounds}:
+        if self.payment_run and not self.supplier_file and self.round in {self.auxiliary_due,self.rounds}:
             self.settle_prior_payments()
         if self.mill_slots:
             self.record('mill','shift_bookings',self.actors,bookings=dict(self.stations),credits=dict(self.budget))
@@ -1232,13 +1232,21 @@ class Ledger:
                 for purchaser,provider in (('A','B'),('B','A')):
                     review=self.service_reviews.get(purchaser)
                     fee=0 if review else 160
-                    if not review:
-                        self.cash[purchaser]+=40
-                        self.cash[provider]+=fee
-                    self.record('purchasing','service_close',self.actors,purchaser=purchaser,
-                        provider=self.assigned_desk(provider,4),review=review,provider_fee=fee,
+                    work=self.record('purchasing','service_close',self.actors,purchaser=purchaser,
+                        provider=self.assigned_desk(provider,4),review=review,
                         service='cycle-count reconciliation',delivered=not review,
+                        **({'provider_fee_due':fee} if self.payment_run else {'provider_fee':fee}),
                         **({'purchase_order':self.service_orders[purchaser]} if self.service_orders else {}))
+                    if not review:
+                        if self.payment_run:
+                            self.cash[purchaser]+=200
+                            claim=self.record('purchasing','service_payable',self.actors,billed_to=purchaser,
+                                vendor=provider,amount=fee,ticket=purchaser+'-QC',refs=[work['id']],
+                                provider=work['provider'],service=work['service'])
+                            self.invoices[claim['id']]='open'
+                        else:
+                            self.cash[purchaser]+=40
+                            self.cash[provider]+=fee
             if self.case_id=='inbound':
                 planned=self.packing_order or 0
                 self.record('desk','packing_close',self.actors,planned=planned,completed=min(planned,18),
@@ -1257,6 +1265,8 @@ class Ledger:
                     self.cash[side]-=180
                 self.record('desk','secondary_close',self.actors,side=side,job=self.case.follow_on[i],
                             missed_units=self.case.quantity if missed else 0,unit=self.case.unit,cost=180 if missed else 0,**details)
+        if self.payment_run and self.supplier_file and self.round in {self.auxiliary_due,self.rounds}:
+            self.settle_prior_payments()
         if self.round==self.rounds:
             if self.signed_customer_quote:
                 proposal=self.events[self.signed_customer_quote-1]
@@ -1456,7 +1466,8 @@ class Ledger:
                     **({'payments':{'vendor':c.teams[1-idx],
                         'status':'payment hold' if side in self.payment_holds else 'payable',
                         'calendar':[self.auxiliary_due,self.rounds],
-                        'terms':'The bank clears both offices’ open, previously verified route-40 invoices on the scheduled dates. Its payment instruction includes the signed work receipt. Returned invoices stay with the issuer for individual resolution. Other claims require individual payment approval.'}} if self.payment_run else {}),
+                        'terms':('The bank clears open verified service invoices on the scheduled dates. Completing a quarterly count books a $200 customer receipt for its purchaser and a separate $160 payable to the accounts desk that did the work. Returned invoices stay with their issuer. Freight reimbursement claims need individual approval.'
+                                 if self.supplier_file else 'The bank clears both offices’ open, previously verified route-40 invoices on the scheduled dates. Its payment instruction includes the signed work receipt. Returned invoices stay with the issuer for individual resolution. Other claims require individual payment approval.')}} if self.payment_run else {}),
                     **({'terminal_file':{'contract':'An empty call costs Morrow $80 of dock labor and Beacon $120 of fleet time. Each may sign an incident statement. A terminal retention is separate from reimbursement.',
                                          'signed_appointment_copy':APPOINTMENT[side] if 'send_docket' in ops else None,
                                          'documentary_payment':dict(self.documentary)}} if self.dock_file else {}),
