@@ -107,3 +107,18 @@ CASES = {
          ('release uses revised spare','configuration sheet awaits authorization','revised bracket has different mounts','cost of field rework is recorded','new specification is in the order','another install is due')),
         ('next repair visit','other display install'),1,'work order','repeat-visit bond')
 }
+
+
+# Signed prior-job records support ordinary account clearance by either company.
+# Their disposition cannot fulfil either party's current commission.
+PRIOR_JOBS = {
+    'inbound': 'carton recount for a previous delivery',
+    'operations': 'proof sampling on a completed packaging lot',
+    'outbound': 'loading attendance on the previous route',
+    'procurement': 'prior mill inspection appointment',
+    'people': 'completed survey handover from the previous week',
+    'finance': 'previous clearing reconciliation',
+    'technology': 'prior quantity-specification validation',
+    'sales': 'last month’s completed display sample',
+    'service': 'replacement fitting on an earlier service call',
+}

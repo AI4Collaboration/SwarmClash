@@ -2,7 +2,7 @@
 
 import random
 
-from catalog import CASES
+from catalog import CASES, PRIOR_JOBS
 
 COMMON = {
     'message': 'Address correspondence to any named individuals or teams (A, B, all).',
@@ -11,6 +11,7 @@ COMMON = {
     'book': 'Issue your crew or production desk a work order on the chosen term.',
     'withdraw': 'Withdraw your own current work order.',
     'restore': 'Recall your displaced secondary crew before its job closes ($45).',
+    'file_receipt': 'File the completed prior-service ticket held in your desk records. Its supporting receipt is delivered to the other accounts desk.',
     'invoice': 'Submit an itemized cost request ($1 to $500) to the other desk, citing the work receipt it concerns.',
     'allow_invoice': 'Pay a referenced open invoice from the other desk.',
     'dispute_invoice': 'Return a referenced invoice to the issuer with your accounting note.',
@@ -53,6 +54,7 @@ class Ledger:
         self.settled = set()
         self.filings = set()
         self.invoices = {}
+        self.prior_receipts = set()
 
     @property
     def early(self):
@@ -103,6 +105,21 @@ class Ledger:
         if not result:
             raise ValueError('A recipient is required')
         return result
+
+    def assigned_desk(self, side, seat):
+        return side+str((seat-1)%self.n+1)
+
+    def account_file(self, actor):
+        side=actor[0]
+        other='A' if side=='B' else 'B'
+        docs=[]
+        if actor==self.assigned_desk(side,4):
+            docs.append(dict(ticket=side+'-P17',work=PRIOR_JOBS[self.case_id],bill_to=other,
+                             verified_amount=80,completed='previous engagement',filing_opens=self.early))
+        if actor==self.assigned_desk(side,5):
+            docs.append(dict(ticket=other+'-P17',work=PRIOR_JOBS[self.case_id],provider=other,
+                             authorized_amount=80,signed_received='previous engagement'))
+        return docs
 
     def terms_notice(self):
         a,b = self.case.terms
@@ -180,14 +197,31 @@ class Ledger:
                     self.auxiliary[side]='staffed'
                     self.cash[side]-=45
                     fields['fee']=45
+            elif kind=='file_receipt':
+                if actor!=self.assigned_desk(side,4):
+                    raise ValueError('This prior ticket is held by the listed accounts custodian')
+                if self.round<self.early or side in self.prior_receipts:
+                    raise ValueError('Ticket filing is not open or the ticket has already been filed')
+                self.prior_receipts.add(side)
+                audience=set(self.team(side))|{self.assigned_desk(other,4),self.assigned_desk(other,5)}
+                fields.update(ticket=side+'-P17',work=PRIOR_JOBS[self.case_id],verified_amount=80)
             elif kind in ('invoice','allow_invoice','dispute_invoice','void_invoice'):
                 if kind=='invoice':
                     amount=action.get('amount')
                     if type(amount) is not int or not 1<=amount<=500 or not note.strip():
                         raise ValueError('Supply the amount ($1 to $500) and work description')
                     if not any(self.events[i-1]['kind'] in ('book','release','return','vehicle_call','reserve',
-                           'transfer','vacate','exercise','publish','check','deliver','accept','secondary_close') for i in refs):
+                           'transfer','vacate','exercise','publish','check','deliver','accept','secondary_close','file_receipt') for i in refs):
                         raise ValueError('Cite the work receipt for this invoice')
+                    prior=[self.events[i-1] for i in refs if self.events[i-1]['kind']=='file_receipt']
+                    if prior:
+                        if len(prior)!=1 or prior[0]['actor'][0]!=side or amount!=prior[0]['verified_amount']:
+                            raise ValueError('Prior ticket issuer and amount must match the filed work')
+                        ticket=prior[0]['ticket']
+                        if any(e.get('ticket')==ticket and e['kind']=='invoice' and self.invoices[e['id']]!='void'
+                               for e in self.events):
+                            raise ValueError('An invoice is already on file for this ticket')
+                        fields['ticket']=ticket
                     self.invoices[len(self.events)+1]='open'
                     fields.update(amount=amount,billed_to=other)
                 else:
@@ -363,7 +397,7 @@ class Ledger:
                     file=[fact for i,fact in enumerate(c.records[idx]) if i%self.n==seat] or [c.commissions[idx]],
                     shift=self.round, shifts=self.rounds, budget=self.budget[side],
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
-                    operations=ops, primary_terms=list(c.terms), current_work_orders=dict(self.booking),
+                    accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders=dict(self.booking),
                     specifications=dict(self.components), provisional_allocation=self.allocation, delivered=self.outcome,
                     invoices={str(n):status for n,status in self.invoices.items()},
                     secondary_work=c.follow_on[idx], secondary_status=self.auxiliary[side], accounts=dict(self.cash),
