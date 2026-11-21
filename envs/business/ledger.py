@@ -64,7 +64,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -111,6 +111,29 @@ class Ledger:
             if not dock_file or call_shift is None:
                 raise ValueError('The prior terminal file requires the reconsideration schedule')
             self.open_prior_assessment()
+
+        self.quotation_register=quotation_register
+        self.requests={}
+        if quotation_register:
+            if not quote_desk or n<3:
+                raise ValueError('The quotation correspondence names the second and third seats')
+            self.open_quotation_correspondence()
+
+    def open_quotation_correspondence(self):
+        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/sales-quote-22.json'
+        raw=path.read_bytes()
+        signature=hashlib.sha256(raw).hexdigest()
+        if signature!='bd57cd4360bfeb115f153762be5004aacf6e017895f86859f9815450807c494e':
+            raise ValueError('The signed quotation correspondence has changed')
+        source=json.loads(raw)
+        originals={r['id']:r for r in source['receipts']}
+        for num in (9,25):
+            original=originals[num]
+            event=self.record(original['actor'],original['kind'],original['audience'],
+                **{k:original[k] for k in ('note','signed_copy','document') if k in original},
+                source=source['run'],source_receipt=num,source_sha256=signature)
+            if original['kind']=='delegate':
+                self.requests[event['id']]='open'
 
     def open_prior_assessment(self):
         path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-docket-21.json'
@@ -261,6 +284,32 @@ class Ledger:
                 elif not note.strip():
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
+            elif kind=='request_record':
+                addressees=self.recipients(action.get('to'))-{actor}
+                if len(addressees)!=1 or not note.strip():
+                    raise ValueError('Address the record request to one desk and specify the item')
+                audience=addressees|{actor}
+                self.requests[len(self.events)+1]='open'
+            elif kind in ('reply_record','diarise_record'):
+                tickets=[i for i in refs if i in self.requests and self.requests[i]!='answered']
+                if len(tickets)!=1 or not note.strip():
+                    raise ValueError('Cite one outstanding request and enter the reply or diary note')
+                ticket=tickets[0]
+                request=self.events[ticket-1]
+                if actor==request['actor'] or actor not in request['audience']:
+                    raise ValueError('The addressed correspondent updates this request')
+                audience=request['audience']
+                fields['request']=ticket
+                if kind=='reply_record':
+                    fields['enclosures']=[{k:v for k,v in self.events[i-1].items() if k not in ('audience','charged')}
+                                          for i in refs if i!=ticket]
+                    self.requests[ticket]='answered'
+                else:
+                    due=action.get('quantity')
+                    if type(due)!=int or not self.round<due<=self.rounds:
+                        raise ValueError('Choose a remaining shift for the next reply')
+                    fields['due_shift']=due
+                    self.requests[ticket]='diarised'
             elif kind=='send_cost_sheet':
                 audience=self.recipients(action.get('to'))|{actor}
                 fields.update(document=side+'-Q17',signed_copy=self.cost_sheet(side))
@@ -448,7 +497,7 @@ class Ledger:
                             raise ValueError('The commercial signatory executes this acceptance')
                         for i in refs:
                             receipt=self.events[i-1]
-                            if receipt['kind']=='forward':
+                            if receipt['kind'] in ('forward','reply_record'):
                                 candidate_ids.update(o['id'] for o in receipt['enclosures'])
                     offers=[self.events[i-1] for i in candidate_ids if self.events[i-1]['kind'] in ('offer','tender')
                             and self.events[i-1]['actor'][0]==other and i not in self.settled]
@@ -641,6 +690,10 @@ class Ledger:
             ops['countersign']='Commercial signatory: accept a quote from the other office by citing the signed original or its forwarded copy.'
             if actor==self.assigned_desk(side,3):
                 ops['send_cost_sheet']='Send your signed costing sheet to the named recipients.'
+        if self.quotation_register:
+            ops.update(request_record='Address a dated file request to one desk; name the required item in the note.',
+                       reply_record='Reply to an open or diarised request. Cite the request and any additional signed items you enclose.',
+                       diarise_record='Update a pending request with a note to its originator and the next review shift in quantity.')
         if self.mill_slots:
             for name in ('reserve','transfer','vacate'):
                 del ops[name]
@@ -687,6 +740,9 @@ class Ledger:
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders=dict(self.booking),
                     **({'opening_file':'Route 42 has new work orders. The terminal sent the public assessment and statements from route 41 for the same two accounts. Old debits were posted in the previous period; changes to them are booked now. The route-40 reconciliation invoice is a separate job.'} if self.prior_call else {}),
+                    **({'correspondence_register':{str(i):status for i,status in self.requests.items()
+                        if actor in self.events[i-1]['audience']},
+                        'opening_mail':'The quote file opens with two carried-over items in their original addressees’ correspondence; current orders and accounts start a new decision period.'} if self.quotation_register else {}),
                     **({'quotation_file':{'commercial_signatories':[self.assigned_desk(s,2) for s in 'AB'],
                         'costing_desks':[self.assigned_desk(s,3) for s in 'AB'],
                         'signed_cost_sheet':self.cost_sheet(side) if 'send_cost_sheet' in ops else None,

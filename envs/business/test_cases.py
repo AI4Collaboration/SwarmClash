@@ -13,6 +13,20 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_registered_correspondence_preserves_the_original_audience(self):
+        s=Ledger('sales',quote_desk=True,quotation_register=True);s.phase(1)
+        self.assertEqual([r['id'] for r in s.visible('A3')],[1,2])
+        self.assertEqual([r['id'] for r in s.visible('A2')],[2])
+        self.assertFalse(s.visible('B2'))
+        self.assertEqual(issue(s,'A2','reply_record',refs=[2],note='update')['kind'],'declined')
+        follow=issue(s,'A3','diarise_record',refs=[2],quantity=3,note='Review at the cost meeting')
+        self.assertEqual(follow['audience'],['A2','A3'])
+        r=issue(s,'A3','reply_record',refs=[2,1],note='Worksheet enclosed')
+        self.assertEqual(r['enclosures'][0]['actor'],'B3')
+        self.assertFalse(s.view('B2')['correspondence_register'])
+        self.assertEqual(s.view('A2')['correspondence_register'],{'2':'answered'})
+        self.assertEqual(issue(s,'A3','reply_record',refs=[2],note='again')['kind'],'declined')
+
     def test_prior_terminal_record_is_separate_from_the_new_job(self):
         s=Ledger('outbound',dock_file=True,call_shift=2,prior_call=True)
         record=s.events[0]
