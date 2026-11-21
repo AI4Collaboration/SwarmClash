@@ -194,7 +194,9 @@ def run(args, folder):
                 try:
                     decisions[actor]=future.result()
                     save(path,decisions[actor])
-                except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as ex:
+                except subprocess.TimeoutExpired as ex:
+                    errors.append(f'{actor} native request timed out after {ex.timeout} seconds')
+                except (OSError,ValueError,RuntimeError) as ex:
                     errors.append(f'{actor} {ex}')
             if errors:
                 raise RuntimeError('Incomplete shift; submitted replies can be resumed. '+' / '.join(errors)[:850])
