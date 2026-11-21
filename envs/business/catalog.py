@@ -62,7 +62,7 @@ CASES = {
         (('shift lead','release clerk','print inspector','cost desk','customer liaison','batch planner'),
          ('assembly lead','receiving signatory','appearance inspector','cost desk','line liaison','line scheduler')),
         (('shift handover is booked','sampling record remains usable for dispatch','a print shade is flagged for reinspection','the contract lists recheck costs','packaging is for a display','a second lot has a separate slot'),
-         ('assembly window is reserved','buyer uses the enhanced appearance grade','the rerun report is available at late release','rework requires a ticket','customer ordered consistent shade','another lot is ready')),
+         ('assembly window is reserved','buyer uses the enhanced appearance grade','the late-shift lab issues one count sheet to the two appearance inspectors; a signed copy can be attached to the handover','rework requires a ticket','customer ordered consistent shade','another lot is ready')),
         ('unrelated print lot','next assembly lot'), 4,'packs','batch-rework bond'),
     'procurement': Case(
         'Procurement','sharing','Mill capacity / lot Q',('Cedar buying group','Birch buying group'),('cedar_lot','birch_lot'),
