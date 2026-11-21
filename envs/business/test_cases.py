@@ -27,6 +27,20 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.view('A2')['correspondence_register'],{'2':'answered'})
         self.assertEqual(issue(s,'A3','reply_record',refs=[2],note='again')['kind'],'declined')
 
+    def test_customer_price_and_its_attachments_have_separate_settlement(self):
+        s=Ledger('sales',rounds=3,quote_desk=True,quotation_register=True,customer_quote=True);s.phase(1)
+        self.assertEqual(s.view('A3')['receipts'][0]['recipients'],['A3','B3'])
+        price=issue(s,'A3','customer_quote',amount=390,note='Friday fee')
+        self.assertEqual(price['enclosures'],[])
+        self.assertFalse(any(e['id']==1 for e in s.visible('B2')))
+        issue(s,'A2','return_customer_quote',refs=[price['id']],note='support required')
+        self.assertEqual(issue(s,'A2','accept_customer_quote',refs=[price['id']],note='sign')['kind'],'declined')
+        revised=issue(s,'A3','customer_quote',amount=85,refs=[1],note='certified basis')
+        self.assertEqual(revised['enclosures'][0]['actor'],'B3')
+        issue(s,'A2','accept_customer_quote',refs=[revised['id']],note='accepted')
+        s.phase(2);s.phase(3);s.settle_shift()
+        self.assertEqual(s.events[-2]['revenue'],0)
+
     def test_verified_invoice_in_the_bank_run_respects_vendor_status(self):
         s=Ledger('outbound',rounds=6,dock_file=True,call_shift=2,prior_call=True,payment_run=True)
         for r in range(1,4):

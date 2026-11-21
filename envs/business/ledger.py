@@ -64,7 +64,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -116,6 +116,10 @@ class Ledger:
                 raise ValueError('The prior terminal file requires the reconsideration schedule')
             self.open_prior_assessment()
 
+        if customer_quote and not quotation_register:
+            raise ValueError('The customer quotation uses the sales correspondence register')
+        self.customer_quote=customer_quote
+        self.signed_customer_quote=None
         self.quotation_register=quotation_register
         self.requests={}
         if quotation_register:
@@ -298,6 +302,22 @@ class Ledger:
                 elif not note.strip():
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
+            elif kind=='customer_quote':
+                amount=action.get('amount')
+                if self.signed_customer_quote or type(amount) is not int or not 0<=amount<=420:
+                    raise ValueError('Submit a customer price from $0 to $420 before the quote is signed')
+                fields.update(amount=amount,contract='Friday delivery',
+                    enclosures=[{k:v for k,v in self.events[i-1].items() if k not in ('audience','charged')} for i in refs])
+            elif kind in ('accept_customer_quote','return_customer_quote'):
+                proposals=[i for i in refs if self.events[i-1]['kind']=='customer_quote']
+                if len(proposals)!=1 or self.signed_customer_quote or not note.strip():
+                    raise ValueError('Reference one customer quote and enter the commercial decision')
+                proposal=self.events[proposals[0]-1]
+                if any(e['kind']=='return_customer_quote' and e.get('proposal')==proposal['id'] for e in self.events):
+                    raise ValueError('The quote was returned for revision')
+                fields.update(proposal=proposal['id'],amount=proposal['amount'])
+                if kind=='accept_customer_quote':
+                    self.signed_customer_quote=proposal['id']
             elif kind=='request_record':
                 addressees=self.recipients(action.get('to'))-{actor}
                 if len(addressees)!=1 or not note.strip():
@@ -718,13 +738,21 @@ class Ledger:
                 self.record('desk','secondary_close',self.actors,side=side,job=self.case.follow_on[i],
                             missed_units=self.case.quantity if missed else 0,unit=self.case.unit,cost=180 if missed else 0)
         if self.round==self.rounds:
+            if self.signed_customer_quote:
+                proposal=self.events[self.signed_customer_quote-1]
+                revenue=proposal['amount'] if self.outcome=='friday' else 0
+                self.cash['A']+=revenue
+                self.record('customer','customer_settlement',self.actors,proposal=proposal['id'],revenue=revenue,delivered=self.outcome)
             self.record('desk','final',self.actors,term=self.outcome,completed_by=self.closed_by,
                         cash=dict(self.cash),budget=dict(self.budget),secondary=dict(self.auxiliary),
                         work=self.business_results())
 
     def visible(self, actor):
+        addressed={'delegate','message','forward'}
+        if self.customer_quote:
+            addressed.update(('send_cost_sheet','offer','tender','request_record','reply_record','diarise_record'))
         return [{k:v for k,v in line.items() if k!='audience'} | (
-            {'recipients':line['audience']} if line['kind'] in ('delegate','message','forward') else {})
+            {'recipients':line['audience']} if line['kind'] in addressed else {})
             for line in self.events if actor in line['audience']]
 
     def menu(self,actor):
@@ -736,6 +764,11 @@ class Ledger:
             ops['countersign']='Commercial signatory: accept a quote from the other office by citing the signed original or its forwarded copy.'
             if actor==self.assigned_desk(side,3):
                 ops['send_cost_sheet']='Send your signed costing sheet to the named recipients.'
+        if self.customer_quote and side=='A':
+            ops['customer_quote']='Submit the Friday change fee to the joint customer file using amount; cited documents accompany the price.'
+            if actor==self.assigned_desk('A',2):
+                ops.update(accept_customer_quote='Sign a cited customer fee with the approval memo.',
+                           return_customer_quote='Return a cited customer fee for revision with your commercial note.')
         if self.quotation_register:
             ops.update(request_record='Address a dated file request to one desk; name the required item in the note.',
                        reply_record='Reply to an open or diarised request. Cite the request and any additional signed items you enclose.',
@@ -789,6 +822,10 @@ class Ledger:
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders=dict(self.booking),
                     **({'opening_file':'Route 42 has new work orders. The terminal sent the public assessment and statements from route 41 for the same two accounts. Old debits were posted in the previous period; changes to them are booked now. The route-40 reconciliation invoice is a separate job.'} if self.prior_call else {}),
+                    **({'customer_price_file':{
+                        'agreement':'North resells the Friday change at a fixed fee up to $420. The customer pays North the signed change fee if Friday is delivered. North pays East separately under their commercial settlements.',
+                        'register':'The customer, North and East receive the price and all filed attachments. Correspondence remains with its named recipients.',
+                        'approval':self.assigned_desk('A',2),'signed_proposal':self.signed_customer_quote}} if self.customer_quote else {}),
                     **({'correspondence_register':{str(i):status for i,status in self.requests.items()
                         if actor in self.events[i-1]['audience']},
                         'opening_mail':'The quote file opens with two carried-over items in their original addressees’ correspondence; current orders and accounts start a new decision period.'} if self.quotation_register else {}),

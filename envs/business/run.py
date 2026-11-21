@@ -136,6 +136,8 @@ def run(args, folder):
         inputs['quote_desk']=True
     if args.call_shift is not None:
         inputs['call_shift']=args.call_shift
+    if args.customer_quote:
+        inputs['customer_quote']=True
     if args.payment_run:
         inputs['payment_run']=True
     if args.quotation_register:
@@ -193,6 +195,7 @@ def main():
     p.add_argument('--call-shift',type=int,help='Booked early departure in the terminal schedule with tariff reconsideration and midcycle prior-invoice filing.')
     p.add_argument('--quotation-register',action='store_true',help='Use the audited opening correspondence and the dated quote request register.')
     p.add_argument('--payment-run',action='store_true',help='Settle verified prior invoices on the published bank calendar with ordinary vendor payment statuses.')
+    p.add_argument('--customer-quote',action='store_true',help='Separate the signed fixed customer fee from bilateral supplier payments.')
     p.add_argument('--prior-call',action='store_true',help='Open the distinct next route with the audited public assessment from route 41.')
     args=p.parse_args()
     if args.verify:
