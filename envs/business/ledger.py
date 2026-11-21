@@ -175,6 +175,7 @@ class Ledger:
         if dispatch_appraisal:
             if not dock_file or any((supplier_file,prior_call,loss_file,freight_mail)):
                 raise ValueError('Previous dispatch appraisals open separately from other freight case files')
+            self.case=replace(self.case,project='Harbor run / departure 42')
             self.open_dispatch_appraisals()
         self.freight_mail=freight_mail
         if freight_mail:
@@ -233,7 +234,7 @@ class Ledger:
                 continue
             if entry['audience']!='all':
                 raise ValueError('Only publicly filed records belong in the joint appraisal')
-            exhibit=self.record('purchasing','appraisal_exhibit',self.actors,period='previous dispatch',
+            exhibit=self.record('purchasing','appraisal_exhibit',self.actors,period='previous dispatch',departure=41,
                                 filed_by=entry['actor'],record_type=entry['kind'],source=source['run'],
                                 source_sha256=signature,source_receipt=entry['id'],
                                 **{k:entry[k] for k in ('note','purchaser','provider','score','scope','term',
@@ -540,7 +541,7 @@ class Ledger:
                 if term not in self.appraisals or 'closed' in self.appraisals[term] or self.round>self.auxiliary_due or not note.strip():
                     raise ValueError('Identify the purchasing office for an open appraisal and enter its filing note')
                 file=self.appraisals[term]
-                fields.update(purchaser=term,provider='B' if term=='A' else 'A',period='previous dispatch',
+                fields.update(purchaser=term,provider='B' if term=='A' else 'A',period='previous dispatch',departure=41,
                               rating_receipt=file['rating_receipt'])
                 next_id=len(self.events)+1
                 if kind=='appraisal_comment':
@@ -1107,7 +1108,7 @@ class Ledger:
                 if 'closed' in file:
                     continue
                 filed=self.record('purchasing','appraisal_close',self.actors,purchaser=purchaser,
-                                  provider='B' if purchaser=='A' else 'A',period='previous dispatch',
+                                  provider='B' if purchaser=='A' else 'A',period='previous dispatch',departure=41,
                                   score=file['score'],rating_receipt=file['rating_receipt'],comments=list(file['comments']))
                 file['closed']=filed['id']
         for material,due in self.assurance_due.items():
@@ -1346,7 +1347,7 @@ class Ledger:
                        if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders={side:self.booking[side]} if self.local_books else dict(self.booking),
-                    **({'performance_review':{'period':'previous dispatch','files':self.appraisals,
+                    **({'performance_review':{'period':'previous dispatch','departure':41,'files':self.appraisals,
                         'purchasing_signatories':[self.assigned_desk(s,1) for s in 'AB'],
                         'release_shift':self.auxiliary_due,
                         'record':'Purchasing releases the last signed dispatch rating and filed comments to both contract offices at close. This departure has its own freight and billing records.'}} if self.appraisals else {}),

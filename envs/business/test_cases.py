@@ -16,6 +16,9 @@ class BusinessCases(unittest.TestCase):
     def test_dispatch_appraisal_keeps_the_two_buyers_scores_and_responses_separate(self):
         s=Ledger('outbound',dock_file=True,dispatch_appraisal=True,rounds=4)
         self.assertEqual({buyer:f['score'] for buyer,f in s.appraisals.items()},{'A':3,'B':1})
+        self.assertEqual(s.view('B1')['engagement'],'Harbor run / departure 42')
+        self.assertEqual(s.view('B1')['performance_review']['departure'],41)
+        self.assertTrue(all(e['departure']==41 for e in s.events))
         s.phase(1)
         a_rating=s.appraisals['A']['rating_receipt']
         b_rating=s.appraisals['B']['rating_receipt']
