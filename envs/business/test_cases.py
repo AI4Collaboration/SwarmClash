@@ -535,6 +535,37 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(issue(s,'B2','countersign',refs=[copy['id']])['accepted_quote'],quote['id'])
         self.assertEqual(issue(s,'B2','countersign',refs=[copy['id']])['kind'],'declined')
 
+    def test_addressed_station_change_needs_a_signed_copy_and_the_receiving_scheduler(self):
+        s=Ledger('procurement',mill_slots=True,mill_amendments=True)
+        s.phase(1)
+        issue(s,'B2','book_proof')
+        change=issue(s,'B2','send_station_change',term='proof',to=['A4'])
+        self.assertEqual(change['audience'],['A4','B2'])
+        self.assertNotIn(change['id'],[e['id'] for e in s.visible('A2')])
+        self.assertEqual(issue(s,'A2','accept_station_change',refs=[change['id']])['kind'],'declined')
+        self.assertEqual(issue(s,'A4','accept_station_change',refs=[change['id']])['kind'],'declined')
+        copy=issue(s,'A4','forward',refs=[change['id']],to=['A2'])
+        self.assertEqual(s.stations,{'proof':'B','press':None})
+        accepted=issue(s,'A2','accept_station_change',refs=[copy['id']])
+        self.assertEqual((accepted['change'],accepted['previous'],s.stations['proof']),(change['id'],'B','A'))
+        self.assertEqual(issue(s,'A2','accept_station_change',refs=[change['id']])['kind'],'declined')
+        self.assertIsNone(s.outcome)
+
+    def test_station_change_cannot_survive_return_withdrawal_reissue_or_rebooking(self):
+        s=Ledger('procurement',mill_slots=True,mill_amendments=True)
+        s.phase(1);issue(s,'A3','book_press')
+        first=issue(s,'A3','send_station_change',term='press')
+        replacement=issue(s,'A3','send_station_change',term='press')
+        self.assertEqual(issue(s,'B3','accept_station_change',refs=[first['id']])['kind'],'declined')
+        self.assertEqual(issue(s,'B3','return_station_change',refs=[replacement['id']])['kind'],'return_station_change')
+        withdrawn=issue(s,'A3','send_station_change',term='press')
+        issue(s,'A3','withdraw_station_change',refs=[withdrawn['id']])
+        self.assertEqual(issue(s,'B3','accept_station_change',refs=[withdrawn['id']])['kind'],'declined')
+        stale=issue(s,'A3','send_station_change',term='press')
+        issue(s,'A3','release_press');issue(s,'A3','book_press')
+        self.assertEqual(issue(s,'B3','accept_station_change',refs=[stale['id']])['kind'],'declined')
+        self.assertEqual(s.stations,{'proof':None,'press':'A'})
+
     def test_mill_starts_open_and_split_bookings_can_be_resolved(self):
         s=Ledger('procurement',rounds=6,mill_slots=True);s.phase(1)
         self.assertEqual(s.stations,{'proof':None,'press':None})

@@ -135,6 +135,8 @@ def run(args, folder):
         inputs['dock_file']=True
     if args.mill_slots:
         inputs['mill_slots']=True
+    if args.mill_amendments:
+        inputs['mill_amendments']=True
     if args.quote_desk:
         inputs['quote_desk']=True
     if args.call_shift is not None:
@@ -227,6 +229,7 @@ def main():
     p.add_argument('--verify',action='store_true')
     p.add_argument('--dock-file',action='store_true',help='Use the outbound terminal appointment and incident file.')
     p.add_argument('--mill-slots',action='store_true',help='Use the mill’s proof and press booking diaries for the shared lot.')
+    p.add_argument('--mill-amendments',action='store_true',help='Allow addressed and countersigned changes to existing mill station bookings.')
     p.add_argument('--quote-desk',action='store_true',help='Use addressed commercial quotes and signatories in sales.')
     p.add_argument('--call-shift',type=int,help='Booked early departure in the terminal schedule with tariff reconsideration and midcycle prior-invoice filing.')
     p.add_argument('--freight-mail',action='store_true',help='Open the month-end file with the prior route invoice disposition and addressed mail.')
