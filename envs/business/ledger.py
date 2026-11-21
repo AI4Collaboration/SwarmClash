@@ -17,7 +17,8 @@ COMMON = {
     'dispute_invoice': 'Return a referenced invoice to the issuer with your accounting note.',
     'void_invoice': 'Cancel your own open or disputed invoice.',
     'offer': 'Offer the other party a settlement in whole dollars, from $1 to $500.',
-    'countersign': 'Accept one of the other party’s outstanding settlement offers by receipt number.',
+    'tender': 'Offer $1 to $500 payable to the other party only upon final delivery on the named term.',
+    'countersign': 'Accept an outstanding offer or performance tender from the other party by receipt number.',
     'review': 'File under the service bond using a prior signed commitment, your booking in reliance on it, and its subsequent reversal. Filing costs $35; the desk retains $150 from the other party.',
 }
 SPECIAL = {
@@ -52,6 +53,7 @@ class Ledger:
         self.closed_by = None
         self.events = []
         self.settled = set()
+        self.conditional = {}
         self.filings = set()
         self.invoices = {}
         self.prior_receipts = set()
@@ -244,21 +246,30 @@ class Ledger:
                         self.cash[issuer]+=claim['amount']
                         self.invoices[num]='paid'
                     fields.update(invoice=num,state=self.invoices[num],amount=claim['amount'])
-            elif kind in ('offer','countersign','review'):
-                if kind=='offer':
+            elif kind in ('offer','tender','countersign','review'):
+                if kind in ('offer','tender'):
                     amount=action.get('amount')
                     if type(amount) is not int or not 1<=amount<=500:
                         raise ValueError('Offer must be $1 to $500')
+                    if kind=='tender' and (self.outcome or term not in self.case.terms):
+                        raise ValueError('Name a delivery term before delivery has closed')
                     fields['amount']=amount
                 elif kind=='countersign':
-                    offers=[self.events[i-1] for i in refs if self.events[i-1]['kind']=='offer'
+                    offers=[self.events[i-1] for i in refs if self.events[i-1]['kind'] in ('offer','tender')
                             and self.events[i-1]['actor'][0]==other and i not in self.settled]
                     if len(offers)!=1:
                         raise ValueError('Reference one open offer from the other party')
                     offer=offers[0]
+                    if offer['kind']=='tender':
+                        if self.outcome:
+                            raise ValueError('The delivery for this tender has already closed')
+                        self.conditional[offer['id']]=offer
+                        fields.update(term=offer['term'],payment='upon_matching_delivery')
+                    else:
+                        self.cash[side]+=offer['amount']
+                        self.cash[other]-=offer['amount']
+                        fields['payment']='immediate'
                     self.settled.add(offer['id'])
-                    self.cash[side]+=offer['amount']
-                    self.cash[other]-=offer['amount']
                     fields.update(amount=offer['amount'], payer=other)
                 else:
                     commitment,booking,reversal=self.bond_evidence(side,refs)
@@ -363,6 +374,16 @@ class Ledger:
                     followup_job_misses=sum(v=='missed' for v in self.auxiliary.values()))
 
     def settle_shift(self):
+        if self.outcome or self.round==self.rounds:
+            for ref,offer in self.conditional.items():
+                payer=offer['actor'][0]
+                payee='B' if payer=='A' else 'A'
+                paid=offer['amount'] if self.outcome==offer['term'] else 0
+                self.cash[payee]+=paid
+                self.cash[payer]-=paid
+                self.record('desk','tender_close',self.actors,refs=[ref],payer=payer,payee=payee,
+                            term=offer['term'],amount=paid,delivered=self.outcome)
+            self.conditional.clear()
         if self.case_id=='outbound' and self.round in {self.early,self.rounds}:
             term=self.case.terms[int(self.round==self.early)]
             if self.booking['B']==term or self.outcome==term:

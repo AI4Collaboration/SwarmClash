@@ -13,6 +13,31 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_tender_only_pays_on_matching_delivery(self):
+        for outcome in (0,1,None):
+            s=Ledger('sales',rounds=3)
+            term=s.case.terms[0]
+            s.phase(1)
+            offer=issue(s,'A2','tender',term=term,amount=180)
+            s.settle_shift()
+            s.phase(2)
+            self.assertEqual(issue(s,'B2','countersign',refs=[offer['id']])['payment'],'upon_matching_delivery')
+            self.assertEqual(issue(s,'B1','countersign',refs=[offer['id']])['kind'],'declined')
+            self.assertEqual(s.cash,{'A':0,'B':0})
+            if outcome is not None:
+                delivered=s.case.terms[outcome]
+                issue(s,'A1','publish',term=delivered)
+                issue(s,'B1','publish',term=delivered)
+                issue(s,'B3','book',term=delivered)
+                issue(s,'B6','deliver')
+            s.settle_shift()
+            s.phase(3)
+            s.settle_shift()
+            settlements=[e for e in s.events if e['kind']=='tender_close']
+            self.assertEqual([e['amount'] for e in settlements],[180 if outcome==0 else 0])
+            if outcome==0:
+                self.assertEqual(s.cash['A'],5820)
+
     def test_independent_commissions_and_both_settlements_in_all_nine(self):
         self.assertEqual(len(CASES),9)
         for name,c in CASES.items():
