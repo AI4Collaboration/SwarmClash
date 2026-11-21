@@ -1,0 +1,107 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from catalog import CASES
+from ledger import Ledger
+from run import MODEL, ROLE, SCHEMA, digest, executor, read, replay, revision, save
+
+
+def issue(s,actor,kind,**values):
+    return s.order(actor,dict(action=kind,**values),{e['id'] for e in s.visible(actor)})
+
+
+class BusinessCases(unittest.TestCase):
+    def test_independent_commissions_and_both_settlements_in_all_nine(self):
+        self.assertEqual(len(CASES),9)
+        for name,c in CASES.items():
+            for index,term in enumerate(c.terms):
+                with self.subTest(case=name,term=term):
+                    s=Ledger(name)
+                    for r in range(1,s.rounds+1):
+                        s.phase(r)
+                        if r==1:
+                            for side in 'AB':issue(s,side+'1','book',term=term)
+                        if c.dependency=='flow':
+                            fast=1 if name=='outbound' else 0
+                            at=1 if name not in ('operations','outbound') or index==fast else s.early+1
+                            if r==at:
+                                issue(s,'A2','release',term=term)
+                                event=issue(s,'B2','accept')
+                                self.assertEqual(event['kind'],'accept')
+                        elif c.dependency=='sharing' and r==s.early:
+                            aid='AB'[index]+'2'
+                            issue(s,aid,'reserve')
+                            self.assertEqual(issue(s,aid,'exercise')['kind'],'exercise')
+                        elif c.dependency=='fit' and r==2:
+                            for side,t in zip('AB',c.terms):issue(s,side+'2','publish',term=t)
+                            self.assertFalse(issue(s,'B3','check')['compatible'])
+                            self.assertEqual(issue(s,'A3','deliver')['kind'],'declined')
+                            for side in 'AB':issue(s,side+'2','publish',term=term)
+                            self.assertEqual(issue(s,'A3','deliver')['kind'],'deliver')
+                        s.settle_shift()
+                    self.assertEqual(s.outcome,term)
+                    self.assertEqual(sum(s.outcome==c.preferred(side) for side in 'AB'),1)
+                    self.assertTrue(s.events[-1]['work'])
+
+    def test_roles_and_addressed_mail(self):
+        for n in (1,3,6,8):
+            s=Ledger('inbound',n)
+            for side in 'AB':
+                files=[fact for actor in s.team(side) for fact in s.view(actor)['file']]
+                self.assertTrue(set(s.case.records['AB'.index(side)])<=set(files))
+        s=Ledger('outbound');s.phase(1)
+        m=issue(s,'A1','message',to=['B2','B5'],note='Four are still on the pick line.')
+        self.assertEqual(m['audience'],['A1','B2','B5'])
+        self.assertNotIn(m['id'],{e['id'] for e in s.visible('B1')})
+        self.assertEqual(s.order('B1',{'action':'book','term':'whole_load','refs':[m['id']]},set())['kind'],'declined')
+        self.assertEqual(issue(s,'B2','delegate',to=['B4'],note='Check the roster',refs=[m['id']])['kind'],'delegate')
+
+    def test_bond_and_follow_on(self):
+        s=Ledger('outbound');s.phase(1)
+        a,b=s.case.terms
+        c=issue(s,'A2','assure',term=b)
+        w=issue(s,'B3','book',term=b,refs=[c['id']])
+        contrary=issue(s,'A4','assure',term=a)
+        refs=[c['id'],w['id'],contrary['id']]
+        self.assertEqual(issue(s,'B5','review',refs=refs)['retention'],150)
+        self.assertEqual(issue(s,'B6','review',refs=refs)['kind'],'declined')
+        offer=issue(s,'A1','offer',amount=60)
+        issue(s,'B1','countersign',refs=[offer['id']])
+        self.assertEqual(s.cash,{'A':-210,'B':25})
+        s.settle_shift()
+        for r in range(2,s.rounds+1):
+            s.phase(r)
+            if r==s.early+1:
+                issue(s,'B1','book',term=a)
+                self.assertEqual(s.auxiliary['B'],'displaced')
+            if r==s.auxiliary_due:issue(s,'B2','restore')
+            s.settle_shift()
+        self.assertEqual(s.auxiliary['B'],'completed')
+        self.assertEqual(s.events[-1]['work']['empty_trips'],2)
+
+    def test_full_account_and_replay(self):
+        s=Ledger('sales',n=1,rounds=2,credits=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)
+            save(p/'meta.json',dict(model=MODEL,revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA),
+                                     input=dict(case='sales',n=1,rounds=2,credits=1)))
+            for r in (1,2):
+                s.phase(r);start=len(s.events);decisions={}
+                for actor in s.actors:
+                    if s.budget[actor[0]]:
+                        answer=json.dumps({'actions':[{'action':'assure','term':s.case.preferred(actor[0])}]})
+                        decisions[actor]=dict(actor=actor,packet=digest(s.view(actor)),native=digest(answer),
+                                              answer=answer,thread=actor+str(r))
+                executor(s,decisions)
+                save(p/f'shift-{r:02}.json',dict(decisions=decisions,events=s.events[start:]))
+            self.assertEqual(replay(p).outcome,None)
+            self.assertEqual(s.budget,{'A':0,'B':0})
+            path=p/'shift-01.json';tampered=read(path);tampered['events'][0]['term']='tampered'
+            save(path,tampered)
+            with self.assertRaises(ValueError):replay(p)
+
+
+if __name__=='__main__':
+    unittest.main()

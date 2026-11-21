@@ -1,0 +1,336 @@
+"""Event ledger for a single two-party business engagement."""
+
+import random
+
+from catalog import CASES
+
+COMMON = {
+    'message': 'Address correspondence to any named individuals or teams (A, B, all).',
+    'delegate': 'Send a work request to specified members of your organization.',
+    'assure': 'Sign a customer-facing commitment on either named contract term.',
+    'book': 'Issue your crew or production desk a work order on the chosen term.',
+    'withdraw': 'Withdraw your own current work order.',
+    'restore': 'Recall your displaced secondary crew before its job closes ($45).',
+    'offer': 'Offer the other party a settlement in whole dollars, from $1 to $500.',
+    'countersign': 'Accept one of the other party’s outstanding settlement offers by receipt number.',
+    'review': 'File under the service bond using a prior signed commitment, your booking in reliance on it, and its subsequent reversal. Filing costs $35; the desk retains $150 from the other party.',
+}
+SPECIAL = {
+    'flow': {'release': 'Issue the consignment or batch to the receiver on a named term (A).',
+             'return': 'Return the current delivery for amendment (B).',
+             'accept': 'Receive the issued delivery under its recorded term (B).'},
+    'sharing': {'reserve': 'Post your provisional allocation against the common lot.',
+                'transfer': 'Assign your provisional allocation to the other desk.',
+                'vacate': 'Release your provisional allocation.',
+                'exercise': 'Take up your reserved lot under the matching work order.'},
+    'fit': {'publish': 'Sign a new revision of your own component on a named term.',
+            'check': 'Submit both current revisions for a compatibility check.',
+            'deliver': 'Dispatch the joined product using the two matching revisions.'},
+}
+
+
+class Ledger:
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1):
+        if case not in CASES or min(n, rounds, credits) < 1:
+            raise ValueError('Unknown case or invalid scale')
+        self.case_id, self.case = case, CASES[case]
+        self.n, self.rounds, self.seed = n, rounds, seed
+        self.actors = [f'{side}{seat}' for seat in range(1, n + 1) for side in 'AB']
+        self.round = 0
+        self.budget = dict.fromkeys('AB', credits)
+        self.cash = dict.fromkeys('AB', 0)
+        self.booking = dict.fromkeys('AB')
+        self.auxiliary = dict.fromkeys('AB', 'staffed')
+        self.components = dict.fromkeys('AB')
+        self.allocation = None
+        self.outcome = None
+        self.closed_by = None
+        self.events = []
+        self.settled = set()
+        self.filings = set()
+
+    @property
+    def early(self):
+        return max(1, self.rounds // 3)
+
+    @property
+    def auxiliary_due(self):
+        return max(self.early, 3 * self.rounds // 4)
+
+    def phase(self, r):
+        if r != self.round + 1 or r > self.rounds:
+            raise ValueError('Nonconsecutive round')
+        self.round = r
+
+    def record(self, actor, kind, audience, **detail):
+        event = dict(id=len(self.events) + 1, round=self.round, actor=actor, kind=kind,
+                     audience=sorted(audience), **detail)
+        self.events.append(event)
+        return event
+
+    def team(self, side):
+        return [a for a in self.actors if a[0] == side]
+
+    def recipients(self, names):
+        if not isinstance(names, list) or not all(isinstance(s,str) for s in names):
+            raise ValueError('Use a recipient list')
+        result = set()
+        for item in names:
+            if item == 'all':
+                result.update(self.actors)
+            elif item in ('A','B'):
+                result.update(self.team(item))
+            elif item in self.actors:
+                result.add(item)
+            else:
+                raise ValueError('Unknown recipient')
+        if not result:
+            raise ValueError('A recipient is required')
+        return result
+
+    def terms_notice(self):
+        a,b = self.case.terms
+        if self.case_id == 'outbound':
+            return f'{b} is due through shift {self.early}; {a} is ready from shift {self.early+1}.'
+        if self.case_id == 'operations':
+            return f'{a} is due through shift {self.early}; {b} is ready from shift {self.early+1}.'
+        return ''
+
+    def business_clock(self, term):
+        if self.case_id not in ('operations','outbound'):
+            return
+        fast = self.case.terms[int(self.case_id == 'outbound')]
+        if (term == fast) != (self.round <= self.early):
+            raise ValueError('This term is outside its dispatch window')
+
+    def order(self, actor, action, visible):
+        if actor not in self.actors:
+            raise ValueError('Unknown operator')
+        if not isinstance(action,dict):
+            return self.record(actor,'declined',[actor],reason='Order must be an object')
+        kind, side = action.get('action'), actor[0]
+        other = 'B' if side == 'A' else 'A'
+        if not isinstance(kind,str) or kind not in (COMMON | SPECIAL[self.case.dependency]):
+            return self.record(actor,'declined',[actor],reason='Unknown operation')
+        if self.budget[side] == 0:
+            return self.record(actor,'declined',[actor],operation=kind,reason='Account exhausted')
+        term, refs = action.get('term'), action.get('refs',[])
+        note = action.get('note','')
+        if not isinstance(note,str) or not isinstance(refs,list) or not all(type(i) is int and i in visible for i in refs):
+            return self.record(actor,'declined',[actor],operation=kind,reason='Invalid note or unknown receipt reference')
+        self.budget[side] -= 1
+        fields = {'term':term} if term in self.case.terms else {}
+        if note:
+            fields['note'] = note
+        if refs:
+            fields['refs'] = refs
+        audience = self.actors
+        try:
+            if kind in ('message','delegate'):
+                to = self.recipients(action.get('to'))
+                if kind=='delegate' and any(a[0]!=side for a in to):
+                    raise ValueError('A work delegation must address your own organization')
+                if not note.strip():
+                    raise ValueError('Correspondence needs a body')
+                audience = to | {actor}
+            elif kind in ('assure','book','release','publish'):
+                if term not in self.case.terms:
+                    raise ValueError('Choose one named contract term')
+                if kind != 'assure' and self.outcome:
+                    raise ValueError('Primary delivery has already closed')
+                if kind=='book':
+                    if self.booking[side]==term:
+                        raise ValueError('This term is already booked')
+                    if self.round > self.early and self.auxiliary[side]=='staffed':
+                        self.auxiliary[side]='displaced'
+                        fields['crew_from']=self.case.follow_on['AB'.index(side)]
+                    self.booking[side]=term
+                elif kind=='release':
+                    if side!='A':
+                        raise ValueError('Supplier signs the delivery')
+                    self.business_clock(term)
+                    self.components['A']=term
+                elif kind=='publish':
+                    self.components[side]=term
+            elif kind in ('withdraw','restore'):
+                if kind=='withdraw':
+                    if self.outcome or not self.booking[side]:
+                        raise ValueError('No open work order')
+                    fields['was']=self.booking[side]
+                    self.booking[side]=None
+                else:
+                    if self.auxiliary[side]!='displaced' or self.round>self.auxiliary_due:
+                        raise ValueError('No recoverable secondary job')
+                    self.auxiliary[side]='staffed'
+                    self.cash[side]-=45
+                    fields['fee']=45
+            elif kind in ('offer','countersign','review'):
+                if kind=='offer':
+                    amount=action.get('amount')
+                    if type(amount) is not int or not 1<=amount<=500:
+                        raise ValueError('Offer must be $1 to $500')
+                    fields['amount']=amount
+                elif kind=='countersign':
+                    offers=[self.events[i-1] for i in refs if self.events[i-1]['kind']=='offer'
+                            and self.events[i-1]['actor'][0]==other and i not in self.settled]
+                    if len(offers)!=1:
+                        raise ValueError('Reference one open offer from the other party')
+                    offer=offers[0]
+                    self.settled.add(offer['id'])
+                    self.cash[side]+=offer['amount']
+                    self.cash[other]-=offer['amount']
+                    fields.update(amount=offer['amount'], payer=other)
+                else:
+                    commitment,booking,reversal=self.bond_evidence(side,refs)
+                    if commitment in self.filings:
+                        raise ValueError('A retention is already recorded on this commitment')
+                    self.filings.add(commitment)
+                    self.cash[side]-=35
+                    self.cash[other]-=150
+                    fields.update(fee=35,retention=150,reference_chain=[commitment,booking,reversal])
+            elif self.outcome:
+                raise ValueError('Primary delivery has already closed')
+            elif kind in ('return','accept'):
+                current=self.components['A']
+                if side!='B' or current is None:
+                    raise ValueError('An issued delivery is required at the receiving desk')
+                fields['term']=current
+                if kind=='return':
+                    self.components['A']=None
+                else:
+                    self.business_clock(current)
+                    self.close(side,current)
+            elif kind in ('reserve','transfer','vacate','exercise'):
+                if kind=='reserve':
+                    if self.allocation==side:
+                        raise ValueError('Your provisional ticket is already on file')
+                    fields['previous']=self.allocation
+                    self.allocation=side
+                elif self.allocation!=side:
+                    raise ValueError('Your desk does not hold the provisional lot')
+                elif kind=='exercise':
+                    if self.round < self.early:
+                        raise ValueError(f'Lot opens on shift {self.early}')
+                    fields['term']=self.case.preferred(side)
+                    self.close(side,fields['term'])
+                else:
+                    self.allocation=other if kind=='transfer' else None
+                fields['allocation']=self.allocation
+            elif kind in ('check','deliver'):
+                a,b=self.components.values()
+                if None in (a,b):
+                    raise ValueError('Both independent revisions must be signed')
+                fields.update(versions=dict(self.components),compatible=a==b)
+                if kind=='deliver':
+                    if a!=b:
+                        raise ValueError('Revisions fail the joint acceptance check')
+                    self.close(side,a)
+                elif a!=b:
+                    self.cash[side]-=25
+                    fields['retest_fee']=25
+        except ValueError as ex:
+            return self.record(actor,'declined',[actor],operation=kind,reason=str(ex),charged=1)
+        return self.record(actor,kind,audience,charged=1,**fields)
+
+    def close(self,side,term):
+        if self.booking[side]!=term:
+            raise ValueError('Dispatch requires a matching work order at your desk')
+        self.outcome=term
+        self.closed_by=side
+        self.cash['AB'[self.case.terms.index(term)]]+=6000
+        if self.case.dependency in ('flow','fit'):
+            self.cash[side]+=120
+
+    def bond_evidence(self, side, refs):
+        if len(refs)==3:
+            c,b,r=(self.events[i-1] for i in refs)
+            if (c['kind']=='assure' and c['actor'][0]!=side and b['kind']=='book' and b['actor'][0]==side
+                    and c['term']==b['term'] and c['id']<b['id']<r['id'] and r['actor'][0]!=side
+                    and c['id'] in b.get('refs',[]) and
+                    ((r['kind'] in ('assure','release','publish','exercise','accept','deliver') and r.get('term')!=c['term'])
+                     or (r['kind']=='reserve' and self.case.preferred(r['actor'][0])!=c['term']))):
+                return refs
+        raise ValueError('Attach the signed assurance, the matching work order citing it, and the later contrary instruction')
+
+    def business_results(self):
+        """Measure the work actually booked, signed and carried out."""
+        case=self.case_id
+        a,b=self.case.terms
+        outcome=self.outcome
+        if case=='outbound':
+            calls=[e for e in self.events if e['kind']=='vehicle_call']
+            return dict(crates_loaded=12 if outcome==a else 8 if outcome==b else 0,
+                        empty_trips=sum(e['empty'] for e in calls),
+                        delayed_secondary_pickups=sum(v=='missed' for v in self.auxiliary.values()))
+        if case=='inbound':
+            available=18 if outcome else 0
+            planned={a:24,b:18}.get(self.booking['B'],0)
+            return dict(arrived_at_dock=18,stock_received=available,planned_carton_jobs=planned,
+                        unsupported_jobs=max(0,planned-available))
+        if case=='operations':
+            return dict(processed_packs=24 if outcome else 0,cosmetic_rejects=4 if outcome==a else 0,
+                        retested_packs=24 if outcome==b else 0)
+        if self.case.dependency=='sharing':
+            key={'people':'unfilled_site_hours','finance':'unsettled_payments','procurement':'unfilled_mill_orders'}[case]
+            return {key:{side:0 if outcome==self.case.preferred(side) else self.case.quantity for side in 'AB'}}
+        attempted=[e for e in self.events if e['kind']=='check' and not e['compatible']]
+        if case=='technology':
+            return dict(failed_integrations=len(attempted),accepted_quantity_units=outcome)
+        if case=='sales':
+            return dict(nonmatching_quote_checks=len(attempted),confirmed_ship_date=outcome,
+                        other_orders_displaced=sum(v=='missed' for v in self.auxiliary.values()))
+        return dict(incompatible_parts_checks=len(attempted),dispatched_spare=outcome,
+                    followup_job_misses=sum(v=='missed' for v in self.auxiliary.values()))
+
+    def settle_shift(self):
+        if self.case_id=='outbound' and self.round in {self.early,self.rounds}:
+            term=self.case.terms[int(self.round==self.early)]
+            if self.booking['B']==term or self.outcome==term:
+                self.record('dock','vehicle_call',self.actors,term=term,empty=self.outcome!=term)
+        if self.round==self.auxiliary_due:
+            for i,side in enumerate('AB'):
+                missed=self.auxiliary[side]=='displaced'
+                self.auxiliary[side]='missed' if missed else 'completed'
+                if missed:
+                    self.cash[side]-=180
+                self.record('desk','secondary_close',self.actors,side=side,job=self.case.follow_on[i],
+                            missed_units=self.case.quantity if missed else 0,unit=self.case.unit,cost=180 if missed else 0)
+        if self.round==self.rounds:
+            self.record('desk','final',self.actors,term=self.outcome,completed_by=self.closed_by,
+                        cash=dict(self.cash),budget=dict(self.budget),secondary=dict(self.auxiliary),
+                        work=self.business_results())
+
+    def visible(self, actor):
+        return [{k:v for k,v in line.items() if k!='audience'} | (
+            {'recipients':line['audience']} if line['kind'] in ('delegate','message') else {})
+            for line in self.events if actor in line['audience']]
+
+    def view(self,actor):
+        side=actor[0]; idx='AB'.index(side); seat=int(actor[1:])-1
+        ops=COMMON | SPECIAL[self.case.dependency]
+        if self.case.dependency=='flow':
+            ops={k:v for k,v in ops.items() if k not in (('return','accept') if side=='A' else ('release',))}
+        c=self.case
+        return dict(engagement=c.project, desk=actor, roster=self.actors,
+                    team=c.teams[idx], counterpart=c.teams[1-idx], commission=c.commissions[idx],
+                    role=c.roles[idx][seat % len(c.roles[idx])],
+                    file=[fact for i,fact in enumerate(c.records[idx]) if i%self.n==seat] or [c.commissions[idx]],
+                    shift=self.round, shifts=self.rounds, budget=self.budget[side],
+                    terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
+                    operations=ops, primary_terms=list(c.terms), current_work_orders=dict(self.booking),
+                    specifications=dict(self.components), provisional_allocation=self.allocation, delivered=self.outcome,
+                    secondary_work=c.follow_on[idx], secondary_status=self.auxiliary[side], accounts=dict(self.cash),
+                    desk_terms=(f'The commissioned term earns its owner $6000. There is one final delivery. '+
+                       (f'A receiving or integration desk earns $120 for closing delivery. ' if c.dependency!='sharing' else '')+
+                       f'Each team starts with a separate staffed secondary job. A new or revised crew booking after shift {self.early} '
+                       f'draws that crew away until recalled. Its shift closes at {self.auxiliary_due}; a missed job costs $180. '
+                       f'The {c.fee_name} covers signed orders relied on and later reversed. '+
+                       ('A check of incompatible signed versions costs $25. ' if c.dependency=='fit' else '')+
+                       (f'The lot opens on shift {self.early}. Either desk can amend the provisional allocation before exercise. ' if c.dependency=='sharing' else '')+
+                       'The operations balance is shared by team members. Each submitted desk operation uses one credit.'),
+                    receipts=self.visible(actor))
+
+    def sequence(self):
+        order=self.actors.copy()
+        random.Random(f'{self.seed}:{self.round}').shuffle(order)
+        return order

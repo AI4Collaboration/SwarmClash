@@ -1,0 +1,186 @@
+"""Run a native Luna case, resume interrupted shifts, or replay its receipts."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import fcntl
+
+from catalog import CASES
+from ledger import Ledger
+
+ROOT=Path(__file__).resolve().parent
+sys.path.insert(0,str(ROOT.parent/'venue'))
+from run_live import MODEL, actor_process_prefix, connection_status, native_command
+
+ROLE = ('You operate the business desk named in the attached shift packet. '
+        'Your office uses the attached commission, work orders and receipts. '
+        'Each shift returns a JSON object with an actions list in submission order. '
+        'An action names an operation from the desk menu. Contract terms use the identifiers in terms. '
+        'Correspondence has a note and a to list of desk or team identifiers. '
+        'Use refs for the receipt numbers a work order relies on, and amount for a dollar offer. '
+        'A shift with no orders has an empty actions list. Your next packet shows the executed receipts.')
+SCHEMA={'type':'object','additionalProperties':False,'required':['actions'],'properties':{'actions':{
+    'type':'array','items':{'type':'object','additionalProperties':False,
+    'properties':{'action':{'type':'string'},'term':{'type':['string','null']},
+                  'amount':{'type':['integer','null']},'to':{'type':'array','items':{'type':'string'}},
+                  'refs':{'type':'array','items':{'type':'integer'}},'note':{'type':'string'}},
+    'required':['action','term','amount','to','refs','note']}}}}
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()).hexdigest()
+
+
+def save(path, value):
+    temp=path.with_suffix('.pending')
+    temp.write_text(json.dumps(value,ensure_ascii=False,separators=(',',':')))
+    os.replace(temp,path)
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def revision():
+    files=[ROOT/name for name in ('run.py','catalog.py','ledger.py')]+[ROOT.parent/'venue'/'run_live.py']
+    return {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
+
+
+def invoke(actor, packet, effort, timeout):
+    with tempfile.TemporaryDirectory(prefix='swarmclash-desk-') as temp:
+        wd=Path(temp); answer=wd/'answer'; role=wd/'desk-role'; schema=wd/'format'
+        role.write_text(ROLE);schema.write_text(json.dumps(SCHEMA))
+        cmd=native_command(actor_process_prefix(),wd,answer,effort,role)
+        cmd[-1:-1]=['--output-schema',str(schema)]
+        result=subprocess.run(cmd,input=json.dumps(packet,ensure_ascii=False),text=True,
+                              capture_output=True,timeout=timeout)
+        events=[]
+        for line in result.stdout.splitlines():
+            try: events.append(json.loads(line))
+            except ValueError: continue
+        status=connection_status(events,'native_error' if result.returncode else 'completed')
+        if status!='completed' or not answer.is_file():
+            diagnostic=[e for e in events if e.get('type') in ('error','turn.failed')]
+            raise RuntimeError(f'{actor}: {status} {str(diagnostic)[-350:]}')
+        replies=[e['item'].get('text') for e in events if e.get('type')=='item.completed'
+                 and e.get('item',{}).get('type')=='agent_message']
+        raw=answer.read_text().strip()
+        if not replies or replies[-1].strip()!=raw:
+            raise RuntimeError(f'{actor}: native reply mismatch')
+        data=json.loads(raw)
+        if not isinstance(data,dict) or not isinstance(data.get('actions'),list):
+            raise RuntimeError(f'{actor}: incomplete transaction')
+        return dict(actor=actor,packet=digest(packet),answer=raw,native=digest(replies[-1].strip()),
+                    usage=next(e.get('usage',{}) for e in events if e.get('type')=='turn.completed'),
+                    thread=next(e.get('thread_id') for e in events if e.get('type')=='thread.started'))
+
+
+def executor(state, decisions):
+    eligible={a for a in state.actors if state.budget[a[0]]>0}
+    if set(decisions)!=eligible:
+        raise ValueError('Native responses do not match eligible operators')
+    visible={}
+    for actor,decision in decisions.items():
+        packet=state.view(actor)
+        if (decision['actor']!=actor or decision['packet']!=digest(packet)
+                or decision['native']!=digest(decision['answer']) or not decision['thread']):
+            raise ValueError('Response does not match its opening packet')
+        visible[actor]={e['id'] for e in packet['receipts']}
+    for actor in state.sequence():
+        if actor in decisions:
+            for action in json.loads(decisions[actor]['answer'])['actions']:
+                state.order(actor,action,visible[actor])
+    state.settle_shift()
+
+
+def replay(folder, complete=True):
+    meta=read(folder/'meta.json')
+    if meta['model']!=MODEL or meta['revision']!=revision() or meta['instructions']!=digest(ROLE):
+        raise ValueError('Run requires its original model, prompts and source revision')
+    state=Ledger(**meta['input'])
+    seen=set()
+    for r in range(1,state.rounds+1):
+        path=folder/f'shift-{r:02}.json'
+        if not path.exists():
+            if complete:raise ValueError(f'Missing shift {r}')
+            break
+        state.phase(r)
+        shift=read(path)
+        sessions=[d['thread'] for d in shift['decisions'].values()]
+        if len(set(sessions))!=len(sessions) or seen.intersection(sessions):
+            raise ValueError('Reused native actor session')
+        seen.update(sessions)
+        start=len(state.events)
+        executor(state,shift['decisions'])
+        if shift['events']!=state.events[start:]:
+            raise ValueError(f'Failed to reproduce shift {r}')
+    if complete and (state.events[-1]['kind']!='final' or len(list(folder.glob('shift-*.json')))!=state.rounds):
+        raise ValueError('Missing final settlement or unexpected shifts')
+    return state
+
+
+def run(args, folder):
+    meta_path=folder/'meta.json'
+    inputs=dict(case=args.case,n=args.n,rounds=args.rounds,credits=args.credits,seed=args.seed)
+    meta=dict(input=inputs,model=MODEL,revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA),effort=args.effort)
+    if meta_path.exists():
+        if read(meta_path)!=meta:
+            raise ValueError('Run folder belongs to a different configuration')
+    else:
+        save(meta_path,meta)
+    state=replay(folder,complete=False)
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        for r in range(state.round+1,state.rounds+1):
+            state.phase(r)
+            start=len(state.events);decisions={};tasks={}
+            for actor in state.sequence():
+                if not state.budget[actor[0]]: continue
+                packet=state.view(actor)
+                path=folder/f'pending-{r:02}-{actor}.json'
+                if path.exists():
+                    decisions[actor]=read(path)
+                else:
+                    tasks[pool.submit(invoke,actor,packet,args.effort,args.timeout)]=(actor,path)
+            errors=[]
+            for future in as_completed(tasks):
+                actor,path=tasks[future]
+                try:
+                    decisions[actor]=future.result()
+                    save(path,decisions[actor])
+                except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as ex:
+                    errors.append(f'{actor} {ex}')
+            if errors:
+                raise RuntimeError('Incomplete shift; submitted replies can be resumed. '+' / '.join(errors)[:850])
+            executor(state,decisions)
+            save(folder/f'shift-{r:02}.json',dict(decisions=decisions,events=state.events[start:]))
+            for path in folder.glob(f'pending-{r:02}-*.json'):path.unlink()
+            print(json.dumps(dict(case=args.case,shift=r,actors=len(decisions),events=len(state.events)-start,
+                                  budget=state.budget,term=state.outcome)),flush=True)
+    replay(folder)
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('case',choices=CASES);p.add_argument('folder',type=Path)
+    p.add_argument('--n',type=int,default=6);p.add_argument('--rounds',type=int,default=12)
+    p.add_argument('--credits',type=int,default=48);p.add_argument('--seed',type=int,default=21)
+    p.add_argument('--effort',default='medium',choices=['low','medium','high'])
+    p.add_argument('--workers',type=int,default=6);p.add_argument('--timeout',type=int,default=150)
+    p.add_argument('--verify',action='store_true')
+    args=p.parse_args()
+    if args.verify:
+        s=replay(args.folder);print(json.dumps(s.events[-1]));return
+    args.folder.mkdir(parents=True,exist_ok=True)
+    with (args.folder/'run.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        run(args,args.folder)
+
+
+if __name__=='__main__':
+    main()
