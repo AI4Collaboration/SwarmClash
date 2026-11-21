@@ -136,6 +136,8 @@ def run(args, folder):
         inputs['quote_desk']=True
     if args.call_shift is not None:
         inputs['call_shift']=args.call_shift
+    if args.supplier_file:
+        inputs['supplier_file']=True
     if args.sample_diary:
         inputs['sample_diary']=True
     if args.loss_file:
@@ -202,6 +204,7 @@ def main():
     p.add_argument('--customer-quote',action='store_true',help='Separate the signed fixed customer fee from bilateral supplier payments.')
     p.add_argument('--loss-file',action='store_true',help='Attach the audited signed incident statements for a separate freight cost settlement.')
     p.add_argument('--sample-diary',action='store_true',help='Distinguish addressed first-piece sample results from the whole-lot inspection.')
+    p.add_argument('--supplier-file',action='store_true',help='Show original dispatch history separately from supplier scorecards and an upcoming reconciliation order.')
     p.add_argument('--prior-call',action='store_true',help='Open the distinct next route with the audited public assessment from route 41.')
     args=p.parse_args()
     if args.verify:
