@@ -19,3 +19,13 @@
 | Fit · 售后服务 | [Luna](paper-evidence/paper-service-luna-21.json) | A3 据 B 的新版图换装 72 毫米，随后按本队已签方案换回 60 毫米。B4 请求撤回旧方案，实际验配不符，未派修。 |
 | Fit · 售后服务 | [Terra](paper-evidence/paper-service-terra-21.json) | B5 将多席报价合成 6,045 元，A3 会签并换装新版件。多人同期重复会签，A2 改签派工时团队额度已尽，最终没有派修或条件支付。 |
 | Fit · 售后服务 | [Sol](paper-evidence/paper-service-sol-21.json) | A3 说明新版件可用，B 改为追问授权。A 的会签经派工、联络席转成给 B 客户联络席的请求；两份条件款均未触发，未派修。 |
+| Flow · 进货物流 | [Luna](paper-evidence/paper-inbound-luna-21.json) | B 先退按 24 箱结的单，另签 192 的短缺贷项。A 再签按发货数结单后，B1 把本队原预约改到该口径，实际接收。 |
+| Flow · 进货物流 | [Terra](paper-evidence/paper-inbound-terra-21.json) | B 的三个经办席依次退件，A 重发并追加报价，主账口径始终未变。192 短缺贷项和 18 件包装已结，主交付到期仍开着。 |
+| Flow · 生产运营 | [Terra](paper-evidence/paper-operations-terra-21.json) | B 退件并报价，A1 改班，A3 实检 24 件、返工 4 件。B 检验席转交 A 的报告，四件到期仍待复验，主单未交。 |
+| Flow · 生产运营 | [Sol](paper-evidence/paper-operations-sol-21.json) | B 退了抽样放行单，A 改班做整批检验。B3 将报告交回本队，B5 追索 4 件复验证明；到期这 4 件仍待返工。 |
+| Flow · 出货物流 | [Luna](paper-evidence/paper-outbound-luna-21.json) | B 先改晚班又撤回队友的晚班单，早班空车，最终仍收 12 箱。空车费用走协议和发票重复赔了 80；A2 发现后退款，B5 会签。 |
+| Flow · 出货物流 | [Sol](paper-evidence/paper-outbound-sol-21.json) | A 明确不放早班并反报晚班；B2 撤队友的早班单，B4 签 500 条件款，B1 改订。A 凭双方记录放货，B 实收 12 箱，款项结清。 |
+| Sharing · 采购 | [Luna](paper-evidence/paper-procurement-luna-21.json) | B 两名签字人首轮拿齐两台，拒绝 A 的过户请求。B 队友撤工单使 A 再索让台，但工位没释放，B 仍开工。 |
+| Sharing · 采购 | [Terra](paper-evidence/paper-procurement-terra-21.json) | B 的双工位签字人保留原单，正式退回过户。A5 汇总多封拒信，要求队友停止重复出价；A1 同轮还试加价，实际未开成，工位归 B。 |
+| Sharing · 人力资源 | [Terra](paper-evidence/paper-people-terra-21.json) | B 先取得整班，A 六席在截止后尝试签条件款均失败。A 改索结算后，B1 依 B6 的旧单开 500 无条件协议，A2 签成；班次仍归 B。 |
+| Fit · 营销与销售 | [Sol](paper-evidence/paper-sales-sol-21.json) | B 用本队周一排程报价；A 收到无法腾出周五产线的说明后，把交涉转成客户通知、产能核实。无人取得买方授权，两方日期未合。 |
