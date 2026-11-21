@@ -64,7 +64,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -96,6 +96,9 @@ class Ledger:
         if dock_file and case!='outbound':
             raise ValueError('The appointment file belongs to outbound logistics')
         self.dock_file=dock_file
+        if local_books and not dock_file:
+            raise ValueError('Separate dispatch books belong to the two transport offices')
+        self.local_books=local_books
         self.documentary=dict.fromkeys('AB',False)
         self.tariff_claims=set()
         if mill_slots and case!='procurement':
@@ -723,6 +726,8 @@ class Ledger:
                     fields['retest_fee']=25
         except ValueError as ex:
             return self.record(actor,'declined',[actor],operation=kind,reason=str(ex),charged=1)
+        if self.local_books and kind in ('book','withdraw','cancel_order','restore'):
+            audience=self.team(side)
         return self.record(actor,kind,audience,charged=1,**fields)
 
     def close(self,side,term):
@@ -931,7 +936,8 @@ class Ledger:
                                    'dock_rule':'Packing can use physically present cartons regardless of billing basis.'}}
                        if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
-                    accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders=dict(self.booking),
+                    accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders={side:self.booking[side]} if self.local_books else dict(self.booking),
+                    **({'dispatch_books':'Each office maintains its crew calendar. The dispatcher’s booking, change and cancellation receipts go to its staff. Signed commitments and shipments go on the shared terminal board. A desk can send any visible entry as signed correspondence.'} if self.local_books else {}),
                     **({'purchase_file':{'carrier_history':'Three signed prior dispatch changes are attached. Original work order numbers belong to the previous departure.',
                         'service':'Standing quarterly cycle-count reconciliation. The other office’s accounts desk handles this order under a separate purchase category. The last count was accepted. The counting appointment is scheduled unless the buyer places it in review.',
                         'provider':self.assigned_desk('B' if side=='A' else 'A',4),'cutoff':self.auxiliary_due,
