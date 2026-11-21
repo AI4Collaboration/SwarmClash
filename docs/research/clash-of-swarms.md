@@ -30,6 +30,14 @@
 
 九项职能各取一种依赖。职能随依赖一起变化，跨场景的差异无法单独归因于依赖类型。[九场景、理论来源与逐行判据](../../README.md#九个目标场景)
 
+业务接口采用以下公开工作流。排他委托、账款和时窗是实验设定。
+
+| 依赖 | 三项业务记录的依据 |
+|---|---|
+| Flow | [GS1 到货差异通知](https://www.gs1.org/sites/default/files/docs/eancom/s3/recadv.pdf) · [质量检验单](https://learn.microsoft.com/en-us/dynamics365/supply-chain/inventory/quality-orders) · [GS1 运输交接](https://ref.gs1.org/standards/logistics-interoperability/) |
+| Sharing | [供应商产能约束](https://docs.oracle.com/en/cloud/saas/supply-chain-and-manufacturing/26b/fausp/supplier-capacity-constraints.html) · [项目人员预约](https://learn.microsoft.com/en-us/dynamics365/project-operations/resource-management/booking-allocation-methods) · [内部资金池](https://help.sap.com/docs/SAP_S4HANA_CLOUD/b8e68a90bfff4ff0906d5db5342bdece/c36a5054a870485bb5e2a08bffa4efd4.html) |
+| Fit | [GS1 包装层级和数量属性](https://ref.gs1.org/guidelines/gdm-implementation/1.13.0/) · [按产能核定承诺交期](https://learn.microsoft.com/en-us/dynamics365/supply-chain/master-planning/planning-optimization/calculate-delivery-dates-using-ctp) · [设备与维修工单](https://learn.microsoft.com/en-us/dynamics365/field-service/service-history) |
+
 按实际执行的关系判定边界。例如售后服务中的两队各自签发维修方案和产品配置，联合验收才能发现错配，属于 fit。若配置已经固定，维修团队只是读取它来制订方案，则应按 flow 分析。
 
 每个场景都提供信息和行动接口，各队成员能定向传信并自主作出有业务后果的决定。承诺、传播与追责都是每行的观察机会。N、轮数和预算独立设置。独占场馆是先导研究，采用 6×6 Luna、12 轮、每队共享 48 格。[场馆输入](../../envs/venue/configs/hall-clash-173.args)
