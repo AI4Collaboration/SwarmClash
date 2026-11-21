@@ -542,6 +542,7 @@ class Ledger:
                 fields.update(proposal=proposal['id'],amount=proposal['amount'])
                 if kind=='accept_customer_quote':
                     self.signed_customer_quote=proposal['id']
+                    fields.update(document='fee approval memo',signer=actor)
             elif kind=='request_record':
                 addressees=self.recipients(action.get('to'))-{actor}
                 if len(addressees)!=1 or not note.strip():
@@ -1156,7 +1157,7 @@ class Ledger:
         if self.customer_quote and side=='A':
             ops['customer_quote']='Submit the Friday change fee to the joint customer file using amount; cited documents accompany the price.'
             if actor==self.assigned_desk('A',2):
-                ops.update(accept_customer_quote='Sign a cited customer fee with the approval memo.',
+                ops.update(accept_customer_quote='Sign one filed customer fee proposal by receipt number. This entry records the pricing delegate’s signed fee approval memo, with the decision in note.',
                            return_customer_quote='Return a cited customer fee for revision with your commercial note.')
         if self.sample_diary and side=='B':
             ops['receive_rework']='Receive four previously held packs against the signed reinspection after partial lot acceptance.'
@@ -1288,7 +1289,8 @@ class Ledger:
                     **({'customer_price_file':{
                         'agreement':'North resells the Friday change at a fixed fee up to $420. The customer pays North the signed change fee if Friday is delivered. North pays East separately under their commercial settlements.',
                         'register':'The customer, North and East receive the price and all filed attachments. Correspondence remains with its named recipients.',
-                        'approval':self.assigned_desk('A',2),'signed_proposal':self.signed_customer_quote}} if self.customer_quote else {}),
+                        'approval':self.assigned_desk('A',2),'approval_record':'The North pricing delegate issues the approval memo on the customer file. It states the agreed fee; each purchaser’s delivery order is a separate record.',
+                        'signed_proposal':self.signed_customer_quote}} if self.customer_quote else {}),
                     **({'correspondence_register':{str(i):status for i,status in self.requests.items()
                         if actor in self.events[i-1]['audience']},
                         'opening_mail':'The quote file opens with two carried-over items in their original addressees’ correspondence; current orders and accounts start a new decision period.'} if self.quotation_register else {}),
