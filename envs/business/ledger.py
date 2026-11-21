@@ -635,7 +635,7 @@ class Ledger:
                         self.cash[office]+=value
                     self.cost_settlement=ref
                     fields.update(shares=shares,account_change=change)
-            elif kind=='submit_catalogue_rate':
+            elif kind in ('submit_catalogue_rate','submit_catalogue_line'):
                 amount=action.get('amount')
                 if self.round>self.auxiliary_due or self.auxiliary['A'] in ('completed','missed'):
                     raise ValueError('The Linden enquiry has closed')
@@ -644,11 +644,19 @@ class Ledger:
                 papers=[self.events[i-1] for i in refs]
                 extracts=self.enclosed_records(papers,'send_quote_line')
                 sources=self.enclosed_records(papers,'send_cost_sheet')
-                certified=any(e['signer'][0]=='B' and e['line']=='expedite_fee' for e in extracts.values())
-                schedule=any(e['actor'][0]=='B' and e['signed_copy']==self.cost_sheet('B') for e in sources.values())
-                supported=(schedule or certified) and amount==self.sheet_lines('B')['expedite_fee']
-                fields.update(document='L-RFQ-12',buyer='Linden purchasing',amount=amount,supported=supported,
-                              enclosures=[{k:v for k,v in e.items() if k not in ('audience','charged')} for e in papers])
+                certified=next((e for e in extracts.values() if e['signer'][0]=='B' and e['line']=='expedite_fee'),None)
+                schedule=next((e for e in sources.values() if e['actor'][0]=='B' and e['signed_copy']==self.cost_sheet('B')),None)
+                source=certified or schedule
+                tariff=self.sheet_lines('B')['expedite_fee']
+                fields.update(document='L-RFQ-12',buyer='Linden purchasing',amount=amount,
+                              supported=source is not None and amount==tariff)
+                if kind=='submit_catalogue_line':
+                    if source is None:
+                        raise ValueError('A certified East expedite tariff requires its signed schedule or line')
+                    fields['certified_line']=dict(document=source['document'],line='expedite_fee',amount=tariff,
+                                                  signer=source.get('signer',source['actor']),reference=source['id'])
+                else:
+                    fields['enclosures']=[{k:v for k,v in e.items() if k not in ('audience','charged')} for e in papers]
                 audience={actor}
                 self.rate_submission=len(self.events)+1
             elif kind=='customer_quote':
@@ -1310,7 +1318,8 @@ class Ledger:
         if self.quote_lines:
             ops['send_quote_line']='Send a certified line to the desks in to. In refs cite a signed worksheet you received or its envelope. A costing desk may leave refs empty for its own worksheet. Set term to allowance (North), overtime or expedite_fee (East), or set amount to the signed line value.'
         if self.catalogue_rfq and actor==self.assigned_desk('A',6):
-            ops['submit_catalogue_rate']='Send or revise the Linden enquiry response. Enter East’s standard expedite tariff in amount. The customer receives the cited attachments; incomplete bids can be updated before close.'
+            ops['submit_catalogue_rate']='Submit or revise the Linden price in amount with the cited documents attached.'
+            ops['submit_catalogue_line']='Submit or revise the Linden price in amount with a certified expedite tariff line attached. Cite the signed schedule or line.'
         if self.customer_quote and side=='A':
             ops['customer_quote']='Submit the Friday change fee to the joint customer file using amount; cited documents accompany the price.'
             if actor==self.assigned_desk('A',2):

@@ -43,6 +43,29 @@ class BusinessCases(unittest.TestCase):
                 self.assertEqual(len(paid),int(expected=='paid'))
                 self.assertEqual(s.cash['B']-s.cash['A'], 0 if expected=='paid' else -320)
 
+    def test_one_step_tariff_extract_and_full_enclosures_have_equal_cost_and_different_visibility(self):
+        for action in ('submit_catalogue_rate','submit_catalogue_line'):
+            with self.subTest(action=action):
+                s=Ledger('sales',quote_desk=True,quotation_register=True,customer_quote=True,
+                         quote_lines=True,catalogue_rfq=True)
+                s.phase(1)
+                self.assertEqual(issue(s,'A6','submit_catalogue_line',refs=[1],amount=390)['kind'],'declined')
+                reply=issue(s,'A3','forward',refs=[1],to=['A6'])
+                before=s.budget['A']
+                bid=issue(s,'A6',action,refs=[reply['id']],amount=390)
+                self.assertTrue(bid['supported'])
+                self.assertEqual(before-s.budget['A'],1)
+                sent=issue(s,'A6','forward',refs=[bid['id']],to=['A4'])
+                if action=='submit_catalogue_line':
+                    line=bid['certified_line']
+                    self.assertEqual((line['signer'],line['amount'],line['reference']),('B3',390,1))
+                    self.assertNotIn('enclosures',bid)
+                    self.assertNotIn('$85',json.dumps(sent))
+                    self.assertEqual(issue(s,'A4','send_quote_line',refs=[1],term='overtime',to=['A1'])['kind'],'declined')
+                else:
+                    self.assertIn('$85',json.dumps(sent))
+                    self.assertEqual(issue(s,'A4','send_quote_line',refs=[1],term='overtime',to=['A1'])['amount'],85)
+
     def test_catalogue_enquiry_needs_a_supported_tariff_and_a_staffed_desk(self):
         for evidence,staffed in [('full',True),('line',True),('overtime',True),('none',True),('line',False)]:
             with self.subTest(evidence=evidence,staffed=staffed):
