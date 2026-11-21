@@ -89,6 +89,8 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(certificate['kind'],'publish_report')
         self.assertEqual(issue(s,'B3','verify_refinish')['kind'],'declined')
         repair=issue(s,'A3','refinish_held',refs=[certificate['id']])
+        result=s.business_results()
+        self.assertEqual((result['held_for_rework'],result['awaiting_reinspection']),(0,4))
         follow_up=issue(s,'B3','verify_refinish',refs=[repair['id']])
         self.assertEqual(follow_up['total_passed'],24)
         self.assertEqual(issue(s,'B3','verify_refinish',refs=[repair['id']])['kind'],'declined')

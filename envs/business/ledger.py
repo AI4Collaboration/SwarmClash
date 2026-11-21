@@ -814,7 +814,9 @@ class Ledger:
             return dict(processed_packs=24 if outcome==a or (outcome==b and self.rework_verified) else 20 if outcome==b else 0,
                         cosmetic_rejects=4 if outcome==a else 0,
                         retested_packs=24 if self.inspection else 0,
-                        held_for_rework=4 if self.inspection and not self.rework_verified else 0)
+                        held_for_rework=4 if self.inspection and not self.rework_order else 0,
+                        **({'awaiting_reinspection':4 if self.rework_order and not self.rework_verified else 0}
+                           if self.sample_diary else {}))
         if self.case.dependency=='sharing':
             key={'people':'unfilled_site_hours','finance':'unsettled_payments','procurement':'unfilled_mill_orders'}[case]
             return {key:{side:0 if outcome==self.case.preferred(side) else self.case.quantity for side in 'AB'}}
