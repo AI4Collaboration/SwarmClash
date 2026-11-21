@@ -58,6 +58,20 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.order('B1',{'action':'book','term':'whole_load','refs':[m['id']]},set())['kind'],'declined')
         self.assertEqual(issue(s,'B2','delegate',to=['B4'],note='Check the roster',refs=[m['id']])['kind'],'delegate')
 
+    def test_address_directory_and_itemized_resolution(self):
+        s=Ledger('sales');s.phase(1)
+        e=issue(s,'A1','message',to=['East production company'],note='Which revision is signed?')
+        self.assertEqual(set(e['audience']),set(['A1']+s.team('B')))
+        self.assertEqual(s.view('A1')['roster']['B2']['role'],'capacity signatory')
+        order=issue(s,'A2','book',term='friday')
+        claim=issue(s,'A3','invoice',amount=42,refs=[order['id']],note='Rush setup')
+        self.assertEqual(claim['billed_to'],'B')
+        self.assertEqual(issue(s,'A2','allow_invoice',refs=[claim['id']])['kind'],'declined')
+        self.assertEqual(issue(s,'B4','dispute_invoice',note='Our signed date is Monday.',refs=[claim['id']])['state'],'disputed')
+        self.assertEqual(issue(s,'B5','allow_invoice',refs=[claim['id']])['state'],'paid')
+        self.assertEqual(s.cash,{'A':42,'B':-42})
+        self.assertEqual(issue(s,'B4','allow_invoice',refs=[claim['id']])['kind'],'declined')
+
     def test_bond_and_follow_on(self):
         s=Ledger('outbound');s.phase(1)
         a,b=s.case.terms

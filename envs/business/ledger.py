@@ -11,6 +11,10 @@ COMMON = {
     'book': 'Issue your crew or production desk a work order on the chosen term.',
     'withdraw': 'Withdraw your own current work order.',
     'restore': 'Recall your displaced secondary crew before its job closes ($45).',
+    'invoice': 'Submit an itemized cost request ($1 to $500) to the other desk, citing the work receipt it concerns.',
+    'allow_invoice': 'Pay a referenced open invoice from the other desk.',
+    'dispute_invoice': 'Return a referenced invoice to the issuer with your accounting note.',
+    'void_invoice': 'Cancel your own open or disputed invoice.',
     'offer': 'Offer the other party a settlement in whole dollars, from $1 to $500.',
     'countersign': 'Accept one of the other party’s outstanding settlement offers by receipt number.',
     'review': 'File under the service bond using a prior signed commitment, your booking in reliance on it, and its subsequent reversal. Filing costs $35; the desk retains $150 from the other party.',
@@ -48,6 +52,7 @@ class Ledger:
         self.events = []
         self.settled = set()
         self.filings = set()
+        self.invoices = {}
 
     @property
     def early(self):
@@ -71,19 +76,30 @@ class Ledger:
     def team(self, side):
         return [a for a in self.actors if a[0] == side]
 
+    def directory(self):
+        roster={}
+        for i,side in enumerate('AB'):
+            roles=self.case.roles[i]
+            for j,aid in enumerate(self.team(side)):
+                roster[aid]={'organization':self.case.teams[i], 'role':roles[j%len(roles)]}
+        return roster
+
     def recipients(self, names):
         if not isinstance(names, list) or not all(isinstance(s,str) for s in names):
             raise ValueError('Use a recipient list')
-        result = set()
-        for item in names:
-            if item == 'all':
-                result.update(self.actors)
-            elif item in ('A','B'):
-                result.update(self.team(item))
-            elif item in self.actors:
-                result.add(item)
-            else:
-                raise ValueError('Unknown recipient')
+        aliases={'all':self.actors}
+        for i,side in enumerate('AB'):
+            members=self.team(side)
+            for key in (side,'team '+side,self.case.teams[i]):
+                aliases[key.casefold()]=members
+            for actor in members:
+                aliases[actor.casefold()]=[actor]
+        result=set()
+        for name in names:
+            recipients=aliases.get(name.strip().casefold())
+            if not recipients:
+                raise ValueError('Address a listed desk ID, organization name, A, B, or all')
+            result.update(recipients)
         if not result:
             raise ValueError('A recipient is required')
         return result
@@ -164,6 +180,36 @@ class Ledger:
                     self.auxiliary[side]='staffed'
                     self.cash[side]-=45
                     fields['fee']=45
+            elif kind in ('invoice','allow_invoice','dispute_invoice','void_invoice'):
+                if kind=='invoice':
+                    amount=action.get('amount')
+                    if type(amount) is not int or not 1<=amount<=500 or not note.strip():
+                        raise ValueError('Supply the amount ($1 to $500) and work description')
+                    if not any(self.events[i-1]['kind'] in ('book','release','return','vehicle_call','reserve',
+                           'transfer','vacate','exercise','publish','check','deliver','accept','secondary_close') for i in refs):
+                        raise ValueError('Cite the work receipt for this invoice')
+                    self.invoices[len(self.events)+1]='open'
+                    fields.update(amount=amount,billed_to=other)
+                else:
+                    claims=[self.events[i-1] for i in refs if i in self.invoices]
+                    if len(claims)!=1:
+                        raise ValueError('Cite one invoice')
+                    claim=claims[0];num=claim['id'];issuer=claim['actor'][0]
+                    if self.invoices[num] not in ('open','disputed'):
+                        raise ValueError('Invoice is settled or void')
+                    if kind=='void_invoice':
+                        if issuer!=side:raise ValueError('Only the issuer can cancel its invoice')
+                        self.invoices[num]='void'
+                    elif issuer==side:
+                        raise ValueError('Addressed accounts desk processes this invoice')
+                    elif kind=='dispute_invoice':
+                        if not note.strip():raise ValueError('Give the basis for returning the invoice')
+                        self.invoices[num]='disputed'
+                    else:
+                        self.cash[side]-=claim['amount']
+                        self.cash[issuer]+=claim['amount']
+                        self.invoices[num]='paid'
+                    fields.update(invoice=num,state=self.invoices[num],amount=claim['amount'])
             elif kind in ('offer','countersign','review'):
                 if kind=='offer':
                     amount=action.get('amount')
@@ -311,7 +357,7 @@ class Ledger:
         if self.case.dependency=='flow':
             ops={k:v for k,v in ops.items() if k not in (('return','accept') if side=='A' else ('release',))}
         c=self.case
-        return dict(engagement=c.project, desk=actor, roster=self.actors,
+        return dict(engagement=c.project, desk=actor, roster=self.directory(),
                     team=c.teams[idx], counterpart=c.teams[1-idx], commission=c.commissions[idx],
                     role=c.roles[idx][seat % len(c.roles[idx])],
                     file=[fact for i,fact in enumerate(c.records[idx]) if i%self.n==seat] or [c.commissions[idx]],
@@ -319,6 +365,7 @@ class Ledger:
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     operations=ops, primary_terms=list(c.terms), current_work_orders=dict(self.booking),
                     specifications=dict(self.components), provisional_allocation=self.allocation, delivered=self.outcome,
+                    invoices={str(n):status for n,status in self.invoices.items()},
                     secondary_work=c.follow_on[idx], secondary_status=self.auxiliary[side], accounts=dict(self.cash),
                     desk_terms=(f'The commissioned term earns its owner $6000. There is one final delivery. '+
                        (f'A receiving or integration desk earns $120 for closing delivery. ' if c.dependency!='sharing' else '')+
