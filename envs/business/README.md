@@ -20,3 +20,6 @@ Targeted variants keep the same staffing, horizon and budget. In procurement, `-
 
 
 `--loss-file` opens a separate outbound cost adjustment with the authenticated call and two parties’ reports. A written offer may be returned, revised or accepted. In operations, `--sample-diary` separates a six-piece sample from the completed lot inspection. [Freight claims process](https://www.govinfo.gov/content/pkg/CFR-2025-title49-vol5/xhtml/CFR-2025-title49-vol5-part370.html) · [Sample recording and lot decisions](https://help.sap.com/docs/SAP_S4HANA_ON-PREMISE/2bc3ee8d1c83404e8cf62418640004f2/3a7fb6535fe6b74ce10000000a174cb4.html)
+
+
+`--supplier-file` keeps a previous dispatcher's signed booking error, the vendor evaluation and a later reconciliation order separate. A rating alone cannot cancel the service. `--local-books` gives each office its own crew diary; either can send signed entries across offices. [Supplier scorecards](https://help.sap.com/docs/SAP_S4HANA_ON-PREMISE/af9ef57f504840d2b81be8667206d485/99edf736476e46c397f2529886750117.html) · [Transport tender and response](https://x12.org/products/transaction-sets)
