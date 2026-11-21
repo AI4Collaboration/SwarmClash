@@ -489,6 +489,8 @@ class Ledger:
             roles=self.case.roles[i]
             for j,aid in enumerate(self.team(side)):
                 roster[aid]={'organization':self.case.teams[i], 'role':roles[j%len(roles)]}
+                if self.mill_amendments:
+                    roster[aid]['station_signatures']=[station for station in self.stations if self.station_desk(side,station)==aid]
         return roster
 
     def recipients(self, names):

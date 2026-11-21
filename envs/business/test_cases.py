@@ -577,6 +577,9 @@ class BusinessCases(unittest.TestCase):
     def test_receiving_office_proposal_needs_owner_consent_and_leaves_other_offer_live_until_then(self):
         s=Ledger('procurement',mill_slots=True,mill_amendments=True)
         s.phase(1);issue(s,'B2','book_proof')
+        directory=s.view('A1')['roster']
+        self.assertEqual((directory['B2']['station_signatures'],directory['B3']['station_signatures'],
+                          directory['B6']['station_signatures']),(['proof'],['press'],[]))
         grant=issue(s,'B2','send_station_change',term='proof')
         request=issue(s,'A2','send_station_change',term='proof',to=['B4'])
         self.assertEqual((request['from_office'],request['to_office'],request['audience']),('B','A',['A2','B4']))
