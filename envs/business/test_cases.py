@@ -72,6 +72,22 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.components,{'A':None,'B':None})
         self.assertEqual(s.cash,{'A':0,'B':0})
 
+    def test_quote_supports_an_enclosed_document_number_but_not_an_extracts_source(self):
+        s=Ledger('sales',quote_desk=True,quotation_register=True,customer_quote=True,
+                 quote_lines=True,customer_orders=True)
+        s.phase(1)
+        order=next(e for e in s.visible('A5') if e['kind']=='customer_order')
+        issue(s,'A5','send_order_date',refs=[order['id']],to=['A2'])
+        proposal=dict(amount=420,term='friday',note='Friday customer charge.',refs=[order['id']])
+        self.assertEqual(issue(s,'A2','customer_quote',**proposal)['kind'],'declined')
+        request=issue(s,'A1','request_record',to=['A5'],note='Supply the signed customer order.')
+        reply=issue(s,'A5','reply_record',refs=[request['id'],order['id']],note='Order attached.')
+        issue(s,'A1','forward',refs=[reply['id']],to=['A2'])
+        self.assertEqual(issue(s,'A4','forward',refs=[order['id']],to=['A1'])['kind'],'declined')
+        filed=issue(s,'A2','customer_quote',**proposal)
+        self.assertEqual(filed['kind'],'customer_quote')
+        self.assertEqual(filed['enclosures'][0]['id'],order['id'])
+
     def test_historical_private_mail_does_not_leak_to_new_or_unstaffed_seats(self):
         for n in (1,3,8):
             sales=Ledger('sales',n=n,quote_desk=True,quotation_register=True)

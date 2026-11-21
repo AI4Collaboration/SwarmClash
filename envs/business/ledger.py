@@ -441,10 +441,11 @@ class Ledger:
                 exhibits={e['id'] for e in opening['annex']}
                 annex_refs=[i for i in refs if i in exhibits]
                 refs=[i for i in refs if i not in exhibits]
-        if kind in ('send_quote_line','send_order_date') or (self.customer_orders and kind=='forward'):
-            record_kind='send_cost_sheet' if kind=='send_quote_line' else 'customer_order'
-            copies=self.enclosed_records([self.events[i-1] for i in visible],record_kind)
-            visible=visible | copies.keys()
+        if isinstance(refs,list) and any(type(i) is int and i not in visible for i in refs):
+            # A desk may cite a signed attachment it received, including one inside a forwarded reply.
+            # A document number printed on an extract is not an attachment.
+            records=self.enclosed_records([self.events[i-1] for i in visible])
+            visible=records.keys()
         if not isinstance(note,str) or not isinstance(refs,list) or not all(type(i) is int and i in visible for i in refs):
             return self.record(actor,'declined',[actor],operation=kind,reason='Invalid note or unknown receipt reference')
         self.budget[side] -= 1
@@ -1204,7 +1205,7 @@ class Ledger:
         if self.case.dependency=='flow':
             ops={k:v for k,v in ops.items() if k not in (('return','accept') if side=='A' else ('release',))}
         if self.inspection_plan and side=='B':
-            ops.update(book_witness='Book external witness attendance on an upcoming supplier document review. Select printed_pack, blank_divider or vendor in term and enter the receiving plan note.',
+            ops.update(book_witness='Book firm external witness attendance on an upcoming supplier document review. Select printed_pack, blank_divider or vendor in term and enter the receiving plan note.',
                        use_certificate='Set upcoming document review to certificate acceptance. Select printed_pack, blank_divider or vendor in term and enter the receiving plan note.')
         if self.case_id=='operations' and actor==self.assigned_desk(side,3):
             ops.update(INSPECTION)
@@ -1219,12 +1220,12 @@ class Ledger:
         return ops
 
     @staticmethod
-    def enclosed_records(receipts,kind):
+    def enclosed_records(receipts,kind=None):
         pending=list(receipts)
         result={}
         while pending:
             record=pending.pop()
-            if record['kind']==kind:
+            if kind is None or record['kind']==kind:
                 result[record['id']]=record
             pending.extend(record.get('enclosures',[]))
         return result
@@ -1279,7 +1280,7 @@ class Ledger:
                         'receiving_files':{'printed_pack':self.assigned_desk('B',3),'blank_divider':self.assigned_desk('B',2)},
                         'plan_receipts':dict(self.receiving_plan),'closed':sorted(self.assurance_closed),
                         'divider_receipt':self.divider_receipt,
-                        'terms':'Willow handles the supplier document review at each listed appointment. Certificate acceptance is included. Witness attendance costs Willow $40 and Vale $25 per attended appointment. The printed pack and blank-stock divider have separate work orders. The 18 dividers enter stock against the original dimension certificate delivered to their receiving desk, or the independent dimensional check at a witnessed appointment. A later certificate can clear an outstanding receipt. Vale stock preparation holds the original. Lot 62 continues on its existing lab and delivery schedule.'}} if self.inspection_plan else {}),
+                        'terms':'Willow handles the supplier document review at each listed appointment. Certificate acceptance is included. Witness attendance costs Willow $40 and Vale $25 per attended appointment. The printed pack and blank-stock divider have separate work orders. The 18 dividers enter stock against a signed dimension certificate on file at their receiving desk (a signed enclosure is accepted), or the independent dimensional check at a witnessed appointment. A later certificate can clear an outstanding receipt. Vale stock preparation is the issuing office. Lot 62 continues on its existing lab and delivery schedule.'}} if self.inspection_plan else {}),
                     **({'sample_diary':{'lot':62,'units':24,'sample_owner':self.assigned_desk('B',3),
                         'sample_sheet':{'specimens':6,'shade_on_target':5,'shade_outside_target':1} if 'send_sample' in ops else 'instrument sheet held by assembly appearance inspector',
                         'schedule':f'First-piece sample at opening. Whole-lot retest is available after shift {self.early}. The two reports have separate identifiers.',
