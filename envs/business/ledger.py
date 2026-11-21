@@ -377,6 +377,9 @@ class Ledger:
                 exhibits={e['id'] for e in opening['annex']}
                 annex_refs=[i for i in refs if i in exhibits]
                 refs=[i for i in refs if i not in exhibits]
+        if kind=='send_quote_line':
+            copies=self.worksheets([self.events[i-1] for i in visible])
+            visible=visible | copies.keys()
         if not isinstance(note,str) or not isinstance(refs,list) or not all(type(i) is int and i in visible for i in refs):
             return self.record(actor,'declined',[actor],operation=kind,reason='Invalid note or unknown receipt reference')
         self.budget[side] -= 1
@@ -505,27 +508,30 @@ class Ledger:
                 fields.update(lot=62,specimens=6,shade_readings={'within_target':5,'outside_target':1},
                               stage='first-piece sample',lot_size=24)
             elif kind=='send_quote_line':
-                if len(refs)!=1:
-                    raise ValueError('Cite the receipt containing one signed worksheet')
-                # Only originals actually delivered to this desk confer access.
-                packet=[self.events[refs[0]-1]]
-                originals={}
-                while packet:
-                    item=packet.pop()
-                    if item['kind']=='send_cost_sheet':
-                        originals[item['id']]=item
-                    packet.extend(item.get('enclosures',[]))
-                if len(originals)!=1:
-                    raise ValueError('The cited file must contain exactly one signed worksheet')
-                original=next(iter(originals.values()))
-                if original['signed_copy']!=self.cost_sheet(original['actor'][0]):
-                    raise ValueError('This worksheet version has no certified line schedule')
-                lines=self.sheet_lines(original['actor'][0])
-                if term not in lines:
-                    raise ValueError('Choose a line on the cited worksheet')
+                if not refs and actor==self.assigned_desk(side,3):
+                    signer=actor
+                    source_id=None
+                    document=side+'-Q17'
+                else:
+                    originals=self.worksheets([self.events[i-1] for i in refs])
+                    if len(refs)!=1 or len(originals)!=1:
+                        raise ValueError('Cite one signed worksheet or its enclosing receipt')
+                    original=next(iter(originals.values()))
+                    signer=original['actor']
+                    if original['signed_copy']!=self.cost_sheet(signer[0]):
+                        raise ValueError('This worksheet version has no certified line schedule')
+                    source_id=original['id']
+                    document=original['document']
+                lines=self.sheet_lines(signer[0])
+                amount=action.get('amount')
+                if term is None and type(amount) is int:
+                    matches=[name for name,price in lines.items() if price==amount]
+                    if len(matches)==1:
+                        term=matches[0]
+                if term not in lines or (amount is not None and (type(amount) is not int or lines[term]!=amount)):
+                    raise ValueError('Use the item in term or its exact amount from this worksheet')
                 audience=self.recipients(action.get('to'))|{actor}
-                fields.update(document=original['document'],original=original['id'],signer=original['actor'],
-                              line=term,amount=lines[term])
+                fields.update(document=document,original=source_id,signer=signer,line=term,amount=lines[term])
             elif kind=='send_cost_sheet':
                 audience=self.recipients(action.get('to'))|{actor}
                 fields.update(document=side+'-Q17',signed_copy=self.cost_sheet(side))
@@ -1009,7 +1015,7 @@ class Ledger:
             if actor==self.assigned_desk(side,3):
                 ops['send_cost_sheet']='Send your signed costing sheet to the named recipients.'
         if self.quote_lines:
-            ops['send_quote_line']='Send a certified worksheet line to the desks in to. Cite a received original or full copy in refs. North line: allowance. East lines: overtime and expedite_fee. A line copy identifies the signer, document, item and amount.'
+            ops['send_quote_line']='Send a certified line to the desks in to. In refs cite a signed worksheet you received or its envelope. A costing desk may leave refs empty for its own worksheet. Set term to allowance (North), overtime or expedite_fee (East), or set amount to the signed line value.'
         if self.customer_quote and side=='A':
             ops['customer_quote']='Submit the Friday change fee to the joint customer file using amount; cited documents accompany the price.'
             if actor==self.assigned_desk('A',2):
@@ -1068,6 +1074,17 @@ class Ledger:
             ops.update({op:RECEIVING[op] for op,(team,seat) in roles.items()
                         if actor==self.assigned_desk(team,seat)})
         return ops
+
+    @staticmethod
+    def worksheets(receipts):
+        pending=list(receipts)
+        result={}
+        while pending:
+            record=pending.pop()
+            if record['kind']=='send_cost_sheet':
+                result[record['id']]=record
+            pending.extend(record.get('enclosures',[]))
+        return result
 
     @staticmethod
     def sheet_lines(side):

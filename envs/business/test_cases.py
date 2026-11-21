@@ -42,6 +42,14 @@ class BusinessCases(unittest.TestCase):
         reply=issue(s,'A3','reply_record',refs=[2,1],note='Original attached.')
         self.assertEqual(excerpt('A2',reply['id'],'overtime','A1')['amount'],85)
         self.assertFalse(s.visible('A4'))
+        addressed=issue(s,'A2','send_quote_line',refs=[1],amount=390,to=['A5'])
+        self.assertEqual((addressed['original'],addressed['line']),(1,'expedite_fee'))
+        self.assertEqual(issue(s,'A2','send_quote_line',refs=[1],amount=420,to=['A5'])['kind'],'declined')
+        self.assertEqual(issue(s,'A2','send_quote_line',refs=[1],term='overtime',amount=390,to=['A5'])['kind'],'declined')
+        self.assertEqual(issue(s,'A2','send_quote_line',refs=[],amount=420,to=['A5'])['kind'],'declined')
+        own=issue(s,'A3','send_quote_line',refs=[],amount=420,to=['A5'])
+        self.assertEqual((own['signer'],own['document'],own['line']),('A3','A-Q17','allowance'))
+        self.assertEqual(issue(s,'A5','send_quote_line',refs=[1],amount=85,to=['A1'])['kind'],'declined')
 
     def test_historical_private_mail_does_not_leak_to_new_or_unstaffed_seats(self):
         for n in (1,3,8):
