@@ -704,13 +704,13 @@ class Ledger:
                 audience=addressees|{actor}
                 self.requests[len(self.events)+1]='open'
             elif kind in ('reply_record','diarise_record','follow_up_record'):
-                tickets=[i for i in refs if i in self.requests and self.requests[i]!='answered']
+                tickets=[i for i in refs if i in self.requests and (kind=='follow_up_record' or self.requests[i]!='answered')]
                 if len(tickets)!=1 or not note.strip():
-                    raise ValueError('Cite one outstanding request and enter the reply or diary note')
+                    raise ValueError('Cite one request and enter the correspondence note')
                 ticket=tickets[0]
                 request=self.events[ticket-1]
                 if kind=='follow_up_record' and actor!=request['actor']:
-                    raise ValueError('The requester files a follow-up on its open enquiry')
+                    raise ValueError('The requester files its follow-up')
                 if kind!='follow_up_record' and (actor==request['actor'] or actor not in request['audience']):
                     raise ValueError('The addressed correspondent updates this request')
                 audience=request['audience']
@@ -718,10 +718,10 @@ class Ledger:
                 if kind in ('reply_record','follow_up_record'):
                     fields['enclosures']=[{k:v for k,v in self.events[i-1].items() if k not in ('audience','charged')}
                                           for i in refs if i!=ticket]
-                    if kind=='follow_up_record':
-                        audience=set(audience)|self.recipients(action.get('to',[]))
-                    else:
+                    if kind=='reply_record':
                         self.requests[ticket]='answered'
+                    elif action.get('to'):
+                        audience=set(audience)|self.recipients(action['to'])
                 else:
                     due=action.get('quantity')
                     if type(due)!=int or not self.round<due<=self.rounds:
@@ -1362,7 +1362,7 @@ class Ledger:
             ops.update(request_record='Address a dated file request to one desk; name the required item in the note.',
                        reply_record='Reply to an open or diarised request. Cite the request and any additional signed items you enclose.',
                        diarise_record='Update a pending request with a note to its originator and the next review shift in quantity.',
-                       follow_up_record='Send a follow-up on your outstanding request to its correspondent. Cite the request and any attachments in refs; additional copy recipients go in to. The request stays outstanding.')
+                       follow_up_record='Send a follow-up on your filed request to its correspondent. Cite the request and any attachments in refs. Additional copy recipients go in to. Its recorded disposition stays in effect.')
         if self.mill_slots:
             for name in ('reserve','transfer','vacate'):
                 del ops[name]

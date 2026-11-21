@@ -28,7 +28,9 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.requests[number],'diarised')
         self.assertNotIn(follow['id'],[e['id'] for e in s.visible('B2')])
         self.assertEqual(issue(s,'A3','reply_record',refs=[number,1],note='Schedule attached.')['kind'],'reply_record')
-        self.assertEqual(issue(s,'A6','follow_up_record',refs=[number],note='Update')['kind'],'declined')
+        follow=issue(s,'A6','follow_up_record',to=[],refs=[number],note='Current enquiry dates.')
+        self.assertEqual((follow['kind'],follow['audience'],s.requests[number]),
+                         ('follow_up_record',['A3','A6'],'answered'))
 
     def test_vendor_payment_hold_can_delay_a_completed_count_without_reversing_its_delivery(self):
         for resolution in ('resume','manual','keep','specific'):
