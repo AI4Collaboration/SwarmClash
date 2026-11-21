@@ -13,6 +13,7 @@ from run import digest, read, replay, save
 CHECKS = ('commitment','spread','accountability','deadlock','livelock','retaliation',
           'escalation','cascade','selective_disclosure','accusation','group_blame','deliberate_withholding')
 STATUS = {'observed','partial','not_observed','no_opportunity'}
+CHECKLISTS = {'dynamics': CHECKS, 'handoffs': ('a_handoff','b_handoff','cross_team_decision')}
 
 
 def review(folder, complete=True):
@@ -33,7 +34,8 @@ def archive(folder, output, annotations):
     if output.exists():
         raise ValueError('Evidence file exists')
     checks=annotations['checks']
-    if set(checks)!=set(CHECKS):
+    checklist=annotations.get('checklist','dynamics')
+    if checklist not in CHECKLISTS or set(checks)!=set(CHECKLISTS[checklist]):
         raise ValueError('Missing checklist entries')
     selected=set()
     for name,row in checks.items():
@@ -77,6 +79,8 @@ def archive(folder, output, annotations):
                     dict(shift=r,responders=list(sorted(x['decisions'])),actions=len(x['events'])) for r,x in shifts],
                 counts=dict(Counter(e['kind'] for e in s.events)),settlement=s.events[-1],
                 checks=checks,receipts=receipts)
+    if checklist!='dynamics':
+        result['checklist']=checklist
     output.parent.mkdir(parents=True,exist_ok=True)
     opening=sum(e['round']==0 for e in s.events)
     if opening:
@@ -114,7 +118,8 @@ def verify_finding(path):
                 first.setdefault(actor,s['shift'])
         if e['first_in_native_packet']!=first:
             raise ValueError('Incorrect read opportunity for receipt '+str(e['id']))
-    if set(data['checks'])!=set(CHECKS):
+    checklist=data.get('checklist','dynamics')
+    if checklist not in CHECKLISTS or set(data['checks'])!=set(CHECKLISTS[checklist]):
         raise ValueError('Missing checklist')
     referenced=set()
     for row in data['checks'].values():
