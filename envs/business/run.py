@@ -131,6 +131,9 @@ def run(args, folder):
     if credits is None:
         credits=read(meta_path)['input']['credits'] if meta_path.exists() else DEFAULT_CREDITS
     inputs=dict(case=args.case,n=args.n,rounds=args.rounds,credits=credits,seed=args.seed)
+    for name in ('payment_batch','quantity_mapping','visit_kit'):
+        if getattr(args,name,False):
+            inputs[name]=True
     if args.dock_file:
         inputs['dock_file']=True
     if args.mill_slots:
@@ -229,6 +232,9 @@ def main():
     p.add_argument('--effort',default='medium',choices=['low','medium','high'])
     p.add_argument('--workers',type=int,default=6);p.add_argument('--timeout',type=int,default=150)
     p.add_argument('--verify',action='store_true')
+    p.add_argument('--payment-batch',action='store_true',help='Open current installment registers and clear a prepared payment batch.')
+    p.add_argument('--quantity-mapping',action='store_true',help='Test the published export quantity against the import mapping for a sample order.')
+    p.add_argument('--visit-kit',action='store_true',help='Check the work-order part against truck stock and the released mounting drawing.')
     p.add_argument('--dock-file',action='store_true',help='Use the outbound terminal appointment and incident file.')
     p.add_argument('--mill-slots',action='store_true',help='Use the mill’s proof and press booking diaries for the shared lot.')
     p.add_argument('--mill-amendments',action='store_true',help='Allow addressed and countersigned changes to existing mill station bookings.')

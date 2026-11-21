@@ -13,6 +13,110 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_clearing_requires_the_holders_outstanding_payables_batch(self):
+        for side,other in (('A','B'),('B','A')):
+            with self.subTest(side=side):
+                s=Ledger('finance',payment_batch=True)
+                for r in range(1,s.early+1):
+                    s.phase(r)
+                term=s.case.preferred(side)
+                clerk,signer,liaison=side+'3',side+'2',other+'1'
+                register=s.visible(clerk)[0]['id']
+                issue(s,signer,'book',term=term)
+                issue(s,liaison,'reserve')
+                proposal=issue(s,clerk,'prepare_payment_batch',refs=[register],to=[liaison])
+                self.assertEqual(proposal['total'],120)
+                self.assertNotIn(proposal['id'],[e['id'] for e in s.visible(signer)])
+                issue(s,liaison,'transfer',refs=[proposal['id']])
+                self.assertEqual(issue(s,signer,'exercise',refs=[proposal['id']])['kind'],'declined')
+                copy=issue(s,liaison,'forward',to=[signer],refs=[proposal['id']])
+                issue(s,clerk,'recall_payment_batch',refs=[proposal['id']])
+                self.assertEqual(issue(s,signer,'exercise',refs=[copy['id']])['kind'],'declined')
+                replacement=issue(s,clerk,'prepare_payment_batch',refs=[register])
+                self.assertEqual(issue(s,clerk,'exercise',refs=[replacement['id']])['kind'],'declined')
+                paid=issue(s,signer,'exercise',refs=[replacement['id']])
+                self.assertEqual((paid['amount'],paid['payments'],s.outcome),(120,3,term))
+
+    def test_quantity_acceptance_uses_the_two_released_mappings(self):
+        s=Ledger('technology',quantity_mapping=True)
+        s.phase(1)
+        export=s.visible('A2')[0]
+        issue(s,'A2','publish',term='cartons',refs=[export['id']])
+        wrong=issue(s,'B3','stage_mapping',term='cartons',quantity=1,to=['B4'])
+        self.assertEqual(issue(s,'B2','publish',term='cartons',refs=[wrong['id']])['kind'],'declined')
+        copy=issue(s,'B4','forward',to=['B2'],refs=[wrong['id']])
+        live=issue(s,'B2','publish',term='cartons',refs=[copy['id']])
+        check=issue(s,'A4','check')
+        self.assertEqual((check['posted_pieces'],check['compatible'],check['import_release']),(2,False,live['id']))
+        issue(s,'A1','book',term='cartons')
+        self.assertEqual(issue(s,'A1','deliver')['kind'],'declined')
+        correct=issue(s,'B3','stage_mapping',term='cartons',quantity=12,refs=[check['id']])
+        self.assertFalse(issue(s,'B2','check')['compatible'])
+        issue(s,'B2','publish',term='cartons',refs=[correct['id']])
+        self.assertEqual(issue(s,'A1','deliver')['posted_pieces'],24)
+        self.assertEqual(s.outcome,'cartons')
+
+    def test_visit_uses_the_loaded_kit_and_the_released_drawing(self):
+        for part in ('existing_spare','revised_spare'):
+            with self.subTest(part=part):
+                s=Ledger('service',visit_kit=True)
+                s.phase(1)
+                drawing=next(e for e in s.visible('B3') if e.get('term')==part)
+                if part=='existing_spare':
+                    self.assertEqual(issue(s,'B2','publish',term=part,refs=[drawing['id']])['kind'],'declined')
+                    issue(s,'B3','forward',to=['B2'],refs=[drawing['id']])
+                issue(s,'B2','publish',term=part,refs=[drawing['id']])
+                issue(s,'A2','publish',term=part)
+                issue(s,'A6','book',term=part)
+                if part=='revised_spare':
+                    check=issue(s,'B1','check')
+                    self.assertEqual((check['truck_mount_mm'],check['required_mount_mm'],check['compatible']),
+                                     (60,72,False))
+                    self.assertEqual(issue(s,'A6','deliver')['kind'],'declined')
+                    self.assertEqual(issue(s,'A2','pick_visit_part',term=part)['kind'],'declined')
+                    pick=issue(s,'A3','pick_visit_part',term=part,refs=[check['id']])
+                    self.assertNotIn(pick['id'],[e['id'] for e in s.visible('B1')])
+                closed=issue(s,'A6','deliver')
+                self.assertEqual((closed['truck_part'],closed['drawing'],s.outcome),(part,drawing['id'],part))
+
+    def test_import_office_can_dispatch_after_the_exporter_changes_its_sample(self):
+        s=Ledger('technology',quantity_mapping=True)
+        s.phase(1)
+        intake=s.visible('B2')[0]
+        issue(s,'B2','publish',term='pieces',refs=[intake['id']])
+        issue(s,'A2','publish',term='cartons',refs=[s.visible('A2')[0]['id']])
+        mismatch=issue(s,'B4','check')
+        notice=issue(s,'B4','forward',refs=[mismatch['id']],to=['A3'])
+        draft=issue(s,'A3','stage_mapping',term='pieces',quantity=24,refs=[notice['id']])
+        self.assertFalse(issue(s,'B4','check')['compatible'])
+        issue(s,'A2','publish',term='pieces',refs=[draft['id']])
+        issue(s,'B6','book',term='pieces')
+        self.assertEqual(issue(s,'B6','deliver')['posted_pieces'],24)
+
+    def test_files_remain_usable_if_one_desk_holds_all_team_functions(self):
+        for case,flag in (('finance','payment_batch'),('technology','quantity_mapping'),('service','visit_kit')):
+            with self.subTest(case=case):
+                s=Ledger(case,n=1,rounds=3,**{flag:True})
+                s.phase(1)
+                term=s.case.preferred('A')
+                issue(s,'A1','book',term=term)
+                if case=='finance':
+                    proposed=issue(s,'A1','prepare_payment_batch',refs=[s.visible('A1')[0]['id']])
+                    issue(s,'A1','reserve')
+                    closed=issue(s,'A1','exercise',refs=[proposed['id']])
+                else:
+                    if case=='technology':
+                        draft=issue(s,'B1','stage_mapping',term=term,quantity=12)
+                        a_refs=[s.visible('A1')[0]['id']]
+                    else:
+                        draft=next(e for e in s.visible('B1') if e['kind']=='bracket_drawing' and e['term']==term)
+                        a_refs=[]
+                    issue(s,'A1','publish',term=term,refs=a_refs)
+                    issue(s,'B1','publish',term=term,refs=[draft['id']])
+                    closed=issue(s,'A1','deliver')
+                self.assertNotEqual(closed['kind'],'declined')
+                self.assertEqual(s.outcome,term)
+
     def test_paid_freight_and_prior_loading_ticket_can_be_credited_independently(self):
         s=Ledger('outbound',dock_file=True,call_shift=2,credit_file=True)
         original={e['source_receipt']:e for e in s.events if 'source_receipt' in e}

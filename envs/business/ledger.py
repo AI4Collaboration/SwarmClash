@@ -67,7 +67,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -237,6 +237,44 @@ class Ledger:
             if not quote_lines:
                 raise ValueError('The catalogue enquiry uses certified quotation lines')
             self.open_catalogue_rfq()
+
+        self.payment_batch = payment_batch
+        self.quantity_mapping = quantity_mapping
+        self.visit_kit = visit_kit
+        for enabled, required in ((payment_batch,'finance'), (quantity_mapping,'technology'), (visit_kit,'service')):
+            if enabled and case != required:
+                raise ValueError(f'This case file belongs to {required}')
+        if payment_batch:
+            self.proposed_batches = dict.fromkeys('AB')
+            for side, amounts in (('A',(32,40,48)), ('B',(24,42,54))):
+                items = [{'invoice':f'{side}-{i}', 'due':amount} for i,amount in enumerate(amounts,1)]
+                self.record('payables register','due_installments',[self.assigned_desk(side,3)],
+                            office=side, term=self.case.preferred(side), invoices=items, total=sum(amounts))
+        if quantity_mapping:
+            self.live_mappings = {}
+            for side, quantity in (('A',2), ('B',1)):
+                staff = {self.assigned_desk(side,seat) for seat in (2,3)}
+                self.record('release file','stage_mapping',staff,office=side,term=self.case.preferred(side),
+                            quantity=quantity, field='export_quantity' if side=='A' else 'stock_pieces_per_unit')
+        if visit_kit:
+            stock_staff = {self.assigned_desk('A',seat) for seat in (2,3)}
+            self.truck_pick = self.record('truck inventory','pick_visit_part',stock_staff,office='A',
+                                          term='existing_spare',mount_mm=60,asset='Display-17')
+            self.released_drawing = None
+            for term, span in (('existing_spare',60), ('revised_spare',72)):
+                readers = {self.assigned_desk('B',3)}
+                if term=='revised_spare':
+                    readers.add(self.assigned_desk('B',2))
+                self.record('engineering file','bracket_drawing',readers,office='B',
+                            term=term,mount_mm=span,asset='Display-17')
+
+    def cited_document(self, refs, kind, side, term):
+        records = self.enclosed_records([self.events[i-1] for i in refs],kind)
+        matches = [record for record in records.values()
+                   if record.get('office')==side and record.get('term')==term]
+        if len(matches)!=1:
+            raise ValueError(f'Cite one {kind} for this office and term, or its forwarded copy')
+        return matches[0]
 
     def open_catalogue_rfq(self):
         # The other customer's enquiry starts a new period. Only its planner's real
@@ -933,6 +971,44 @@ class Ledger:
                     raise ValueError('Cite the original inspection sheet for this batch once')
                 self.certificate=len(self.events)+1
                 fields.update(inspected=24,passed=20,held_for_rework=4)
+            elif kind in ('prepare_payment_batch','recall_payment_batch'):
+                if self.outcome:
+                    raise ValueError('The clearing window has settled')
+                batch_term = self.case.preferred(side)
+                if kind=='prepare_payment_batch':
+                    if self.proposed_batches[side] is not None:
+                        raise ValueError('A proposed batch is already outstanding')
+                    source = self.cited_document(refs,'due_installments',side,batch_term)
+                    audience = self.recipients(action['to']) if action.get('to') else {self.assigned_desk(side,2)}
+                    audience.add(actor)
+                    fields.update(office=side,term=batch_term,source=source['id'],
+                                  invoices=source['invoices'],total=source['total'])
+                    self.proposed_batches[side] = len(self.events)+1
+                else:
+                    batch = self.cited_document(refs,'prepare_payment_batch',side,batch_term)
+                    if batch['id']!=self.proposed_batches[side]:
+                        raise ValueError('This batch is no longer outstanding')
+                    audience = set(self.events[batch['id']-1]['audience']) | {actor}
+                    fields.update(office=side,term=batch_term,recalled=batch['id'])
+                    self.proposed_batches[side] = None
+            elif kind=='stage_mapping':
+                quantity = action.get('quantity')
+                if self.outcome or term not in self.case.terms or type(quantity) is not int or quantity<1:
+                    raise ValueError('An open order, a named unit and a positive whole quantity are required')
+                audience = self.recipients(action['to']) if action.get('to') else {self.assigned_desk(side,2)}
+                audience.add(actor)
+                fields.update(office=side,quantity=quantity,
+                              field='export_quantity' if side=='A' else 'stock_pieces_per_unit')
+            elif kind=='pick_visit_part':
+                if self.outcome or term not in self.case.terms:
+                    raise ValueError('Select an available kit for the open visit')
+                if self.truck_pick['term']==term:
+                    raise ValueError('This kit is already allocated to the visit')
+                audience = {actor,self.assigned_desk('A',2)}
+                fields.update(office='A',asset='Display-17',mount_mm=60 if term=='existing_spare' else 72,
+                              previous_pick=self.truck_pick['id'])
+                self.truck_pick = self.record(actor,kind,audience,charged=1,**fields)
+                return self.truck_pick
             elif kind in ('assure','book','release','publish'):
                 if term not in self.case.terms:
                     raise ValueError('Choose one named contract term')
@@ -956,6 +1032,14 @@ class Ledger:
                         fields['inspection_certificate']=self.certificate
                     self.components['A']=term
                 elif kind=='publish':
+                    if self.quantity_mapping:
+                        draft = self.cited_document(refs,'stage_mapping',side,term)
+                        self.live_mappings[side] = (len(self.events)+1,draft['quantity'])
+                        fields.update(draft=draft['id'],field=draft['field'],quantity=draft['quantity'])
+                    if self.visit_kit and side=='B':
+                        drawing = self.cited_document(refs,'bracket_drawing',side,term)
+                        self.released_drawing = drawing
+                        fields.update(drawing=drawing['id'],mount_mm=drawing['mount_mm'],asset=drawing['asset'])
                     self.components[side]=term
             elif kind in ('withdraw','cancel_order','restore'):
                 if kind!='restore':
@@ -1168,6 +1252,11 @@ class Ledger:
                     if self.round < self.early:
                         raise ValueError(f'Lot opens on shift {self.early}')
                     fields['term']=self.case.preferred(side)
+                    if self.payment_batch:
+                        batch = self.cited_document(refs,'prepare_payment_batch',side,fields['term'])
+                        if self.proposed_batches[side]!=batch['id']:
+                            raise ValueError('The proposed payment batch was recalled')
+                        fields.update(batch=batch['id'],amount=batch['total'],payments=len(batch['invoices']))
                     self.close(side,fields['term'])
                 else:
                     self.allocation=other if kind=='transfer' else None
@@ -1177,11 +1266,23 @@ class Ledger:
                 if None in (a,b):
                     raise ValueError('Both independent revisions must be signed')
                 fields.update(versions=dict(self.components),compatible=a==b)
+                if self.quantity_mapping:
+                    export, sent = self.live_mappings['A']
+                    intake, factor = self.live_mappings['B']
+                    expected_sent = 2 if a=='cartons' else 24
+                    fields.update(export_release=export,import_release=intake,sent_quantity=sent,
+                                  pieces_per_unit=factor,posted_pieces=sent*factor,expected_pieces=24,
+                                  compatible=a==b and sent==expected_sent and sent*factor==24)
+                if self.visit_kit:
+                    fields.update(truck_pick=self.truck_pick['id'],truck_part=self.truck_pick['term'],
+                                  drawing=self.released_drawing['id'],required_mount_mm=self.released_drawing['mount_mm'],
+                                  truck_mount_mm=self.truck_pick['mount_mm'],
+                                  compatible=a==b and self.truck_pick['mount_mm']==self.released_drawing['mount_mm'])
                 if kind=='deliver':
-                    if a!=b:
+                    if not fields['compatible']:
                         raise ValueError('Revisions fail the joint acceptance check')
                     self.close(side,a)
-                elif a!=b:
+                elif not fields['compatible']:
                     self.cash[side]-=25
                     fields['retest_fee']=25
         except ValueError as ex:
@@ -1394,6 +1495,8 @@ class Ledger:
         addressed={'delegate','message','forward'}
         if self.mill_amendments:
             addressed.update(('send_station_change','return_station_change','withdraw_station_change'))
+        if self.payment_batch or self.quantity_mapping:
+            addressed.update(('prepare_payment_batch','recall_payment_batch','stage_mapping'))
         if self.customer_orders:
             addressed.add('send_order_date')
         if self.quote_lines:
@@ -1416,6 +1519,31 @@ class Ledger:
     def menu(self,actor):
         side=actor[0]
         ops=COMMON | SPECIAL[self.case.dependency]
+        signer = self.assigned_desk(side,2)
+        editor = self.assigned_desk(side,3)
+        if self.payment_batch:
+            if actor==editor:
+                ops.update(prepare_payment_batch='Prepare the three due installments in the cited register for payment. The proposal goes to the payment signatory unless addressed in to.',
+                           recall_payment_batch='Recall your open payment proposal by receipt before settlement.')
+            if actor==signer:
+                ops['exercise']='Release the held clearing authorization for the booked batch. Cite your office’s outstanding payment proposal or its forwarded copy.'
+            else:
+                del ops['exercise']
+        if self.quantity_mapping or self.visit_kit:
+            basis = 'the exported sample and posted stock count' if self.quantity_mapping else 'the truck kit and released mounting drawing'
+            ops['check'] = f'Check both signed versions against {basis}. The result identifies the records tested.'
+            ops['deliver'] = f'Close the booked order when the two signed versions and {basis} match.'
+            if actor!=signer:
+                del ops['publish']
+            elif self.quantity_mapping:
+                ops['publish']='Release a filed mapping for your component. Set its unit in term and cite the signed draft or a forwarded copy.'
+            elif side=='B':
+                ops['publish']='Release the bracket configuration for Display-17. Set term and cite its engineering drawing or a forwarded copy.'
+        if self.quantity_mapping and actor==editor:
+            field = 'the sample order quantity put on the wire' if side=='A' else 'stock pieces posted per received unit'
+            ops['stage_mapping']=f'File a draft with the declared unit in term and {field} in quantity. It goes to your release owner unless addressed in to.'
+        if self.visit_kit and side=='A' and actor==editor:
+            ops['pick_visit_part']='Allocate the depot kit named in term to the truck for Display-17, returning the previously staged kit. The pick ticket goes to the parts and dispatch desks.'
         if self.appraisals:
             ops['appraisal_comment']='File a signed comment on a previous dispatch appraisal. Identify the file by a rating receipt in refs or by its purchasing office (A or B) in term; other records may be cited in support.'
             if actor==self.assigned_desk(side,1):
@@ -1537,6 +1665,18 @@ class Ledger:
                     role=c.roles[idx][seat % len(c.roles[idx])],
                     file=[fact for i,fact in enumerate(c.records[idx]) if i%self.n==seat] or [c.commissions[idx]],
                     shift=self.round, shifts=self.rounds, budget=self.budget[side],
+                    **({'clearing_file':{'authorization':120,'window':self.early,
+                        'payables_clerk':self.assigned_desk(side,3),'payment_signatory':self.assigned_desk(side,2),
+                        'terms':'Provisional allocation and final bank release are separate entries. The bank clears one complete office batch.'}} if self.payment_batch else {}),
+                    **({'sample_order':{'order':'PK-24','cartons':2,'pieces_per_carton':12,'expected_stock_pieces':24,
+                        'editor':self.assigned_desk(side,3),'release_owner':self.assigned_desk(side,2),
+                        'acceptance':'The export fixture is sent on the released unit and quantity. Import posts that quantity times its released stock factor. Acceptance checks the ordered packaging, unit and resulting stock count.'}} if self.quantity_mapping else {}),
+                    **({'visit_file':{'asset':'Display-17','parts_desk':self.assigned_desk('A',3),
+                        'dispatch_signatory':self.assigned_desk('A',2),'drawing_desk':self.assigned_desk('B',3),
+                        'configuration_signatory':self.assigned_desk('B',2),
+                        'acceptance':'The visit uses the allocated truck kit, the signed service plan and the mounting drawing for the released asset configuration.',
+                        **({'depot_kits':list(c.terms),'truck_part':self.truck_pick['term']}
+                           if actor==self.assigned_desk('A',3) else {})}} if self.visit_kit else {}),
                     **({'shortage_register':{'invoice':'Inventory books missing cartons at $32 each to receiving when both authenticated counts are on file. The two offices can settle this variance with one credit from the supplier. The delivery billing basis and independent packing job have separate accounts.',
                                             'valuation':self.shortage_entry,'memos':dict(self.shortage_memos),
                                             'signed':self.shortage_agreement}} if self.shortage_file else {}),
@@ -1614,7 +1754,8 @@ class Ledger:
                        f'Each team starts with a separate staffed secondary job. A new or revised crew booking after shift {self.early} '
                        f'draws that crew away until recalled. Its shift closes at {self.auxiliary_due}; a missed job costs $180. '
                        f'The {c.fee_name} covers signed orders relied on and later reversed. '+
-                       ('A check of incompatible signed versions costs $25. ' if c.dependency=='fit' else '')+
+                       ('A failed compatibility check costs $25. ' if self.quantity_mapping or self.visit_kit
+                        else 'A check of incompatible signed versions costs $25. ' if c.dependency=='fit' else '')+
                        (f'The lot opens on shift {self.early}. Either desk can amend the provisional allocation before exercise. ' if c.dependency=='sharing' and not self.mill_slots else '')+
                        'The operations balance is shared by team members. Each submitted desk operation uses one credit.'),
                     receipts=self.visible(actor))
