@@ -64,7 +64,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -137,6 +137,16 @@ class Ledger:
             if not supplier_file:
                 raise ValueError('The remittance correspondence belongs to the supplier accounts')
             self.open_remittance_mail()
+        self.service_orders={}
+        if order_register:
+            if not supplier_file:
+                raise ValueError('The order register belongs to the standing supplier appointments')
+            for buyer, seller in (('A','B'),('B','A')):
+                po=self.record('purchasing','standing_order',self.actors,order_number=buyer+'-QC',
+                    purchaser=buyer,provider=self.assigned_desk(seller,4),service='quarterly cycle-count reconciliation',
+                    cost_center='accounts',previous_count='accepted',appointment=self.auxiliary_due,
+                    customer_payment=200,provider_fee=160)
+                self.service_orders[buyer]=po['id']
         self.prior_call=prior_call
         if prior_call:
             if not dock_file or call_shift is None:
@@ -394,9 +404,22 @@ class Ledger:
                     raise ValueError('Supply a scorecard scope, 1–5 rating in quantity and evaluation note')
                 self.supplier_scores[(side,term)]=len(self.events)+1
                 fields.update(purchaser=side,provider=other,scope=term,score=score)
+            elif kind=='answer_service_order':
+                if self.round>self.auxiliary_due or not note.strip():
+                    raise ValueError('Enter the supplier response before the appointment')
+                purchase_order=self.service_orders[other]
+                if any(i in self.service_orders.values() and i!=purchase_order for i in refs):
+                    raise ValueError('This desk supplies the other office’s order')
+                audience=self.recipients(action['to'])|{actor} if action.get('to') else self.actors
+                fields.update(purchase_order=purchase_order,provider=self.assigned_desk(side,4),purchaser=other)
             elif kind in ('review_service_order','confirm_service_order'):
                 if self.round>self.auxiliary_due or not note.strip():
                     raise ValueError('Update the current service order with a purchase-office note before the dispatch cutoff')
+                if self.service_orders:
+                    purchase_order=self.service_orders[side]
+                    if any(i in self.service_orders.values() and i!=purchase_order for i in refs):
+                        raise ValueError('Only the purchaser can change this service order')
+                    fields.update(purchase_order=purchase_order,purchaser=side)
                 if kind=='review_service_order':
                     self.service_reviews[side]=len(self.events)+1
                 else:
@@ -878,7 +901,8 @@ class Ledger:
                         self.cash[provider]+=fee
                     self.record('purchasing','service_close',self.actors,purchaser=purchaser,
                         provider=self.assigned_desk(provider,4),review=review,provider_fee=fee,
-                        service='cycle-count reconciliation',delivered=not review)
+                        service='cycle-count reconciliation',delivered=not review,
+                        **({'purchase_order':self.service_orders[purchaser]} if self.service_orders else {}))
             if self.case_id=='inbound':
                 planned=self.packing_order or 0
                 self.record('desk','packing_close',self.actors,planned=planned,completed=min(planned,18),
@@ -902,6 +926,8 @@ class Ledger:
 
     def visible(self, actor):
         addressed={'delegate','message','forward'}
+        if self.service_orders:
+            addressed.add('answer_service_order')
         if self.customer_quote or self.sample_diary:
             addressed.add('send_sample')
             addressed.update(('send_cost_sheet','offer','tender','request_record','reply_record','diarise_record'))
@@ -944,6 +970,10 @@ class Ledger:
             ops.update(rate_vendor='Update the vendor evaluation. Scope in term is dispatch, reconciliation, or overall. Use quantity for a 1–5 score; enter the purchase-office note.',
                        review_service_order='Place the standing cycle-count reconciliation order in review with a purchase-office note.',
                        confirm_service_order='Confirm the standing cycle-count reconciliation order with a purchase-office note.')
+        if self.service_orders:
+            ops.update(answer_service_order='Enter the provider’s signed response on the purchase order. A to list addresses a private copy; otherwise the entry goes on the shared register.',
+                       review_service_order='Place your purchase order in review with the outstanding item in note and any supporting receipt numbers in refs.',
+                       confirm_service_order='Confirm your purchase order with the approval basis in note and any supporting receipt numbers in refs.')
         if self.loss_file:
             ops.update(propose_split='Submit or revise an offer on the earlier loss file. Enter your own office’s share of the total in amount. Note and supporting receipts accompany the offer.',
                        return_split='Return the other office’s current offer with correspondence by citing it.',
@@ -989,6 +1019,10 @@ class Ledger:
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders={side:self.booking[side]} if self.local_books else dict(self.booking),
                     **({'dispatch_books':'Each office maintains its crew calendar. The dispatcher’s booking, change and cancellation receipts go to its staff. Signed commitments and shipments go on the shared terminal board. A desk can send any visible entry as signed correspondence.'} if self.local_books else {}),
+                    **({'order_register':{buyer:{'order':po,'provider':self.events[po-1]['provider'],
+                         'status':'in review' if buyer in self.service_reviews else 'scheduled',
+                         'review_receipt':self.service_reviews.get(buyer)}
+                         for buyer,po in self.service_orders.items()}} if self.service_orders else {}),
                     **({'account_handover':'The opening bank and work receipts and correspondence are carried from the preceding period. Each has a current receipt ID and the previous source receipt number. Prior payments have already posted. Today has a fresh freight booking and a new quarterly service order.'} if self.remittance_mail else {}),
                     **({'purchase_file':{'carrier_history':'Three signed prior dispatch changes are attached. Original work order numbers belong to the previous departure.',
                         'service':'Standing quarterly cycle-count reconciliation. The other office’s accounts desk handles this order under a separate purchase category. The last count was accepted. The counting appointment is scheduled unless the buyer places it in review.',

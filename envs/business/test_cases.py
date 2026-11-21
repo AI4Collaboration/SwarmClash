@@ -62,6 +62,21 @@ class BusinessCases(unittest.TestCase):
         issue(s,'B1','withdraw')
         self.assertEqual([r['kind'] for r in s.visible('A2')],['forward','assure'])
 
+    def test_registered_supplier_reply_and_buyer_hold_name_the_same_order(self):
+        s=Ledger('outbound',dock_file=True,supplier_file=True,order_register=True,rounds=4);s.phase(1)
+        po,reverse=s.service_orders['A'],s.service_orders['B']
+        held=issue(s,'A1','review_service_order',refs=[po],note='Await appointment confirmation')
+        self.assertEqual(held['purchase_order'],po)
+        self.assertEqual(issue(s,'B4','confirm_service_order',refs=[po],note='confirmed')['kind'],'declined')
+        response=issue(s,'B4','answer_service_order',refs=[po],to=['A5'],note='Our crew is scheduled')
+        self.assertEqual(response['audience'],['A5','B4'])
+        self.assertEqual(s.view('A3')['order_register']['A']['status'],'in review')
+        self.assertFalse(any(e['id']==response['id'] for e in s.visible('A3')))
+        issue(s,'A5','confirm_service_order',refs=[po,response['id']],note='Crew confirmed')
+        s.phase(2);s.phase(3);s.settle_shift()
+        results=[e for e in s.events if e['kind']=='service_close']
+        self.assertEqual([(e['purchase_order'],e['provider_fee']) for e in results],[(po,160),(reverse,160)])
+
     def test_supplier_score_and_service_order_are_independent_decisions(self):
         s=Ledger('outbound',dock_file=True,rounds=4,supplier_file=True);s.phase(1)
         self.assertEqual([e['signer'] for e in s.events],['B2','B2','B1'])
