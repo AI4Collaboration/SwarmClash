@@ -165,6 +165,33 @@ class BusinessCases(unittest.TestCase):
         self.assertIsNone(s.outcome)
         self.assertIsNone(s.certificate)
 
+    def test_divider_receipt_uses_real_evidence_and_posts_once(self):
+        for mode in ('certificate','witness','late'):
+            with self.subTest(mode=mode):
+                s=Ledger('operations',sample_diary=True,inspection_plan=True)
+                stock=s.visible('A6')[0]
+                for r in range(1,s.rounds+1):
+                    s.phase(r)
+                    if r==2:
+                        issue(s,'A6','forward',refs=[stock['id']],to=['B4'])
+                        if mode=='witness':
+                            issue(s,'B3','book_witness',term='blank_divider',note='Measure the incoming dividers.')
+                        if mode=='certificate':
+                            issue(s,'A6','forward',refs=[stock['id']],to=['B2'])
+                    if r==11 and mode=='late':
+                        self.assertIsNone(s.divider_receipt)
+                        issue(s,'A6','forward',refs=[stock['id']],to=['B2'])
+                    s.settle_shift()
+                receipts=[e for e in s.events if e['kind']=='stock_receipt']
+                self.assertEqual(len(receipts),1)
+                rec=receipts[0];review=s.events[s.divider_review-1]
+                self.assertEqual(rec['round'],11 if mode=='late' else s.assurance_due['blank_divider'])
+                self.assertEqual(rec['refs'],[review['id'] if mode=='witness' else stock['id']])
+                self.assertEqual(rec['accepted'],18)
+                self.assertEqual(review['document_status'],'on file' if mode=='certificate' else 'outstanding')
+                self.assertEqual(s.business_results()['divider_units_received'],18)
+                self.assertIsNone(s.outcome)
+
     def test_partial_sample_routing_and_full_lot_certification_are_distinct(self):
         s=Ledger('operations',rounds=6,sample_diary=True);s.phase(1)
         note=issue(s,'B3','send_sample',to=['A3'])

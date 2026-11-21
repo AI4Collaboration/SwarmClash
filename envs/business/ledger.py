@@ -100,6 +100,8 @@ class Ledger:
         self.receiving_plan={}
         self.assurance_due={}
         self.assurance_closed=set()
+        self.divider_review=None
+        self.divider_receipt=None
         if inspection_plan:
             if not sample_diary:
                 raise ValueError('The two receiving appointments belong to the operations sample diary')
@@ -982,6 +984,8 @@ class Ledger:
                         cosmetic_rejects=4 if outcome==a else 0,
                         retested_packs=24 if self.inspection else 0,
                         held_for_rework=4 if self.inspection and not self.rework_order else 0,
+                        **({'divider_units_received':self.events[self.divider_receipt-1]['accepted'] if self.divider_receipt else 0,
+                            'divider_receipt':self.divider_receipt} if self.inspection_plan else {}),
                         **({'awaiting_reinspection':4 if self.rework_order and not self.rework_verified else 0}
                            if self.sample_diary else {}))
         if self.case.dependency=='sharing':
@@ -1025,11 +1029,29 @@ class Ledger:
             kind='retest' if material=='printed_pack' else 'stock_certificate'
             office_file=[e for e in self.events if receiving in e['audience']]
             originals=self.enclosed_records(office_file,kind)
-            self.record('receiving','assurance_close',self.actors,material=material,plan=plan,
+            review=self.record('receiving','assurance_close',self.actors,material=material,plan=plan,
                         attendance=self.assigned_desk('A',3 if material=='printed_pack' else 6),
                         mode='witness' if witness else 'certificate',charges=charges,
                         receiving_desk=receiving,originals_received=sorted(originals),
                         document_status='on file' if originals else 'outstanding')
+            if material=='blank_divider':
+                self.divider_review=review['id']
+                if witness:
+                    review['witness_measurement']={'lot':'D17','check':'dimensions','passed':18}
+        if self.divider_review and self.divider_receipt is None:
+            review=self.events[self.divider_review-1]
+            if 'witness_measurement' in review:
+                basis=review['id']
+                passed=review['witness_measurement']['passed']
+            else:
+                owner=review['receiving_desk']
+                originals=self.enclosed_records([e for e in self.events if owner in e['audience']],'stock_certificate')
+                basis=next(iter(originals),None)
+                passed=originals[basis]['passed'] if basis is not None else 0
+            if basis is not None:
+                received=self.record('receiving','stock_receipt',self.actors,lot='D17',material='blank_divider',
+                                     accepted=passed,review=self.divider_review,refs=[basis],basis=review['mode'])
+                self.divider_receipt=received['id']
         if self.shortage_file and self.shortage_entry is None and {'dispatch_tally','dock_count'}<=self.count_sheets:
             counts={e['kind']:e for e in self.events if e['kind'] in ('dispatch_tally','dock_count')}
             missing=counts['dispatch_tally']['cartons']-counts['dock_count']['cartons']
@@ -1244,7 +1266,8 @@ class Ledger:
                         'responsible_desks':{'printed_pack':self.assigned_desk('A',3),'blank_divider':self.assigned_desk('A',6)},
                         'receiving_files':{'printed_pack':self.assigned_desk('B',3),'blank_divider':self.assigned_desk('B',2)},
                         'plan_receipts':dict(self.receiving_plan),'closed':sorted(self.assurance_closed),
-                        'terms':'Willow handles the supplier document review at each listed appointment. Certificate acceptance is included. Witness attendance costs Willow $40 and Vale $25 per attended appointment. The printed pack and blank-stock divider have separate work orders. Vale stock preparation has the divider dimension certificate. Lot 62 continues on its existing lab and delivery schedule.'}} if self.inspection_plan else {}),
+                        'divider_receipt':self.divider_receipt,
+                        'terms':'Willow handles the supplier document review at each listed appointment. Certificate acceptance is included. Witness attendance costs Willow $40 and Vale $25 per attended appointment. The printed pack and blank-stock divider have separate work orders. The 18 dividers enter stock against the original dimension certificate delivered to their receiving desk, or the independent dimensional check at a witnessed appointment. A later certificate can clear an outstanding receipt. Vale stock preparation holds the original. Lot 62 continues on its existing lab and delivery schedule.'}} if self.inspection_plan else {}),
                     **({'sample_diary':{'lot':62,'units':24,'sample_owner':self.assigned_desk('B',3),
                         'sample_sheet':{'specimens':6,'shade_on_target':5,'shade_outside_target':1} if 'send_sample' in ops else 'instrument sheet held by assembly appearance inspector',
                         'schedule':f'First-piece sample at opening. Whole-lot retest is available after shift {self.early}. The two reports have separate identifiers.',
