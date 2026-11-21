@@ -59,6 +59,7 @@ class BusinessCases(unittest.TestCase):
         copy=issue(s,'A5','forward',refs=[po['id']],to=['B5'])
         date=issue(s,'B5','send_order_date',refs=[copy['id']],term='monday',to=['B2'])
         self.assertEqual((date['term'],date['original'],date['signer']),('friday',po['id'],po['signer']))
+        self.assertEqual((date['issued_on'],date['requested_ship_on']),('2026-06-01','2026-06-12'))
         self.assertNotIn('purchase_account',date)
         self.assertNotIn('commission_fee',date)
         self.assertEqual(date['audience'],['B2','B5'])

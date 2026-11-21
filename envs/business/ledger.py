@@ -201,7 +201,8 @@ class Ledger:
                 self.record(buyer,'customer_order',[self.assigned_desk(side,5)],
                     document=side+'-PO17',signer=buyer,commissioned_office=side,
                     term=self.case.preferred(side),item='Solstice display consignment',
-                    purchase_account=account,commission_fee=6000,revision='original')
+                    purchase_account=account,commission_fee=6000,revision='original',
+                    issued_on='2026-06-01',requested_ship_on='2026-06-12' if side=='A' else '2026-06-15')
 
     def open_freight_mail(self):
         path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-prior-21.json'
@@ -575,7 +576,7 @@ class Ledger:
                 original=next(iter(originals.values()))
                 audience=self.recipients(action.get('to'))|{actor}
                 fields.update(original=original['id'],**{key:original[key] for key in
-                              ('document','signer','commissioned_office','term','revision')})
+                              ('document','signer','commissioned_office','term','revision','issued_on','requested_ship_on')})
             elif kind=='send_quote_line':
                 if not refs and actor==self.assigned_desk(side,3):
                     signer=actor
