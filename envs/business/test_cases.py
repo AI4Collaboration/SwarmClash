@@ -18,6 +18,9 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual({buyer:f['score'] for buyer,f in s.appraisals.items()},{'A':3,'B':1})
         self.assertEqual(s.view('B1')['engagement'],'Harbor run / departure 42')
         self.assertEqual(s.view('B1')['performance_review']['departure'],41)
+        case_b=s.view('B1')['performance_review']['files']['B']
+        self.assertEqual((case_b['purchaser_name'],case_b['provider_name']),
+                         ('Beacon route carrier','Morrow dispatch warehouse'))
         self.assertTrue(all(e['departure']==41 for e in s.events))
         s.phase(1)
         a_rating=s.appraisals['A']['rating_receipt']

@@ -240,8 +240,10 @@ class Ledger:
                                 **{k:entry[k] for k in ('note','purchaser','provider','score','scope','term',
                                                         'empty','operating_cost','retention','refund') if k in entry})
             if entry['kind']=='rate_vendor':
-                self.appraisals[entry['purchaser']]={'score':entry['score'],'rating_receipt':exhibit['id'],
-                                                     'comments':[]}
+                buyer,provider=entry['purchaser'],entry['provider']
+                self.appraisals[buyer]={'purchasing_office':buyer,'purchaser_name':self.case.teams['AB'.index(buyer)],
+                                        'rated_provider':provider,'provider_name':self.case.teams['AB'.index(provider)],
+                                        'score':entry['score'],'rating_receipt':exhibit['id'],'comments':[]}
 
     def open_quality_history(self):
         path=Path(__file__).resolve().parents[2]/'docs/research/evidence/operations-files-96-24.json'
