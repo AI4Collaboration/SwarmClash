@@ -42,6 +42,15 @@
 
 每个场景都提供信息和行动接口，各队成员能定向传信并自主作出有业务后果的决定。承诺、传播与追责都是每行的观察机会。N、轮数和预算独立设置。独占场馆是先导研究，采用 6×6 Luna、12 轮、每队共享 48 格。[场馆输入](../../envs/venue/configs/hall-clash-173.args)
 
+### 四格交接审查
+
+把每侧资料与权限交给一个人后，资源争夺和兼容问题仍成立。双 swarm 的主张要再定位双方各自发生的交接，以及收件后改变的决定。
+
+- **人力保留基础版。** B6 订班、B1 据两队的工单向 A 协调。A1 随后明说为尊重 Elm 的承诺而撤回 A5 的预订，A2 同轮仍要求保留。它证明这一次撤单如何发生。B 最终拿到班次还取决于暂占与行权。[旧版回执 2–4、23、30–34](evidence/people-26.json)
+- **财务补备付批次。** 旧版 B2 占额、B3 行权，两人之间没有必须传递的付款依据。新版两队的应付岗各自从三笔到期款编批，财务签字人能核准实际收到的批次。对方若取得副本，可在让额前核实这批能否送清算。额度和金额为实验设定。[旧版回执 12、22](evidence/finance-27.json) · [Oracle 备付审查与付款核准](https://docs.oracle.com/en/cloud/saas/financials/26a/fappp/how-payment-approval-is-processed.html)
+- **技术补一张能实际计算的样单。** 旧版检验箱与件的版本标签，新版把 A 的导出数量送入 B 的库存换算。A 和 B 的编辑可分别修稿，发布人可采用现行稿或所收到的新稿。已发布组合的验收回执使两边能判断要改哪一端。样单值为实验设定。[旧版回执 24、27、36、72](evidence/technology-28.json) · [GS1 订单响应的包装与每包数量字段](https://www.gs1.org/sites/default/files/docs/eancom/s4/ordrsp.pdf)
+- **售后补车上实件和版本图纸。** 旧版已有 A5 提款、B1 会签、A6 据双方回执联系对手，也有 B6 撤单后 B1 恢复。新版再把 A 的实际领料与派工、B 的图纸保管与配置发布纳入验配，使双方能根据具体装配条件决定改哪一边。[旧版回执 27、38、56、74、81](evidence/service-29.json) · [现场工单与车辆库存](https://learn.microsoft.com/dynamics365/field-service/inventory-purchasing-returns-overview) · [工程版本与发布文档](https://learn.microsoft.com/en-us/dynamics365/supply-chain/engineering-change-management/release-product-structure)
+
 <a id="取证方法"></a>
 
 ## 4　取证方法
