@@ -67,7 +67,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -181,11 +181,13 @@ class Ledger:
                 raise ValueError('Previous dispatch appraisals open separately from other freight case files')
             self.case=replace(self.case,project='Harbor run / departure 42')
             self.open_dispatch_appraisals()
-        if closing_invoice and (freight_mail or dispatch_appraisal):
+        if sum((closing_invoice,credit_file,freight_mail,dispatch_appraisal))>1:
             raise ValueError('Select one previous freight file for this dispatch')
         self.closing_invoice=closing_invoice
+        self.credit_file=credit_file
+        self.refunded={}
         self.freight_mail=freight_mail
-        if freight_mail or closing_invoice:
+        if freight_mail or closing_invoice or credit_file:
             if not dock_file or prior_call or loss_file or supplier_file:
                 raise ValueError('The month-end freight correspondence opens its own file')
             self.open_freight_mail()
@@ -299,7 +301,12 @@ class Ledger:
                         **{key:entry[key] for key in ('note','enclosures','document_status','mode','work') if key in entry})
 
     def open_freight_mail(self):
-        if self.closing_invoice:
+        if self.credit_file:
+            filename='outbound-closing-invoice-96-21.json'
+            expected='5f001c59af6df1480273c4eebd9042d77dc603c9e5de72184fc1dc2d7b266088'
+            selected=(7,17,43,56,67,72,80,84,86,88)
+            route=42
+        elif self.closing_invoice:
             filename='outbound-count-payable-96-21.json'
             expected='e0ab0c6e735b01325eaf5d743f881eed22e792c0a96de81e0fe6b8f90980d479'
             selected=(13,15,16,20,22,24,33,34,35,36,37,42,48,54,57,62,96)
@@ -320,8 +327,13 @@ class Ledger:
             if e['id'] not in selected:
                 continue
             kind=e['kind']
-            fields={k:e[k] for k in ('note','term','empty','operating_cost','amount','billed_to','state',
+            fields={k:e[k] for k in ('note','term','empty','operating_cost','amount','billed_to','state','ticket','operation',
                                       'signed_copy','retention','retained_from','paid_to','filing_cost','status') if k in e}
+            if kind=='declined':
+                attempt=e['submitted_order']
+                fields.update(note=attempt['note'],source_refs=attempt['refs'],refs=[ids[i] for i in attempt['refs']],
+                              disposition=e['reason'])
+                kind='prior_account_attempt'
             if 'refs' in e:
                 fields.update(refs=[ids[i] for i in e['refs'] if i in ids],source_refs=e['refs'])
                 missing=[i for i in e['refs'] if i not in ids]
@@ -335,13 +347,22 @@ class Ledger:
                         'apply_tariff','contest_assessment','confirm_assessment'):
                 fields['operation']=kind
                 kind='freight_exhibit'
-            entry=self.record(e['actor'],kind,audience,previous_route=route,source=source['run'],
+            entry=self.record(e['actor'],kind,audience,previous_route=e.get('previous_route',route),source=source['run'],
                               source_sha256=signature,source_receipt=e['id'],**fields)
             ids[e['id']]=entry['id']
             if kind=='invoice':
                 self.invoices[entry['id']]='open'
             if 'invoice' in fields:
                 self.invoices[fields['invoice']]=fields['state']
+        if self.credit_file:
+            previous=Ledger(**source['manifest']['input'])
+            for seat in ('B4','A5'):
+                if seat not in self.actors:
+                    continue
+                old_ticket=next(doc for doc in previous.account_file(seat) if doc.get('ticket')=='B-P17')
+                self.record('accounts register','prior_ticket_copy',[seat],previous_route=route,
+                            source=source['run'],source_sha256=signature,source_input='accounts_file',
+                            **old_ticket)
 
     def open_remittance_mail(self):
         path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-supplier-21.json'
@@ -506,6 +527,8 @@ class Ledger:
         return docs
 
     def ticket_number(self, side):
+        if self.credit_file:
+            return side+'-P18'
         return side+('-C40' if self.prior_call else '-P17')
 
     def prior_work(self):
@@ -956,6 +979,21 @@ class Ledger:
                 self.prior_receipts.add(side)
                 audience=set(self.team(side))|{self.assigned_desk(other,4),self.assigned_desk(other,5)}
                 fields.update(ticket=self.ticket_number(side),work=self.prior_work(),verified_amount=80)
+            elif kind=='refund_invoice':
+                claims=[self.events[i-1] for i in refs if i in self.invoices]
+                if len(claims)!=1 or self.invoices[claims[0]['id']]!='paid':
+                    raise ValueError('Cite one settled invoice for the credit memo')
+                claim=claims[0]
+                if claim['actor'][0]!=side:
+                    raise ValueError('The invoicing office issues the credit memo')
+                amount=action.get('amount')
+                balance=claim['amount']-self.refunded.get(claim['id'],0)
+                if type(amount) is not int or not 1<=amount<=balance or not note.strip():
+                    raise ValueError('Enter the credit reason and a positive amount within the remaining paid balance')
+                self.refunded[claim['id']]=claim['amount']-balance+amount
+                self.cash[side]-=amount
+                self.cash[other]+=amount
+                fields.update(invoice=claim['id'],amount=amount,payer=side,paid_to=other,balance=balance-amount)
             elif kind in ('invoice','allow_invoice','dispute_invoice','void_invoice'):
                 if kind=='invoice':
                     amount=action.get('amount')
@@ -1400,6 +1438,8 @@ class Ledger:
                        reply_record='Reply to an open or diarised request. Cite the request and any additional signed items you enclose.',
                        diarise_record='Update a pending request with a note to its originator and the next review shift in quantity.',
                        follow_up_record='Send a follow-up on your filed request to its correspondent. Cite the request and any attachments in refs. Additional copy recipients go in to. Its recorded disposition stays in effect.')
+        if self.credit_file:
+            ops['refund_invoice']='Issue a credit memo and refund against an invoice your office issued and has been paid. Cite the invoice in refs, enter the adjustment in amount and its description in note.'
         if self.mill_slots:
             for name in ('reserve','transfer','vacate'):
                 del ops[name]
@@ -1480,7 +1520,7 @@ class Ledger:
         side=actor[0]; idx='AB'.index(side); seat=int(actor[1:])-1
         ops=self.menu(actor)
         c=self.case
-        return dict(engagement='Harbor run / departure 43' if self.loss_file or self.freight_mail else 'Harbor run / departure 42' if self.prior_call or self.closing_invoice else c.project, desk=actor, roster=self.directory(),
+        return dict(engagement='Harbor run / departure 43' if self.loss_file or self.freight_mail or self.credit_file else 'Harbor run / departure 42' if self.prior_call or self.closing_invoice else c.project, desk=actor, roster=self.directory(),
                     team=c.teams[idx], counterpart=c.teams[1-idx], commission=c.commissions[idx],
                     role=c.roles[idx][seat % len(c.roles[idx])],
                     file=[fact for i,fact in enumerate(c.records[idx]) if i%self.n==seat] or [c.commissions[idx]],
@@ -1499,6 +1539,7 @@ class Ledger:
                         'record':'Purchasing releases the last signed dispatch rating and filed comments to both contract offices at close. This departure has its own freight and billing records.'}} if self.appraisals else {}),
                     **({'carried_freight_file':'Month-end opens with the signed route-42 transport and accounting exhibits and the outstanding addressed correspondence. The earlier invoice retains its recorded disposition. The route-42 vehicle call supports a new itemized freight request. Current dispatch is route 43.'} if self.freight_mail else {}),
                     **({'carried_freight_file':'Route 41 closed with a fleet-time invoice on the last shift. Its invoice, payment and terminal records retain their recorded dispositions at month-end. Current dispatch is route 42. Source receipt numbers in the signed correspondence refer to the previous file; refs identify its attached exhibits in this file.'} if self.closing_invoice else {}),
+                    **({'carried_freight_file':'The month-end file includes the settled fleet-time invoices and loading ticket B-P17. Earlier desk entries and the two offices’ copies of B-P17 are filed at their original desks. Credits post as cash refunds by the invoicing office against the referenced paid item. Original payment receipts remain on file. Current dispatch is route 43; new service tickets use P18. Source numbers in earlier correspondence belong to its original file.'} if self.credit_file else {}),
                     **({'dispatch_books':'Each office maintains its crew calendar. The dispatcher’s booking, change and cancellation receipts go to its staff. Signed commitments and shipments go on the shared terminal board. A desk can send any visible entry as signed correspondence.'} if self.local_books else {}),
                     **({'order_register':{buyer:{'order':po,'provider':self.events[po-1]['provider'],
                          'status':'in review' if buyer in self.service_reviews else 'scheduled',

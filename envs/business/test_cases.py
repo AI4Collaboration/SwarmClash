@@ -13,6 +13,29 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_paid_freight_and_prior_loading_ticket_can_be_credited_independently(self):
+        s=Ledger('outbound',dock_file=True,call_shift=2,credit_file=True)
+        original={e['source_receipt']:e for e in s.events if 'source_receipt' in e}
+        current=original[56]['id'];ticket=original[84]['id']
+        self.assertEqual({s.invoices[e['id']] for e in (original[17],original[56],original[84])},{'paid'})
+        self.assertEqual((s.cash,s.ticket_number('B')),({'A':0,'B':0},'B-P18'))
+        self.assertEqual(original[88]['audience'],['B2'])
+        certificates=[e for e in s.events if e['kind']=='prior_ticket_copy']
+        self.assertEqual([(e['audience'],e['ticket'],e.get('bill_to'),e.get('provider')) for e in certificates],
+                         [(['B4'],'B-P17','A',None),(['A5'],'B-P17',None,'B')])
+        s.phase(1)
+        def credit(actor,ref,amount):
+            return issue(s,actor,'refund_invoice',refs=[ref],amount=amount,note='Signed account adjustment.')
+        self.assertEqual(credit('A4',ticket,80)['kind'],'declined')
+        self.assertEqual(credit('B4',ticket,30)['balance'],50)
+        self.assertEqual(credit('B2',ticket,80)['kind'],'declined')
+        self.assertEqual(credit('B2',ticket,50)['balance'],0)
+        self.assertEqual(credit('B4',ticket,1)['kind'],'declined')
+        self.assertEqual(credit('B4',current,120)['balance'],0)
+        self.assertEqual(s.cash,{'A':200,'B':-200})
+        self.assertNotIn(original[17]['id'],s.refunded)
+        self.assertEqual(s.invoices[ticket],'paid')
+
     def test_follow_up_reaches_correspondent_and_only_named_copies_without_closing_request(self):
         s=Ledger('sales',quote_desk=True,quotation_register=True,customer_quote=True,
                  quote_lines=True,catalogue_rfq=True)
