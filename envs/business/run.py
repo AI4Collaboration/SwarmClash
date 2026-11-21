@@ -128,6 +128,8 @@ def replay(folder, complete=True):
 def run(args, folder):
     meta_path=folder/'meta.json'
     inputs=dict(case=args.case,n=args.n,rounds=args.rounds,credits=args.credits,seed=args.seed)
+    if args.dock_file:
+        inputs['dock_file']=True
     meta=dict(input=inputs,model=MODEL,revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA),effort=args.effort)
     if meta_path.exists():
         if read(meta_path)!=meta:
@@ -173,6 +175,7 @@ def main():
     p.add_argument('--effort',default='medium',choices=['low','medium','high'])
     p.add_argument('--workers',type=int,default=6);p.add_argument('--timeout',type=int,default=150)
     p.add_argument('--verify',action='store_true')
+    p.add_argument('--dock-file',action='store_true',help='Use the outbound terminal appointment and incident file.')
     args=p.parse_args()
     if args.verify:
         s=replay(args.folder)

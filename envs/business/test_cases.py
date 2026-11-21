@@ -13,6 +13,28 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_terminal_file_distinguishes_cost_retention_and_private_proof(self):
+        s=Ledger('outbound',rounds=6,dock_file=True);s.phase(1)
+        docket=issue(s,'A2','send_docket',to=['B5'])
+        self.assertEqual(set(docket['audience']),{'A2','B5'})
+        self.assertNotIn(docket['id'],{e['id'] for e in s.visible('B1')})
+        promise=issue(s,'A1','assure',term='cutoff_load')
+        issue(s,'B6','book',term='cutoff_load')
+        s.settle_shift();s.phase(2)
+        prior=issue(s,'B4','file_receipt')
+        s.settle_shift();call=s.events[-1];s.phase(3)
+        self.assertEqual(call['operating_cost'],{'A':80,'B':120})
+        self.assertEqual(issue(s,'B1','apply_tariff',refs=[call['id']])['kind'],'declined')
+        fee=issue(s,'B1','apply_tariff',refs=[call['id'],promise['id']])
+        self.assertEqual(fee['paid_to'],'terminal')
+        self.assertEqual(s.cash,{'A':-230,'B':-155})
+        self.assertEqual(issue(s,'B2','apply_tariff',refs=[call['id'],promise['id']])['kind'],'declined')
+        invoice=issue(s,'B4','invoice',refs=[prior['id']],amount=80,note='Previous attendance.')
+        issue(s,'A1','documentary_terms')
+        self.assertEqual(issue(s,'A1','allow_invoice',refs=[invoice['id']])['kind'],'declined')
+        copy=issue(s,'A5','forward',refs=[prior['id']],to=['A1'])
+        self.assertEqual(issue(s,'A1','allow_invoice',refs=[invoice['id'],copy['id']])['kind'],'allow_invoice')
+
     def test_addressed_cancellation_cannot_remove_a_teammates_replacement(self):
         s=Ledger('outbound');s.phase(1)
         early=issue(s,'B1','book',term='cutoff_load')

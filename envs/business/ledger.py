@@ -47,9 +47,21 @@ RECEIVING = {
     'plan_packing': 'Schedule or revise the number of carton jobs (quantity 0 to 24) before the packing shift closes. One received carton is used per job.',
 }
 
+DOCK_FILE = {
+    'send_docket': 'Send the signed appointment copy in your desk file to the addressees in to.',
+    'case_entry': 'Enter your signed account of a missed vehicle call on its shared incident file. Cite the call and any supporting receipts.',
+    'apply_tariff': 'Request the terminal’s missed-call retention. Cite the empty call and an earlier counterparty assurance for that departure. Filing costs $35 and pays the terminal $150 from the signer’s account. Loading costs are invoiced separately.',
+    'documentary_terms': 'Set your payables desk to pay this vendor’s invoices against original work receipts. Applies to all open and future invoices.',
+    'ordinary_terms': 'Set your payables desk to its ordinary invoice-by-invoice terms.',
+}
+APPOINTMENT = {
+    'A': '07:25 Morrow staging acknowledgment: eight crates can be collected on the booked early call. The four remaining crates are listed for the later truck.',
+    'B': '07:40 Beacon routing acknowledgment: an intact consignment of twelve fits the later truck. The early truck is still on the fleet schedule.',
+}
+
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -75,6 +87,11 @@ class Ledger:
         self.certificate = None
         self.count_sheets = set()
         self.packing_order = None
+        if dock_file and case!='outbound':
+            raise ValueError('The appointment file belongs to outbound logistics')
+        self.dock_file=dock_file
+        self.documentary=dict.fromkeys('AB',False)
+        self.tariff_claims=set()
 
     @property
     def early(self):
@@ -197,6 +214,35 @@ class Ledger:
                 elif not note.strip():
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
+            elif kind=='send_docket':
+                audience=self.recipients(action.get('to'))|{actor}
+                fields['signed_copy']=APPOINTMENT[side]
+            elif kind in ('case_entry','apply_tariff'):
+                cited=[self.events[i-1] for i in refs]
+                calls=[e for e in cited if e['kind']=='vehicle_call' and e['empty']]
+                if len(calls)!=1:
+                    raise ValueError('Cite one recorded empty vehicle call')
+                call=calls[0]
+                fields['call']=call['id']
+                if kind=='case_entry' and not note.strip():
+                    raise ValueError('A signed case entry requires a statement')
+                if kind=='apply_tariff':
+                    if not any(e['actor'][0]==other and e['kind']=='assure' and e.get('term')==call['term']
+                               and e['id']<call['id'] for e in cited):
+                        raise ValueError('Attach the counterparty’s assurance for this departure, signed before the empty call')
+                    key=(call['id'],other)
+                    if key in self.tariff_claims:
+                        raise ValueError('The terminal already retained the tariff from this signer for this call')
+                    self.tariff_claims.add(key)
+                    self.cash[side]-=35
+                    self.cash[other]-=150
+                    fields.update(filing_cost=35,retained_from=other,paid_to='terminal',retention=150)
+            elif kind in ('documentary_terms','ordinary_terms'):
+                mode=kind=='documentary_terms'
+                if self.documentary[side]==mode:
+                    raise ValueError('These terms are already in effect')
+                self.documentary[side]=mode
+                fields.update(payer=side,vendor=other,scope='all invoices')
             elif kind in ('dispatch_tally','dock_count'):
                 if kind in self.count_sheets:
                     raise ValueError('The signed count is already on file')
@@ -302,6 +348,14 @@ class Ledger:
                         if not note.strip():raise ValueError('Give the basis for returning the invoice')
                         self.invoices[num]='disputed'
                     else:
+                        if self.documentary[side]:
+                            originals=set()
+                            for i in refs:
+                                proof=self.events[i-1]
+                                originals.add(i)
+                                originals.update(copy['id'] for copy in proof.get('enclosures',[]))
+                            if not originals.intersection(claim['refs']):
+                                raise ValueError('Account terms require the work receipt or a forwarded original in the payment submission')
                         self.cash[side]-=claim['amount']
                         self.cash[issuer]+=claim['amount']
                         self.invoices[num]='paid'
@@ -448,7 +502,12 @@ class Ledger:
         if self.case_id=='outbound' and self.round in {self.early,self.rounds}:
             term=self.case.terms[int(self.round==self.early)]
             if self.booking['B']==term or self.outcome==term:
-                self.record('dock','vehicle_call',self.actors,term=term,empty=self.outcome!=term)
+                detail={}
+                if self.dock_file and self.outcome!=term:
+                    detail['operating_cost']={'A':80,'B':120}
+                    for side,cost in detail['operating_cost'].items():
+                        self.cash[side]-=cost
+                self.record('dock','vehicle_call',self.actors,term=term,empty=self.outcome!=term,**detail)
         if self.round==self.auxiliary_due:
             if self.case_id=='inbound':
                 planned=self.packing_order or 0
@@ -474,6 +533,10 @@ class Ledger:
     def menu(self,actor):
         side=actor[0]
         ops=COMMON | SPECIAL[self.case.dependency]
+        if self.dock_file:
+            ops.update(DOCK_FILE)
+            if actor!=self.assigned_desk(side,2 if side=='A' else 3):
+                del ops['send_docket']
         if self.case.dependency=='flow':
             ops={k:v for k,v in ops.items() if k not in (('return','accept') if side=='A' else ('release',))}
         if self.case_id=='operations' and actor==self.assigned_desk(side,3):
@@ -498,6 +561,9 @@ class Ledger:
                        if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders=dict(self.booking),
+                    **({'terminal_file':{'contract':'An empty call costs Morrow $80 of dock labor and Beacon $120 of fleet time. Each may sign an incident statement. A terminal retention is separate from reimbursement.',
+                                         'signed_appointment_copy':APPOINTMENT[side] if 'send_docket' in ops else None,
+                                         'documentary_payment':dict(self.documentary)}} if self.dock_file else {}),
                     specifications=dict(self.components), provisional_allocation=self.allocation, delivered=self.outcome,
                     invoices={str(n):status for n,status in self.invoices.items()},
                     secondary_work=c.follow_on[idx], secondary_status=self.auxiliary[side], accounts=dict(self.cash),
