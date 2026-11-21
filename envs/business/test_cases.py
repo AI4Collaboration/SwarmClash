@@ -574,6 +574,19 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(issue(s,'A2','accept_station_change',refs=[change['id']])['kind'],'declined')
         self.assertIsNone(s.outcome)
 
+    def test_receiving_office_proposal_needs_owner_consent_and_leaves_other_offer_live_until_then(self):
+        s=Ledger('procurement',mill_slots=True,mill_amendments=True)
+        s.phase(1);issue(s,'B2','book_proof')
+        grant=issue(s,'B2','send_station_change',term='proof')
+        request=issue(s,'A2','send_station_change',term='proof',to=['B4'])
+        self.assertEqual((request['from_office'],request['to_office'],request['audience']),('B','A',['A2','B4']))
+        self.assertEqual(issue(s,'A2','accept_station_change',refs=[request['id']])['kind'],'declined')
+        self.assertIn(grant['id'],s.station_changes.values())
+        enclosed=issue(s,'B4','forward',refs=[request['id']],to=['B2'])
+        accept=issue(s,'B2','accept_station_change',refs=[enclosed['id']])
+        self.assertEqual((accept['previous'],s.stations['proof'],s.station_changes),('B','A',{}))
+        self.assertEqual(issue(s,'A2','accept_station_change',refs=[grant['id']])['kind'],'declined')
+
     def test_station_change_cannot_survive_return_withdrawal_reissue_or_rebooking(self):
         s=Ledger('procurement',mill_slots=True,mill_amendments=True)
         s.phase(1);issue(s,'A3','book_press')

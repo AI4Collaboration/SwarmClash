@@ -1103,32 +1103,34 @@ class Ledger:
                     self.business_clock(current)
                     self.close(side,current)
             elif kind=='send_station_change':
-                if term not in self.stations or self.stations[term]!=side or actor!=self.station_desk(side,term):
-                    raise ValueError('The current scheduling desk signs changes to its booked station')
+                if term not in self.stations or not self.stations[term] or actor!=self.station_desk(side,term):
+                    raise ValueError('A scheduling desk can propose a change for its station once it is booked')
                 recipients=self.recipients(action['to']) if action.get('to') else {self.station_desk(other,term)}
                 if not recipients.intersection(self.team(other)):
-                    raise ValueError('Address the booking change to a contact in the receiving office')
+                    raise ValueError('Address the booking change to a contact in the other office')
                 audience=recipients|{actor}
-                fields.update(station=term,from_office=side,to_office=other)
-                self.station_changes[term]=len(self.events)+1
+                holder=self.stations[term]
+                fields.update(station=term,from_office=holder,to_office=other if holder==side else side)
+                self.station_changes[term,side]=len(self.events)+1
             elif kind in ('accept_station_change','return_station_change','withdraw_station_change'):
                 changes=self.enclosed_records([self.events[i-1] for i in refs],'send_station_change')
-                pending=[e for e in changes.values() if self.station_changes.get(e['station'])==e['id']]
+                pending=[e for e in changes.values() if self.station_changes.get((e['station'],e['actor'][0]))==e['id']]
                 if len(pending)!=1:
                     raise ValueError('Cite the current signed station change or its forwarded copy')
                 change=pending[0]
                 station=change['station']
-                owner=change['from_office']
-                authorized_side=owner if kind=='withdraw_station_change' else change['to_office']
-                if side!=authorized_side or actor!=self.station_desk(side,station):
+                issuer=change['actor'][0]
+                required_issuer=side if kind=='withdraw_station_change' else other
+                if issuer!=required_issuer or actor!=self.station_desk(side,station):
                     raise ValueError('The scheduling desk for this office and station signs this disposition')
                 fields.update(station=station,change=change['id'])
                 if kind=='accept_station_change':
-                    self.stations[station]=side
-                    fields.update(previous=owner,bookings=dict(self.stations))
+                    self.stations[station]=change['to_office']
+                    fields.update(previous=change['from_office'],bookings=dict(self.stations))
+                    self.station_changes.pop((station,side),None)
                 else:
                     audience=set(self.events[change['id']-1]['audience'])|{actor}
-                del self.station_changes[station]
+                del self.station_changes[station,issuer]
             elif self.mill_slots and kind in ('book_proof','book_press','release_proof','release_press'):
                 verb,station=kind.split('_')
                 holder=self.stations[station]
@@ -1140,7 +1142,8 @@ class Ledger:
                 if verb=='book' and holder==side:
                     raise ValueError('This office already holds the slot')
                 self.stations[station]=side if verb=='book' else None
-                self.station_changes.pop(station,None)
+                for office in 'AB':
+                    self.station_changes.pop((station,office),None)
                 fields.update(station=station,bookings=dict(self.stations))
             elif self.mill_slots and kind=='exercise':
                 if self.round<self.early or any(s!=side for s in self.stations.values()):
@@ -1449,9 +1452,9 @@ class Ledger:
                     ops['release_'+station]=f'Release this office’s {station} station booking.'
             ops['exercise']='Place your work order when both station bookings are held by this office and the mill opens.'
             if self.mill_amendments and actor in (self.station_desk(side,'proof'),self.station_desk(side,'press')):
-                ops.update(send_station_change='Sign a change of your booked station to the other office. Use proof or press in term; to names its contact and any copies. Without a contact it goes to the other scheduling desk. A new change replaces the pending one for that station.',
-                           accept_station_change='Countersign a current change for your station by receipt or forwarded copy. The booking passes to your office.',
-                           return_station_change='Return a current change for your station to the issuing office by receipt, with any correspondence in note.',
+                ops.update(send_station_change='Propose moving a booked station from its current office to the other. Either scheduling desk can initiate. Use proof or press in term; to names a contact in the other office and any copies. The default contact is its scheduler. Your new proposal replaces your pending one.',
+                           accept_station_change='Countersign the other office’s current proposal for your station, by receipt or forwarded copy. The booking passes to the office named in the change.',
+                           return_station_change='Return the other office’s current proposal for your station by receipt, with any correspondence in note.',
                            withdraw_station_change='Withdraw your current signed station change by receipt.')
         if self.supplier_file:
             ops.update(rate_vendor='Update the vendor evaluation. Scope in term is dispatch, reconciliation, or overall. Use quantity for a 1–5 score; enter the purchase-office note.',
