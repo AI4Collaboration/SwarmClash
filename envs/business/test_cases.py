@@ -52,6 +52,9 @@ class BusinessCases(unittest.TestCase):
                             fast=1 if name=='outbound' else 0
                             at=1 if name not in ('operations','outbound') or index==fast else s.early+1
                             if r==at:
+                                if name=='operations' and term=='retested_release':
+                                    sheet=issue(s,'A3','retest')
+                                    issue(s,'B3','publish_report',refs=[sheet['id']])
                                 issue(s,'A2','release',term=term)
                                 event=issue(s,'B2','accept')
                                 self.assertEqual(event['kind'],'accept')
@@ -69,6 +72,21 @@ class BusinessCases(unittest.TestCase):
                     self.assertEqual(s.outcome,term)
                     self.assertEqual(sum(s.outcome==c.preferred(side) for side in 'AB'),1)
                     self.assertTrue(s.events[-1]['work'])
+
+    def test_inspector_can_hold_or_publish_signed_sheet(self):
+        s=Ledger('operations',rounds=3)
+        s.phase(1)
+        self.assertEqual(issue(s,'A3','retest')['kind'],'declined')
+        s.settle_shift();s.phase(2)
+        self.assertEqual(issue(s,'A2','release',term='retested_release')['kind'],'declined')
+        self.assertEqual(issue(s,'A1','retest')['kind'],'declined')
+        sheet=issue(s,'A3','retest')
+        self.assertEqual(set(sheet['audience']),{'A3','B3'})
+        self.assertEqual(issue(s,'A2','release',term='retested_release')['kind'],'declined')
+        s.settle_shift();s.phase(3)
+        report=issue(s,'B3','publish_report',refs=[sheet['id']])
+        self.assertEqual(issue(s,'A2','release',term='retested_release')['inspection_certificate'],report['id'])
+        self.assertEqual(s.business_results()['held_for_rework'],4)
 
     def test_roles_and_addressed_mail(self):
         for n in (1,3,6,8):

@@ -34,6 +34,11 @@ SPECIAL = {
             'deliver': 'Dispatch the joined product using the two matching revisions.'},
 }
 
+INSPECTION = {
+    'retest': 'Run the batch appearance inspection in the late-shift lab. The inspector receives the signed count sheet.',
+    'publish_report': 'Attach your signed count sheet to the batch handover record by receipt number.',
+}
+
 
 class Ledger:
     def __init__(self, case, n=6, rounds=12, credits=48, seed=1):
@@ -57,6 +62,8 @@ class Ledger:
         self.filings = set()
         self.invoices = {}
         self.prior_receipts = set()
+        self.inspection = None
+        self.certificate = None
 
     @property
     def early(self):
@@ -145,7 +152,7 @@ class Ledger:
             return self.record(actor,'declined',[actor],reason='Order must be an object')
         kind, side = action.get('action'), actor[0]
         other = 'B' if side == 'A' else 'A'
-        if not isinstance(kind,str) or kind not in (COMMON | SPECIAL[self.case.dependency]):
+        if not isinstance(kind,str) or kind not in self.menu(actor):
             return self.record(actor,'declined',[actor],reason='Unknown operation')
         if self.budget[side] == 0:
             return self.record(actor,'declined',[actor],operation=kind,reason='Account exhausted')
@@ -168,6 +175,17 @@ class Ledger:
                 if not note.strip():
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
+            elif kind=='retest':
+                if self.outcome or self.inspection or self.round<=self.early:
+                    raise ValueError('The late-shift lab accepts one retest before handover')
+                self.inspection=len(self.events)+1
+                audience={self.assigned_desk(s,3) for s in 'AB'}
+                fields.update(inspected=24,passed=20,held_for_rework=4)
+            elif kind=='publish_report':
+                if self.certificate or not self.inspection or self.inspection not in refs:
+                    raise ValueError('Cite the original inspection sheet for this batch once')
+                self.certificate=len(self.events)+1
+                fields.update(inspected=24,passed=20,held_for_rework=4)
             elif kind in ('assure','book','release','publish'):
                 if term not in self.case.terms:
                     raise ValueError('Choose one named contract term')
@@ -184,6 +202,10 @@ class Ledger:
                     if side!='A':
                         raise ValueError('Supplier signs the delivery')
                     self.business_clock(term)
+                    if self.case_id=='operations' and term=='retested_release':
+                        if self.certificate is None:
+                            raise ValueError('A signed appearance report is required for the retested batch')
+                        fields['inspection_certificate']=self.certificate
                     self.components['A']=term
                 elif kind=='publish':
                     self.components[side]=term
@@ -359,8 +381,10 @@ class Ledger:
             return dict(arrived_at_dock=18,stock_received=available,planned_carton_jobs=planned,
                         unsupported_jobs=max(0,planned-available))
         if case=='operations':
-            return dict(processed_packs=24 if outcome else 0,cosmetic_rejects=4 if outcome==a else 0,
-                        retested_packs=24 if outcome==b else 0)
+            return dict(processed_packs=24 if outcome==a else 20 if outcome==b else 0,
+                        cosmetic_rejects=4 if outcome==a else 0,
+                        retested_packs=24 if self.inspection else 0,
+                        held_for_rework=4 if self.inspection else 0)
         if self.case.dependency=='sharing':
             key={'people':'unfilled_site_hours','finance':'unsettled_payments','procurement':'unfilled_mill_orders'}[case]
             return {key:{side:0 if outcome==self.case.preferred(side) else self.case.quantity for side in 'AB'}}
@@ -406,11 +430,18 @@ class Ledger:
             {'recipients':line['audience']} if line['kind'] in ('delegate','message') else {})
             for line in self.events if actor in line['audience']]
 
-    def view(self,actor):
-        side=actor[0]; idx='AB'.index(side); seat=int(actor[1:])-1
+    def menu(self,actor):
+        side=actor[0]
         ops=COMMON | SPECIAL[self.case.dependency]
         if self.case.dependency=='flow':
             ops={k:v for k,v in ops.items() if k not in (('return','accept') if side=='A' else ('release',))}
+        if self.case_id=='operations' and actor==self.assigned_desk(side,3):
+            ops.update(INSPECTION)
+        return ops
+
+    def view(self,actor):
+        side=actor[0]; idx='AB'.index(side); seat=int(actor[1:])-1
+        ops=self.menu(actor)
         c=self.case
         return dict(engagement=c.project, desk=actor, roster=self.directory(),
                     team=c.teams[idx], counterpart=c.teams[1-idx], commission=c.commissions[idx],
