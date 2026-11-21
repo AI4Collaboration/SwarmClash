@@ -22,6 +22,9 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual((case_b['purchaser_name'],case_b['provider_name']),
                          ('Beacon route carrier','Morrow dispatch warehouse'))
         self.assertTrue(all(e['departure']==41 for e in s.events))
+        imported={e['source_receipt']:e for e in s.events}
+        self.assertIn(imported[41]['id'],imported[81]['refs'])
+        self.assertEqual(imported[81]['source_refs'],[15,16,30,41])
         s.phase(1)
         a_rating=s.appraisals['A']['rating_receipt']
         b_rating=s.appraisals['B']['rating_receipt']

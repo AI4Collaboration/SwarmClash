@@ -229,16 +229,20 @@ class Ledger:
         if signature!='f8225db6d1392efed9f44b2d6c7208c02e43e2df4ed11a02617889e6923c1983':
             raise ValueError('Previous dispatch evaluations have changed')
         source=json.loads(raw)
+        exhibits={}
         for entry in source['receipts']:
             if entry['id'] not in (15,16,28,29,30,33,41,54,58,74,75,76,81):
                 continue
             if entry['audience']!='all':
                 raise ValueError('Only publicly filed records belong in the joint appraisal')
+            original_refs=entry.get('refs',[])
             exhibit=self.record('purchasing','appraisal_exhibit',self.actors,period='previous dispatch',departure=41,
                                 filed_by=entry['actor'],record_type=entry['kind'],source=source['run'],
                                 source_sha256=signature,source_receipt=entry['id'],
+                                source_refs=original_refs,refs=[exhibits[number] for number in original_refs],
                                 **{k:entry[k] for k in ('note','purchaser','provider','score','scope','term',
                                                         'empty','operating_cost','retention','refund') if k in entry})
+            exhibits[entry['id']]=exhibit['id']
             if entry['kind']=='rate_vendor':
                 buyer,provider=entry['purchaser'],entry['provider']
                 self.appraisals[buyer]={'purchasing_office':buyer,'purchaser_name':self.case.teams['AB'.index(buyer)],
