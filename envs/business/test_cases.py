@@ -27,6 +27,28 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.view('A2')['correspondence_register'],{'2':'answered'})
         self.assertEqual(issue(s,'A3','reply_record',refs=[2],note='again')['kind'],'declined')
 
+    def test_historical_private_mail_does_not_leak_to_new_or_unstaffed_seats(self):
+        for n in (1,3,8):
+            sales=Ledger('sales',n=n,quote_desk=True,quotation_register=True)
+            freight=Ledger('outbound',n=n,dock_file=True,supplier_file=True,remittance_mail=True)
+            for s in (sales,freight):
+                self.assertTrue(all(set(e['audience'])<=set(s.actors) for e in s.events))
+            self.assertFalse(any(e.get('source_receipt')==9 for e in sales.visible('A1')))
+            if n>=3:
+                self.assertTrue(any(e.get('source_receipt')==9 for e in sales.visible('A3')))
+            if n==8:
+                self.assertFalse(any(e.get('source_receipt')==107 for e in freight.visible('B8')))
+
+    def test_carry_forward_matches_two_opposite_invoices_and_private_mail(self):
+        s=Ledger('outbound',dock_file=True,supplier_file=True,remittance_mail=True);s.phase(1)
+        opening={e['source_receipt']:e for e in s.events if e['source']=='outbound-supplier-21'}
+        self.assertEqual(s.invoices,{opening[73]['id']:'disputed',opening[76]['id']:'paid'})
+        self.assertEqual(opening[107]['audience'],['A4','A5','B2'])
+        self.assertEqual(opening[104]['enclosures'][0]['id'],opening[65]['id'])
+        r=issue(s,'B4','allow_invoice',refs=[opening[73]['id'],opening[65]['id']])
+        self.assertEqual((r['state'],s.cash),('paid',{'A':80,'B':-80}))
+        self.assertEqual(issue(s,'A4','allow_invoice',refs=[opening[76]['id']])['kind'],'declined')
+
     def test_separate_books_preserve_addressed_copies_and_shared_commitments(self):
         s=Ledger('outbound',dock_file=True,local_books=True);s.phase(1)
         order=issue(s,'B2','book',term='cutoff_load')

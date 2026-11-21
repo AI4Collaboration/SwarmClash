@@ -64,7 +64,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -132,6 +132,11 @@ class Ledger:
         self.supplier_scores={}
         if supplier_file:
             self.open_supplier_file()
+        self.remittance_mail=remittance_mail
+        if remittance_mail:
+            if not supplier_file:
+                raise ValueError('The remittance correspondence belongs to the supplier accounts')
+            self.open_remittance_mail()
         self.prior_call=prior_call
         if prior_call:
             if not dock_file or call_shift is None:
@@ -145,9 +150,37 @@ class Ledger:
         self.quotation_register=quotation_register
         self.requests={}
         if quotation_register:
-            if not quote_desk or n<3:
-                raise ValueError('The quotation correspondence names the second and third seats')
+            if not quote_desk:
+                raise ValueError('The quotation correspondence belongs to the sales desks')
             self.open_quotation_correspondence()
+
+    def open_remittance_mail(self):
+        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-supplier-21.json'
+        raw=path.read_bytes();signature=hashlib.sha256(raw).hexdigest()
+        if signature!='b708e4208ef0a0c388ad1fb496bf7d6379af72a7fa646e63636f157d5f83dd4f':
+            raise ValueError('The remittance handover has changed')
+        source=json.loads(raw); imported={}
+        for e in source['receipts']:
+            if e['id'] not in (64,65,73,76,88,91,104,107):
+                continue
+            audience=self.actors if e['audience']=='all' else set(self.actors).intersection(e['audience'])
+            fields={k:e[k] for k in ('amount','note','ticket','work','verified_amount','billed_to','state') if k in e}
+            if 'refs' in e:
+                fields['refs']=[imported[i]['id'] for i in e['refs']]
+            if 'enclosures' in e:
+                fields['enclosures']=[{k:v for k,v in imported[c['id']].items() if k not in ('audience','charged')}
+                                      for c in e['enclosures']]
+            if 'invoice' in e:
+                fields['invoice']=imported[e['invoice']]['id']
+            record=self.record(e['actor'],e['kind'],audience,**fields,source=source['run'],
+                               source_sha256=signature,source_receipt=e['id'])
+            imported[e['id']]=record
+            if e['kind']=='file_receipt':
+                self.prior_receipts.add(e['actor'][0])
+            if e['kind']=='invoice':
+                self.invoices[record['id']]='open'
+            if 'invoice' in fields:
+                self.invoices[fields['invoice']]=fields['state']
 
     def open_supplier_file(self):
         path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-21-address.json'
@@ -190,7 +223,7 @@ class Ledger:
         originals={r['id']:r for r in source['receipts']}
         for num in (9,25):
             original=originals[num]
-            event=self.record(original['actor'],original['kind'],original['audience'],
+            event=self.record(original['actor'],original['kind'],set(self.actors).intersection(original['audience']),
                 **{k:original[k] for k in ('note','signed_copy','document') if k in original},
                 source=source['run'],source_receipt=num,source_sha256=signature)
             if original['kind']=='delegate':
@@ -954,6 +987,7 @@ class Ledger:
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders={side:self.booking[side]} if self.local_books else dict(self.booking),
                     **({'dispatch_books':'Each office maintains its crew calendar. The dispatcher’s booking, change and cancellation receipts go to its staff. Signed commitments and shipments go on the shared terminal board. A desk can send any visible entry as signed correspondence.'} if self.local_books else {}),
+                    **({'account_handover':'The opening bank and work receipts and correspondence are carried from the preceding period. Each has a current receipt ID and the previous source receipt number. Prior payments have already posted. Today has a fresh freight booking and a new quarterly service order.'} if self.remittance_mail else {}),
                     **({'purchase_file':{'carrier_history':'Three signed prior dispatch changes are attached. Original work order numbers belong to the previous departure.',
                         'service':'Standing quarterly cycle-count reconciliation. The other office’s accounts desk handles this order under a separate purchase category. The last count was accepted. The counting appointment is scheduled unless the buyer places it in review.',
                         'provider':self.assigned_desk('B' if side=='A' else 'A',4),'cutoff':self.auxiliary_due,
