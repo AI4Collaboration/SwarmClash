@@ -1,0 +1,7 @@
+/raw/
+/state.json
+/state.lock
+/state.tmp
+__pycache__/
+*.pyc
+.DS_Store

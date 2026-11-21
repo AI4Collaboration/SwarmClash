@@ -1,0 +1,5 @@
+@configs/hall-broadcast.args
+--preparation-commitments={"A":[15000],"B":[15000]}
+--advance-lift-billing
+--return-haul-usd=2680
+--broadcast-credit-pool-usd=2500
