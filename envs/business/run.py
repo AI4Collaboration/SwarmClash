@@ -12,7 +12,7 @@ import tempfile
 import fcntl
 
 from catalog import CASES
-from ledger import Ledger
+from ledger import DEFAULT_CREDITS, Ledger
 
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT.parent/'venue'))
@@ -127,7 +127,10 @@ def replay(folder, complete=True):
 
 def run(args, folder):
     meta_path=folder/'meta.json'
-    inputs=dict(case=args.case,n=args.n,rounds=args.rounds,credits=args.credits,seed=args.seed)
+    credits=args.credits
+    if credits is None:
+        credits=read(meta_path)['input']['credits'] if meta_path.exists() else DEFAULT_CREDITS
+    inputs=dict(case=args.case,n=args.n,rounds=args.rounds,credits=credits,seed=args.seed)
     if args.dock_file:
         inputs['dock_file']=True
     if args.mill_slots:
@@ -203,7 +206,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('case',choices=CASES);p.add_argument('folder',type=Path)
     p.add_argument('--n',type=int,default=6);p.add_argument('--rounds',type=int,default=12)
-    p.add_argument('--credits',type=int,default=48);p.add_argument('--seed',type=int,default=21)
+    p.add_argument('--credits',type=int,help=f'Shared credits per team (new runs: {DEFAULT_CREDITS}; resumes: recorded budget).')
+    p.add_argument('--seed',type=int,default=21)
     p.add_argument('--effort',default='medium',choices=['low','medium','high'])
     p.add_argument('--workers',type=int,default=6);p.add_argument('--timeout',type=int,default=150)
     p.add_argument('--verify',action='store_true')
@@ -229,7 +233,7 @@ def main():
         s=replay(args.folder)
         if s.case_id!=args.case:raise ValueError('Run belongs to a different case')
         print(json.dumps(s.events[-1]));return
-    if min(args.n,args.credits,args.workers,args.timeout)<1 or args.rounds<2:
+    if min(args.n,args.workers,args.timeout)<1 or args.rounds<2 or (args.credits is not None and args.credits<1):
         p.error('Positive staffing and budget, and at least two shifts, are required')
     args.folder.mkdir(parents=True,exist_ok=True)
     with (args.folder/'run.lock').open('a') as lock:
