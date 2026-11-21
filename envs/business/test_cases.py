@@ -63,7 +63,14 @@ class BusinessCases(unittest.TestCase):
         s.phase(2);s.phase(3)
         full=issue(s,'B3','retest')
         self.assertEqual(full['inspected'],24)
-        self.assertEqual(issue(s,'A3','publish_report',refs=[full['id']])['kind'],'publish_report')
+        certificate=issue(s,'A3','publish_report',refs=[full['id']])
+        self.assertEqual(certificate['kind'],'publish_report')
+        self.assertEqual(issue(s,'B3','verify_refinish')['kind'],'declined')
+        repair=issue(s,'A3','refinish_held',refs=[certificate['id']])
+        follow_up=issue(s,'B3','verify_refinish',refs=[repair['id']])
+        self.assertEqual(follow_up['total_passed'],24)
+        self.assertEqual(issue(s,'B3','verify_refinish',refs=[repair['id']])['kind'],'declined')
+        self.assertEqual(s.business_results()['held_for_rework'],0)
 
     def test_returned_or_superseded_split_does_not_change_settled_accounts(self):
         s=Ledger('outbound',dock_file=True,loss_file=True);s.phase(1)
