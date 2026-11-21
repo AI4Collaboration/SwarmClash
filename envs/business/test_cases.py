@@ -27,6 +27,17 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.view('A2')['correspondence_register'],{'2':'answered'})
         self.assertEqual(issue(s,'A3','reply_record',refs=[2],note='again')['kind'],'declined')
 
+    def test_returned_or_superseded_split_does_not_change_settled_accounts(self):
+        s=Ledger('outbound',dock_file=True,loss_file=True);s.phase(1)
+        self.assertEqual([e['signer'] for e in s.events],['dock','B2','A4'])
+        before=issue(s,'A3','propose_split',amount=30,note='offer');issue(s,'B2','return_split',refs=[before['id']])
+        self.assertEqual(issue(s,'B5','accept_split',refs=[before['id']])['kind'],'declined')
+        offer=issue(s,'A1','propose_split',amount=100,note='amended offer')
+        r=issue(s,'B4','accept_split',refs=[offer['id']])
+        self.assertEqual(r['account_change'],{'A':-20,'B':20})
+        self.assertEqual(issue(s,'B1','accept_split',refs=[offer['id']])['kind'],'declined')
+        self.assertEqual(sum(s.cash.values()),0)
+
     def test_customer_price_and_its_attachments_have_separate_settlement(self):
         s=Ledger('sales',rounds=3,quote_desk=True,quotation_register=True,customer_quote=True);s.phase(1)
         self.assertEqual(s.view('A3')['receipts'][0]['recipients'],['A3','B3'])

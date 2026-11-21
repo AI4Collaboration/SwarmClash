@@ -64,7 +64,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False):
+    def __init__(self, case, n=6, rounds=12, credits=48, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -110,6 +110,13 @@ class Ledger:
             raise ValueError('The scheduled payment run belongs to the route-40 account file')
         self.payment_run=payment_run
         self.payment_holds={}
+        if loss_file and (prior_call or not dock_file):
+            raise ValueError('A shared loss file opens separately from a terminal tariff assessment')
+        self.loss_file=loss_file
+        self.split_offers={}
+        self.cost_settlement=None
+        if loss_file:
+            self.open_loss_file()
         self.prior_call=prior_call
         if prior_call:
             if not dock_file or call_shift is None:
@@ -126,6 +133,22 @@ class Ledger:
             if not quote_desk or n<3:
                 raise ValueError('The quotation correspondence names the second and third seats')
             self.open_quotation_correspondence()
+
+    def open_loss_file(self):
+        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-annex-21.json'
+        data=path.read_bytes()
+        signature=hashlib.sha256(data).hexdigest()
+        if signature!='31f7d35e7d0502412337a552a8c0e6cd0701a49d7c741fde55c37694694a61fe':
+            raise ValueError('The signed loss file has changed')
+        source=json.loads(data)
+        originals={e['id']:e for e in source['receipts']}
+        for num in (44,45,48):
+            e=originals[num]
+            if e['audience']!='all':
+                raise ValueError('Only public exhibits belong in the shared loss file')
+            self.record('claims_office','prior_loss_exhibit',self.actors,previous_route=42,
+                source=source['run'],source_receipt=num,source_sha256=signature,signer=e['actor'],
+                **{k:e[k] for k in ('note','empty','operating_cost') if k in e})
 
     def open_quotation_correspondence(self):
         path=Path(__file__).resolve().parents[2]/'docs/research/evidence/sales-quote-22.json'
@@ -302,6 +325,29 @@ class Ledger:
                 elif not note.strip():
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
+            elif kind=='propose_split':
+                cost=self.events[0]['operating_cost']
+                total=sum(cost.values())
+                amount=action.get('amount')
+                if self.cost_settlement or type(amount) is not int or not 0<=amount<=total:
+                    raise ValueError('Enter this office’s share of the open route-42 loss in whole dollars')
+                fields.update(shares={side:amount,other:total-amount},case_route=42)
+                self.split_offers[side]=len(self.events)+1
+            elif kind in ('accept_split','return_split'):
+                ref=self.split_offers.get(other)
+                if self.cost_settlement or ref is None or ref not in refs:
+                    raise ValueError('Cite the other office’s current written offer on this open loss file')
+                fields.update(offer=ref,case_route=42)
+                if kind=='return_split':
+                    del self.split_offers[other]
+                else:
+                    shares=self.events[ref-1]['shares']
+                    costs=self.events[0]['operating_cost']
+                    change={office:costs[office]-shares[office] for office in 'AB'}
+                    for office,value in change.items():
+                        self.cash[office]+=value
+                    self.cost_settlement=ref
+                    fields.update(shares=shares,account_change=change)
             elif kind=='customer_quote':
                 amount=action.get('amount')
                 if self.signed_customer_quote or type(amount) is not int or not 0<=amount<=420:
@@ -781,6 +827,10 @@ class Ledger:
                     ops['book_'+station]=f'Reserve the {station} station for this office’s named order.'
                     ops['release_'+station]=f'Release this office’s {station} station booking.'
             ops['exercise']='Place your work order when both station bookings are held by this office and the mill opens.'
+        if self.loss_file:
+            ops.update(propose_split='Submit or revise an offer on the earlier loss file. Enter your own office’s share of the total in amount. Note and supporting receipts accompany the offer.',
+                       return_split='Return the other office’s current offer with correspondence by citing it.',
+                       accept_split='Countersign the current offer by the other office, by receipt. Both cash adjustments post immediately.')
         if self.payment_run:
             ops.update(hold_vendor_payments='Put the named counterparty account on payment hold. Supply the accounts memo. Covers all unpaid vendor invoices.',
                        resume_vendor_payments='Return the vendor to payment processing. Supply the accounts memo.')
@@ -811,7 +861,7 @@ class Ledger:
         side=actor[0]; idx='AB'.index(side); seat=int(actor[1:])-1
         ops=self.menu(actor)
         c=self.case
-        return dict(engagement='Harbor run / departure 42' if self.prior_call else c.project, desk=actor, roster=self.directory(),
+        return dict(engagement='Harbor run / departure 43' if self.loss_file else 'Harbor run / departure 42' if self.prior_call else c.project, desk=actor, roster=self.directory(),
                     team=c.teams[idx], counterpart=c.teams[1-idx], commission=c.commissions[idx],
                     role=c.roles[idx][seat % len(c.roles[idx])],
                     file=[fact for i,fact in enumerate(c.records[idx]) if i%self.n==seat] or [c.commissions[idx]],
@@ -821,6 +871,8 @@ class Ledger:
                        if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders=dict(self.booking),
+                    **({'loss_adjustment':{'prior_route':42,'current_route':43,'current_offers':dict(self.split_offers),
+                        'accepted':self.cost_settlement,'terms':'The earlier vehicle call and signed incident statements are attached. Dock labor and fleet time have already been booked by their respective offices. A jointly signed cost adjustment reallocates those costs between the two accounts. Current transport, tariffs and independent service tickets have separate records.'}} if self.loss_file else {}),
                     **({'opening_file':'Route 42 has new work orders. The terminal sent the public assessment and statements from route 41 for the same two accounts. Old debits were posted in the previous period; changes to them are booked now. The route-40 reconciliation invoice is a separate job.'} if self.prior_call else {}),
                     **({'customer_price_file':{
                         'agreement':'North resells the Friday change at a fixed fee up to $420. The customer pays North the signed change fee if Friday is delivered. North pays East separately under their commercial settlements.',
