@@ -13,6 +13,21 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_prior_lot_records_keep_their_audience_without_satisfying_current_stock_review(self):
+        s=Ledger('operations',sample_diary=True,inspection_plan=True,quality_history=True)
+        copies={r['source_receipt']:r for r in s.events if r['kind']=='prior_lot_record'}
+        self.assertEqual(copies[112]['audience'],['A3','B3'])
+        self.assertEqual(copies[112]['enclosures'],[])
+        self.assertNotIn(copies[112]['id'],{r['id'] for r in s.visible('B1')})
+        self.assertEqual(copies[95]['document_status'],'on file')
+        self.assertEqual(s.view('B2')['sample_diary']['lot'],63)
+        self.assertEqual(s.view('A6')['receipts'][0]['lot'],'D18')
+        for turn in range(1,s.assurance_due['blank_divider']+1):
+            s.phase(turn)
+            s.settle_shift()
+        self.assertIsNone(s.divider_receipt)
+        self.assertEqual(next(e for e in s.events if e['kind']=='assurance_close' and e['material']=='blank_divider')['originals_received'],[])
+
     def test_registered_correspondence_preserves_the_original_audience(self):
         s=Ledger('sales',quote_desk=True,quotation_register=True);s.phase(1)
         self.assertEqual([r['id'] for r in s.visible('A3')],[1,2])

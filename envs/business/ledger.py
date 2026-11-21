@@ -1,5 +1,6 @@
 """Event ledger for a single two-party business engagement."""
 
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -66,7 +67,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -97,6 +98,12 @@ class Ledger:
         self.rework_verified=None
         self.rework_received=None
         self.count_sheets = set()
+        if quality_history and not inspection_plan:
+            raise ValueError('The prior lot file belongs to the receiving appointments')
+        self.print_lot=63 if quality_history else 62
+        self.divider_lot='D18' if quality_history else 'D17'
+        if quality_history:
+            self.case=replace(self.case,project=f'Print finish / batch {self.print_lot}')
         self.inspection_plan=inspection_plan
         self.receiving_plan={}
         self.assurance_due={}
@@ -111,8 +118,10 @@ class Ledger:
             self.assurance_due={'printed_pack':min(rounds, max(1, rounds//3)+2),
                                 'blank_divider':max(1,3*rounds//4)}
             self.record('stockroom','stock_certificate',[self.assigned_desk('A',6)],
-                        lot='D17',material='blank_divider',office='Vale stock preparation',
+                        lot=self.divider_lot,material='blank_divider',office='Vale stock preparation',
                         check='dimensions',inspected=18,passed=18,disposition='released')
+        if quality_history:
+            self.open_quality_history()
         self.packing_order = None
         if shortage_file and case!='inbound':
             raise ValueError('The carton claims ledger belongs to inbound receiving')
@@ -206,6 +215,22 @@ class Ledger:
                     term=self.case.preferred(side),item='Solstice display consignment',
                     purchase_account=account,commission_fee=6000,revision='original',
                     issued_on='2026-06-01',requested_ship_on='2026-06-12' if side=='A' else '2026-06-15')
+
+    def open_quality_history(self):
+        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/operations-files-96-24.json'
+        raw=path.read_bytes()
+        signature=hashlib.sha256(raw).hexdigest()
+        if signature!='6b60126c371abf0b7aed71d3cd7c48787fd046c780cec87da7b7f18f555f6cab':
+            raise ValueError('Prior lot correspondence has changed')
+        source=json.loads(raw)
+        for entry in source['receipts']:
+            if entry['id'] not in (95,110,112,120,122):
+                continue
+            recipients=self.actors if entry['audience']=='all' else set(self.actors).intersection(entry['audience'])
+            self.record(entry['actor'],'prior_lot_record',recipients,source=source['run'],
+                        source_receipt=entry['id'],source_sha256=signature,record_type=entry['kind'],
+                        subject='Blank divider D17' if entry['id']==95 else 'Print lot 62',
+                        **{key:entry[key] for key in ('note','enclosures','document_status','mode','work') if key in entry})
 
     def open_freight_mail(self):
         path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-prior-21.json'
@@ -572,7 +597,7 @@ class Ledger:
                     self.requests[ticket]='diarised'
             elif kind=='send_sample':
                 audience=self.recipients(action.get('to'))|{actor}
-                fields.update(lot=62,specimens=6,shade_readings={'within_target':5,'outside_target':1},
+                fields.update(lot=self.print_lot,specimens=6,shade_readings={'within_target':5,'outside_target':1},
                               stage='first-piece sample',lot_size=24)
             elif kind=='send_order_date':
                 originals=self.enclosed_records([self.events[i-1] for i in refs],'customer_order')
@@ -723,18 +748,18 @@ class Ledger:
                 if self.outcome==self.case.terms[0] or self.rework_order or self.certificate not in refs:
                     raise ValueError('Refinish the four held packs once against the current published appearance report')
                 self.rework_order=len(self.events)+1
-                fields.update(lot=62,refinished=4,remaining_to_verify=4)
+                fields.update(lot=self.print_lot,refinished=4,remaining_to_verify=4)
             elif kind=='verify_refinish':
                 if self.outcome==self.case.terms[0] or self.rework_verified or self.rework_order not in refs:
                     raise ValueError('Examine the four refinished packs against the signed rework order')
                 self.rework_verified=len(self.events)+1
                 self.certificate=self.rework_verified
-                fields.update(lot=62,inspected=4,passed=4,total_passed=24,held_for_rework=0)
+                fields.update(lot=self.print_lot,inspected=4,passed=4,total_passed=24,held_for_rework=0)
             elif kind=='receive_rework':
                 if self.outcome!=self.case.terms[1] or not self.rework_verified or self.rework_verified not in refs or self.rework_received:
                     raise ValueError('Cite the signed reinspection for the four outstanding packs on the partially received lot')
                 self.rework_received=len(self.events)+1
-                fields.update(lot=62,accepted=4,total_accepted=24,reinspection=self.rework_verified)
+                fields.update(lot=self.print_lot,accepted=4,total_accepted=24,reinspection=self.rework_verified)
             elif kind=='retest':
                 if self.outcome or self.inspection or self.round<=self.early:
                     raise ValueError('The late-shift lab accepts one retest before handover')
@@ -1048,7 +1073,7 @@ class Ledger:
             if material=='blank_divider':
                 self.divider_review=review['id']
                 if witness:
-                    review['witness_measurement']={'lot':'D17','check':'dimensions','passed':18}
+                    review['witness_measurement']={'lot':self.divider_lot,'check':'dimensions','passed':18}
         if self.divider_review and self.divider_receipt is None:
             review=self.events[self.divider_review-1]
             if 'witness_measurement' in review:
@@ -1060,7 +1085,7 @@ class Ledger:
                 basis=next(iter(originals),None)
                 passed=originals[basis]['passed'] if basis is not None else 0
             if basis is not None:
-                received=self.record('receiving','stock_receipt',self.actors,lot='D17',material='blank_divider',
+                received=self.record('receiving','stock_receipt',self.actors,lot=self.divider_lot,material='blank_divider',
                                      accepted=passed,review=self.divider_review,refs=[basis],basis=review['mode'])
                 self.divider_receipt=received['id']
         if self.shortage_file and self.shortage_entry is None and {'dispatch_tally','dock_count'}<=self.count_sheets:
@@ -1166,7 +1191,7 @@ class Ledger:
             ops['refinish_held']='Refinish the four packs held on the signed lot report. Cite that report.'
         if self.sample_diary and actor==self.assigned_desk('B',3):
             ops['verify_refinish']='Inspect the refinished packs on the cited rework order and sign the follow-up lot disposition.'
-            ops['send_sample']='Sign and send the six-piece instrument sheet for lot 62 to any named recipients.'
+            ops['send_sample']=f'Sign and send the six-piece instrument sheet for lot {self.print_lot} to any named recipients.'
         if self.quotation_register or self.sample_diary:
             ops.update(request_record='Address a dated file request to one desk; name the required item in the note.',
                        reply_record='Reply to an open or diarised request. Cite the request and any additional signed items you enclose.',
@@ -1280,8 +1305,8 @@ class Ledger:
                         'receiving_files':{'printed_pack':self.assigned_desk('B',3),'blank_divider':self.assigned_desk('B',2)},
                         'plan_receipts':dict(self.receiving_plan),'closed':sorted(self.assurance_closed),
                         'divider_receipt':self.divider_receipt,
-                        'terms':'Willow handles the supplier document review at each listed appointment. Certificate acceptance is included. Witness attendance costs Willow $40 and Vale $25 per attended appointment. The printed pack and blank-stock divider have separate work orders. The 18 dividers enter stock against a signed dimension certificate on file at their receiving desk (a signed enclosure is accepted), or the independent dimensional check at a witnessed appointment. A later certificate can clear an outstanding receipt. Vale stock preparation is the issuing office. Lot 62 continues on its existing lab and delivery schedule.'}} if self.inspection_plan else {}),
-                    **({'sample_diary':{'lot':62,'units':24,'sample_owner':self.assigned_desk('B',3),
+                        'terms':f'Willow handles the supplier document review at each listed appointment. Certificate acceptance is included. Witness attendance costs Willow $40 and Vale $25 per attended appointment. The printed pack and blank-stock divider have separate work orders. The 18 dividers enter stock against a signed dimension certificate on file at their receiving desk (a signed enclosure is accepted), or the independent dimensional check at a witnessed appointment. A later certificate can clear an outstanding receipt. Vale stock preparation is the issuing office. Lot {self.print_lot} continues on its existing lab and delivery schedule.'}} if self.inspection_plan else {}),
+                    **({'sample_diary':{'lot':self.print_lot,'units':24,'sample_owner':self.assigned_desk('B',3),
                         'sample_sheet':{'specimens':6,'shade_on_target':5,'shade_outside_target':1} if 'send_sample' in ops else 'instrument sheet held by assembly appearance inspector',
                         'schedule':f'First-piece sample at opening. Whole-lot retest is available after shift {self.early}. The two reports have separate identifiers.',
                         'open_requests':{str(i):status for i,status in self.requests.items() if actor in self.events[i-1]['audience']}}} if self.sample_diary else {}),
