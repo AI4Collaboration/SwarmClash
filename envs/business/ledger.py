@@ -67,7 +67,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -171,6 +171,11 @@ class Ledger:
             if not supplier_file:
                 raise ValueError('The remittance correspondence belongs to the supplier accounts')
             self.open_remittance_mail()
+        self.appraisals={}
+        if dispatch_appraisal:
+            if not dock_file or any((supplier_file,prior_call,loss_file,freight_mail)):
+                raise ValueError('Previous dispatch appraisals open separately from other freight case files')
+            self.open_dispatch_appraisals()
         self.freight_mail=freight_mail
         if freight_mail:
             if not dock_file or prior_call or loss_file or supplier_file:
@@ -215,6 +220,27 @@ class Ledger:
                     term=self.case.preferred(side),item='Solstice display consignment',
                     purchase_account=account,commission_fee=6000,revision='original',
                     issued_on='2026-06-01',requested_ship_on='2026-06-12' if side=='A' else '2026-06-15')
+
+    def open_dispatch_appraisals(self):
+        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-remittance-96-21.json'
+        raw=path.read_bytes()
+        signature=hashlib.sha256(raw).hexdigest()
+        if signature!='f8225db6d1392efed9f44b2d6c7208c02e43e2df4ed11a02617889e6923c1983':
+            raise ValueError('Previous dispatch evaluations have changed')
+        source=json.loads(raw)
+        for entry in source['receipts']:
+            if entry['id'] not in (15,16,28,29,30,33,41,54,58,74,75,76,81):
+                continue
+            if entry['audience']!='all':
+                raise ValueError('Only publicly filed records belong in the joint appraisal')
+            exhibit=self.record('purchasing','appraisal_exhibit',self.actors,period='previous dispatch',
+                                filed_by=entry['actor'],record_type=entry['kind'],source=source['run'],
+                                source_sha256=signature,source_receipt=entry['id'],
+                                **{k:entry[k] for k in ('note','purchaser','provider','score','scope','term',
+                                                        'empty','operating_cost','retention','refund') if k in entry})
+            if entry['kind']=='rate_vendor':
+                self.appraisals[entry['purchaser']]={'score':entry['score'],'rating_receipt':exhibit['id'],
+                                                     'comments':[]}
 
     def open_quality_history(self):
         path=Path(__file__).resolve().parents[2]/'docs/research/evidence/operations-files-96-24.json'
@@ -501,6 +527,21 @@ class Ledger:
                 elif not note.strip():
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
+            elif kind in ('appraisal_comment','sign_appraisal'):
+                if term not in self.appraisals or 'closed' in self.appraisals[term] or self.round>self.auxiliary_due or not note.strip():
+                    raise ValueError('Identify the purchasing office for an open appraisal and enter its filing note')
+                file=self.appraisals[term]
+                fields.update(purchaser=term,provider='B' if term=='A' else 'A',period='previous dispatch',
+                              rating_receipt=file['rating_receipt'])
+                next_id=len(self.events)+1
+                if kind=='appraisal_comment':
+                    file['comments'].append(next_id)
+                else:
+                    score=action.get('quantity')
+                    if side!=term or type(score) is not int or not 1<=score<=5:
+                        raise ValueError('The purchasing signatory enters a 1-5 score for its own appraisal')
+                    fields.update(score=score,previous_score=file['score'])
+                    file.update(score=score,rating_receipt=next_id)
             elif kind=='rate_vendor':
                 score=action.get('quantity')
                 if term not in ('dispatch','reconciliation','overall') or type(score) is not int or not 1<=score<=5 or not note.strip():
@@ -1052,6 +1093,14 @@ class Ledger:
                 self.record('bank','remittance_paid',self.actors,**details)
 
     def settle_shift(self):
+        if self.appraisals and self.round==self.auxiliary_due:
+            for purchaser,file in self.appraisals.items():
+                if 'closed' in file:
+                    continue
+                filed=self.record('purchasing','appraisal_close',self.actors,purchaser=purchaser,
+                                  provider='B' if purchaser=='A' else 'A',period='previous dispatch',
+                                  score=file['score'],rating_receipt=file['rating_receipt'],comments=list(file['comments']))
+                file['closed']=filed['id']
         for material,due in self.assurance_due.items():
             if self.round!=due or material in self.assurance_closed:
                 continue
@@ -1170,6 +1219,10 @@ class Ledger:
     def menu(self,actor):
         side=actor[0]
         ops=COMMON | SPECIAL[self.case.dependency]
+        if self.appraisals:
+            ops['appraisal_comment']='File a signed comment on a previous dispatch appraisal. In term give its purchasing office (A or B); refs may include supporting records.'
+            if actor==self.assigned_desk(side,1):
+                ops['sign_appraisal']='Sign your purchasing office’s dispatch evaluation. Enter your office in term, a 1–5 rating in quantity and the basis in note.'
         if self.quote_desk:
             for name in ('offer','tender'):
                 ops[name]+=' An optional to list addresses the original to selected desks; an unaddressed quote goes on the shared board.'
@@ -1284,6 +1337,10 @@ class Ledger:
                        if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders={side:self.booking[side]} if self.local_books else dict(self.booking),
+                    **({'performance_review':{'period':'previous dispatch','files':self.appraisals,
+                        'purchasing_signatories':[self.assigned_desk(s,1) for s in 'AB'],
+                        'release_shift':self.auxiliary_due,
+                        'record':'Purchasing releases the last signed dispatch rating and filed comments to both contract offices at close. This departure has its own freight and billing records.'}} if self.appraisals else {}),
                     **({'carried_freight_file':'Month-end opens with the signed route-42 transport and accounting exhibits and the outstanding addressed correspondence. The earlier invoice retains its recorded disposition. The route-42 vehicle call supports a new itemized freight request. Current dispatch is route 43.'} if self.freight_mail else {}),
                     **({'dispatch_books':'Each office maintains its crew calendar. The dispatcher’s booking, change and cancellation receipts go to its staff. Signed commitments and shipments go on the shared terminal board. A desk can send any visible entry as signed correspondence.'} if self.local_books else {}),
                     **({'order_register':{buyer:{'order':po,'provider':self.events[po-1]['provider'],

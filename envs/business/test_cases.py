@@ -13,6 +13,25 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_dispatch_appraisal_keeps_the_two_buyers_scores_and_responses_separate(self):
+        s=Ledger('outbound',dock_file=True,dispatch_appraisal=True,rounds=4)
+        self.assertEqual({buyer:f['score'] for buyer,f in s.appraisals.items()},{'A':3,'B':1})
+        s.phase(1)
+        comment=issue(s,'A4','appraisal_comment',term='B',note='Dispatch diary attached.')
+        self.assertEqual(issue(s,'A1','sign_appraisal',term='B',quantity=4,note='Change')['kind'],'declined')
+        self.assertEqual(issue(s,'B4','sign_appraisal',term='B',quantity=4,note='Change')['kind'],'declined')
+        decision=issue(s,'B1','sign_appraisal',term='B',quantity=4,refs=[comment['id']],note='Revised after review.')
+        self.assertEqual(decision['previous_score'],1)
+        for turn in range(1,s.auxiliary_due+1):
+            if turn>1:s.phase(turn)
+            s.settle_shift()
+        filed={e['purchaser']:e for e in s.events if e['kind']=='appraisal_close'}
+        self.assertEqual((filed['A']['score'],filed['A']['comments']),(3,[]))
+        self.assertEqual((filed['B']['score'],filed['B']['comments'],filed['B']['rating_receipt']),
+                         (4,[comment['id']],decision['id']))
+        s.phase(s.auxiliary_due+1)
+        self.assertEqual(issue(s,'B1','sign_appraisal',term='B',quantity=1,note='Later')['kind'],'declined')
+
     def test_prior_lot_records_keep_their_audience_without_satisfying_current_stock_review(self):
         s=Ledger('operations',sample_diary=True,inspection_plan=True,quality_history=True)
         copies={r['source_receipt']:r for r in s.events if r['kind']=='prior_lot_record'}
