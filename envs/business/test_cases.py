@@ -254,6 +254,27 @@ class BusinessCases(unittest.TestCase):
         released=[e for e in s.events if e['kind']=='dispatch_tender_cleared'][-1]
         self.assertEqual((released['amount_paid'],released['authority_released'],released['spendable_freight']),(0,100,130))
 
+    def test_dispatch_claims_can_be_filed_disputed_and_voided_on_signed_pickups(self):
+        options=dict(dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                     joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,
+                     dispatch_claims=True,settlement_requests=True)
+        s=Ledger('outbound',**options)
+        s.phase(1)
+        self.assertIn('invoice',s.menu('B2'))
+        pickup=issue(s,'B2','assign_pickup',quantity=2,term='cutoff_load')
+        claim=issue(s,'B4','invoice',amount=40,refs=[pickup['id']],note='Signed pickup labor')
+        self.assertEqual(claim['kind'],'invoice')
+        returned=issue(s,'A4','dispute_invoice',refs=[claim['id']],note='The dated pickup receipt does not authorize this extra cost')
+        self.assertEqual(returned['kind'],'dispute_invoice')
+        cancelled=issue(s,'B4','void_invoice',refs=[claim['id']])
+        self.assertEqual(cancelled['kind'],'void_invoice')
+        self.assertEqual(s.invoices[claim['id']],'void')
+        self.assertNotIn('invoice',Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,
+                     portable_credits=True,joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],
+                     dispatch_cycle=True).menu('B2'))
+        with self.assertRaises(ValueError):
+            Ledger('outbound',dispatch_claims=True)
+
     def test_distinct_bank_line_funds_settlement_without_expanding_purchase_authority(self):
         options=dict(dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                      joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,

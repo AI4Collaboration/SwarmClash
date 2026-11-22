@@ -70,7 +70,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -221,6 +221,9 @@ class Ledger:
         if addressed_tenders and not dispatch_cycle:
             raise ValueError('Addressed freight tenders require booked freight departures')
         self.dispatch_cycle=dispatch_cycle
+        self.dispatch_claims=dispatch_claims
+        if dispatch_claims and not dispatch_cycle:
+            raise ValueError('Dispatch claims need dated truck work orders')
         self.freight_bills={}
         if distinct_consignments:
             if case!='outbound' or not dispatch_cycle or not lane_rates:
@@ -1542,7 +1545,9 @@ class Ledger:
                         raise ValueError('Supply the amount ($1 to $500) and work description')
                     if not any((self.events[i-1]['kind']=='freight_exhibit' and self.events[i-1]['operation']=='vehicle_call')
                            or self.events[i-1]['kind'] in ('book','release','return','vehicle_call','reserve',
-                           'transfer','vacate','exercise','publish','check','deliver','accept','secondary_close','file_receipt') for i in refs):
+                           'transfer','vacate','exercise','publish','check','deliver','accept','secondary_close','file_receipt')
+                           or (self.dispatch_claims and self.events[i-1]['kind'] in ('assign_pickup','stage_consignment','departure_closed'))
+                           for i in refs):
                         raise ValueError('Cite the work receipt for this invoice')
                     prior=[self.events[i-1] for i in refs if self.events[i-1]['kind']=='file_receipt']
                     if prior:
@@ -2478,6 +2483,12 @@ class Ledger:
             if self.through_charter and actor==self.assigned_desk(side,1):
                 account_ops.add('nominate_manifest')
                 ops['nominate_manifest']='Sign or replace the standing manifest covered by the lane account for open departures. Set term to its freight window. Both offices file their own nomination.'
+            if self.dispatch_claims:
+                account_ops.update(('invoice','allow_invoice','dispute_invoice','void_invoice'))
+                ops['invoice']='Submit an itemized cost claim of $1–$500 against a signed departure or pickup receipt. Describe the cost and cite the receipt.'
+                ops['allow_invoice']='Pay one open cost claim from the other office by receipt. The signed departure receipt remains in the account file.'
+                ops['dispute_invoice']='Return one open cost claim to its issuer with the accounting basis in note.'
+                ops['void_invoice']='Withdraw one cost claim your office issued, by receipt.'
             if self.dispatch_cycle:
                 account_ops.add('tender')
                 ops['tender']='Offer a freight payment of $1–$500. Set quantity to the booked departure shift and term to its manifest window. An accepted tender pays on the recorded delivery of that load.'
@@ -2698,7 +2709,8 @@ class Ledger:
                                      +('Two separate sealed shipments are held for their respective receiving appointments. The warehouse holds release authority for either bill and the carrier holds pickup authority for either bill. '
                                        if self.freight_bills else 'The early window carries the eight sealed crates. The complete twelve-crate collection is sealed for the late window. ')
                                      +'The dock release and truck instruction identify the same dated window to load. A missing or unmatched instruction closes that reservation empty. Both signatures can change until its booked shift closes. Hire clears on the lane account for every reservation.'),
-                            client_file='The account lead and client desk hold the customer order. The dispatch board records the departure, and the client posts the contracted fee or service credit on the office account at that cutoff.',
+                            client_file='The account lead and client desk hold the customer order. The dispatch board records the departure, and the client posts the contracted fee or service credit on the office account at that cutoff.'
+                            +(' The accounts desks may file, pay or dispute itemized interoffice cost claims against signed departure receipts.' if self.dispatch_claims else ''),
                             **{key:packet[key] for key in shared})
             if self.statement_on_open:
                 shared+=('statement_processing',)
