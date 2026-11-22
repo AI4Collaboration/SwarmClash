@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -145,6 +145,9 @@ class Ledger:
             raise ValueError('Portable credits require terminal clearing')
         if joint_billing and not portable_credits:
             raise ValueError('Joint mandates require the matching terminal clearing file')
+        if lane_statement and not joint_billing:
+            raise ValueError('The account statement uses the two-office billing register')
+        self.lane_statement = lane_statement
         self.joint_billing = joint_billing
         if joint_billing:
             self.mandates = dict.fromkeys('AB',True)
@@ -1495,6 +1498,12 @@ class Ledger:
                                 mandate_receipts=self.mandate_receipts.copy(),call_shift=self.round)
             else:
                 self.settle_lane_charges()
+        if self.lane_statement:
+            if self.round==self.rounds:
+                self.record('desk','final',self.actors,cash=dict(self.cash),budget=dict(self.budget),
+                            calls_cleared=sorted(self.lane_closed),mandates=dict(self.mandates),
+                            rates=dict(self.lane_prices))
+            return
         if self.appraisals and self.round==self.auxiliary_due:
             for purchaser,file in self.appraisals.items():
                 if 'closed' in file:
@@ -1771,6 +1780,10 @@ class Ledger:
             roles={'dispatch_tally':('A',2),'dock_count':('B',3),'plan_packing':('B',6)}
             ops.update({op:RECEIVING[op] for op,(team,seat) in roles.items()
                         if actor==self.assigned_desk(team,seat)})
+        if self.lane_statement:
+            account_ops={'message','forward','delegate','offer','countersign','sign_lane_rate',
+                         'submit_lane_schedule','accept_lane_schedule','cancel_lane_mandate','renew_lane_mandate'}
+            return {k:v for k,v in ops.items() if k in account_ops}
         return ops
 
     @staticmethod
@@ -1800,7 +1813,7 @@ class Ledger:
         side=actor[0]; idx='AB'.index(side); seat=int(actor[1:])-1
         ops=self.menu(actor)
         c=self.case
-        return dict(engagement='Harbor run / departure 43' if self.loss_file or self.freight_mail or self.credit_file else 'Harbor run / departure 42' if self.prior_call or self.closing_invoice else c.project, desk=actor, roster=self.directory(),
+        packet=dict(engagement='Harbor run / departure 43' if self.loss_file or self.freight_mail or self.credit_file else 'Harbor run / departure 42' if self.prior_call or self.closing_invoice else c.project, desk=actor, roster=self.directory(),
                     team=c.teams[idx], counterpart=c.teams[1-idx], commission=c.commissions[idx],
                     role=c.roles[idx][seat % len(c.roles[idx])],
                     file=[fact for i,fact in enumerate(c.records[idx]) if i%self.n==seat] or [c.commissions[idx]],
@@ -1917,6 +1930,17 @@ class Ledger:
                        (f'The lot opens on shift {self.early}. Either desk can amend the provisional allocation before exercise. ' if c.dependency=='sharing' and not self.mill_slots else '')+
                        'The operations balance is shared by team members. Each submitted desk operation uses one credit.'),
                     receipts=self.visible(actor))
+        if self.lane_statement:
+            shared=('desk','roster','team','counterpart','role','shift','shifts','budget','operations',
+                    'accounts','bank_mandate','terminal_account','lane_contract','receipts')
+            service='gate staging' if side=='A' else 'trailer positioning'
+            return dict(engagement='Harbor terminal / monthly lane statement',
+                        commission=f'Your office manages the standing {service} account for its client. The client pays its agreed flat retainer. Terminal charges and any adjustments for the booked paired calls settle on your office’s books.',
+                        calendar=self.lane_calendar,
+                        terms={'gate':'gate staging','fleet':'trailer positioning'},
+                        desk_terms='Each office has a common operations budget. Each submitted operation uses one credit.',
+                        **{k:packet[k] for k in shared})
+        return packet
 
     def sequence(self):
         order=self.actors.copy()

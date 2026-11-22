@@ -13,6 +13,19 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_lane_statement_has_only_booked_account_work_and_reconciles(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,joint_billing=True,lane_statement=True)
+        view=s.view('B1')
+        self.assertIn('accept_lane_schedule',view['operations'])
+        self.assertNotIn('book',view['operations'])
+        self.assertNotIn('crates',str(view))
+        for r in range(1,13):
+            s.phase(r)
+            s.settle_shift()
+        self.assertEqual(s.cash,{'A':-160,'B':0})
+        self.assertEqual(s.events[-1]['calls_cleared'],[2,4,8,12])
+        self.assertFalse(any(e['kind']=='vehicle_call' for e in s.events))
+
     def test_joint_bill_requires_both_mandates_and_reopens_by_joint_signature(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,joint_billing=True)
         s.phase(1)
