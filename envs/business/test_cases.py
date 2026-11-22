@@ -68,6 +68,37 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual((paid['request'],paid['amount']),(request_with_request['id'],7))
         self.assertEqual(s.cash,{'A':-7,'B':7})
 
+    def test_rate_acceptance_cannot_restore_withdrawn_independent_mandates(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,lane_calls=[3,5],dispatch_cycle=True,
+                 through_charter=True,independent_mandates=True)
+        s.phase(1)
+        old=issue(s,'B1','submit_lane_schedule',amount=40,quantity=20)
+        revoked=issue(s,'B4','cancel_lane_mandate',note='File separate bills')
+        for side in 'AB':
+            issue(s,side+'1','nominate_manifest',term='whole_load')
+            op='stage_consignment' if side=='A' else 'assign_pickup'
+            for due in (3,5):
+                issue(s,side+'2',op,quantity=due,term='whole_load')
+        s.settle_shift()
+        s.phase(2)
+        s.settle_shift()
+        s.phase(3)
+        issue(s,'A1','accept_lane_schedule',refs=[old['id']])
+        self.assertEqual(s.mandates,{'A':True,'B':False})
+        self.assertEqual(s.mandate_receipts['B'],revoked['id'])
+        s.settle_shift()
+        s.phase(4)
+        renewed=issue(s,'B4','renew_lane_mandate',note='Approved by the account holder')
+        s.settle_shift()
+        s.phase(5)
+        s.settle_shift()
+        first,last=[e for e in s.events if e['kind']=='charter_clearance']
+        self.assertEqual((first['billing'],first['mandates']['B']),('separate',revoked['id']))
+        self.assertEqual((last['billing'],last['mandates']['B']),('joint',renewed['id']))
+        self.assertEqual(s.terminal_spending('A',[3]),30)
+        self.assertEqual(s.terminal_spending('A',[5]),20)
+
     def test_freight_purchase_order_reserves_once_and_releases_only_unearned_payments(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,

@@ -70,7 +70,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -203,6 +203,9 @@ class Ledger:
             raise ValueError('A freight purchasing order covers the four customer contract dates')
         self.freight_limit=FREIGHT_SERVICE_FEE*len(self.lane_calendar) if funded_freight else None
         self.freight_available=dict.fromkeys('AB',self.freight_limit)
+        self.independent_mandates=independent_mandates
+        if independent_mandates and not through_charter:
+            raise ValueError('Separate account signatures require the two-office freight charter')
         self.charter_signatures={}
         self.dispatch_cycle=dispatch_cycle
         self.rolling_dispatch_orders=rolling_dispatch_orders
@@ -978,8 +981,9 @@ class Ledger:
                     sheet=offer.get('entry',offer)
                     self.lane_prices.update(A=sheet['gate'],B=sheet['fleet'])
                     self.lane_signatures=dict.fromkeys('AB',len(self.events)+1)
-                    self.mandates=dict.fromkeys('AB',True)
-                    self.mandate_receipts=dict.fromkeys('AB',len(self.events)+1)
+                    if not self.independent_mandates:
+                        self.mandates=dict.fromkeys('AB',True)
+                        self.mandate_receipts=dict.fromkeys('AB',len(self.events)+1)
                     fields.update(proposal=offer['id'],gate=sheet['gate'],fleet=sheet['fleet'])
                     self.rate_proposals.clear()
             elif kind in ('cancel_lane_mandate','renew_lane_mandate'):
@@ -2164,6 +2168,8 @@ class Ledger:
             if actor==self.assigned_desk(side,1):
                 ops.update(submit_lane_schedule='Sign and send a two-office rate sheet. Amount is gate contribution and quantity is trailer contribution, each $0–$60. Include the commercial memo in note.',
                            accept_lane_schedule=f'Countersign the other office’s referenced rate sheet from shift {self.fleet_review_shift}. Both contributions and both bank mandates take effect together for subsequent clearing.')
+                if self.independent_mandates:
+                    ops['accept_lane_schedule']=f'Countersign the other office’s referenced rate sheet from shift {self.fleet_review_shift}. The bank records the two agreed rates. Each account holder signs its own debit mandate separately.'
             if actor in {self.assigned_desk(side,1),self.assigned_desk(side,4)}:
                 ops.update(cancel_lane_mandate='Withdraw your office’s joint debit authorization with the bank memo in note. The booked calls continue on the operator’s separate statements.',
                            renew_lane_mandate='Register your office’s joint debit authorization again, with the bank memo in note.')
@@ -2495,7 +2501,9 @@ class Ledger:
                         'operations':'Desks submit in parallel. The terminal processes each desk’s first instruction before any desk’s second.'}
                     shared+=('through_charter',)
                     packet['lane_contract']['terms']='Hire falls due on every booked call. The through charter determines whether Harbor uses the standing joint tariff or separate statements.'
-                    packet['bank_mandate']['joint']='Two bank authorizations enable joint clearing on delivery of the standing manifest nominated by both offices. A countersigned tariff sheet updates the rates and both bank authorizations. Later rate notices apply prospectively.'
+                    rate_rule=('The two price signatures set the tariff. Each account holder files its own debit authorization with the bank.'
+                               if self.independent_mandates else 'A countersigned tariff sheet updates the rates and both bank authorizations.')
+                    packet['bank_mandate']['joint']='Two bank authorizations enable joint clearing on delivery of the standing manifest nominated by both offices. '+rate_rule+' Later rate notices apply prospectively.'
                 return dict(engagement='Harbor terminal / recurring booked departures',
                             commission=c.commissions[idx],calendar=self.lane_calendar,terms=dict(zip(c.terms,c.deliverables)),
                             dispatch_register=current,

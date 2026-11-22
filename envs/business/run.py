@@ -246,6 +246,8 @@ def run(args, folder):
         inputs['signer_bank_copies']=True
     if getattr(args,'full_client_statement',False):
         inputs['full_client_statement']=True
+    if getattr(args,'independent_mandates',False):
+        inputs['independent_mandates']=True
     if getattr(args,'funded_freight',False):
         inputs['funded_freight']=True
     if getattr(args,'volume_contract',False):
@@ -421,6 +423,7 @@ def main():
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
     p.add_argument('--funded-freight',action='store_true',help='Fund each office’s single purchasing order up to its four contracted service fees.')
     p.add_argument('--volume-contract',action='store_true',help='Renew each customer’s next three booked dates after three accepted orders in this four-call charter.')
+    p.add_argument('--independent-mandates',action='store_true',help='Require each account holder to sign its own debit authorization separately from the joint tariff.')
     p.add_argument('--through-charter',action='store_true',help='Cover one delivered manifest under the joint lane tariff and clear parallel desk instructions by submission index.')
     p.add_argument('--dispatch-clearance-credits',action='store_true',help='Make part of each work allowance available at its departure clearing shift.')
     p.add_argument('--rolling-dispatch-orders',action='store_true',help='Open the next client work order and its share of the fixed office credits when the preceding departure closes.')
