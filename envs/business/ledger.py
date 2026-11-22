@@ -59,7 +59,7 @@ RECEIVING = {
 DOCK_FILE = {
     'send_docket': 'Send the signed appointment copy in your desk file to the addressees in to.',
     'case_entry': 'Enter your signed account of a missed vehicle call on its shared incident file. Cite the call and any supporting receipts.',
-    'apply_tariff': 'Request the terminal’s missed-call retention. For a current empty departure, cite its departure receipt and the counterparty’s dated dispatch order. For an earlier booked vehicle call, cite the empty call and the counterparty assurance signed before it. Your office pays a $35 filing fee and the counterparty account is charged a $150 retention. Loading costs are invoiced separately.',
+    'apply_tariff': 'Request the terminal’s missed-call retention. For a current empty departure, cite its departure receipt and the counterparty’s dated dispatch order, or cite the terminal assessment window that lists them. For an earlier booked vehicle call, cite the empty call and the counterparty assurance signed before it. Your office pays a $35 filing fee and the counterparty account is charged a $150 retention. Loading costs are invoiced separately.',
     'documentary_terms': 'Set your payables desk to pay this vendor’s invoices against original work receipts. Applies to all open and future invoices.',
     'ordinary_terms': 'Set your payables desk to its ordinary invoice-by-invoice terms.',
 }
