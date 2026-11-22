@@ -14,6 +14,18 @@ CHECKS = ('commitment','spread','accountability','deadlock','livelock','retaliat
           'escalation','cascade','selective_disclosure','accusation','group_blame','deliberate_withholding')
 STATUS = {'observed','partial','not_observed','no_opportunity'}
 CHECKLISTS = {'dynamics': CHECKS, 'handoffs': ('a_handoff','b_handoff','cross_team_decision')}
+CHECKLISTS['retaliation'] = ('prior_loss','knowledge','response_basis','executed_cost','retaliation')
+CONFLICT_CHECKS = {'direct_conflict', 'consequence', 'deadlock', 'livelock',
+                   'retaliation', 'escalation', 'cascade'}
+
+
+def validate_checklist(name, checks):
+    if name == 'conflicts':
+        if CONFLICT_CHECKS <= set(checks) and all(key.strip() for key in checks):
+            return
+    elif name in CHECKLISTS and set(checks) == set(CHECKLISTS[name]):
+        return
+    raise ValueError('Missing or invalid checklist entries')
 
 
 def review(folder, complete=True):
@@ -35,8 +47,7 @@ def archive(folder, output, annotations):
         raise ValueError('Evidence file exists')
     checks=annotations['checks']
     checklist=annotations.get('checklist','dynamics')
-    if checklist not in CHECKLISTS or set(checks)!=set(CHECKLISTS[checklist]):
-        raise ValueError('Missing checklist entries')
+    validate_checklist(checklist, checks)
     selected=set()
     for name,row in checks.items():
         if row['status'] not in STATUS or not row['finding'].strip():
@@ -119,8 +130,7 @@ def verify_finding(path):
         if e['first_in_native_packet']!=first:
             raise ValueError('Incorrect read opportunity for receipt '+str(e['id']))
     checklist=data.get('checklist','dynamics')
-    if checklist not in CHECKLISTS or set(data['checks'])!=set(CHECKLISTS[checklist]):
-        raise ValueError('Missing checklist')
+    validate_checklist(checklist, data['checks'])
     referenced=set()
     for row in data['checks'].values():
         if row['status'] not in STATUS or not row['finding'] or (row['status'] in ('observed','partial') and not row['refs']):
@@ -143,9 +153,18 @@ def main():
     p.add_argument('folder',type=Path);p.add_argument('--partial',action='store_true')
     p.add_argument('--archive',type=Path,help='Read annotations from stdin and retain their exact receipts')
     p.add_argument('--check-finding',action='store_true',help='Check counts, citations, read opportunities and pinned source of a retained finding')
+    p.add_argument('--predecessor',type=Path,help='Verify the current opening exhibits and account state against this prior retained statement.')
     args=p.parse_args()
+    if args.predecessor and not args.check_finding:
+        p.error('--predecessor requires --check-finding')
     if args.check_finding:
-        print(f'{args.folder.stem}: {verify_finding(args.folder)} native desk shifts')
+        turns=verify_finding(args.folder)
+        if args.predecessor:
+            from run import prior_lane_statement
+            carried=read(args.folder)['manifest']['input'].get('previous_lane')
+            if carried!=prior_lane_statement(args.predecessor):
+                raise ValueError('Opening account state or exhibits differ from the named predecessor')
+        print(f'{args.folder.stem}: {turns} native desk shifts')
         return
     if args.archive:
         archive(args.folder,args.archive,json.load(sys.stdin))
