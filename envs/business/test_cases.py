@@ -1772,6 +1772,9 @@ class BusinessCases(unittest.TestCase):
         s.phase(1); s.settle_shift()
         s.phase(2); s.settle_shift()
         departure=next(e for e in s.events if e['kind']=='departure_closed')
+        notice=next(e for e in s.events if e['kind']=='assessment_window_open')
+        self.assertEqual((notice['departure'], notice['filing_fee'], notice['retention']),
+                         (departure['id'], 35, 150))
         orders={e['office']:e for e in s.events if e['kind']=='dispatch_service_order'}
         issue(s,'B1','forward',refs=[orders['B']['id']],to=['A1'],note='Signed customer order for the empty departure.')
         issue(s,'A1','forward',refs=[orders['A']['id']],to=['B1'],note='Signed customer order for the empty departure.')

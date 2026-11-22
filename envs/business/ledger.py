@@ -2058,6 +2058,16 @@ class Ledger:
             self.record(self.case.teams[index]+' customer','dispatch_client_posting',self.team(side),
                         call_shift=call,office=side,departure=actual['id'],order=order['id'],met=met,
                         earned=earned,service_credit_paid=credit,cash_change=earned-credit)
+        if self.dock_file:
+            missed=[]
+            for side in 'AB':
+                order=self.events[self.dispatch_orders[side,call]-1]
+                if loaded!=order['required_load']:
+                    missed.append(dict(office=side,order=order['id'],required_load=order['required_load']))
+            if missed:
+                self.record('Harbor terminal','assessment_window_open',self.actors,
+                            departure=actual['id'],call_shift=call,eligible=missed,
+                            filing_fee=35,retention=150,deadline=self.round+1)
 
         if self.print_pickup and call==self.print_pickup['call_shift']:
             checker_busy=windows.get('B')==self.case.preferred('A')
