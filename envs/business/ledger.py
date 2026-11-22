@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -194,13 +194,17 @@ class Ledger:
                 raise ValueError('The month-end freight correspondence opens its own file')
             self.open_freight_mail()
         self.service_orders={}
+        if prior_service_period and not order_register:
+            raise ValueError('Prior service settlements belong to the quarterly order register')
+        self.prior_service_period=prior_service_period
         if order_register:
             if not supplier_file:
                 raise ValueError('The order register belongs to the standing supplier appointments')
+            previous=self.open_service_period() if prior_service_period else dict.fromkeys('AB','accepted')
             for buyer, seller in (('A','B'),('B','A')):
                 po=self.record('purchasing','standing_order',self.actors,order_number=buyer+'-QC',
                     purchaser=buyer,provider=self.assigned_desk(seller,4),service='quarterly cycle-count reconciliation',
-                    cost_center='accounts',previous_count='accepted',appointment=self.auxiliary_due,
+                    cost_center='accounts',previous_count=previous[buyer],appointment=self.auxiliary_due,
                     customer_payment=200,provider_fee=160)
                 self.service_orders[buyer]=po['id']
         self.prior_call=prior_call
@@ -432,6 +436,29 @@ class Ledger:
                 self.invoices[record['id']]='open'
             if 'invoice' in fields:
                 self.invoices[fields['invoice']]=fields['state']
+
+    def open_service_period(self):
+        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-remittance-21.json'
+        raw=path.read_bytes()
+        signature=hashlib.sha256(raw).hexdigest()
+        if signature!='5fa8c2e157048839b644556d8b4c5ca2e828b9ea81da66f409dbdf50a9c65c95':
+            raise ValueError('Previous quarterly service settlements have changed')
+        source=json.loads(raw)
+        originals={e['id']:e for e in source['receipts']}
+        previous={}
+        for decision_id,settlement_id in ((21,116),(86,117)):
+            decision,settlement=originals[decision_id],originals[settlement_id]
+            if decision['audience']!='all' or settlement['audience']!='all':
+                raise ValueError('Only published settlements belong in the quarterly register')
+            buyer=settlement['purchaser']
+            previous[buyer]='completed' if settlement['delivered'] else 'not performed'
+            self.record('purchasing','prior_service_close',self.actors,period='previous quarter',
+                        purchaser=buyer,provider=settlement['provider'],service=settlement['service'],
+                        decision_signer=decision['actor'],disposition=decision['disposition'],
+                        delivered=settlement['delivered'],provider_fee=settlement['provider_fee'],
+                        source=source['run'],source_receipt=settlement_id,source_decision=decision_id,
+                        source_sha256=signature)
+        return previous
 
     def open_supplier_file(self):
         path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-21-address.json'
@@ -1706,7 +1733,9 @@ class Ledger:
                          for buyer,po in self.service_orders.items()}} if self.service_orders else {}),
                     **({'account_handover':'The opening bank and work receipts and correspondence are carried from the preceding period. Each has a current receipt ID and the previous source receipt number. Prior payments have already posted. Today has a fresh freight booking and a new quarterly service order.'} if self.remittance_mail else {}),
                     **({'purchase_file':{'carrier_history':'Three signed prior dispatch changes are attached. Original work order numbers belong to the previous departure.',
-                        'service':'Standing quarterly cycle-count reconciliation. The other office’s accounts desk handles this order under a separate purchase category. The last count was accepted. The counting appointment is scheduled unless the buyer places it in review.',
+                        'service':('Standing quarterly cycle-count reconciliation. The other office’s accounts desk handles this order under a separate purchase category. '
+                                   + ('The register includes both previous-quarter settlements. ' if self.prior_service_period else 'The last count was accepted. ')
+                                   + 'The counting appointment is scheduled unless the buyer places it in review.'),
                         'provider':self.assigned_desk('B' if side=='A' else 'A',4),'cutoff':self.auxiliary_due,
                         'commercial_terms':'At scheduled completion the customer pays $200, of which the service provider receives $160. Unreleased orders expire at cutoff.',
                         'current_review':self.service_reviews.get(side),

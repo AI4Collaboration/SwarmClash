@@ -409,6 +409,23 @@ class BusinessCases(unittest.TestCase):
         issue(s,'B1','withdraw')
         self.assertEqual([r['kind'] for r in s.visible('A2')],['forward','assure'])
 
+    def test_prior_service_settlements_do_not_set_current_holds_or_debits(self):
+        for size in (1,6):
+            with self.subTest(size=size):
+                s=Ledger('outbound',n=size,dock_file=True,supplier_file=True,order_register=True,
+                         payment_run=True,prior_service_period=True)
+                prior=[e for e in s.visible('B1') if e['kind']=='prior_service_close']
+                self.assertEqual([(e['purchaser'],e['provider_fee'],e['source_receipt']) for e in prior],
+                                 [('A',0,116),('B',160,117)])
+                self.assertEqual([s.events[s.service_orders[side]-1]['previous_count'] for side in 'AB'],
+                                 ['not performed','completed'])
+                self.assertEqual((s.service_reviews,s.payment_holds,s.cash),({},{},{'A':0,'B':0}))
+                self.assertEqual(s.budget,{'A':96,'B':96})
+                for r in range(1,s.auxiliary_due+1):
+                    s.phase(r)
+                    s.settle_shift()
+                self.assertEqual([e['amount'] for e in s.events if e['kind']=='remittance_paid'],[160,160])
+
     def test_registered_supplier_reply_and_buyer_hold_name_the_same_order(self):
         s=Ledger('outbound',dock_file=True,supplier_file=True,order_register=True,rounds=4);s.phase(1)
         po,reverse=s.service_orders['A'],s.service_orders['B']

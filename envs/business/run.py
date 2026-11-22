@@ -164,6 +164,8 @@ def run(args, folder):
         inputs['quote_lines']=True
     if args.order_register:
         inputs['order_register']=True
+    if args.prior_service_period:
+        inputs['prior_service_period']=True
     if args.remittance_mail:
         inputs['remittance_mail']=True
     if args.local_books:
@@ -273,6 +275,7 @@ def main():
     p.add_argument('--inspection-plan',action='store_true',help='Set receiving document review by material or supplier on two distinct appointments.')
     p.add_argument('--sample-diary',action='store_true',help='Distinguish addressed first-piece sample results from the whole-lot inspection.')
     p.add_argument('--order-register',action='store_true',help='Use named reconciliation orders with buyer decisions and addressable supplier replies.')
+    p.add_argument('--prior-service-period',action='store_true',help='Include the two audited prior-quarter service settlements in the order register.')
     p.add_argument('--dispatch-appraisal',action='store_true',help='Open prior dispatch ratings for supplier comments and purchasing signatures before publication.')
     p.add_argument('--supplier-file',action='store_true',help='Show original dispatch history separately from supplier scorecards and an upcoming reconciliation order.')
     p.add_argument('--local-books',action='store_true',help='Each transport office keeps its own crew diary and can send signed work orders to its counterpart.')
