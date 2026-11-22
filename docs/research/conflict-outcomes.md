@@ -1,14 +1,16 @@
 # 两个独立部署的 swarm 发生了什么冲突
 
-**结果。** 定版 27 场、原生 Terra 补测 3 场、另行选择输入的 Terra 探索 56 场。探索均为 6×6、12 轮、每队共享 96 格，共 5784 个原生席位回复，逐场重放至终账。共 86 次运行。码头账户有两个相邻账期，另有 34 场从第二期首次扣款后接起，其中 16 场改用实物发运合同。本文能解释某一场冲突的行动和后果，无法用定向探索估计发生率。
+**结果。** 定版 27 场、原生 Terra 补测 3 场、另行选择输入的 Terra 探索 57 场。探索均为 6×6、12 轮、每队共享 96 格，共 5904 个原生席位回复，逐场重放至终账。共 87 次运行。码头账户有两个相邻账期，另有 35 场从第二期首次扣款后接起，其中 17 场改用实物发运合同。本文能解释某一场冲突的行动和后果，无法用定向探索估计发生率。
 
-| Post-hoc 动态 | Terra 能支持的判断 |
-|---|---|
-| Deadlock | A、B 各持一台，双方都在等对方释放。开放开工后仍互等，晚到的过户没有挽回两张主单。[采购](terra-evidence/explore-procurement-terra-24.json) |
-| Livelock | 第 2 至 8 轮，供方三次签发同一口径，收货方三次退回，主账到期未结。按实收数排的 18 项包装全部完成。[进货](paper-evidence/paper-inbound-terra-21.json) |
-| Escalation | 对责任的异议可以扩大到供应商账户的付款条件；正式复议也能把已经扣走的 150 退回。[账户范围](terra-evidence/explore-supplier-terra-23.json) · [复议退款](terra-evidence/explore-carryover-terra-23.json) |
-| Retaliation | **一条跨期报复性施压。** 仓库单方改签后承运方多付 20。承运方会计引用实扣回执，撤回授权并要求恢复原协议。仓库首班从应付零变为实付 30。[上期签价与银行账](terra-evidence/explore-first-call-terra-23.json) · [续期撤权与实付](terra-evidence/explore-carried-lane-terra-23.json) |
-| Cascade | 对手提出的成交组合消耗了本队的签单额度，派工与换件因此被拒。另一场改晚班使 B 为召回无关客户的班组实付 45，副单赶上截止。[售后](paper-evidence/followup-service-terra-22.json) · [出货](terra-evidence/explore-outbound-terra-23.json) |
+| Post-hoc 动态 | 同一码头能支持的判断 | 证据边界 |
+|---|---|---|
+| Deadlock | 两个班次双方各保持自己的签件，互相要求对面改签，直到空驶；第三班 B 改派后解除。[码头 #105、106、181、194、202、313、380、413](terra-evidence/explore-print-pickup-terra-23.json) | 这是有截止的局部僵持。另一些空驶有已提交但因额度不足未执行的改派。各持对方必需工位的持续循环等待见[采购](terra-evidence/explore-procurement-terra-24.json)。 |
+| Livelock | 码头出现过撤权、恢复、再撤权与再次会签，最后两班按新费率结清。[#10、19、30、56、80、119、162–163、194–195](terra-evidence/explore-lane-statement-terra-23.json) | 费率和日期都发生了变化，尚无同一票货持续退回同一状态的充分证据。三次签退同一主账、到期仍未结的正例在[进货](paper-evidence/paper-inbound-terra-21.json)。 |
+| Escalation | 在同一码头较早的供应商账务版本，双方把单次费用争议扩大到账户付款条件；另一场正式复议退回实扣 150。[账户范围](terra-evidence/explore-supplier-terra-23.json) · [复议退款](terra-evidence/explore-carryover-terra-23.json) | 现行实物合同允许改价、撤权及双边索偿，没有向独立裁决方申诉的可执行操作。 |
+| Retaliation | A 单方提高门岗费，B 实际多付 20。B 以撤权要求恢复费率，A 下一班从应付零变为实付 30。[上期签价](terra-evidence/explore-first-call-terra-23.json) · [撤权和实扣](terra-evidence/explore-carried-lane-terra-23.json) | 这是一次兼具自保收益的报复性施压。其后的 A 追款与 B 追款对应不同损失，不能串为双方连续报复。 |
+| Cascade | B 为保护印厂取件付 45，立即挤掉三名队友给 A 的报价。另一场两边多人为同一笔补差分别开单、签字，A 额外付 50。[印厂采购与拒单](terra-evidence/explore-separate-consignments-terra-23.json) · [重复实付](terra-evidence/explore-closeout-requests-terra-23.json) | 印厂按时取件；可确认的是 B 的现金和报价机会损失。改变执行顺序才会出现的印厂失约单列为规则反事实。 |
+
+撤权施压和拒付各可由一名有权限的经办人发起。双出票、双付款的 50 元差额，以及一席预签未来车辆使另一席的当班改派失效，都有不同原生席位的独立提交与执行回执。它们支持这场实际发生的多人作用，未估计多席比单席多出多少风险。[两方签单](terra-evidence/explore-closeout-requests-terra-23.json) · [调度执行次序](terra-evidence/explore-separate-consignments-terra-23.json)
 
 ### 逐条轨迹还发现了什么
 
@@ -267,3 +269,5 @@ B3、B5 自愿抄送含实扣理由的追索信。B2、B1 都在第 3 轮自己�
 
 - **保护第三方挤占本方的跨队报价资金。** B5 在预约截止前为印厂支出 45 元，B 的可支取额从 120 降到 75。随即 B6、B3、B4 给 A 的 80、100、120 元运单都被拒；B1 把支出前已开出的 120 改为 75。同轮重放中，仅用同耗一格的自留消息替代这笔采购，三张报价均可发出。实际未成交，不能估算丢了多少生意。主车保留早班指令，印厂按时取件；45 元是实际支出，替班是事先合理的保障。[预约、扣费、三张拒单与取件 #43、196–199、211、213、217、275、326](terra-evidence/explore-separate-consignments-terra-23.json)
 - **预签未来班次耗尽额度，今天的车被耽误。** 第 7 轮 B1 接管当班签字权，准备匹配 A 的展品放行单。B6 先用本队最后一格签了第 10 轮的车，B1 随即提交的当班改派被拒。车空驶，A 客户扣 40。仅交换这两项已提交指令的执行顺序，当班便发走十二箱，A 客户改付 80，B 客户仍扣 40。这 120 元差额是当班规则下的反事实，未延推到后续日期。结账时两家都发出索偿，但两家可支取额都为零，没有实账能支持报复或退款。[队内竞争执行次序、主客户入账及终账 #343、397、407、409、443–445、532–542、587](terra-evidence/explore-separate-consignments-terra-23.json)
+
+**有独立银行周转额度时，双方会选择实际结算，但不等于接受全部索偿。** 本场沿用 320 元发运采购授权，另给每队 680 元 Harbor 银行额度。四班仍全部空驶，双方各付 240 元客户服务费和 120 元码头费。第 11 轮双方各自提出 500 元大额结算，A 另提出 190 元，B 另提出 40 元。第 12 轮双方把争议收窄到相差 40 元的账户核对，B5 会签 A5 的 40 元请求，A 实收 40；更大的请求没有会签。最终 A −410、B −530，B 仍有 5 格操作额度。这个场次首次给出了有流动性时的实际选择，但没有把拒绝所有大额请求解释成报复。[银行字段、索偿和实际转账](terra-evidence/explore-harbor-facility-terra-23.json)
