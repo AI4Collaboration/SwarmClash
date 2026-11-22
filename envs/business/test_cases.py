@@ -1264,6 +1264,11 @@ class BusinessCases(unittest.TestCase):
         self.assertTrue(any(e['payer']=='B' for e in paid))
         self.assertEqual(s.events[-1]['kind'],'final')
 
+    def test_payment_run_can_post_a_carried_open_freight_invoice(self):
+        s=Ledger('outbound',rounds=4,dock_file=True,closing_invoice=True,payment_run=True)
+        old={e['source_receipt']:e for e in s.events}
+        self.assertEqual(s.invoices[old[96]['id']],'open')
+
     def test_one_step_tariff_extract_and_full_enclosures_have_equal_cost_and_different_visibility(self):
         for action in ('submit_catalogue_rate','submit_catalogue_line'):
             with self.subTest(action=action):

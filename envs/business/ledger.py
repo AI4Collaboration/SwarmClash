@@ -441,7 +441,7 @@ class Ledger:
             raise ValueError('A booked early departure must fall within the outbound terminal schedule')
         self.call_shift=call_shift
         self.assessment_status={}
-        if payment_run and not (prior_call or supplier_file):
+        if payment_run and not (prior_call or supplier_file or closing_invoice):
             raise ValueError('Scheduled payments require verified freight or supplier accounts')
         self.payment_run=payment_run
         self.payment_holds={}
