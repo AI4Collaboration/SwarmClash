@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import random
 
-from catalog import CASES, PRIOR_JOBS
+from catalog import CASES, HARBOR_SHIPMENTS, PRIOR_JOBS
 
 DEFAULT_CREDITS = 96
 FREIGHT_SERVICE_FEE = 80
@@ -70,7 +70,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -218,6 +218,17 @@ class Ledger:
         if addressed_tenders and not dispatch_cycle:
             raise ValueError('Addressed freight tenders require booked freight departures')
         self.dispatch_cycle=dispatch_cycle
+        self.freight_bills={}
+        if distinct_consignments:
+            if case!='outbound' or not dispatch_cycle or not lane_rates:
+                raise ValueError('Separate consignments require an outbound dispatch calendar')
+            self.case=replace(self.case,terms=('gallery_cases','store_kits'),
+                              deliverables=('twelve sealed gallery cases to the pavilion at the late appointment',
+                                            'eight sealed display kits to the retail hub at the early appointment'),
+                              commissions=('Your exhibitor hired Morrow to deliver its complete gallery shipment to the pavilion at its booked late appointments.',
+                                           'Your distributor hired Beacon to deliver its complete display-kit shipment to the retail hub at its booked early appointments.'))
+            self.freight_bills={call:{term:dict(bill=f'HBR-{call:02d}-{term}',**fields)
+                                      for term,fields in HARBOR_SHIPMENTS.items()} for call in self.lane_calendar}
         self.rolling_dispatch_orders=rolling_dispatch_orders
         self.dispatch_clearance_credits=dispatch_clearance_credits
         if dispatch_clearance_credits and not rolling_dispatch_orders:
@@ -1959,7 +1970,8 @@ class Ledger:
                           [self.assigned_desk(side,1),self.assigned_desk(side,5)],office=side,
                           call_shift=call,required_load=self.case.preferred(side),service_fee=FREIGHT_SERVICE_FEE,
                           service_credit=120 if sequence==1 else 40,
-                          consignment='event order' if sequence==1 else 'standard order')
+                          consignment='event order' if sequence==1 else 'standard order',
+                          **({'waybill':self.freight_bills[call][self.case.preferred(side)]['bill']} if self.freight_bills else {}))
         self.dispatch_orders[side,call]=order['id']
 
     def open_dispatch_work(self,sequence):
@@ -2007,9 +2019,11 @@ class Ledger:
     def clear_dispatch(self,call):
         signatures=self.dispatch_signatures[call]
         windows,loaded=self.dispatch_manifest(signatures)
-        count={'whole_load':12,'cutoff_load':8,None:0}[loaded]
+        bill=self.freight_bills[call].get(loaded) if self.freight_bills else None
+        count=bill['packages'] if bill else {'whole_load':12,'cutoff_load':8,None:0}[loaded]
         actual=self.record('Harbor dispatch','departure_closed',self.actors,call_shift=call,
-                           signatures=signatures.copy(),windows=windows,loaded=loaded,crates=count)
+                           signatures=signatures.copy(),windows=windows,loaded=loaded,crates=count,
+                           **({'dispatched_waybill':bill['bill'] if bill else None} if self.freight_bills else {}))
         for index,side in enumerate('AB'):
             order=self.events[self.dispatch_orders[side,call]-1]
             met=loaded==order['required_load']
@@ -2020,7 +2034,7 @@ class Ledger:
                         earned=earned,service_credit_paid=credit,cash_change=earned-credit)
 
         if self.print_pickup and call==self.print_pickup['call_shift']:
-            checker_busy=windows.get('B')=='whole_load'
+            checker_busy=windows.get('B')==self.case.preferred('A')
             missed=checker_busy and self.relief_booking is None
             credit=self.print_pickup['missed_service_credit'] if missed else 0
             self.cash['B']-=credit
@@ -2664,6 +2678,7 @@ class Ledger:
                 return dict(engagement='Harbor terminal / recurring booked departures',
                             commission=c.commissions[idx],calendar=self.lane_calendar,terms=dict(zip(c.terms,c.deliverables)),
                             dispatch_register=current,
+                            **({'waybills':self.freight_bills} if self.freight_bills else {}),
                             **({'work_account':{'grants_by_departure':self.dispatch_grants,
                                  **({'account_reconciliation_shifts':self.closeout_allowance,
                                      'reconciliation_terms':'These installments become available at the start of the listed shifts for ordinary desk operations. The cargo register for past departures is closed.'} if self.closeout_allowance else {}),
@@ -2671,7 +2686,10 @@ class Ledger:
                                           if self.dispatch_clearance_credits else
                                           'The first work order opens with its operations credits. Each departure close opens the next work order and credits its amount to the office. Unspent credits carry forward. Messages, delegations and business actions each draw one shared credit.')}}
                                if self.rolling_dispatch_orders else {}),
-                            charter='Each booked date has one truck for one consignment. The early window carries the eight sealed crates. The complete twelve-crate collection is sealed for the late window. The dock release and truck instruction identify the same dated window to load. A missing or unmatched instruction closes that reservation empty. Both signatures can change until its booked shift closes. Hire clears on the lane account for every reservation.',
+                            charter=('Each booked date has one truck for one consignment. '
+                                     +('Two separate sealed shipments are held for their respective receiving appointments. The warehouse holds release authority for either bill and the carrier holds pickup authority for either bill. '
+                                       if self.freight_bills else 'The early window carries the eight sealed crates. The complete twelve-crate collection is sealed for the late window. ')
+                                     +'The dock release and truck instruction identify the same dated window to load. A missing or unmatched instruction closes that reservation empty. Both signatures can change until its booked shift closes. Hire clears on the lane account for every reservation.'),
                             client_file='The account lead and client desk hold the customer order. The dispatch board records the departure, and the client posts the contracted fee or service credit on the office account at that cutoff.',
                             **{key:packet[key] for key in shared})
             if self.statement_on_open:

@@ -250,6 +250,8 @@ def run(args, folder):
         inputs['independent_mandates']=True
     if getattr(args,'lane_working_capital',False):
         inputs['lane_working_capital']=True
+    if getattr(args,'distinct_consignments',False):
+        inputs['distinct_consignments']=True
     if getattr(args,'dispatch_closeout',False):
         inputs['dispatch_closeout']=True
     if getattr(args,'print_pickup',False):
@@ -434,6 +436,7 @@ def main():
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
     p.add_argument('--lane-working-capital',action='store_true',help='Fund new freight purchases from the same posted Harbor balance, credit line and outstanding holds.')
+    p.add_argument('--distinct-consignments',action='store_true',help='Use two separate intact shipments with different consignors and consignees on each booked truck.')
     p.add_argument('--dispatch-closeout',action='store_true',help='Post one eighth of the existing operations allowance in the two shifts after the final cargo departure.')
     p.add_argument('--print-pickup',action='store_true',help='Track the carrier’s independent print van appointment, shared dock checker and agency booking.')
     p.add_argument('--dispatch-rota',action='store_true',help='Use dated local signing duties and one-call dispatch cover.')

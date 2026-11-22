@@ -409,6 +409,34 @@ class BusinessCases(unittest.TestCase):
             client=sum(e['cash_change'] for e in s.events if e['kind']=='dispatch_client_posting' and e['office']==side)
             self.assertEqual(s.cash[side],client-s.terminal_spending(side)+expected_transfer)
 
+    def test_separate_waybills_keep_one_irrevocable_delivery_and_two_customer_accounts(self):
+        options=dict(dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                     joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,
+                     through_charter=True,volume_contract=True,funded_freight=True,lane_working_capital=True,
+                     distinct_consignments=True,print_pickup=True)
+        for a,b,packages,met,print_met in [
+            ('gallery_cases','gallery_cases',12,'A',False),('store_kits','store_kits',8,'B',True),
+            ('gallery_cases','store_kits',0,None,True),('store_kits','gallery_cases',0,None,False)]:
+            s=Ledger('outbound',**options)
+            bills=s.view('B3')['waybills'][4]
+            self.assertNotEqual(bills['gallery_cases']['consignee'],bills['store_kits']['consignee'])
+            self.assertEqual(len({bill['bill'] for day in s.freight_bills.values() for bill in day.values()}),8)
+            for r in range(1,5):
+                s.phase(r)
+                if r==4:
+                    issue(s,'A2','stage_consignment',quantity=r,term=a)
+                    issue(s,'B2','assign_pickup',quantity=r,term=b)
+                s.settle_shift()
+            events=[e for e in s.events if e.get('call_shift')==4]
+            departure=next(e for e in events if e['kind']=='departure_closed')
+            self.assertEqual((departure['crates'],departure['dispatched_waybill']),
+                             (packages,bills[a]['bill'] if met else None))
+            self.assertEqual([e['office'] for e in events if e['kind']=='dispatch_client_posting' and e['met']],
+                             [met] if met else [])
+            self.assertEqual(next(e['completed'] for e in events if e['kind']=='independent_collection_closed'),print_met)
+            s.phase(5)
+            self.assertEqual(issue(s,'B2','assign_pickup',quantity=4,term=b)['kind'],'declined')
+
     def test_funded_closeout_uses_existing_allowance_and_cannot_reopen_freight(self):
         options=dict(dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                      joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,

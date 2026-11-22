@@ -23,6 +23,17 @@ class Case:
         return self.terms['AB'.index(side)]
 
 
+# Each entry is an intact freight lot with its own shipper and receiving appointment.
+HARBOR_SHIPMENTS = {
+    'gallery_cases': dict(consignor='Exhibition Services', consignee='Civic Pavilion',
+                          origin='Harbor warehouse', destination='Pavilion receiving dock',
+                          freight='gallery equipment', packages=12, window='late'),
+    'store_kits': dict(consignor='Regional Display Supply', consignee='Retail Receiving Hub',
+                       origin='Harbor warehouse', destination='Retail receiving dock',
+                       freight='shop display kits', packages=8, window='early'),
+}
+
+
 CASES = {
     'outbound': Case(
         'Outbound logistics', 'flow', 'Harbor run / departure 41',
