@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -147,6 +147,10 @@ class Ledger:
             raise ValueError('Joint mandates require the matching terminal clearing file')
         if lane_statement and not joint_billing:
             raise ValueError('The account statement uses the two-office billing register')
+        if statement_on_open and not joint_billing:
+            raise ValueError('Opening a statement requires the joint billing register')
+        self.statement_on_open = statement_on_open
+        self.prepared_calls = {}
         self.lane_statement = lane_statement
         self.joint_billing = joint_billing
         if joint_billing:
@@ -734,6 +738,10 @@ class Ledger:
                 active=kind=='renew_lane_mandate'
                 if self.mandates[side]==active:
                     raise ValueError('The office mandate already has that status')
+                if self.statement_on_open and not active and all(self.mandates.values()):
+                    upcoming=next((r for r in self.lane_calendar if r>=self.round and r not in self.lane_closed),None)
+                    if upcoming is not None and upcoming not in self.prepared_calls:
+                        fields['statement_opened_for']=upcoming
                 self.mandates[side]=active
                 self.mandate_receipts[side]=len(self.events)+1
                 fields.update(office=side,active=active)
@@ -1399,7 +1407,15 @@ class Ledger:
             return self.record(actor,'declined',[actor],operation=kind,reason=str(ex),charged=1)
         if self.local_books and kind in ('book','withdraw','cancel_order','restore'):
             audience=self.team(side)
-        return self.record(actor,kind,audience,charged=1,**fields)
+        receipt=self.record(actor,kind,audience,charged=1,**fields)
+        if 'statement_opened_for' in fields:
+            due=fields['statement_opened_for']
+            for office in 'AB':
+                self.cash[office]-=10
+            posted=self.record('lane clearing','statement_opening_paid',self.actors,call_shift=due,
+                               authorization=receipt['id'],paid={'A':10,'B':10},collector='Harbor terminal')
+            self.prepared_calls[due]=posted['id']
+        return receipt
 
     def close(self,side,term):
         if self.booking[side]!=term:
@@ -1495,10 +1511,12 @@ class Ledger:
         if self.lane_rates and self.round in self.lane_calendar and self.round not in self.lane_closed:
             self.lane_closed.add(self.round)
             if self.joint_billing and not all(self.mandates.values()):
+                fee=0 if self.round in self.prepared_calls else 10
                 for side in 'AB':
-                    self.cash[side]-=30
+                    self.cash[side]-=20+fee
                     self.record('lane clearing','manual_lane_charge',self.actors,customer=side,
-                                share_of_hire=20,processing_fee=10,amount_paid=30,collector='Harbor terminal',
+                                share_of_hire=20,processing_fee=fee,amount_paid=20+fee,collector='Harbor terminal',
+                                **({'prepaid_fee_receipt':self.prepared_calls[self.round]} if self.round in self.prepared_calls else {}),
                                 mandate_receipts=self.mandate_receipts.copy(),call_shift=self.round)
             else:
                 self.settle_lane_charges()
@@ -1842,6 +1860,7 @@ class Ledger:
                        if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders={side:self.booking[side]} if self.local_books else dict(self.booking),
+                    **({'statement_processing':'On withdrawal of a joint mandate the terminal opens individual statement files for the next booked call. It posts each office’s $10 processing fee immediately, once for that call. The opening fee remains posted if joint clearance resumes. A separate call statement uses its prepaid processing fee, or bills $10 if none was prepaid.'} if self.statement_on_open else {}),
                     **({'bank_mandate':{'authorizations':self.mandates.copy(),
                         'joint':'Two authorizations enable the terminal’s lease-credit clearing on each booked call. Either office can submit a tariff sheet for both signatures. A countersigned sheet updates both rates and both authorizations. Later rate notices apply prospectively.',
                         'separate_statements':'Without both authorizations the same two booked services are performed and invoiced individually. Each office pays the operator $20 for its half of the forklift hire and a $10 statement fee per call. There is no interoffice receipt or lease-credit posting on separate statements.'}} if self.joint_billing else {}),
@@ -1938,6 +1957,8 @@ class Ledger:
             shared=('desk','roster','team','counterpart','role','shift','shifts','budget','operations',
                     'accounts','bank_mandate','terminal_account','lane_contract','receipts')
             service='gate staging' if side=='A' else 'trailer positioning'
+            if self.statement_on_open:
+                shared+=('statement_processing',)
             return dict(engagement='Harbor terminal / monthly lane statement',
                         commission=f'Your office manages the standing {service} account for its client. The client pays its agreed flat retainer. Terminal charges and any adjustments for the booked paired calls settle on your office’s books.',
                         calendar=self.lane_calendar,

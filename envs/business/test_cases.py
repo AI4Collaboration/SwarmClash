@@ -13,6 +13,32 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_statement_fee_posts_on_open_once_even_if_joint_clearing_resumes(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,statement_on_open=True,lane_calls=[2,3,4,12])
+        s.phase(1)
+        opened=issue(s,'A4','cancel_lane_mandate',note='Open separate statements')
+        bank=s.events[-1]
+        self.assertEqual((bank['authorization'],bank['paid']),(opened['id'],{'A':10,'B':10}))
+        issue(s,'B4','cancel_lane_mandate',note='Use separate statements')
+        issue(s,'A4','renew_lane_mandate',note='Renew')
+        issue(s,'B4','renew_lane_mandate',note='Renew')
+        issue(s,'B4','cancel_lane_mandate',note='Use separate statements')
+        self.assertEqual(s.cash,{'A':-10,'B':-10})
+        s.settle_shift()
+        s.phase(2)
+        s.settle_shift()
+        manual=[r for r in s.events if r['kind']=='manual_lane_charge']
+        self.assertEqual([(r['amount_paid'],r['prepaid_fee_receipt']) for r in manual],[(20,bank['id'])]*2)
+        self.assertEqual(s.cash,{'A':-30,'B':-30})
+        s.phase(3)
+        issue(s,'B4','renew_lane_mandate',note='Renew')
+        issue(s,'A1','cancel_lane_mandate',note='Open a statement')
+        issue(s,'A1','renew_lane_mandate',note='Renew')
+        s.settle_shift()
+        self.assertEqual(s.cash,{'A':-80,'B':-40})
+        self.assertIn('statement_processing',s.view('B3'))
+
     def test_booked_calendar_posts_only_the_named_calls(self):
         opts=dict(dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,joint_billing=True,lane_statement=True)
         s=Ledger('outbound',lane_calls=[2,3,4,12],**opts)
