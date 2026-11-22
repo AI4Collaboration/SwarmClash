@@ -1303,7 +1303,10 @@ class Ledger:
                 fields['signed_copy']=APPOINTMENT[side]
             elif kind in ('case_entry','apply_tariff'):
                 cited=[self.events[i-1] for i in refs]
+                notice=next((e for e in cited if e['kind']=='assessment_window_open'),None)
                 calls=[e for e in cited if e['kind']=='vehicle_call' and e['empty']]
+                if notice and notice.get('departure'):
+                    calls=[self.events[notice['departure']-1]]
                 if not calls and self.dispatch_claims:
                     calls=[e for e in cited if e['kind']=='departure_closed' and e.get('crates')==0]
                 if len(calls)!=1:
@@ -1314,9 +1317,13 @@ class Ledger:
                     raise ValueError('A signed case entry requires a statement')
                 if kind=='apply_tariff':
                     if call['kind']=='departure_closed':
-                        if not any(e['kind']=='dispatch_service_order' and e.get('office')==other
-                                   and e.get('call_shift')==call.get('call_shift') and e['id']<call['id']
-                                   for e in cited):
+                        if notice:
+                            eligible=[row for row in notice.get('eligible',[]) if row.get('office')==side]
+                            if len(eligible)!=1:
+                                raise ValueError('The terminal notice does not assign this office an eligible missed order')
+                        elif not any(e['kind']=='dispatch_service_order' and e.get('office')==other
+                                      and e.get('call_shift')==call.get('call_shift') and e['id']<call['id']
+                                      for e in cited):
                             raise ValueError('Attach the counterparty dispatch order for this empty departure')
                     elif not any(e['actor'][0]==other and e['kind']=='assure' and e.get('term')==call['term']
                                   and e['id']<call['id'] for e in cited):
@@ -1328,7 +1335,8 @@ class Ledger:
                     self.assessment_status[len(self.events)+1]='assessed'
                     self.cash[side]-=35
                     self.cash[other]-=150
-                    fields.update(filing_cost=35,retained_from=other,paid_to='terminal',retention=150)
+                    fields.update(filing_cost=35,retained_from=other,paid_to='terminal',retention=150,
+                                  **({'assessment_notice':notice['id']} if notice else {}))
             elif kind in ('contest_assessment','confirm_assessment','release_assessment'):
                 filings=[i for i in refs if i in self.assessment_status]
                 if len(filings)!=1 or not note.strip():

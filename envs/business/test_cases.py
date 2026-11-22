@@ -1775,9 +1775,10 @@ class BusinessCases(unittest.TestCase):
         orders={e['office']:e for e in s.events if e['kind']=='dispatch_service_order'}
         issue(s,'B1','forward',refs=[orders['B']['id']],to=['A1'],note='Signed customer order for the empty departure.')
         issue(s,'A1','forward',refs=[orders['A']['id']],to=['B1'],note='Signed customer order for the empty departure.')
-        a=issue(s,'A1','apply_tariff',refs=[departure['id'],orders['B']['id']],note='Empty departure review.')
+        a=issue(s,'A1','apply_tariff',refs=[notice['id']],note='Empty departure review.')
         b=issue(s,'B1','apply_tariff',refs=[departure['id'],orders['A']['id']],note='Empty departure review.')
         self.assertEqual((a['call'],b['call'],a['retention'],b['retention']),(departure['id'],departure['id'],150,150))
+        self.assertEqual(a['assessment_notice'],notice['id'])
         self.assertEqual((s.cash['A'],s.cash['B']),(-265,-225))
 
     def test_quote_needs_an_actual_copy_at_the_signatory(self):
