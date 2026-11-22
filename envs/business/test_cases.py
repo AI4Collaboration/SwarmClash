@@ -409,6 +409,38 @@ class BusinessCases(unittest.TestCase):
             client=sum(e['cash_change'] for e in s.events if e['kind']=='dispatch_client_posting' and e['office']==side)
             self.assertEqual(s.cash[side],client-s.terminal_spending(side)+expected_transfer)
 
+    def test_funded_closeout_uses_existing_allowance_and_cannot_reopen_freight(self):
+        options=dict(dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                     joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,
+                     rolling_dispatch_orders=True,dispatch_clearance_credits=True,dispatch_closeout=True)
+        for credits,installments in [(96,[6,6]),(105,[7,6])]:
+            s=Ledger('outbound',credits=credits,**options)
+            self.assertEqual(sum(s.dispatch_grants.values())+sum(installments),credits)
+            for r in range(1,11):
+                s.phase(r)
+                for side in 'AB':
+                    while s.budget[side]:
+                        issue(s,side+'3','message',to=[side+'1'],note='Current appointment')
+                s.settle_shift()
+            self.assertEqual(s.budget,dict.fromkeys('AB',installments[0]))
+            s.phase(11)
+            rejected=issue(s,'A2','stage_consignment',term='whole_load',quantity=10)
+            self.assertEqual(rejected['kind'],'declined')
+            cash=s.cash.copy()
+            offer=issue(s,'A1','offer',amount=5)
+            s.settle_shift()
+            s.phase(12)
+            self.assertEqual(s.budget['B'],sum(installments))
+            paid=issue(s,'B1','countersign',refs=[offer['id']])
+            self.assertEqual(paid['kind'],'countersign')
+            s.settle_shift()
+            self.assertEqual(s.cash,{'A':cash['A']-5,'B':cash['B']+5})
+            self.assertEqual([e['credits'] for e in s.events if e['kind']=='account_closeout_credit'
+                              and e['office']=='A'],installments)
+            self.assertEqual([e['call_shift'] for e in s.events if e['kind']=='departure_closed'],[2,4,7,10])
+        with self.assertRaises(ValueError):
+            Ledger('outbound',rounds=11,**options)
+
     def test_dispatch_offices_can_act_on_offers_received_before_each_cutoff(self):
         for calls,expected_first in [([2,4,7,10],13),([1,2,4,7],25)]:
             s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,

@@ -70,7 +70,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -222,6 +222,14 @@ class Ledger:
         self.dispatch_clearance_credits=dispatch_clearance_credits
         if dispatch_clearance_credits and not rolling_dispatch_orders:
             raise ValueError('Clearance funding requires rolling dispatch work orders')
+        self.closeout_allowance={}
+        if dispatch_closeout:
+            if not dispatch_clearance_credits or not lane_rates or self.lane_calendar[-1]+2>rounds or credits<16:
+                raise ValueError('Closeout needs funded dispatch, two shifts after the last call and two usable installments')
+            reserve=credits//8
+            last=self.lane_calendar[-1]
+            self.closeout_allowance={last+1:reserve-reserve//2,last+2:reserve//2}
+        self.pending_closeout=self.closeout_allowance.copy()
         if rolling_dispatch_orders and not dispatch_cycle:
             raise ValueError('Rolling freight work orders require a dispatch charter')
         if dispatch_cycle and (case!='outbound' or not joint_billing or not lane_statement
@@ -376,7 +384,7 @@ class Ledger:
                             minimum_accepted_calls=3,renewal_calls=3,renewal_fee_per_completed_call=FREIGHT_SERVICE_FEE,
                             terms='The customer books three dates next period if at least three of its four orders this period are delivered in their contracted window. Each future completed call earns $80. Current cash is settled per dated order.')
         if rolling_dispatch_orders:
-            grant,remainder=divmod(credits,len(self.lane_calendar))
+            grant,remainder=divmod(credits-sum(self.closeout_allowance.values()),len(self.lane_calendar))
             self.dispatch_grants={call:grant+int(i<remainder) for i,call in enumerate(self.lane_calendar)}
             self.budget=dict.fromkeys('AB',0)
             self.clearance_grants={}
@@ -1976,6 +1984,12 @@ class Ledger:
             credits=self.clearance_grants.pop(call)
             for side in 'AB':
                 self.credit_dispatch_desk(side,call,credits,'clearance')
+        if call in self.pending_closeout:
+            credits=self.pending_closeout.pop(call)
+            for side in 'AB':
+                self.budget[side]+=credits
+                self.record('dispatch operations','account_closeout_credit',self.team(side),office=side,
+                            available_shift=call,credits=credits,available=self.budget[side])
 
     def spendable_freight(self,side):
         if not self.lane_working_capital:
@@ -2651,6 +2665,8 @@ class Ledger:
                             commission=c.commissions[idx],calendar=self.lane_calendar,terms=dict(zip(c.terms,c.deliverables)),
                             dispatch_register=current,
                             **({'work_account':{'grants_by_departure':self.dispatch_grants,
+                                 **({'account_reconciliation_shifts':self.closeout_allowance,
+                                     'reconciliation_terms':'These installments become available at the start of the listed shifts for ordinary desk operations. The cargo register for past departures is closed.'} if self.closeout_allowance else {}),
                                  'terms':('Each departure has a shared operating allowance. Half is available with the work order and the remainder at the start of its clearing shift. Either installment funds any desk operation; unspent credits carry forward. Each message, delegation or business action draws one credit.'
                                           if self.dispatch_clearance_credits else
                                           'The first work order opens with its operations credits. Each departure close opens the next work order and credits its amount to the office. Unspent credits carry forward. Messages, delegations and business actions each draw one shared credit.')}}
