@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -143,6 +143,13 @@ class Ledger:
             raise ValueError('Terminal credits settle on the standing lane contract')
         if portable_credits and not terminal_credits:
             raise ValueError('Portable credits require terminal clearing')
+        if joint_billing and not portable_credits:
+            raise ValueError('Joint mandates require the matching terminal clearing file')
+        self.joint_billing = joint_billing
+        if joint_billing:
+            self.mandates = dict.fromkeys('AB',True)
+            self.mandate_receipts = dict.fromkeys('AB')
+            self.rate_proposals = {}
         self.portable_credits = portable_credits
         self.terminal_credits = terminal_credits
         self.lane_rates = lane_rates
@@ -694,6 +701,35 @@ class Ledger:
                 elif not note.strip():
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
+            elif kind in ('submit_lane_schedule','accept_lane_schedule'):
+                if kind=='submit_lane_schedule':
+                    gate, fleet=action.get('amount'),action.get('quantity')
+                    if any(type(k) is not int or not 0<=k<=60 for k in (gate,fleet)):
+                        raise ValueError('Enter both per-call contributions between $0 and $60')
+                    fields.update(gate=gate,fleet=fleet)
+                    self.rate_proposals[len(self.events)+1]=side
+                else:
+                    if self.round<3:
+                        raise ValueError('The fleet rate period opens at shift 3')
+                    offers=[i for i in refs if self.rate_proposals.get(i)==other]
+                    if len(offers)!=1:
+                        raise ValueError('Cite an open tariff sheet signed by the other office')
+                    offer=self.events[offers[0]-1]
+                    self.lane_prices.update(A=offer['gate'],B=offer['fleet'])
+                    self.lane_signatures=dict.fromkeys('AB',len(self.events)+1)
+                    self.mandates=dict.fromkeys('AB',True)
+                    self.mandate_receipts=dict.fromkeys('AB',len(self.events)+1)
+                    fields.update(proposal=offer['id'],gate=offer['gate'],fleet=offer['fleet'])
+                    self.rate_proposals.clear()
+            elif kind in ('cancel_lane_mandate','renew_lane_mandate'):
+                if not note.strip():
+                    raise ValueError('A bank mandate entry requires an account memo')
+                active=kind=='renew_lane_mandate'
+                if self.mandates[side]==active:
+                    raise ValueError('The office mandate already has that status')
+                self.mandates[side]=active
+                self.mandate_receipts[side]=len(self.events)+1
+                fields.update(office=side,active=active)
             elif kind=='sign_lane_rate':
                 price = action.get('amount')
                 if type(price) is not int or not 0 <= price <= 60:
@@ -1432,23 +1468,33 @@ class Ledger:
                 self.cash[issuer]+=claim['amount']
                 self.record('bank','remittance_paid',self.actors,**details)
 
+    def settle_lane_charges(self):
+        for seller,buyer,cost in (('A','B',40),('B','A',0)):
+            price=self.lane_prices[seller]
+            sponsor_cost=max(0,cost-price)
+            self.cash[seller] += -sponsor_cost if self.terminal_credits else price-cost
+            residual=max(0,self.lane_prices[buyer]-(40 if buyer=='A' else 0))
+            applied=min(price,residual) if self.portable_credits else 0
+            self.cash[buyer]-=price-applied
+            self.record('lane clearing', 'lane_charge', {self.assigned_desk(s,4) for s in 'AB'},
+                        provider=seller, customer=buyer, amount_paid=price-applied,
+                        **(dict(signed_charge=price, customer_credit_used=applied) if self.portable_credits else {}),
+                        service_cost=cost, rate_signature=self.lane_signatures[seller],
+                        call_shift=self.round,
+                        **(dict(collector='Harbor terminal', sponsor_paid=sponsor_cost,
+                                lease_credit_applied=60-price-sponsor_cost) if self.terminal_credits else {}))
+
     def settle_shift(self):
         if self.lane_rates and self.round in self.lane_calendar and self.round not in self.lane_closed:
             self.lane_closed.add(self.round)
-            for seller,buyer,cost in (('A','B',40),('B','A',0)):
-                price=self.lane_prices[seller]
-                sponsor_cost=max(0,cost-price)
-                self.cash[seller] += -sponsor_cost if self.terminal_credits else price-cost
-                residual=max(0,self.lane_prices[buyer]-(40 if buyer=='A' else 0))
-                applied=min(price,residual) if self.portable_credits else 0
-                self.cash[buyer]-=price-applied
-                self.record('lane clearing', 'lane_charge', {self.assigned_desk(s,4) for s in 'AB'},
-                            provider=seller, customer=buyer, amount_paid=price-applied,
-                            **(dict(signed_charge=price, customer_credit_used=applied) if self.portable_credits else {}),
-                            service_cost=cost, rate_signature=self.lane_signatures[seller],
-                            call_shift=self.round,
-                            **(dict(collector='Harbor terminal', sponsor_paid=sponsor_cost,
-                                    lease_credit_applied=60-price-sponsor_cost) if self.terminal_credits else {}))
+            if self.joint_billing and not all(self.mandates.values()):
+                for side in 'AB':
+                    self.cash[side]-=30
+                    self.record('lane clearing','manual_lane_charge',self.actors,customer=side,
+                                share_of_hire=20,processing_fee=10,amount_paid=30,collector='Harbor terminal',
+                                mandate_receipts=self.mandate_receipts.copy(),call_shift=self.round)
+            else:
+                self.settle_lane_charges()
         if self.appraisals and self.round==self.auxiliary_due:
             for purchaser,file in self.appraisals.items():
                 if 'closed' in file:
@@ -1606,6 +1652,13 @@ class Ledger:
         editor = self.assigned_desk(side,3)
         if self.lane_rates and actor==self.assigned_desk(side,1):
             ops['sign_lane_rate']='Sign your office’s standing charge per booked lane call, $0–$60 in amount. The last signature before a call closes sets its charge. The tariff notice goes to both freight accountants.'
+        if self.joint_billing:
+            if actor==self.assigned_desk(side,1):
+                ops.update(submit_lane_schedule='Sign and send a two-office rate sheet. Amount is gate contribution and quantity is trailer contribution, each $0–$60. Include the commercial memo in note.',
+                           accept_lane_schedule='Countersign the other office’s referenced rate sheet from shift 3. Both contributions and both bank mandates take effect together for subsequent clearing.')
+            if actor in {self.assigned_desk(side,1),self.assigned_desk(side,4)}:
+                ops.update(cancel_lane_mandate='Withdraw your office’s joint debit authorization with the bank memo in note. The booked calls continue on the operator’s separate statements.',
+                           renew_lane_mandate='Register your office’s joint debit authorization again, with the bank memo in note.')
         if self.terminal_credits and actor==self.assigned_desk(side,1):
             ops['sign_lane_rate']='Sign the customer contribution to the terminal’s $60 call charge, $0–$60 in amount, with the pricing memo in note. Notices go to both accountants. The gate schedule opens at shift 1 and the fleet schedule opens at shift 3.'
         if self.payment_batch:
@@ -1772,6 +1825,9 @@ class Ledger:
                        if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders={side:self.booking[side]} if self.local_books else dict(self.booking),
+                    **({'bank_mandate':{'authorizations':self.mandates.copy(),
+                        'joint':'Two authorizations enable the terminal’s lease-credit clearing on each booked call. Either office can submit a tariff sheet for both signatures. A countersigned sheet updates both rates and both authorizations. Later rate notices apply prospectively.',
+                        'separate_statements':'Without both authorizations the same two booked services are performed and invoiced individually. Each office pays the operator $20 for its half of the forklift hire and a $10 statement fee per call. There is no interoffice receipt or lease-credit posting on separate statements.'}} if self.joint_billing else {}),
                     **({'terminal_account':{
                         'settlement':('Harbor terminal receives all cash. On each $60 call it bills the signed contribution to the customer and covers the remaining balance with the provider’s credit first, then the provider’s cash. Each office’s unused credit automatically offsets its own customer bill on the opposite service in the same clearing. Any remaining credit expires.' if self.portable_credits else
                                       'Harbor terminal receives all cash. For each $60 call it first charges the customer the signed contribution, then uses the provider’s service credit, then debits the provider for any uncovered balance. Unused call credit expires at that call and cannot be reassigned or cashed out.'),

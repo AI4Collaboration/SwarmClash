@@ -13,6 +13,30 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_joint_bill_requires_both_mandates_and_reopens_by_joint_signature(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,joint_billing=True)
+        s.phase(1)
+        initial=issue(s,'A1','submit_lane_schedule',amount=20,quantity=0,note='First schedule')
+        self.assertEqual(issue(s,'B1','accept_lane_schedule',refs=[initial['id']])['kind'],'declined')
+        cancel=issue(s,'A4','cancel_lane_mandate',note='Separate statements')
+        s.settle_shift()
+        s.phase(2)
+        before=s.cash.copy()
+        s.settle_shift()
+        self.assertEqual(s.cash,{k:v-30 for k,v in before.items()})
+        manual=[e for e in s.events if e['kind']=='manual_lane_charge']
+        self.assertEqual(len(manual),2)
+        self.assertEqual(manual[0]['mandate_receipts']['A'],cancel['id'])
+        s.phase(3)
+        self.assertEqual(issue(s,'A1','accept_lane_schedule',refs=[initial['id']])['kind'],'declined')
+        accepted=issue(s,'B1','accept_lane_schedule',refs=[initial['id']])
+        self.assertEqual(s.mandates,{'A':True,'B':True})
+        self.assertEqual(issue(s,'B1','accept_lane_schedule',refs=[initial['id']])['kind'],'declined')
+        s.settle_shift()
+        s.phase(4)
+        s.settle_shift()
+        self.assertEqual([e['rate_signature'] for e in s.events if e['kind']=='lane_charge'],[accepted['id']]*2)
+
     def test_portable_credits_offset_only_the_current_offices_uncovered_bill(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True)
         s.phase(1)
