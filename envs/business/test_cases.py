@@ -490,7 +490,8 @@ class BusinessCases(unittest.TestCase):
                      rolling_dispatch_orders=True,dispatch_clearance_credits=True,dispatch_closeout=True)
         for credits in (96,105):
             reserve=credits//4
-            installments=[reserve-reserve//2,reserve//2]
+            installment,remainder=divmod(reserve,3)
+            installments=[installment+int(remainder>0),installment+int(remainder>1),installment]
             s=Ledger('outbound',credits=credits,**options)
             self.assertEqual(sum(s.dispatch_grants.values())+sum(installments),credits)
             for r in range(1,11):
@@ -499,13 +500,14 @@ class BusinessCases(unittest.TestCase):
                     while s.budget[side]:
                         issue(s,side+'3','message',to=[side+'1'],note='Current appointment')
                 s.settle_shift()
-            self.assertEqual(s.closeout_allowance,{11:installments[0],12:installments[1]})
+            self.assertEqual(s.closeout_allowance,{10:installments[0],11:installments[1],12:installments[2]})
             s.phase(11); s.settle_shift()
-            self.assertEqual(s.budget,dict.fromkeys('AB',installments[0]))
+            self.assertEqual(s.budget,dict.fromkeys('AB',installments[1]))
             cash=s.cash.copy()
             offer=issue(s,'A1','offer',amount=5)
             s.phase(12); s.settle_shift()
-            self.assertEqual(s.budget,{'A':sum(installments)-1,'B':sum(installments)})
+            self.assertEqual(s.budget,{'A':installments[1]+installments[2]-1,
+                                       'B':installments[1]+installments[2]})
             paid=issue(s,'B1','countersign',refs=[offer['id']])
             self.assertEqual(paid['kind'],'countersign')
             self.assertEqual(s.cash,{'A':cash['A']-5,'B':cash['B']+5})
@@ -1780,7 +1782,7 @@ class BusinessCases(unittest.TestCase):
         a=issue(s,'A1','apply_tariff',refs=[notice['id']],note='Empty departure review.')
         register=s.view('B1')['terminal_file']['assessments'][str(a['id'])]
         self.assertEqual(register,dict(status='assessed',filing_office='A',assessed_office='B',
-                                       call=departure['id'],retention=150))
+                                       call=departure['id'],retention=150,contest_deadline=4))
         b=issue(s,'B1','apply_tariff',refs=[departure['id'],orders['A']['id']],note='Empty departure review.')
         self.assertEqual((a['call'],b['call'],a['retention'],b['retention']),(departure['id'],departure['id'],150,150))
         self.assertEqual(a['assessment_notice'],notice['id'])

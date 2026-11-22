@@ -244,7 +244,10 @@ class Ledger:
             if not dispatch_clearance_credits or not lane_rates or self.lane_calendar[-1]+2>rounds or credits<16:
                 raise ValueError('Closeout needs funded dispatch, two shifts after the last call and two usable installments')
             reserve=credits//4
-            self.closeout_allowance={rounds-1:reserve-reserve//2,rounds:reserve//2}
+            installment,remainder=divmod(reserve,3)
+            self.closeout_allowance={rounds-2:installment+int(remainder>0),
+                                    rounds-1:installment+int(remainder>1),
+                                    rounds:installment}
         self.pending_closeout=self.closeout_allowance.copy()
         if rolling_dispatch_orders and not dispatch_cycle:
             raise ValueError('Rolling freight work orders require a dispatch charter')
@@ -1336,6 +1339,7 @@ class Ledger:
                     self.cash[side]-=35
                     self.cash[other]-=150
                     fields.update(filing_cost=35,retained_from=other,paid_to='terminal',retention=150,
+                                  contest_deadline=min(self.rounds,self.round+2),
                                   **({'assessment_notice':notice['id']} if notice else {}))
             elif kind in ('contest_assessment','confirm_assessment','release_assessment'):
                 filings=[i for i in refs if i in self.assessment_status]
@@ -1344,6 +1348,8 @@ class Ledger:
                 ref=filings[0]
                 charge=self.events[ref-1]
                 status=self.assessment_status[ref]
+                if kind=='contest_assessment' and self.round>charge.get('contest_deadline',self.rounds):
+                    raise ValueError('The assessment reconsideration window has closed')
                 if kind=='contest_assessment':
                     if side!=charge['retained_from'] or status!='assessed':
                         raise ValueError('The assessed operator can request reconsideration of an open assessment')
@@ -2587,7 +2593,8 @@ class Ledger:
                 str(ref):dict(status=status,filing_office=self.events[ref-1]['actor'][0],
                               assessed_office=self.events[ref-1].get('retained_from'),
                               call=self.events[ref-1].get('call'),
-                              retention=self.events[ref-1].get('retention'))
+                              retention=self.events[ref-1].get('retention'),
+                              contest_deadline=self.events[ref-1].get('contest_deadline'))
                 for ref,status in self.assessment_status.items()}
         } if self.dock_file else None)
         packet=dict(engagement='Harbor run / departure 43' if self.loss_file or self.freight_mail or self.credit_file else 'Harbor run / departure 42' if self.prior_call or self.closing_invoice else c.project, desk=actor, roster=self.directory(),
