@@ -2008,6 +2008,28 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.cash,{'A':42,'B':-42})
         self.assertEqual(issue(s,'B4','allow_invoice',refs=[claim['id']])['kind'],'declined')
 
+    def test_dispatch_claims_expose_payment_hold_and_resume(self):
+        options=dict(dock_file=True,lane_rates=True,terminal_credits=True,
+                     portable_credits=True,joint_billing=True,lane_statement=True,
+                     statement_on_open=True,lane_calls=[2,4,7,10],signer_bank_copies=True,
+                     lane_quotes=True,dispatch_cycle=True,rolling_dispatch_orders=True,
+                     dispatch_clearance_credits=True,through_charter=True,
+                     volume_contract=True,funded_freight=True,independent_mandates=True,
+                     lane_working_capital=True,addressed_tenders=True,tender_revisions=True,
+                     dispatch_rota=True,print_pickup=True,dispatch_closeout=True,
+                     settlement_requests=True,distinct_consignments=True,
+                     bank_credit_line=1200,dispatch_claims=True,n=1,rounds=12)
+        s=Ledger('outbound',**options)
+        s.phase(1)
+        pickup=issue(s,'B1','assign_pickup',quantity=2,term='store_kits')
+        claim=issue(s,'A1','invoice',refs=[pickup['id']],amount=30,note='standby')
+        hold=issue(s,'B1','hold_vendor_payments',note='hold pending departure-cost review')
+        blocked=issue(s,'B1','allow_invoice',refs=[claim['id']])
+        self.assertEqual((blocked['kind'],blocked['hold'],blocked['amount']),("payment_held",hold['id'],30))
+        issue(s,'B1','resume_vendor_payments',note='release after review')
+        paid=issue(s,'B1','allow_invoice',refs=[claim['id']])
+        self.assertEqual((paid['state'],s.cash),('paid',{'A':30,'B':-30}))
+
     def test_independent_service_record_has_distinct_signer_and_auditable_amount(self):
         s=Ledger('outbound')
         for r in range(1,s.early+1):s.phase(r)
