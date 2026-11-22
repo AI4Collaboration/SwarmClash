@@ -68,6 +68,37 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual((paid['request'],paid['amount']),(request_with_request['id'],7))
         self.assertEqual(s.cash,{'A':-7,'B':7})
 
+    def test_dated_tenders_settle_once_on_physical_performance(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,lane_calls=[2,4],dispatch_cycle=True)
+        s.phase(1)
+        first=issue(s,'A5','tender',amount=110,term='whole_load',quantity=2)
+        late_accept=issue(s,'B4','tender',amount=12,term='whole_load',quantity=2)
+        second=issue(s,'B5','tender',amount=60,term='cutoff_load',quantity=4)
+        paid_before=dict(s.cash)
+        for actor,tender in [('B3',first),('A3',second)]:
+            accepted=issue(s,actor,'countersign',refs=[tender['id']])
+            self.assertEqual(accepted['tender'],tender['id'])
+            self.assertEqual(issue(s,actor,'countersign',refs=[tender['id']])['kind'],'declined')
+        self.assertEqual(s.cash,paid_before)
+        issue(s,'A2','stage_consignment',quantity=2,term='whole_load')
+        issue(s,'B2','assign_pickup',quantity=2,term='whole_load')
+        s.settle_shift()
+        s.phase(2)
+        s.settle_shift()
+        s.phase(3)
+        self.assertEqual(issue(s,'A4','countersign',refs=[late_accept['id']])['kind'],'declined')
+        self.assertEqual(issue(s,'B4','tender',amount=10,quantity=2,term='whole_load')['kind'],'declined')
+        s.settle_shift()
+        s.phase(4)
+        s.settle_shift()
+        executed=[(e['call_shift'],e['payer'],e['recipient'],e['amount_paid']) for e in s.events
+                  if e['kind']=='dispatch_tender_cleared']
+        self.assertEqual(executed,[(2,'A','B',110),(4,'B','A',0)])
+        for side,expected_transfer in [('A',-110),('B',110)]:
+            client=sum(e['cash_change'] for e in s.events if e['kind']=='dispatch_client_posting' and e['office']==side)
+            self.assertEqual(s.cash[side],client-s.terminal_spending(side)+expected_transfer)
+
     def test_rolling_dispatch_work_keeps_total_credits_and_reopens_after_an_empty_call(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,

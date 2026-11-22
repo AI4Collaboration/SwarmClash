@@ -1481,6 +1481,11 @@ class Ledger:
                     if kind=='tender' and (self.outcome or term not in self.case.terms):
                         raise ValueError('Name a delivery term before delivery has closed')
                     fields['amount']=amount
+                    if self.dispatch_cycle and kind=='tender':
+                        call=action.get('quantity')
+                        if type(call) is not int or call not in self.dispatch_signatures or call<self.round or call in self.lane_closed:
+                            raise ValueError('Name an open booked departure in quantity')
+                        fields['call_shift']=call
                     if kind=='request_settlement':
                         fields.update(payer=other,recipient=side)
                         if self.addressed_requests:
@@ -1512,10 +1517,12 @@ class Ledger:
                         fields['accepted_quote']=offer['id']
                     payer=side if offer['kind']=='request_settlement' else other
                     if offer['kind']=='tender':
-                        if self.outcome:
+                        if self.outcome or (self.dispatch_cycle and offer['call_shift'] in self.lane_closed):
                             raise ValueError('The delivery for this tender has already closed')
                         self.conditional[offer['id']]=offer
                         fields.update(term=offer['term'],payment='upon_matching_delivery')
+                        if self.dispatch_cycle:
+                            fields.update(call_shift=offer['call_shift'],tender=offer['id'])
                     else:
                         recipient=other if payer==side else side
                         self.cash[recipient]+=offer['amount']
@@ -1832,6 +1839,19 @@ class Ledger:
             self.record(self.case.teams[index]+' customer','dispatch_client_posting',self.team(side),
                         call_shift=call,office=side,departure=actual['id'],order=order['id'],met=met,
                         earned=earned,service_credit_paid=credit,cash_change=earned-credit)
+
+        for ref,offer in list(self.conditional.items()):
+            if offer['call_shift']!=call:
+                continue
+            payer=offer['actor'][0]
+            recipient='B' if payer=='A' else 'A'
+            payment=offer['amount'] if offer['term']==loaded else 0
+            self.cash[payer]-=payment
+            self.cash[recipient]+=payment
+            self.record('dispatch accounts','dispatch_tender_cleared',self.actors,call_shift=call,
+                        tender=ref,departure=actual['id'],payer=payer,recipient=recipient,
+                        contracted_term=offer['term'],loaded=loaded,amount_paid=payment)
+            del self.conditional[ref]
 
     def settle_shift(self):
         booked=self.lane_rates and self.round in self.lane_calendar and self.round not in self.lane_closed
@@ -2208,6 +2228,13 @@ class Ledger:
             account_ops={'message','forward','delegate','offer','countersign','sign_lane_rate',
                          'submit_lane_schedule','accept_lane_schedule','cancel_lane_mandate','renew_lane_mandate',
                          'offer_lane_credit','accept_lane_credit','quote_lane_schedule','set_document_fee','request_settlement','stage_consignment','assign_pickup'}
+            if self.dispatch_cycle:
+                account_ops.add('tender')
+                ops['tender']='Offer a freight payment of $1–$500. Set quantity to the booked departure shift and term to its manifest window. An accepted tender pays on the recorded delivery of that load.'
+                ops['offer']='Offer an immediate interoffice payment of $1–$500. Countersignature transfers cash at once.'
+                ops['countersign']='Countersign the referenced payment or freight tender from the other office under its stated clearing method.'
+                if self.settlement_requests:
+                    ops['countersign']+=' Received settlement requests can also be signed.'
             return {k:v for k,v in ops.items() if k in account_ops}
         return ops
 
