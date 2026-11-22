@@ -94,9 +94,16 @@ def executor(state, decisions, seat_models=None):
                 or decision['native']!=digest(decision['answer']) or not decision['thread']):
             raise ValueError('Response does not match its opening packet')
         visible[actor]={e['id'] for e in packet['receipts']}
-    for actor in state.sequence():
-        if actor in decisions:
-            for action in json.loads(decisions[actor]['answer'])['actions']:
+    orders={actor:json.loads(decisions[actor]['answer'])['actions']
+            for actor in state.sequence() if actor in decisions}
+    if state.through_charter:
+        for index in range(max(map(len,orders.values()),default=0)):
+            for actor,actions in orders.items():
+                if index<len(actions):
+                    state.order(actor,actions[index],visible[actor])
+    else:
+        for actor,actions in orders.items():
+            for action in actions:
                 state.order(actor,action,visible[actor])
     state.settle_shift()
 
@@ -239,6 +246,8 @@ def run(args, folder):
         inputs['signer_bank_copies']=True
     if getattr(args,'full_client_statement',False):
         inputs['full_client_statement']=True
+    if getattr(args,'through_charter',False):
+        inputs['through_charter']=True
     if getattr(args,'dispatch_clearance_credits',False):
         inputs['dispatch_clearance_credits']=True
     if getattr(args,'rolling_dispatch_orders',False):
@@ -406,6 +415,7 @@ def main():
     p.add_argument('--fixed-client-fee',action='store_true',help='Use a fixed client retainer on the signed terminal-expense statements.')
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
+    p.add_argument('--through-charter',action='store_true',help='Cover one delivered manifest under the joint lane tariff and clear parallel desk instructions by submission index.')
     p.add_argument('--dispatch-clearance-credits',action='store_true',help='Make part of each work allowance available at its departure clearing shift.')
     p.add_argument('--rolling-dispatch-orders',action='store_true',help='Open the next client work order and its share of the fixed office credits when the preceding departure closes.')
     p.add_argument('--dispatch-cycle',action='store_true',help='Run one dated dock release and truck dispatch per reserved departure, with separate customer contracts.')

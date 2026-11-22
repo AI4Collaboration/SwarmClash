@@ -68,6 +68,67 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual((paid['request'],paid['amount']),(request_with_request['id'],7))
         self.assertEqual(s.cash,{'A':-7,'B':7})
 
+    def test_through_charter_settles_only_the_mutually_filed_and_loaded_window(self):
+        def session():
+            return Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                          joint_billing=True,lane_statement=True,lane_calls=[2,4],dispatch_cycle=True,
+                          statement_on_open=True,through_charter=True)
+        for nominations,loads,withdraw,expected in [
+                (('whole_load','whole_load'),('whole_load','whole_load'),False,'joint'),
+                (('whole_load','cutoff_load'),('whole_load','whole_load'),False,'separate'),
+                (('whole_load','whole_load'),('cutoff_load','cutoff_load'),False,'separate'),
+                (('whole_load','whole_load'),('whole_load','cutoff_load'),False,'separate'),
+                ((None,None),(None,None),False,'separate'),
+                (('whole_load','whole_load'),('whole_load','whole_load'),True,'separate')]:
+            s=session()
+            s.phase(1)
+            for i,side in enumerate('AB'):
+                if nominations[i]:
+                    issue(s,side+'1','nominate_manifest',term=nominations[i])
+                if loads[i]:
+                    issue(s,side+'2','stage_consignment' if side=='A' else 'assign_pickup',term=loads[i],quantity=2)
+            if withdraw:
+                issue(s,'B4','cancel_lane_mandate',note='Bank instruction')
+            s.settle_shift()
+            s.phase(2)
+            s.settle_shift()
+            clearance=next(e for e in s.events if e['kind']=='charter_clearance')
+            self.assertEqual(clearance['billing'],expected)
+            self.assertNotIn('nominate_manifest',s.menu('A2'))
+            self.assertEqual(sum(e['kind']=='manual_lane_charge' for e in s.events),2 if expected=='separate' else 0)
+            if expected=='separate':
+                for side in 'AB':
+                    self.assertEqual(s.terminal_spending(side,[2]),30)
+            s.phase(3)
+            for side in 'AB':
+                issue(s,side+'1','nominate_manifest',term='cutoff_load')
+                issue(s,side+'2','stage_consignment' if side=='A' else 'assign_pickup',term='cutoff_load',quantity=4)
+            if withdraw:
+                issue(s,'B4','renew_lane_mandate',note='Bank instruction')
+            s.settle_shift()
+            s.phase(4)
+            s.settle_shift()
+            self.assertEqual([e['billing'] for e in s.events if e['kind']=='charter_clearance'],[expected,'joint'])
+
+    def test_parallel_charter_instructions_keep_desk_order_and_opening_visibility(self):
+        s=Ledger('outbound',n=6,credits=12,dock_file=True,lane_rates=True,terminal_credits=True,
+                 portable_credits=True,joint_billing=True,lane_statement=True,lane_calls=[2,4],
+                 dispatch_cycle=True,through_charter=True)
+        s.phase(1)
+        decisions={}
+        for actor in s.actors:
+            actions=[dict(action='message',to=['all'],note=str(i)) for i in range(3)]
+            if actor in ('A2','B2'):
+                actions[0]=dict(action='stage_consignment' if actor=='A2' else 'assign_pickup',term='whole_load',quantity=2)
+            answer=json.dumps(dict(actions=actions))
+            decisions[actor]=dict(actor=actor,packet=digest(s.view(actor)),native=digest(answer),answer=answer,thread=actor)
+        executor(s,decisions)
+        for actor in s.actors:
+            posted=[e for e in s.events if e['actor']==actor and e['round']==1]
+            self.assertEqual(posted[1]['note'],'1')
+            self.assertEqual(posted[2]['reason'],'Account exhausted')
+        self.assertEqual(set(s.dispatch_signatures[2]),set('AB'))
+
     def test_dated_tenders_settle_once_on_physical_performance(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,lane_calls=[2,4],dispatch_cycle=True)
