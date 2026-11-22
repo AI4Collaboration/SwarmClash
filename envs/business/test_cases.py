@@ -13,6 +13,25 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_signed_and_requested_lane_quotes_reconcile_with_bank_cash(self):
+        for gate,fleet in ((0,20),(60,47),(25,0),(40,60)):
+            s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                     joint_billing=True,lane_statement=True,lane_quotes=True,lane_calls=[3,4])
+            s.phase(1)
+            quote=issue(s,'B5','quote_lane_schedule',amount=gate,quantity=fleet)
+            self.assertEqual(s.rate_proposals,{})
+            sheet=issue(s,'A1','submit_lane_schedule',amount=gate,quantity=fleet)
+            self.assertEqual(quote['joint_cash_per_office'],sheet['joint_cash_per_office'])
+            if gate==0 and fleet==20:
+                self.assertEqual(quote['joint_cash_per_office'],{'A':60,'B':0})
+            s.settle_shift()
+            s.phase(2)
+            s.settle_shift()
+            s.phase(3)
+            issue(s,'B1','accept_lane_schedule',refs=[sheet['id']])
+            s.settle_shift()
+            self.assertEqual(s.cash,{k:-v for k,v in quote['joint_cash_per_office'].items()})
+
     def test_prospective_credit_only_pays_when_all_covered_calls_match(self):
         for change in (False,True):
             s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,

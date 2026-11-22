@@ -137,7 +137,7 @@ def run(args, folder):
     if credits is None:
         credits=read(meta_path)['input']['credits'] if meta_path.exists() else DEFAULT_CREDITS
     inputs=dict(case=args.case,n=args.n,rounds=args.rounds,credits=credits,seed=args.seed)
-    for name in ('payment_batch','quantity_mapping','visit_kit','lane_rates','terminal_credits','portable_credits','joint_billing','lane_statement','statement_on_open','lane_client_fees','lane_settlements'):
+    for name in ('payment_batch','quantity_mapping','visit_kit','lane_rates','terminal_credits','portable_credits','joint_billing','lane_statement','statement_on_open','lane_client_fees','lane_settlements','lane_quotes'):
         if getattr(args,name,False):
             inputs[name]=True
     if args.dock_file:
@@ -280,6 +280,7 @@ def main():
     p.add_argument('--prior-service-period',action='store_true',help='Include the two audited prior-quarter service settlements in the order register.')
     p.add_argument('--dispatch-appraisal',action='store_true',help='Open prior dispatch ratings for supplier comments and purchasing signatures before publication.')
     p.add_argument('--supplier-file',action='store_true',help='Show original dispatch history separately from supplier scorecards and an upcoming reconciliation order.')
+    p.add_argument('--lane-quotes',action='store_true',help='Attach terminal cash quotations to signed lane rates and expose the same calculation for proposed schedules.')
     p.add_argument('--lane-settlements',action='store_true',help='Settle optional interoffice credits against actual remaining calls at a signed sheet’s rates.')
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
