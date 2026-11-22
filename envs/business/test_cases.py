@@ -13,6 +13,39 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_statement_copy_and_optional_office_filing(self):
+        from run import first_separate_call
+        args=dict(case='outbound',dock_file=True,lane_rates=True,terminal_credits=True,
+                  portable_credits=True,joint_billing=True,lane_statement=True,lane_calls=[1,2,11],
+                  document_orders=True,statement_docket=True)
+        self.assertNotIn('statement-copy',Ledger(**args).document_orders)
+        path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'
+        s=Ledger(**args,previous_lane=first_separate_call(path))
+        source=s.document_orders['statement-copy']['bank_opening']
+        self.assertEqual(s.events[source-1]['entry_type'],'statement_opening_paid')
+        s.phase(1)
+        direct=issue(s,'B3','message',to=['A4'],note='Direct correspondence')
+        filed=issue(s,'B5','message',to=['A5','account-file'],note='Copy for the lane account')
+        self.assertNotIn('filed_in',direct)
+        self.assertEqual(set(filed['audience']),set(s.team('B'))|{'A5'})
+        self.assertEqual(s.view('B2')['office_correspondence_file']['receipt_index'],[filed['id']])
+        self.assertEqual(s.view('A5')['office_correspondence_file']['receipt_index'],[])
+        s.settle_shift()
+        self.assertFalse(s.paid_copy_orders)
+        s.phase(2)
+        signed=issue(s,'A1','set_document_fee',term='statement-copy',amount=12,note='Statement billing')
+        s.settle_shift()
+        s.settle_shift()
+        paid=[e for e in s.events if e['kind']=='copy_order_paid']
+        self.assertEqual([(e['ticket'],e['customer_paid'],e['stamps_used']) for e in paid],
+                         [('gate-release',0,12),('statement-copy',12,0)])
+        self.assertEqual((paid[-1]['round'],paid[-1]['call_shift'],paid[-1]['signature']),(2,1,signed['id']))
+        for r in range(3,13):
+            s.phase(r)
+            s.settle_shift()
+        self.assertEqual(s.paid_copy_orders,set(s.document_orders))
+        self.assertEqual(s.events[-1]['kind'],'final')
+
     def test_registry_orders_are_independent_and_collection_consumes_real_cash_or_stamps(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,lane_calls=[1,2,11],document_orders=True)

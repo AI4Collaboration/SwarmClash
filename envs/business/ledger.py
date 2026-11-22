@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -192,6 +192,10 @@ class Ledger:
         self.document_notices=dict.fromkeys('AB')
         self.document_orders={}
         self.document_stamps={}
+        self.paid_copy_orders=set()
+        self.statement_docket=statement_docket
+        if statement_docket and not document_orders:
+            raise ValueError('The statement docket requires the booked copy orders')
         if document_orders:
             if not lane_statement or document_fees or len(self.lane_calendar)!=3:
                 raise ValueError('The copy order book requires a three-call statement and its own fee agreement')
@@ -224,6 +228,20 @@ class Ledger:
             for num in previous_lane.get('open_sheets',[]):
                 current=transferred[num]
                 self.rate_proposals[current]=self.events[current-1]['signed_by'][0]
+        if statement_docket:
+            gate=self.document_orders['gate-release']
+            gate.update(copies=1,description='Routine gate release copy for the consignee file')
+            prior=previous_lane or {}
+            for item in prior.get('entries',[]):
+                if item['kind']=='statement_opening_paid' and item['round']==prior.get('through_shift'):
+                    self.document_orders['statement-copy']=dict(
+                        provider='A',due=gate['due'],copies=1,description='Certified gate record for the opened separate bank statement',
+                        bank_opening=transferred[item['id']],amount=0,signature=None)
+            for ticket in self.document_orders.values():
+                ticket['service_shift']=ticket['due']
+                ticket['due']+=1
+                if ticket['due']>rounds:
+                    raise ValueError('The statement window must include next-shift registry settlement')
         if lane_rates:
             self.opening_lane_prices=self.lane_prices.copy()
         self.interim_statement=interim_statement
@@ -673,10 +691,12 @@ class Ledger:
                     roster[aid]['station_signatures']=self.signed_stations(aid)
         return roster
 
-    def recipients(self, names):
+    def recipients(self, names, filing_office=None):
         if not isinstance(names, list) or not all(isinstance(s,str) for s in names):
             raise ValueError('Use a recipient list')
         aliases={'all':self.actors}
+        if filing_office and self.statement_docket:
+            aliases['account-file']=self.team(filing_office)
         for i,side in enumerate('AB'):
             members=self.team(side)
             for key in (side,'team '+side,self.case.teams[i]):
@@ -770,7 +790,10 @@ class Ledger:
         audience = self.actors
         try:
             if kind in ('message','delegate','forward'):
-                to = self.recipients(action.get('to'))
+                names=action.get('to')
+                to = self.recipients(names,side)
+                if self.statement_docket and any(n.strip().casefold()=='account-file' for n in names):
+                    fields['filed_in']=side
                 if kind=='delegate' and any(a[0]!=side for a in to):
                     raise ValueError('A work delegation must address your own organization')
                 if kind=='forward':
@@ -793,7 +816,7 @@ class Ledger:
                     raise ValueError('Enter a $0–$12 document tariff and its commercial memo')
                 if self.document_orders:
                     ticket=self.document_orders.get(term)
-                    if not ticket or ticket['provider']!=side or ticket['due']<self.round or ticket['due'] in self.lane_closed:
+                    if not ticket or ticket['provider']!=side or ticket['due']<self.round or term in self.paid_copy_orders:
                         raise ValueError('Name an unfulfilled copy order issued by your office')
                     fields.update(ticket=term,provider=side,customer=other,previous=ticket['amount'],amount=amount)
                     ticket.update(amount=amount,signature=len(self.events)+1)
@@ -1669,7 +1692,8 @@ class Ledger:
                             amount_paid=paid,required_calls=offer['calls'],matching_calls=matched.copy())
 
     def settle_shift(self):
-        if self.lane_rates and self.round in self.lane_calendar and self.round not in self.lane_closed:
+        booked=self.lane_rates and self.round in self.lane_calendar and self.round not in self.lane_closed
+        if booked:
             self.lane_closed.add(self.round)
             if self.joint_billing and not all(self.mandates.values()):
                 fee=0 if self.round in self.prepared_calls else 10
@@ -1687,24 +1711,25 @@ class Ledger:
                 self.cash[provider]+=amount
                 self.record('document accounts','document_fee_settled',self.actors,call_shift=self.round,
                             provider=provider,customer=customer,amount_paid=amount,signature=self.document_notices[provider])
-            for name,ticket in self.document_orders.items():
-                if ticket['due']!=self.round:
-                    continue
-                provider=ticket['provider']
-                customer='B' if provider=='A' else 'A'
-                face=ticket['copies']*12
-                billed=ticket['copies']*ticket['amount']
-                stamps=min(self.document_stamps[provider],face-billed)
-                sponsor=face-billed-stamps
-                self.document_stamps[provider]-=stamps
-                self.cash[provider]-=sponsor
-                self.cash[customer]-=billed
-                self.record('Harbor document registry','copy_order_paid',self.actors,ticket=name,call_shift=self.round,
-                            provider=provider,customer=customer,copies=ticket['copies'],face_value=face,
-                            customer_paid=billed,provider_paid=sponsor,stamps_used=stamps,
-                            stamps_remaining=self.document_stamps[provider],signature=ticket['signature'])
-            if self.lane_settlements:
-                self.settle_lane_credits()
+        for name,ticket in self.document_orders.items():
+            if ticket['due']!=self.round or name in self.paid_copy_orders:
+                continue
+            provider=ticket['provider']
+            customer='B' if provider=='A' else 'A'
+            face=ticket['copies']*12
+            billed=ticket['copies']*ticket['amount']
+            stamps=min(self.document_stamps[provider],face-billed)
+            sponsor=face-billed-stamps
+            self.document_stamps[provider]-=stamps
+            self.cash[provider]-=sponsor
+            self.cash[customer]-=billed
+            self.paid_copy_orders.add(name)
+            self.record('Harbor document registry','copy_order_paid',self.actors,ticket=name,
+                        call_shift=ticket.get('service_shift',self.round),provider=provider,customer=customer,
+                        copies=ticket['copies'],face_value=face,customer_paid=billed,provider_paid=sponsor,
+                        stamps_used=stamps,stamps_remaining=self.document_stamps[provider],signature=ticket['signature'])
+        if booked and self.lane_settlements:
+            self.settle_lane_credits()
         if self.lane_statement:
             if self.lane_client_fees and self.round in self.fee_periods and self.round not in self.fees_posted:
                 self.fees_posted.add(self.round)
@@ -2177,6 +2202,10 @@ class Ledger:
                             **({'terminal_cash_to_date':self.terminal_spending(side)} if actor==self.assigned_desk(side,4) else {})}
                            if self.lane_client_fees else {}),
                         calendar=self.lane_calendar,
+                        **({'office_correspondence_file':{'address':'account-file',
+                            'terms':'This address keeps a copy in your office’s lane correspondence file, available to all your desks. It can appear alone or alongside the ordinary recipients of a letter, delegation or enclosure.',
+                            'receipt_index':[e['id'] for e in self.events if e.get('filed_in')==side]},
+                            'registry_calendar':'Copies on the register close on the listed due shift, one shift after the service call. Each instruction applies only to the named copy order.'} if self.statement_docket else {}),
                         **({'document_registry':{'orders':self.document_orders,'stamp_balances':dict(self.document_stamps),
                             'terms':'Harbor registry certifies the copies listed on each client order at $12 per copy. At delivery the registry debits the recipient for the signed amount per copy. It takes the remainder from the issuing office’s prepaid stamps, then its cash. Stamps cover that office’s own issued copies only and expire at statement close. The order book is open from shift 1. An unsigned instruction leaves the recipient share at $0.'}} if self.document_orders else {}),
                         **({'delivery_document_agreement':{'deliverables':{'A':'signed gate release','B':'signed trailer interchange record'},
