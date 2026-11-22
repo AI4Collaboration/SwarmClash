@@ -70,7 +70,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -389,6 +389,16 @@ class Ledger:
         for side,assignments in self.dispatch_signers.items():
             self.record('Harbor duty office','dispatch_duty_roster',self.team(side),office=side,
                         dated_signers={str(call):owner for call,owner in assignments.items()})
+        self.print_pickup=None
+        self.relief_booking=None
+        if print_pickup:
+            if not lane_working_capital or len(self.lane_calendar)<2:
+                raise ValueError('The independent collection uses a funded Harbor account and a second booked date')
+            due=self.lane_calendar[1]
+            self.print_pickup=self.record('Print customer','independent_collection_order',
+                [self.assigned_desk('B',3),self.assigned_desk('B',5)],job=self.case.follow_on[1],
+                carrier='B',call_shift=due,relief_cutoff=due-1,agency_fee=45,missed_service_credit=180,
+                terms='Our van is booked between the early and late Harbor windows. The carrier’s dock checker verifies the print pickup. An early Harbor truck clears the checker in time. A truck instructed for late occupies the checker through our appointment, including an empty late reservation. The agency can staff our van for a nonrefundable fee if booked by the preceding shift. The print van and its relief checker are dedicated to this order.')
         self.documentary=dict.fromkeys('AB',False)
         self.tariff_claims=set()
         if mill_slots and case!='procurement':
@@ -933,6 +943,18 @@ class Ledger:
                 elif not note.strip():
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
+            elif kind=='book_print_relief':
+                job=self.print_pickup
+                if type(action.get('quantity')) is not int or action['quantity']!=job['call_shift']:
+                    raise ValueError('Enter the booked print collection shift in quantity')
+                if self.relief_booking is not None or self.round>job['relief_cutoff']:
+                    raise ValueError('The agency booking is closed or already staffed')
+                fee=job['agency_fee']
+                if self.bank_funds(side)<fee:
+                    raise ValueError('Insufficient unreserved bank funds for crew hire')
+                audience=self.team(side)
+                fields.update(order=job['id'],call_shift=job['call_shift'],agency_fee_paid=fee,payer=side)
+                self.cash[side]-=fee
             elif kind=='nominate_manifest':
                 if term not in self.case.terms or not any(call>=self.round and call not in self.lane_closed for call in self.lane_calendar):
                     raise ValueError('Select the standing manifest for the remaining booked departures')
@@ -1763,6 +1785,8 @@ class Ledger:
         if self.local_books and kind in ('book','withdraw','cancel_order','restore'):
             audience=self.team(side)
         receipt=self.record(actor,'tender' if kind=='revise_tender' else kind,audience,charged=1,**fields)
+        if kind=='book_print_relief':
+            self.relief_booking=receipt['id']
         if kind in ('revise_tender','withdraw_tender'):
             self.retired_tenders.add(fields['previous_tender'])
         if kind=='assign_dispatch_cover':
@@ -1956,9 +1980,11 @@ class Ledger:
     def spendable_freight(self,side):
         if not self.lane_working_capital:
             return self.freight_available[side]
+        return min(self.freight_available[side],self.bank_funds(side))
+
+    def bank_funds(self,side):
         held=sum(offer['amount'] for offer in self.conditional.values() if offer['actor'][0]==side)
-        bank=max(0,self.freight_limit+self.cash[side]-held)
-        return min(self.freight_available[side],bank)
+        return max(0,self.freight_limit+self.cash[side]-held)
 
     def dispatch_manifest(self,signatures):
         windows={side:self.events[num-1]['term'] for side,num in signatures.items()}
@@ -1979,6 +2005,16 @@ class Ledger:
                         call_shift=call,office=side,departure=actual['id'],order=order['id'],met=met,
                         earned=earned,service_credit_paid=credit,cash_change=earned-credit)
 
+        if self.print_pickup and call==self.print_pickup['call_shift']:
+            checker_busy=windows.get('B')=='whole_load'
+            missed=checker_busy and self.relief_booking is None
+            credit=self.print_pickup['missed_service_credit'] if missed else 0
+            self.cash['B']-=credit
+            self.record('Print customer','independent_collection_closed',self.team('B'),
+                        job=self.print_pickup['job'],order=self.print_pickup['id'],call_shift=call,
+                        truck_instruction=signatures.get('B'),harbor_window=windows.get('B'),
+                        relief_booking=self.relief_booking,completed=not missed,missed_pickups=int(missed),
+                        service_credit_paid=credit,payer='B',recipient='Print customer')
         if self.volume_contract and call==self.lane_calendar[-1]:
             for index,side in enumerate('AB'):
                 accepted=[e['call_shift'] for e in self.events if e['kind']=='dispatch_client_posting'
@@ -2395,6 +2431,9 @@ class Ledger:
             account_ops={'message','forward','delegate','offer','countersign','sign_lane_rate',
                          'submit_lane_schedule','accept_lane_schedule','cancel_lane_mandate','renew_lane_mandate',
                          'offer_lane_credit','accept_lane_credit','quote_lane_schedule','set_document_fee','request_settlement','stage_consignment','assign_pickup'}
+            if self.print_pickup and side=='B':
+                account_ops.add('book_print_relief')
+                ops['book_print_relief']='Book an agency checker for the independent print collection. Quantity gives its booked shift. The carrier pays the quoted fee when the agency accepts the booking.'
             if self.dispatch_rota:
                 account_ops.add('assign_dispatch_cover')
                 ops['assign_dispatch_cover']='The dated signer or the account lead can enter duty cover for one open departure. Quantity specifies the departure shift and to names the covering desk of your office. The job’s filed instruction stays in effect until the current signer replaces it.'

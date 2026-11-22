@@ -99,6 +99,40 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.terminal_spending('A',[3]),30)
         self.assertEqual(s.terminal_spending('A',[5]),20)
 
+    def test_print_van_depends_on_its_checker_not_on_the_freight_payment_or_load(self):
+        for window,release,cover,missed in [
+                ('cutoff_load','whole_load',False,False), ('whole_load','cutoff_load',False,True),
+                ('whole_load','whole_load',False,True), ('whole_load','whole_load',True,False),
+                (None,None,False,False), ('cutoff_load','cutoff_load',True,False)]:
+            s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                     joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,
+                     through_charter=True,volume_contract=True,funded_freight=True,lane_working_capital=True,
+                     print_pickup=True)
+            order=s.print_pickup
+            self.assertEqual(order['audience'],['B3','B5'])
+            self.assertNotIn('book_print_relief',s.menu('A3'))
+            for r in (1,2,3,4):
+                s.phase(r)
+                if r==3 and cover:
+                    before=s.cash['B']
+                    booking=issue(s,'B3','book_print_relief',quantity=4)
+                    self.assertEqual(booking['agency_fee_paid'],45)
+                    self.assertEqual(issue(s,'B5','book_print_relief',quantity=4)['kind'],'declined')
+                    self.assertEqual(s.cash['B'],before-45)
+                    self.assertEqual(s.freight_available['B'],320)
+                if r==4:
+                    self.assertEqual(issue(s,'B1','book_print_relief',quantity=4)['kind'],'declined')
+                    if release:
+                        issue(s,'A2','stage_consignment',quantity=4,term=release)
+                    if window:
+                        issue(s,'B2','assign_pickup',quantity=4,term=window)
+                s.settle_shift()
+            closed=[e for e in s.events if e['kind']=='independent_collection_closed']
+            self.assertEqual(len(closed),1)
+            self.assertEqual((closed[0]['completed'],closed[0]['service_credit_paid']),(not missed,180 if missed else 0))
+            ordinary=sum(e['cash_change'] for e in s.events if e['kind']=='dispatch_client_posting' and e['office']=='B')
+            self.assertEqual(s.cash['B'],ordinary-s.terminal_spending('B')-(45 if cover else 0)-(180 if missed else 0))
+
     def test_dated_signing_cover_preserves_existing_orders_and_scope(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,dispatch_rota=True)
