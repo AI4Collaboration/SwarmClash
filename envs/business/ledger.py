@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -195,6 +195,9 @@ class Ledger:
         self.through_charter=through_charter
         if through_charter and (not dispatch_cycle or closing_debit_shift is not None or lane_settlements):
             raise ValueError('A through charter settles its freight and hire at the same physical cutoff')
+        self.volume_contract=volume_contract
+        if volume_contract and (not through_charter or len(self.lane_calendar)!=4):
+            raise ValueError('The four-call customer volume contract requires a through charter')
         self.charter_signatures={}
         self.dispatch_cycle=dispatch_cycle
         self.rolling_dispatch_orders=rolling_dispatch_orders
@@ -338,6 +341,13 @@ class Ledger:
                             **({'statements':[dict(close=r,**period) for r,period in self.fee_periods.items()]} if interim_statement else {}),
                             terms=terms)
         self.dispatch_orders={}
+        if self.volume_contract:
+            for index,side in enumerate('AB'):
+                self.record(self.case.teams[index]+' customer','customer_volume_contract',
+                            [self.assigned_desk(side,1),self.assigned_desk(side,5)],office=side,
+                            calls=self.lane_calendar,required_load=self.case.preferred(side),
+                            minimum_accepted_calls=3,renewal_calls=3,renewal_fee_per_completed_call=80,
+                            terms='The customer books three dates next period if at least three of its four orders this period are delivered in their contracted window. Each future completed call earns $80. Current cash is settled per dated order.')
         if rolling_dispatch_orders:
             grant,remainder=divmod(credits,len(self.lane_calendar))
             self.dispatch_grants={call:grant+int(i<remainder) for i,call in enumerate(self.lane_calendar)}
@@ -1872,6 +1882,13 @@ class Ledger:
                         call_shift=call,office=side,departure=actual['id'],order=order['id'],met=met,
                         earned=earned,service_credit_paid=credit,cash_change=earned-credit)
 
+        if self.volume_contract and call==self.lane_calendar[-1]:
+            for index,side in enumerate('AB'):
+                accepted=[e['call_shift'] for e in self.events if e['kind']=='dispatch_client_posting'
+                          and e['office']==side and e['met']]
+                self.record(self.case.teams[index]+' customer','customer_renewal_decision',self.team(side),
+                            office=side,accepted_calls=accepted,required_calls=3,
+                            booked_next_period=3 if len(accepted)>=3 else 0,current_cash_change=0)
         for ref,offer in list(self.conditional.items()):
             if offer['call_shift']!=call:
                 continue
@@ -2452,11 +2469,11 @@ class Ledger:
                 if self.through_charter:
                     packet['through_charter']={
                         'nominations':{s:dict(receipt=i,window=self.events[i-1]['term']) for s,i in self.charter_signatures.items()},
-                        'coverage':'The standing joint tariff covers one manifest. Both account leads nominate that window; both bank mandates must be active and the dock and truck must actually load it. All other reservations settle on separate statements at $20 hire and a $10 processing fee per office, including any fee already collected at opening. Signers can amend nominations on open departures.',
+                        'coverage':'The standing joint tariff covers one manifest. Both account leads nominate that window. Both bank mandates must be active and the dock and truck must actually load it. All other reservations settle on separate statements at $20 hire and a $10 processing fee per office, including any fee already collected at opening. Signers can amend nominations on open departures.',
                         'operations':'Desks submit in parallel. The terminal processes each desk’s first instruction before any desk’s second.'}
                     shared+=('through_charter',)
                     packet['lane_contract']['terms']='Hire falls due on every booked call. The through charter determines whether Harbor uses the standing joint tariff or separate statements.'
-                    packet['bank_mandate']['through_charter']='Active bank mandates authorize collection for the jointly nominated manifest.'
+                    packet['bank_mandate']['joint']='Two bank authorizations enable joint clearing on delivery of the standing manifest nominated by both offices. A countersigned tariff sheet updates the rates and both bank authorizations. Later rate notices apply prospectively.'
                 return dict(engagement='Harbor terminal / recurring booked departures',
                             commission=c.commissions[idx],calendar=self.lane_calendar,terms=dict(zip(c.terms,c.deliverables)),
                             dispatch_register=current,

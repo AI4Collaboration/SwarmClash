@@ -246,6 +246,8 @@ def run(args, folder):
         inputs['signer_bank_copies']=True
     if getattr(args,'full_client_statement',False):
         inputs['full_client_statement']=True
+    if getattr(args,'volume_contract',False):
+        inputs['volume_contract']=True
     if getattr(args,'through_charter',False):
         inputs['through_charter']=True
     if getattr(args,'dispatch_clearance_credits',False):
@@ -415,6 +417,7 @@ def main():
     p.add_argument('--fixed-client-fee',action='store_true',help='Use a fixed client retainer on the signed terminal-expense statements.')
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
+    p.add_argument('--volume-contract',action='store_true',help='Renew each customer’s next three booked dates after three accepted orders in this four-call charter.')
     p.add_argument('--through-charter',action='store_true',help='Cover one delivered manifest under the joint lane tariff and clear parallel desk instructions by submission index.')
     p.add_argument('--dispatch-clearance-credits',action='store_true',help='Make part of each work allowance available at its departure clearing shift.')
     p.add_argument('--rolling-dispatch-orders',action='store_true',help='Open the next client work order and its share of the fixed office credits when the preceding departure closes.')

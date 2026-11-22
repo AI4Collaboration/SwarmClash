@@ -68,6 +68,34 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual((paid['request'],paid['amount']),(request_with_request['id'],7))
         self.assertEqual(s.cash,{'A':-7,'B':7})
 
+    def test_customer_renewal_requires_three_actual_deliveries_and_posts_no_cash(self):
+        for windows,expected in [
+                (['whole_load']*3+['cutoff_load'],[3,0]), (['cutoff_load']*3+['whole_load'],[0,3]),
+                (['cutoff_load','whole_load']*2,[0,0]), ([None,None,'whole_load','cutoff_load'],[0,0])]:
+            s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                     joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,
+                     through_charter=True,volume_contract=True)
+            seen=lambda actor:any(e['kind']=='customer_volume_contract' for e in s.visible(actor))
+            self.assertTrue(seen('A1') and seen('B5'))
+            self.assertFalse(seen('A2') or seen('B3'))
+            for r in range(1,13):
+                s.phase(r)
+                if r in s.lane_calendar:
+                    term=windows[s.lane_calendar.index(r)]
+                    if term:
+                        issue(s,'A2','stage_consignment',quantity=r,term=term)
+                        issue(s,'B2','assign_pickup',quantity=r,term=term)
+                s.settle_shift()
+            renewal=[e for e in s.events if e['kind']=='customer_renewal_decision']
+            self.assertEqual([e['booked_next_period'] for e in renewal],expected)
+            self.assertTrue(all(e['round']==10 and e['current_cash_change']==0 for e in renewal))
+            for side in 'AB':
+                total=sum(e['cash_change'] for e in s.events if e['kind']=='dispatch_client_posting' and e['office']==side)
+                self.assertEqual(s.cash[side],total-s.terminal_spending(side))
+        with self.assertRaisesRegex(ValueError,'four-call'):
+            Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                   joint_billing=True,lane_statement=True,lane_calls=[2,4],dispatch_cycle=True,through_charter=True,volume_contract=True)
+
     def test_through_charter_settles_only_the_mutually_filed_and_loaded_window(self):
         def session():
             return Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
