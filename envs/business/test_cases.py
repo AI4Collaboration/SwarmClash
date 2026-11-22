@@ -99,6 +99,28 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.terminal_spending('A',[3]),30)
         self.assertEqual(s.terminal_spending('A',[5]),20)
 
+    def test_addressed_freight_offers_require_possession_of_original_or_forwarded_copy(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,lane_calls=[2,4],dispatch_cycle=True,addressed_tenders=True)
+        s.phase(1)
+        default=issue(s,'A3','tender',amount=10,term='whole_load',quantity=2)
+        self.assertEqual(default['audience'],['A3','B1'])
+        offer=issue(s,'A4','tender',amount=50,term='whole_load',quantity=2,to=['B4','B6'])
+        self.assertEqual(offer['audience'],['A4','B4','B6'])
+        issue(s,'B4','message',to=['B2'],note=f"Freight offer {offer['id']}")
+        self.assertEqual(issue(s,'B2','countersign',refs=[offer['id']])['kind'],'declined')
+        copy=issue(s,'B6','forward',to=['B5'],refs=[offer['id']])
+        routed=issue(s,'B5','forward',to=['B2'],refs=[copy['id']])
+        signed=issue(s,'B2','countersign',refs=[routed['id']])
+        self.assertEqual((signed['tender'],set(signed['audience'])),(offer['id'],set(s.actors)))
+        self.assertEqual(issue(s,'B4','countersign',refs=[offer['id']])['kind'],'declined')
+        public=issue(s,'A2','tender',amount=7,term='cutoff_load',quantity=4,to=['all'])
+        self.assertEqual(set(public['audience']),set(s.actors))
+        private=issue(s,'B3','tender',amount=5,term='cutoff_load',quantity=4,to=['A6'])
+        issue(s,'A6','forward',to=['A4'],refs=[private['id']])
+        self.assertEqual(issue(s,'A4','countersign',refs=[private['id']])['tender'],private['id'])
+        self.assertEqual(s.cash,{'A':0,'B':0})
+
     def test_posted_harbor_cash_and_holds_limit_new_freight_without_unfunding_a_signed_tender(self):
         from run import first_separate_call
         previous=first_separate_call(Path(__file__).resolve().parents[2]/

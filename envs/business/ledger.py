@@ -70,7 +70,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -210,6 +210,9 @@ class Ledger:
         if independent_mandates and not through_charter:
             raise ValueError('Separate account signatures require the two-office freight charter')
         self.charter_signatures={}
+        self.addressed_tenders=addressed_tenders
+        if addressed_tenders and not dispatch_cycle:
+            raise ValueError('Addressed freight tenders require booked freight departures')
         self.dispatch_cycle=dispatch_cycle
         self.rolling_dispatch_orders=rolling_dispatch_orders
         self.dispatch_clearance_credits=dispatch_clearance_credits
@@ -1523,6 +1526,8 @@ class Ledger:
                         if type(call) is not int or call not in self.dispatch_signatures or call<self.round or call in self.lane_closed:
                             raise ValueError('Name an open booked departure in quantity')
                         fields['call_shift']=call
+                        if self.addressed_tenders:
+                            audience=self.recipients(action.get('to') or [self.assigned_desk(other,1)])|{actor}
                     if kind=='request_settlement':
                         fields.update(payer=other,recipient=side)
                         if self.addressed_requests:
@@ -1538,6 +1543,9 @@ class Ledger:
                         forwards=(self.events[i-1] for i in refs if self.events[i-1]['kind']=='forward')
                         candidate_ids.update(doc['id'] for envelope in forwards for doc in envelope['enclosures']
                                              if doc['kind']=='request_settlement')
+                    if self.addressed_tenders:
+                        forwarded=[self.events[i-1] for i in refs if self.events[i-1]['kind']=='forward']
+                        candidate_ids.update(self.enclosed_records(forwarded,'tender'))
                     if self.quote_desk:
                         if actor!=self.assigned_desk(side,2):
                             raise ValueError('The commercial signatory executes this acceptance')
@@ -2334,6 +2342,9 @@ class Ledger:
                 ops['tender']='Offer a freight payment of $1–$500. Set quantity to the booked departure shift and term to its manifest window. An accepted tender pays on the recorded delivery of that load.'
                 ops['offer']='Offer an immediate interoffice payment of $1–$500. Countersignature transfers cash at once.'
                 ops['countersign']='Countersign the referenced payment or freight tender from the other office under its stated clearing method.'
+                if self.addressed_tenders:
+                    ops['tender']+=' The original goes to the counterparty account lead by default. Use to for named desks, teams or all. Recipients can forward signed copies.'
+                    ops['countersign']+=' A signed freight original or its forwarded copy is accepted. The commitment and its clearing appear on the joint account.'
                 if self.settlement_requests:
                     ops['countersign']+=' Received settlement requests can also be signed.'
             return {k:v for k,v in ops.items() if k in account_ops}
