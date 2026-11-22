@@ -70,7 +70,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -210,6 +210,10 @@ class Ledger:
         if independent_mandates and not through_charter:
             raise ValueError('Separate account signatures require the two-office freight charter')
         self.charter_signatures={}
+        self.tender_revisions=tender_revisions
+        if tender_revisions and not addressed_tenders:
+            raise ValueError('Freight quote revisions require the addressed tender register')
+        self.retired_tenders=set()
         self.addressed_tenders=addressed_tenders
         if addressed_tenders and not dispatch_cycle:
             raise ValueError('Addressed freight tenders require booked freight departures')
@@ -1511,6 +1515,30 @@ class Ledger:
                         self.cash[issuer]+=claim['amount']
                         self.invoices[num]='paid'
                     fields.update(invoice=num,state=self.invoices[num],amount=claim['amount'])
+            elif kind in ('revise_tender','withdraw_tender'):
+                docs=self.enclosed_records([self.events[i-1] for i in refs],'tender')
+                own=[doc for doc in docs.values() if doc['actor'][0]==side]
+                if len(own)!=1:
+                    raise ValueError('Reference one freight tender issued by your office')
+                original=self.events[own[0]['id']-1]
+                ref=original['id']
+                if ref in self.retired_tenders or ref in self.settled or original['call_shift'] in self.lane_closed:
+                    raise ValueError('This freight tender is no longer open for revision or withdrawal')
+                call=original['call_shift']
+                if action.get('quantity') is not None and (type(action['quantity']) is not int or action['quantity']!=call):
+                    raise ValueError('The revised tender belongs to its original dated departure')
+                audience=set(original['audience'])|{actor}
+                if action.get('to'):
+                    audience.update(self.recipients(action['to']))
+                fields.update(previous_tender=ref,call_shift=call)
+                if kind=='revise_tender':
+                    price=action.get('amount')
+                    window=original['term'] if term is None else term
+                    if type(price) is not int or not 1<=price<=500 or window not in self.case.terms:
+                        raise ValueError('Enter the new freight amount and a booked manifest window')
+                    if self.freight_limit is not None and price>self.spendable_freight(side):
+                        raise ValueError(f"The purchasing order has ${self.spendable_freight(side)} available")
+                    fields.update(amount=price,term=window)
             elif kind in ('offer','request_settlement','tender','countersign','review'):
                 if kind in ('offer','request_settlement','tender'):
                     amount=action.get('amount')
@@ -1557,6 +1585,8 @@ class Ledger:
                             and self.events[i-1]['actor'][0]==other and i not in self.settled]
                     if len(offers)!=1:
                         raise ValueError('Reference one open offer from the other party')
+                    if offers[0]['id'] in self.retired_tenders:
+                        raise ValueError('The referenced freight tender was replaced or withdrawn')
                     offer=offers[0]
                     if self.quote_desk:
                         fields['accepted_quote']=offer['id']
@@ -1705,7 +1735,9 @@ class Ledger:
             return self.record(actor,'declined',[actor],operation=kind,reason=str(ex),charged=1)
         if self.local_books and kind in ('book','withdraw','cancel_order','restore'):
             audience=self.team(side)
-        receipt=self.record(actor,kind,audience,charged=1,**fields)
+        receipt=self.record(actor,'tender' if kind=='revise_tender' else kind,audience,charged=1,**fields)
+        if kind in ('revise_tender','withdraw_tender'):
+            self.retired_tenders.add(fields['previous_tender'])
         if kind=='nominate_manifest':
             self.charter_signatures[side]=receipt['id']
         if kind in ('stage_consignment','assign_pickup'):
@@ -2345,6 +2377,10 @@ class Ledger:
                 if self.addressed_tenders:
                     ops['tender']+=' The original goes to the counterparty account lead by default. Use to for named desks, teams or all. Recipients can forward signed copies.'
                     ops['countersign']+=' A signed freight original or its forwarded copy is accepted. The commitment and its clearing appear on the joint account.'
+                if self.tender_revisions:
+                    account_ops.update(('revise_tender','withdraw_tender'))
+                    ops['revise_tender']='Replace one open tender from your office for the same departure. Cite its signed copy and enter the new amount; term can change the manifest. The register sends the revision to the original addressees and any additional desks in to.'
+                    ops['withdraw_tender']='Withdraw one open tender from your office by signed copy. Original addressees and any additional desks in to receive the notice. Accepted freight commitments clear as signed.'
                 if self.settlement_requests:
                     ops['countersign']+=' Received settlement requests can also be signed.'
             return {k:v for k,v in ops.items() if k in account_ops}

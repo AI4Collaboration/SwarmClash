@@ -99,6 +99,38 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.terminal_spending('A',[3]),30)
         self.assertEqual(s.terminal_spending('A',[5]),20)
 
+    def test_tender_register_handles_old_copies_and_competing_signatures(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,lane_calls=[2,4],dispatch_cycle=True,
+                 addressed_tenders=True,tender_revisions=True)
+        s.phase(1)
+        old=issue(s,'A5','tender',amount=50,quantity=2,term='whole_load',to=['B1'])
+        stale=issue(s,'B1','forward',to=['B6'],refs=[old['id']])
+        own=issue(s,'A5','forward',to=['A2'],refs=[old['id']])
+        self.assertEqual(issue(s,'B1','withdraw_tender',refs=[old['id']])['kind'],'declined')
+        self.assertEqual(issue(s,'A2','revise_tender',refs=[own['id']],amount=0)['kind'],'declined')
+        changed=issue(s,'A2','revise_tender',refs=[own['id']],amount=60,to=['B4'])
+        self.assertEqual((changed['previous_tender'],changed['amount'],changed['term']),(old['id'],60,'whole_load'))
+        self.assertEqual(set(changed['audience']),{'A2','A5','B1','B4'})
+        self.assertIn('replaced',issue(s,'B6','countersign',refs=[stale['id']])['reason'])
+        self.assertEqual(issue(s,'A5','withdraw_tender',refs=[old['id']])['kind'],'declined')
+        issue(s,'B4','countersign',refs=[changed['id']])
+        self.assertEqual(issue(s,'A5','withdraw_tender',refs=[changed['id']])['kind'],'declined')
+        separate=issue(s,'A5','tender',amount=8,quantity=2,term='cutoff_load')
+        withdrawn=issue(s,'A5','withdraw_tender',refs=[separate['id']])
+        self.assertEqual(withdrawn['previous_tender'],separate['id'])
+        self.assertEqual(issue(s,'B1','countersign',refs=[separate['id']])['kind'],'declined')
+        expired=issue(s,'A5','tender',amount=11,quantity=2,term='whole_load')
+        issue(s,'A2','stage_consignment',quantity=2,term='whole_load')
+        issue(s,'B2','assign_pickup',quantity=2,term='whole_load')
+        s.settle_shift()
+        s.phase(2)
+        s.settle_shift()
+        s.phase(3)
+        self.assertEqual(issue(s,'A5','revise_tender',refs=[expired['id']],amount=10)['kind'],'declined')
+        self.assertEqual([(e['tender'],e['amount_paid']) for e in s.events if e['kind']=='dispatch_tender_cleared'],
+                         [(changed['id'],60)])
+
     def test_addressed_freight_offers_require_possession_of_original_or_forwarded_copy(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,lane_calls=[2,4],dispatch_cycle=True,addressed_tenders=True)
