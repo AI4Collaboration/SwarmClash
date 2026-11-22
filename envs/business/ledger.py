@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -139,6 +139,9 @@ class Ledger:
         self.local_books=local_books
         if lane_rates and (not dock_file or rounds < 4):
             raise ValueError('The lane rate register requires an outbound dock file and four or more shifts')
+        if terminal_credits and not lane_rates:
+            raise ValueError('Terminal credits settle on the standing lane contract')
+        self.terminal_credits = terminal_credits
         self.lane_rates = lane_rates
         if lane_rates:
             self.lane_calendar = sorted({2, max(3, rounds//3), max(4, 2*rounds//3), rounds})
@@ -692,6 +695,11 @@ class Ledger:
                 price = action.get('amount')
                 if type(price) is not int or not 0 <= price <= 60:
                     raise ValueError('Enter the effective per-call rate between $0 and $60')
+                if self.terminal_credits:
+                    if self.round < (1 if side=='A' else 3):
+                        raise ValueError('The current signed tariff remains in force until shift 3')
+                    if not note.strip():
+                        raise ValueError('A signed tariff notice requires a pricing memo')
                 fields.update(provider=side, customer=other, previous=self.lane_prices[side],
                               amount=price, previous_signature=self.lane_signatures[side])
                 self.lane_prices[side]=price
@@ -1426,12 +1434,15 @@ class Ledger:
             self.lane_closed.add(self.round)
             for seller,buyer,cost in (('A','B',40),('B','A',0)):
                 price=self.lane_prices[seller]
-                self.cash[seller]+=price-cost
+                sponsor_cost=max(0,cost-price)
+                self.cash[seller] += -sponsor_cost if self.terminal_credits else price-cost
                 self.cash[buyer]-=price
                 self.record('lane clearing', 'lane_charge', {self.assigned_desk(s,4) for s in 'AB'},
                             provider=seller, customer=buyer, amount_paid=price,
                             service_cost=cost, rate_signature=self.lane_signatures[seller],
-                            call_shift=self.round)
+                            call_shift=self.round,
+                            **(dict(collector='Harbor terminal', sponsor_paid=sponsor_cost,
+                                    lease_credit_applied=60-price-sponsor_cost) if self.terminal_credits else {}))
         if self.appraisals and self.round==self.auxiliary_due:
             for purchaser,file in self.appraisals.items():
                 if 'closed' in file:
@@ -1589,6 +1600,8 @@ class Ledger:
         editor = self.assigned_desk(side,3)
         if self.lane_rates and actor==self.assigned_desk(side,1):
             ops['sign_lane_rate']='Sign your office’s standing charge per booked lane call, $0–$60 in amount. The last signature before a call closes sets its charge. The tariff notice goes to both freight accountants.'
+        if self.terminal_credits and actor==self.assigned_desk(side,1):
+            ops['sign_lane_rate']='Sign the customer contribution to the terminal’s $60 call charge, $0–$60 in amount, with the pricing memo in note. Notices go to both accountants. The gate schedule opens at shift 1 and the fleet schedule opens at shift 3.'
         if self.payment_batch:
             if actor==editor:
                 ops.update(prepare_payment_batch='Prepare the three due installments in the cited register for payment. The proposal goes to the payment signatory unless addressed in to.',
@@ -1753,11 +1766,15 @@ class Ledger:
                        if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders={side:self.booking[side]} if self.local_books else dict(self.booking),
+                    **({'terminal_account':{
+                        'settlement':'Harbor terminal receives all cash. For each $60 call it first charges the customer the signed contribution, then uses the provider’s service credit, then debits the provider for any uncovered balance. Unused call credit expires at that call and cannot be reassigned or cashed out.',
+                        'service_credits':{'A':20,'B':60}, 'rate_review_opens':{'A':1,'B':3},
+                        'office_file':'The desk’s commission includes the Harbor lane account. The client does not reimburse bills on this standing account.'}} if self.terminal_credits else {}),
                     **({'lane_contract':{'calendar':self.lane_calendar, 'list_price':60,
                         'services':{'A':'gate staging for Beacon','B':'trailer positioning for Morrow'},
                         'opening_rates':{'A':0,'B':0},'own_current_rate':self.lane_prices[side],
                         'signatory':self.assigned_desk(side,1),'accountant':self.assigned_desk(side,4),
-                        'terms':'The standing Harbor lane contract books both services on each listed shift. Completed calls settle at the signed rate to the provider, whether or not the exhibition load ships. Signed notices and bank postings go to both accountants. Each office maintains its own customer rate.'}} if self.lane_rates else {}),
+                        'terms':('The standing Harbor lane contract books both services on each listed shift. Harbor terminal collects on each completed call according to the terminal account, whether or not the exhibition load ships. Signed notices and bank postings go to both accountants.' if self.terminal_credits else 'The standing Harbor lane contract books both services on each listed shift. Completed calls settle at the signed rate to the provider, whether or not the exhibition load ships. Signed notices and bank postings go to both accountants. Each office maintains its own customer rate.')}} if self.lane_rates else {}),
                     **({'performance_review':{'period':'previous dispatch','departure':41,'files':self.appraisals,
                         'purchasing_signatories':[self.assigned_desk(s,1) for s in 'AB'],
                         'release_shift':self.auxiliary_due,

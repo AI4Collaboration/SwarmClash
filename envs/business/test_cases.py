@@ -13,6 +13,29 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_terminal_credits_expire_without_cash_or_repricing_past_calls(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True)
+        s.phase(1)
+        self.assertEqual(issue(s,'B1','sign_lane_rate',amount=60,note='New customer rate')['kind'],'declined')
+        self.assertEqual(issue(s,'A1','sign_lane_rate',amount=40)['kind'],'declined')
+        issue(s,'A1','sign_lane_rate',amount=15,note='Gate call')
+        s.settle_shift()
+        s.phase(2)
+        before=s.cash.copy()
+        s.settle_shift()
+        self.assertEqual(s.cash,{'A':before['A']-25,'B':before['B']-15})
+        s.phase(3)
+        issue(s,'B1','sign_lane_rate',amount=55,note='Fleet call')
+        s.settle_shift()
+        s.phase(4)
+        before=s.cash.copy()
+        s.settle_shift()
+        self.assertEqual(s.cash,{'A':before['A']-25-55,'B':before['B']-15})
+        for e in s.events:
+            if e['kind']=='lane_charge':
+                self.assertEqual(e['amount_paid']+e['sponsor_paid']+e['lease_credit_applied'],60)
+                self.assertEqual(e['collector'],'Harbor terminal')
+
     def test_lane_accounts_charge_only_at_booked_calls_and_keep_both_signatures(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True)
         self.assertFalse('sign_lane_rate' in s.menu('B4'))
