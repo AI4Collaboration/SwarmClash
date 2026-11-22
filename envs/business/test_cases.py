@@ -13,6 +13,20 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_signer_original_bank_statements_can_be_attached_to_next_order(self):
+        for additional in (False,True):
+            s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                     joint_billing=True,lane_statement=True,lane_calls=[1,2,11],signer_bank_copies=additional)
+            for r in (1,2):
+                s.phase(r)
+                s.settle_shift()
+            invoices=[e for e in s.events if e['kind']=='lane_charge' and e['round']==2]
+            desks={'A4','B4'}|({'A1','B1'} if additional else set())
+            self.assertTrue(all(set(e['audience'])==desks for e in invoices))
+            s.phase(3)
+            notice=issue(s,'B1','sign_lane_rate',amount=40,refs=[e['id'] for e in invoices],note='Revised pricing')
+            self.assertEqual(notice['kind'],'sign_lane_rate' if additional else 'declined')
+
     def test_included_bank_copy_never_consumes_general_stamps_or_issuer_cash(self):
         from run import first_separate_call
         path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'

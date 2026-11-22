@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -191,6 +191,9 @@ class Ledger:
         self.document_fees=dict.fromkeys('AB',0) if document_fees else {}
         self.document_notices=dict.fromkeys('AB')
         self.closing_debit_shift=closing_debit_shift
+        if signer_bank_copies and not joint_billing:
+            raise ValueError('Duplicate signed bank statements require a joint account')
+        self.signer_bank_copies=signer_bank_copies
         self.paid_terminal_calls=set()
         if closing_debit_shift is not None and (not lane_statement or type(closing_debit_shift) is not int
                 or not max([0]+self.lane_calendar[:-1])<closing_debit_shift<self.lane_calendar[-1]):
@@ -1685,10 +1688,12 @@ class Ledger:
         return cash
 
     def settle_lane_charges(self,call):
+        bank_desks=(1,4) if self.signer_bank_copies else (4,)
+        recipients={self.assigned_desk(side,desk) for side in 'AB' for desk in bank_desks}
         for seller,buyer,cost,price,sponsor_cost,applied in self.lane_lines(self.lane_prices):
             self.cash[seller] += -sponsor_cost if self.terminal_credits else price-cost
             self.cash[buyer]-=price-applied
-            self.record('lane clearing', 'lane_charge', {self.assigned_desk(s,4) for s in 'AB'},
+            self.record('lane clearing', 'lane_charge', recipients,
                         provider=seller, customer=buyer, amount_paid=price-applied,
                         **(dict(signed_charge=price, customer_credit_used=applied) if self.portable_credits else {}),
                         service_cost=cost, rate_signature=self.lane_signatures[seller],
@@ -2238,6 +2243,7 @@ class Ledger:
                             **({'terminal_cash_to_date':self.terminal_spending(side)} if actor==self.assigned_desk(side,4) else {})}
                            if self.lane_client_fees else {}),
                         calendar=self.lane_calendar,
+                        **({'joint_bank_statement_distribution':'The bank delivers each new joint clearing statement to each office’s signatory and accountant.'} if self.signer_bank_copies else {}),
                         **({'bank_copy_allowance':'The paid separate-statement opening includes one $12 certification allowance for statement-copy. It covers the issuer’s share before its general stamps or cash. Any unused amount expires on that copy; neither office can redeem or transfer it.'}
                            if self.document_orders.get('statement-copy',{}).get('opening_fee_allowance') else {}),
                         **({'closing_copy_billing':{'orders':dict(self.prepaid_copy_shares),
