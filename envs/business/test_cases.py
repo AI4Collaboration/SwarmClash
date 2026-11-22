@@ -1268,6 +1268,7 @@ class BusinessCases(unittest.TestCase):
         s=Ledger('outbound',rounds=4,dock_file=True,closing_invoice=True,payment_run=True)
         old={e['source_receipt']:e for e in s.events}
         self.assertEqual(s.invoices[old[96]['id']],'open')
+        self.assertIn('carried freight',s.view('A1')['payments']['terms'])
         for r in range(1,s.auxiliary_due+1):
             s.phase(r)
             s.settle_shift()

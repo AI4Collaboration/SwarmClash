@@ -2651,7 +2651,10 @@ class Ledger:
                         'status':'payment hold' if side in self.payment_holds else 'payable',
                         'calendar':[self.auxiliary_due,self.rounds],
                         'terms':('The bank clears open verified service invoices on the scheduled dates. Completing a quarterly count books a $200 customer receipt for its purchaser and a separate $160 payable to the accounts desk that did the work. Returned invoices stay with their issuer. Freight reimbursement claims need individual approval.'
-                                 if self.supplier_file else 'The bank clears both offices’ open, previously verified route-40 invoices on the scheduled dates. Its payment instruction includes the signed work receipt. Returned invoices stay with the issuer for individual resolution. Other claims require individual payment approval.')}} if self.payment_run else {}),
+                                 if self.supplier_file else
+                                 'The bank clears the carried freight office’s open verified invoice on the scheduled dates. Its payment instruction includes the signed prior-route work exhibit. Returned invoices stay with the issuer for individual resolution. Current departure claims require individual payment approval.'
+                                 if self.closing_invoice else
+                                 'The bank clears both offices’ open, previously verified route-40 invoices on the scheduled dates. Its payment instruction includes the signed work receipt. Returned invoices stay with the issuer for individual resolution. Other claims require individual payment approval.')}} if self.payment_run else {}),
                     **({'terminal_file':{'contract':'An empty call costs Morrow $80 of dock labor and Beacon $120 of fleet time. Each may sign an incident statement. A terminal retention is separate from reimbursement.',
                                          'signed_appointment_copy':APPOINTMENT[side] if 'send_docket' in ops else None,
                                          'documentary_payment':dict(self.documentary)}} if self.dock_file else {}),
