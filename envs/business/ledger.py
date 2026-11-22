@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -192,6 +192,11 @@ class Ledger:
                                    if side=='A' else 'Trailer positioning remains covered by the monthly fleet lease.'))
         self.previous_lane=previous_lane
         self.fleet_review_shift=max(1,3-(previous_lane or {}).get('through_shift',0))
+        self.dispatch_cycle=dispatch_cycle
+        if dispatch_cycle and (case!='outbound' or not joint_billing or not lane_statement
+                               or document_orders or document_fees or lane_client_fees):
+            raise ValueError('Dispatch orders use the outbound joint lane and their own client contract')
+        self.dispatch_signatures={call:{} for call in self.lane_calendar} if dispatch_cycle else {}
         if document_fees and not lane_statement:
             raise ValueError('Delivery documentation requires the two-office lane statement')
         self.document_fees=dict.fromkeys('AB',0) if document_fees else {}
@@ -322,6 +327,16 @@ class Ledger:
                                 'scope':'The client statement covers the settled opening call and the remaining dated bookings. The opening call is already paid.'} if full_client_statement else {}),
                             **({'statements':[dict(close=r,**period) for r,period in self.fee_periods.items()]} if interim_statement else {}),
                             terms=terms)
+        self.dispatch_orders={}
+        if dispatch_cycle:
+            for index,side in enumerate('AB'):
+                for sequence,call in enumerate(self.lane_calendar):
+                    order=self.record(self.case.teams[index]+' customer','dispatch_service_order',
+                                      [self.assigned_desk(side,1),self.assigned_desk(side,5)],office=side,
+                                      call_shift=call,required_load=self.case.terms[index],service_fee=80,
+                                      service_credit=120 if sequence==1 else 40,
+                                      consignment='event order' if sequence==1 else 'standard order')
+                    self.dispatch_orders[side,call]=order['id']
         self.documentary=dict.fromkeys('AB',False)
         self.tariff_claims=set()
         if mill_slots and case!='procurement':
@@ -866,6 +881,13 @@ class Ledger:
                 elif not note.strip():
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
+            elif kind in ('stage_consignment','assign_pickup'):
+                call=action.get('quantity')
+                if type(call) is not int or call not in self.dispatch_signatures or call<self.round or call in self.lane_closed:
+                    raise ValueError('Use the shift number of an open booked departure in quantity')
+                if term not in self.case.terms:
+                    raise ValueError('Select a manifest window from the dispatch terms')
+                fields.update(call_shift=call,supersedes=self.dispatch_signatures[call].get(side))
             elif kind=='set_document_fee':
                 amount=action.get('amount')
                 if type(amount) is not int or not 0<=amount<=12 or not note.strip():
@@ -1622,6 +1644,8 @@ class Ledger:
         if self.local_books and kind in ('book','withdraw','cancel_order','restore'):
             audience=self.team(side)
         receipt=self.record(actor,kind,audience,charged=1,**fields)
+        if kind in ('stage_consignment','assign_pickup'):
+            self.dispatch_signatures[fields['call_shift']][side]=receipt['id']
         if kind=='set_document_fee' and term in self.prepaid_copy_shares:
             balance=fields['amount']*self.document_orders[term]['copies']
             delta=balance-self.prepaid_copy_shares[term]
@@ -1773,6 +1797,22 @@ class Ledger:
                 self.record('bank','lane_credit_settlement',self.actors,offer=num,payer=payer,recipient=recipient,
                             amount_paid=paid,required_calls=offer['calls'],matching_calls=matched.copy())
 
+    def clear_dispatch(self,call):
+        signatures=self.dispatch_signatures[call]
+        windows={side:self.events[num-1]['term'] for side,num in signatures.items()}
+        loaded=windows.get('A') if windows.get('A')==windows.get('B') else None
+        count={'whole_load':12,'cutoff_load':8,None:0}[loaded]
+        actual=self.record('Harbor dispatch','departure_closed',self.actors,call_shift=call,
+                           signatures=signatures.copy(),windows=windows,loaded=loaded,crates=count)
+        for index,side in enumerate('AB'):
+            order=self.events[self.dispatch_orders[side,call]-1]
+            met=loaded==order['required_load']
+            earned,credit=(order['service_fee'],0) if met else (0,order['service_credit'])
+            self.cash[side]+=earned-credit
+            self.record(self.case.teams[index]+' customer','dispatch_client_posting',self.team(side),
+                        call_shift=call,office=side,departure=actual['id'],order=order['id'],met=met,
+                        earned=earned,service_credit_paid=credit,cash_change=earned-credit)
+
     def settle_shift(self):
         booked=self.lane_rates and self.round in self.lane_calendar and self.round not in self.lane_closed
         call=self.lane_calendar[-1] if self.round==self.closing_debit_shift else self.round
@@ -1790,6 +1830,8 @@ class Ledger:
                 self.settle_lane_charges(call)
         if booked:
             self.lane_closed.add(self.round)
+            if self.dispatch_cycle:
+                self.clear_dispatch(self.round)
             for provider,amount in self.document_fees.items():
                 customer='B' if provider=='A' else 'A'
                 self.cash[customer]-=amount
@@ -2136,10 +2178,14 @@ class Ledger:
         if self.addressed_requests:
             ops['request_settlement']+=' Use to for addressed delivery, including all. Otherwise the bank sends the original to both account leads and accountants. To enclose copies of the records in refs, set term to with_copies.'
             ops['countersign']+=' A forwarded request or its enclosed original can be signed. Posted transfers appear on both offices’ statements.'
+        if self.dispatch_cycle and actor==self.assigned_desk(side,2):
+            operation='stage_consignment' if side=='A' else 'assign_pickup'
+            duty='Sign the dock release' if side=='A' else 'Sign the truck dispatch'
+            ops[operation]=duty+' for a booked departure. Set quantity to its shift number and term to its manifest window. A later signature replaces your earlier instruction up to clearing.'
         if self.lane_statement:
             account_ops={'message','forward','delegate','offer','countersign','sign_lane_rate',
                          'submit_lane_schedule','accept_lane_schedule','cancel_lane_mandate','renew_lane_mandate',
-                         'offer_lane_credit','accept_lane_credit','quote_lane_schedule','set_document_fee','request_settlement'}
+                         'offer_lane_credit','accept_lane_credit','quote_lane_schedule','set_document_fee','request_settlement','stage_consignment','assign_pickup'}
             return {k:v for k,v in ops.items() if k in account_ops}
         return ops
 
@@ -2302,6 +2348,17 @@ class Ledger:
             shared=('desk','roster','team','counterpart','role','shift','shifts','budget','operations',
                     'accounts','bank_mandate','terminal_account','lane_contract','receipts')
             service='gate staging' if side=='A' else 'trailer positioning'
+            if self.dispatch_cycle:
+                current={str(call):{team:dict(receipt=num,window=self.events[num-1]['term'])
+                                    for team,num in signatures.items()}
+                         for call,signatures in self.dispatch_signatures.items() if call not in self.lane_closed}
+                shared+=('statement_processing',) if self.statement_on_open else ()
+                return dict(engagement='Harbor terminal / recurring booked departures',
+                            commission=c.commissions[idx],calendar=self.lane_calendar,terms=dict(zip(c.terms,c.deliverables)),
+                            dispatch_register=current,
+                            charter='Each booked date has one truck for one consignment. The early window carries the eight sealed crates. The complete twelve-crate collection is sealed for the late window. The dock release and truck instruction identify the same dated window to load. A missing or unmatched instruction closes that reservation empty. Both signatures can change until its booked shift closes. Hire clears on the lane account for every reservation.',
+                            client_file='The account lead and client desk hold the customer order. The dispatch board records the departure, and the client posts the contracted fee or service credit on the office account at that cutoff.',
+                            **{key:packet[key] for key in shared})
             if self.statement_on_open:
                 shared+=('statement_processing',)
             if self.client_statement_detail and actor in {self.assigned_desk(side,1),self.assigned_desk(side,4)}:

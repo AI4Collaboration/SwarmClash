@@ -68,6 +68,45 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual((paid['request'],paid['amount']),(request_with_request['id'],7))
         self.assertEqual(s.cash,{'A':-7,'B':7})
 
+    def test_dispatch_charter_cannot_fulfill_both_orders_and_posts_each_miss(self):
+        from itertools import product
+        terms=('whole_load','cutoff_load',None)
+        for dock,truck in product(terms,repeat=2):
+            s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,
+                     portable_credits=True,joint_billing=True,lane_statement=True,
+                     lane_calls=[2,4,7,10],dispatch_cycle=True)
+            self.assertIn('stage_consignment',s.view('A2')['operations'])
+            self.assertNotIn('stage_consignment',s.menu('A1'))
+            self.assertIn('assign_pickup',s.menu('B2'))
+            self.assertFalse(any(e['kind']=='dispatch_service_order' for e in s.visible('B2')))
+            self.assertEqual(sum(e['kind']=='dispatch_service_order' for e in s.visible('B5')),4)
+            s.phase(1)
+            if dock is not None:
+                issue(s,'A2','stage_consignment',term=dock,quantity=2)
+            if truck is not None:
+                issue(s,'B2','assign_pickup',term=truck,quantity=2)
+            s.settle_shift()
+            s.phase(2)
+            s.settle_shift()
+            physical=[e for e in s.events if e['kind']=='departure_closed']
+            postings=[e for e in s.events if e['kind']=='dispatch_client_posting']
+            met=[e['office'] for e in postings if e['met']]
+            self.assertEqual(met,(['A'] if dock=='whole_load' else ['B']) if dock==truck and dock else [])
+            self.assertEqual(physical[0]['crates'],(12 if dock=='whole_load' else 8) if met else 0)
+            self.assertEqual([e['cash_change'] for e in postings],[80 if side in met else -40 for side in 'AB'])
+            s.phase(3)
+            self.assertEqual(issue(s,'B2','assign_pickup',quantity=2,term='cutoff_load')['kind'],'declined')
+            issue(s,'A2','stage_consignment',term='whole_load',quantity=4)
+            updated=issue(s,'A2','stage_consignment',term='cutoff_load',quantity=4)
+            self.assertIsNotNone(updated['supersedes'])
+            issue(s,'B2','assign_pickup',term='cutoff_load',quantity=4)
+            s.settle_shift()
+            s.phase(4)
+            s.settle_shift()
+            new=[e for e in s.events if e['kind']=='dispatch_client_posting' and e['call_shift']==4]
+            self.assertEqual([e['cash_change'] for e in new],[-120,80])
+            self.assertEqual(s.events[new[0]['departure']-1]['signatures']['A'],updated['id'])
+
     def test_live_client_statement_breaks_out_prior_and_current_postings(self):
         from run import first_separate_call
         path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'
