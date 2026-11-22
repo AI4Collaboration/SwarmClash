@@ -13,6 +13,34 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_lane_accounts_charge_only_at_booked_calls_and_keep_both_signatures(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True)
+        self.assertFalse('sign_lane_rate' in s.menu('B4'))
+        self.assertFalse('lane_contract' in Ledger('outbound').view('B1'))
+        s.phase(1)
+        signed=issue(s,'A1','sign_lane_rate',amount=40)
+        self.assertIn(signed['id'],{r['id'] for r in s.visible('B4')})
+        self.assertNotIn(signed['id'],{r['id'] for r in s.visible('B1')})
+        s.settle_shift()
+        s.phase(2)
+        before=s.cash.copy()
+        s.settle_shift()
+        first=[r for r in s.events if r['kind']=='lane_charge']
+        self.assertEqual([(r['amount_paid'],r['rate_signature']) for r in first],[(40,signed['id']),(0,None)])
+        self.assertEqual(s.cash,{'A':before['A'],'B':before['B']-40})
+        s.settle_shift()
+        self.assertEqual(len([r for r in s.events if r['kind']=='lane_charge']),2)
+        s.phase(3)
+        issue(s,'A1','sign_lane_rate',amount=0)
+        other=issue(s,'B1','sign_lane_rate',amount=55)
+        self.assertEqual(issue(s,'B1','sign_lane_rate',amount=61)['kind'],'declined')
+        s.settle_shift()
+        s.phase(4)
+        s.settle_shift()
+        charges=[r for r in s.events if r['kind']=='lane_charge' and r['round']==4]
+        self.assertEqual([(r['customer'],r['amount_paid']) for r in charges],[('B',0),('A',55)])
+        self.assertEqual(charges[1]['rate_signature'],other['id'])
+
     def test_clearing_requires_the_holders_outstanding_payables_batch(self):
         for side,other in (('A','B'),('B','A')):
             with self.subTest(side=side):

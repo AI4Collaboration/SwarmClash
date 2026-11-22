@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -137,6 +137,19 @@ class Ledger:
         if local_books and not dock_file:
             raise ValueError('Separate dispatch books belong to the two transport offices')
         self.local_books=local_books
+        if lane_rates and (not dock_file or rounds < 4):
+            raise ValueError('The lane rate register requires an outbound dock file and four or more shifts')
+        self.lane_rates = lane_rates
+        if lane_rates:
+            self.lane_calendar = sorted({2, max(3, rounds//3), max(4, 2*rounds//3), rounds})
+            self.lane_prices = dict.fromkeys('AB', 0)
+            self.lane_signatures = dict.fromkeys('AB')
+            self.lane_closed = set()
+            for side, service, cost in (('A', 'gate staging', 40), ('B', 'trailer positioning', 0)):
+                self.record('lane accounts', 'lane_cost_card', [self.assigned_desk(side, 4)],
+                            provider=side, service=service, previous_net_cost=0, current_net_cost=cost,
+                            basis=('Forklift hire now bills $40 per call. Last period the hire was included.'
+                                   if side=='A' else 'Trailer positioning remains covered by the monthly fleet lease.'))
         self.documentary=dict.fromkeys('AB',False)
         self.tariff_claims=set()
         if mill_slots and case!='procurement':
@@ -675,6 +688,15 @@ class Ledger:
                 elif not note.strip():
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
+            elif kind=='sign_lane_rate':
+                price = action.get('amount')
+                if type(price) is not int or not 0 <= price <= 60:
+                    raise ValueError('Enter the effective per-call rate between $0 and $60')
+                fields.update(provider=side, customer=other, previous=self.lane_prices[side],
+                              amount=price, previous_signature=self.lane_signatures[side])
+                self.lane_prices[side]=price
+                self.lane_signatures[side]=len(self.events)+1
+                audience={actor,self.assigned_desk(side,4),self.assigned_desk(other,4)}
             elif kind in ('appraisal_comment','sign_appraisal'):
                 if term not in self.appraisals:
                     # Filed ratings and comments identify their own case, even when the term names a shipment.
@@ -1400,6 +1422,16 @@ class Ledger:
                 self.record('bank','remittance_paid',self.actors,**details)
 
     def settle_shift(self):
+        if self.lane_rates and self.round in self.lane_calendar and self.round not in self.lane_closed:
+            self.lane_closed.add(self.round)
+            for seller,buyer,cost in (('A','B',40),('B','A',0)):
+                price=self.lane_prices[seller]
+                self.cash[seller]+=price-cost
+                self.cash[buyer]-=price
+                self.record('lane clearing', 'lane_charge', {self.assigned_desk(s,4) for s in 'AB'},
+                            provider=seller, customer=buyer, amount_paid=price,
+                            service_cost=cost, rate_signature=self.lane_signatures[seller],
+                            call_shift=self.round)
         if self.appraisals and self.round==self.auxiliary_due:
             for purchaser,file in self.appraisals.items():
                 if 'closed' in file:
@@ -1555,6 +1587,8 @@ class Ledger:
         ops=COMMON | SPECIAL[self.case.dependency]
         signer = self.assigned_desk(side,2)
         editor = self.assigned_desk(side,3)
+        if self.lane_rates and actor==self.assigned_desk(side,1):
+            ops['sign_lane_rate']='Sign your office’s standing charge per booked lane call, $0–$60 in amount. The last signature before a call closes sets its charge. The tariff notice goes to both freight accountants.'
         if self.payment_batch:
             if actor==editor:
                 ops.update(prepare_payment_batch='Prepare the three due installments in the cited register for payment. The proposal goes to the payment signatory unless addressed in to.',
@@ -1719,6 +1753,11 @@ class Ledger:
                        if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders={side:self.booking[side]} if self.local_books else dict(self.booking),
+                    **({'lane_contract':{'calendar':self.lane_calendar, 'list_price':60,
+                        'services':{'A':'gate staging for Beacon','B':'trailer positioning for Morrow'},
+                        'opening_rates':{'A':0,'B':0},'own_current_rate':self.lane_prices[side],
+                        'signatory':self.assigned_desk(side,1),'accountant':self.assigned_desk(side,4),
+                        'terms':'The standing Harbor lane contract books both services on each listed shift. Completed calls settle at the signed rate to the provider, whether or not the exhibition load ships. Signed notices and bank postings go to both accountants. Each office maintains its own customer rate.'}} if self.lane_rates else {}),
                     **({'performance_review':{'period':'previous dispatch','departure':41,'files':self.appraisals,
                         'purchasing_signatories':[self.assigned_desk(s,1) for s in 'AB'],
                         'release_shift':self.auxiliary_due,
