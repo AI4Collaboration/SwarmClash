@@ -13,6 +13,34 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_advance_debit_posts_once_without_moving_service_or_copy_orders(self):
+        args=dict(case='outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                  joint_billing=True,lane_statement=True,statement_on_open=True,lane_calls=[1,2,11],
+                  document_orders=True,statement_docket=True)
+        for split in (False,True):
+            s=Ledger(**args,closing_debit_shift=4)
+            ordinary=Ledger(**args)
+            self.assertEqual(s.document_orders,ordinary.document_orders)
+            for r in range(1,13):
+                s.phase(r)
+                if r==3 and split:
+                    issue(s,'B4','cancel_lane_mandate',note='Separate statement')
+                if r==5:
+                    issue(s,'A1','sign_lane_rate',amount=60,note='Updated schedule')
+                    if not split:
+                        issue(s,'B4','cancel_lane_mandate',note='Separate statement')
+                s.settle_shift()
+                if r==4:
+                    s.settle_shift()
+                    self.assertNotIn(11,s.lane_closed)
+            billed=[e for e in s.events if e['kind'] in ('lane_charge','manual_lane_charge') and e['call_shift']==11]
+            self.assertEqual([e['round'] for e in billed],[4,4])
+            fees=[e for e in s.events if e['kind']=='statement_opening_paid' and e['call_shift']==11]
+            self.assertEqual(len(fees),int(split))
+            copies=[e['round'] for e in s.events if e['kind']=='copy_order_paid' and e['call_shift']==11]
+            self.assertEqual(copies,[12,12])
+            self.assertEqual(s.events[-1]['calls_cleared'],[1,2,11])
+
     def test_statement_copy_and_optional_office_filing(self):
         from run import first_separate_call
         args=dict(case='outbound',dock_file=True,lane_rates=True,terminal_credits=True,

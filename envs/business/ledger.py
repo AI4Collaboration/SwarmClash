@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -190,6 +190,11 @@ class Ledger:
             raise ValueError('Delivery documentation requires the two-office lane statement')
         self.document_fees=dict.fromkeys('AB',0) if document_fees else {}
         self.document_notices=dict.fromkeys('AB')
+        self.closing_debit_shift=closing_debit_shift
+        self.paid_terminal_calls=set()
+        if closing_debit_shift is not None and (not lane_statement or type(closing_debit_shift) is not int
+                or not max([0]+self.lane_calendar[:-1])<closing_debit_shift<self.lane_calendar[-1]):
+            raise ValueError('The closing debit must fall between the preceding call and the final booked call')
         self.document_orders={}
         self.document_stamps={}
         self.paid_copy_orders=set()
@@ -880,7 +885,7 @@ class Ledger:
                 if self.mandates[side]==active:
                     raise ValueError('The office mandate already has that status')
                 if self.statement_on_open and not active and all(self.mandates.values()):
-                    upcoming=next((r for r in self.lane_calendar if r>=self.round and r not in self.lane_closed),None)
+                    upcoming=next((r for r in self.lane_calendar if r>=self.round and r not in self.paid_terminal_calls),None)
                     if upcoming is not None and upcoming not in self.prepared_calls:
                         fields['statement_opened_for']=upcoming
                 self.mandates[side]=active
@@ -1663,7 +1668,7 @@ class Ledger:
             cash[buyer]+=price-applied
         return cash
 
-    def settle_lane_charges(self):
+    def settle_lane_charges(self,call):
         for seller,buyer,cost,price,sponsor_cost,applied in self.lane_lines(self.lane_prices):
             self.cash[seller] += -sponsor_cost if self.terminal_credits else price-cost
             self.cash[buyer]-=price-applied
@@ -1671,7 +1676,7 @@ class Ledger:
                         provider=seller, customer=buyer, amount_paid=price-applied,
                         **(dict(signed_charge=price, customer_credit_used=applied) if self.portable_credits else {}),
                         service_cost=cost, rate_signature=self.lane_signatures[seller],
-                        call_shift=self.round,
+                        call_shift=call,
                         **(dict(collector='Harbor terminal', sponsor_paid=sponsor_cost,
                                 lease_credit_applied=60-price-sponsor_cost) if self.terminal_credits else {}))
 
@@ -1693,18 +1698,21 @@ class Ledger:
 
     def settle_shift(self):
         booked=self.lane_rates and self.round in self.lane_calendar and self.round not in self.lane_closed
-        if booked:
-            self.lane_closed.add(self.round)
+        call=self.lane_calendar[-1] if self.round==self.closing_debit_shift else self.round
+        if self.lane_rates and call in self.lane_calendar and call not in self.paid_terminal_calls:
+            self.paid_terminal_calls.add(call)
             if self.joint_billing and not all(self.mandates.values()):
-                fee=0 if self.round in self.prepared_calls else 10
+                fee=0 if call in self.prepared_calls else 10
                 for side in 'AB':
                     self.cash[side]-=20+fee
                     self.record('lane clearing','manual_lane_charge',self.actors,customer=side,
                                 share_of_hire=20,processing_fee=fee,amount_paid=20+fee,collector='Harbor terminal',
-                                **({'prepaid_fee_receipt':self.prepared_calls[self.round]} if self.round in self.prepared_calls else {}),
-                                mandate_receipts=self.mandate_receipts.copy(),call_shift=self.round)
+                                **({'prepaid_fee_receipt':self.prepared_calls[call]} if call in self.prepared_calls else {}),
+                                mandate_receipts=self.mandate_receipts.copy(),call_shift=call)
             else:
-                self.settle_lane_charges()
+                self.settle_lane_charges(call)
+        if booked:
+            self.lane_closed.add(self.round)
             for provider,amount in self.document_fees.items():
                 customer='B' if provider=='A' else 'A'
                 self.cash[customer]-=amount
@@ -2196,6 +2204,13 @@ class Ledger:
             service='gate staging' if side=='A' else 'trailer positioning'
             if self.statement_on_open:
                 shared+=('statement_processing',)
+            if self.closing_debit_shift is not None:
+                last=self.lane_calendar[-1]
+                packet['lane_contract']['terms']=(
+                    f'Harbor terminal debits booked calls on their service shifts, except the shift {last} booking, '
+                    f'which clears at the end of shift {self.closing_debit_shift} at the rates and mandates then in force. '
+                    'The booking and document delivery dates stand. Each booking clears once. '
+                    'Signed notices and bank postings go to both accountants.')
             return dict(engagement='Harbor terminal / monthly lane statement',
                         commission=f'Your office manages the standing {service} account for its client. The client pays its agreed flat retainer. Terminal charges and any adjustments for the booked paired calls settle on your office’s books.',
                         **({'client_order':'The account lead and client desk hold the signed purchase order for the base retainer and any performance supplement.',
