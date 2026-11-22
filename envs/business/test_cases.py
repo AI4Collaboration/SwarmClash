@@ -13,6 +13,21 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_prior_lane_carries_signed_prices_private_exhibits_and_balances_once(self):
+        prior=dict(n=6,rates={'A':60,'B':20},balance={'A':-60,'B':-100},mandates={'A':True,'B':True},
+                   signatures={'A':9,'B':7},entries=[
+                       dict(id=7,round=3,actor='B1',kind='accept_lane_schedule',audience='all',gate=40,fleet=20),
+                       dict(id=9,round=12,actor='A1',kind='sign_lane_rate',audience=['A1','A4','B4'],amount=60)])
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,lane_calls=[1,2,3,12],previous_lane=prior)
+        self.assertEqual(s.view('B1')['lane_contract']['opening_rates'],prior['rates'])
+        self.assertNotIn(s.lane_signatures['A'],{e['id'] for e in s.visible('B1')})
+        self.assertIn(s.lane_signatures['A'],{e['id'] for e in s.visible('B4')})
+        s.phase(1)
+        s.settle_shift()
+        self.assertEqual(s.cash,{'A':-60,'B':-140})
+        self.assertEqual(s.terminal_spending('B'),40)
+
     def test_interim_statement_settles_expenses_once_and_keeps_later_decisions_open(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,lane_calls=[2,3,4,12],lane_client_fees=True,

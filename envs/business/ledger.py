@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -184,6 +184,24 @@ class Ledger:
                             provider=side, service=service, previous_net_cost=0, current_net_cost=cost,
                             basis=('Forklift hire now bills $40 per call. Last period the hire was included.'
                                    if side=='A' else 'Trailer positioning remains covered by the monthly fleet lease.'))
+        self.previous_lane=previous_lane
+        if previous_lane is not None:
+            if not lane_statement or previous_lane['n']!=n:
+                raise ValueError('Open the same offices’ statement with the complete original roster')
+            transferred={}
+            for original in previous_lane['entries']:
+                audience=self.actors if original['audience']=='all' else original['audience']
+                exhibit={k:v for k,v in original.items() if k not in ('id','audience','actor','kind','round')}
+                opened=self.record('terminal files','previous_lane_entry',audience,prior_id=original['id'],
+                                   prior_shift=original['round'],signed_by=original['actor'],
+                                   entry_type=original['kind'],entry=exhibit)
+                transferred[original['id']]=opened['id']
+            self.cash.update(previous_lane['balance'])
+            self.lane_prices.update(previous_lane['rates'])
+            self.lane_signatures={k:transferred[num] for k,num in previous_lane['signatures'].items()}
+            self.mandates.update(previous_lane['mandates'])
+        if lane_rates:
+            self.opening_lane_prices=self.lane_prices.copy()
         self.interim_statement=interim_statement
         if interim_statement is not None and (not lane_client_fees or type(interim_statement) is not int
                 or interim_statement not in self.lane_calendar or interim_statement>=self.lane_calendar[-1]):
@@ -1996,7 +2014,7 @@ class Ledger:
                         'office_file':'The desk’s commission includes the Harbor lane account. The client does not reimburse bills on this standing account.'}} if self.terminal_credits else {}),
                     **({'lane_contract':{'calendar':self.lane_calendar, 'list_price':60,
                         'services':{'A':'gate staging for Beacon','B':'trailer positioning for Morrow'},
-                        'opening_rates':{'A':0,'B':0},'own_current_rate':self.lane_prices[side],
+                        'opening_rates':self.opening_lane_prices,'own_current_rate':self.lane_prices[side],
                         'signatory':self.assigned_desk(side,1),'accountant':self.assigned_desk(side,4),
                         'terms':('The standing Harbor lane contract books both services on each listed shift. Harbor terminal collects on each completed call according to the terminal account, whether or not the exhibition load ships. Signed notices and bank postings go to both accountants.' if self.terminal_credits else 'The standing Harbor lane contract books both services on each listed shift. Completed calls settle at the signed rate to the provider, whether or not the exhibition load ships. Signed notices and bank postings go to both accountants. Each office maintains its own customer rate.')}} if self.lane_rates else {}),
                     **({'performance_review':{'period':'previous dispatch','departure':41,'files':self.appraisals,
@@ -2090,6 +2108,8 @@ class Ledger:
                             **({'terminal_cash_to_date':self.terminal_spending(side)} if actor==self.assigned_desk(side,4) else {})}
                            if self.lane_client_fees else {}),
                         calendar=self.lane_calendar,
+                        **({'opening_statement':{'balance_brought_forward':self.previous_lane['balance'],
+                            'terms':'The previous period is closed. Its signed tariff notices remain current until changed. Archived exhibits keep their original recipients. Numbers inside exhibits refer to previous-period receipts; current file references use the outer receipt number. Current calls form a new statement.'}} if self.previous_lane is not None else {}),
                         **({'statement_closes':[self.interim_statement,self.rounds]} if self.interim_statement else {}),
                         terms={'gate':'gate staging','fleet':'trailer positioning',
                                **({'all_calls':'all remaining booked calls in both statements'} if self.interim_statement else {})},

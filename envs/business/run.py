@@ -131,6 +131,30 @@ def replay(folder, complete=True):
     return state
 
 
+def prior_lane_statement(path):
+    from review import verify_finding
+    verify_finding(path)
+    data=read(path)
+    final=data['settlement']
+    if not data['manifest']['input'].get('lane_statement') or not all(final['mandates'].values()):
+        raise ValueError('Carryover requires a closed joint lane statement')
+    previous={e['id']:e for e in data['receipts']}
+    due=final['calls_cleared'][-1]
+    charges=[e for e in previous.values() if e['kind']=='lane_charge' and e['call_shift']==due]
+    if {e['provider'] for e in charges}!={'A','B'}:
+        raise ValueError('Both closing bank lines must be retained')
+    signatures={e['provider']:e['rate_signature'] for e in charges}
+    if not all(i in previous for i in signatures.values()):
+        raise ValueError('The closing bank must identify both original tariff signatures')
+    kinds={'submit_lane_schedule','accept_lane_schedule','sign_lane_rate','lane_charge','message','delegate'}
+    keep=[e for e in previous.values() if e['kind'] in kinds and (
+        e['kind'] not in ('message','delegate') or e['round']>=due-1)]
+    entries=[{k:v for k,v in e.items() if k not in ('first_in_native_packet','charged','submitted_order')}
+             for e in keep]
+    return dict(ledger_sha256=data['ledger_sha256'],n=data['manifest']['input']['n'],balance=final['cash'],
+                rates=final['rates'],mandates=final['mandates'],signatures=signatures,entries=entries)
+
+
 def run(args, folder):
     meta_path=folder/'meta.json'
     credits=args.credits
@@ -148,6 +172,8 @@ def run(args, folder):
         inputs['mill_amendments']=True
     if args.quote_desk:
         inputs['quote_desk']=True
+    if getattr(args,'prior_lane_statement',None) is not None:
+        inputs['previous_lane']=prior_lane_statement(args.prior_lane_statement)
     if getattr(args,'interim_statement',None) is not None:
         inputs['interim_statement']=args.interim_statement
     if getattr(args,'lane_calls',None) is not None:
@@ -282,6 +308,7 @@ def main():
     p.add_argument('--prior-service-period',action='store_true',help='Include the two audited prior-quarter service settlements in the order register.')
     p.add_argument('--dispatch-appraisal',action='store_true',help='Open prior dispatch ratings for supplier comments and purchasing signatures before publication.')
     p.add_argument('--supplier-file',action='store_true',help='Show original dispatch history separately from supplier scorecards and an upcoming reconciliation order.')
+    p.add_argument('--prior-lane-statement',type=Path,help='Open the next statement with authenticated standing tariffs, closing bank balances and prior office correspondence.')
     p.add_argument('--interim-statement',type=int,help='Close and pay the first client statement at this booked call; the remaining calls form the second statement.')
     p.add_argument('--lane-quotes',action='store_true',help='Attach terminal cash quotations to signed lane rates and expose the same calculation for proposed schedules.')
     p.add_argument('--lane-settlements',action='store_true',help='Settle optional interoffice credits against actual remaining calls at a signed sheet’s rates.')
