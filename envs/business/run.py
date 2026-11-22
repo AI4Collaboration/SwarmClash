@@ -123,13 +123,13 @@ def replay(folder, complete=True):
         if not path.exists():
             if complete:raise ValueError(f'Missing shift {r}')
             break
+        start=len(state.events)
         state.phase(r)
         shift=read(path)
         sessions=[d['thread'] for d in shift['decisions'].values()]
         if len(set(sessions))!=len(sessions) or seen.intersection(sessions):
             raise ValueError('Reused native actor session')
         seen.update(sessions)
-        start=len(state.events)
         executor(state,shift['decisions'],seats)
         if shift['events']!=state.events[start:]:
             raise ValueError(f'Failed to reproduce shift {r}')
@@ -353,8 +353,9 @@ def run(args, folder):
     state=replay(folder,complete=False)
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         for r in range(state.round+1,state.rounds+1):
+            start=len(state.events)
             state.phase(r)
-            start=len(state.events);decisions={};tasks={}
+            decisions={};tasks={}
             for actor in state.sequence():
                 if not state.budget[actor[0]]: continue
                 packet=state.view(actor)

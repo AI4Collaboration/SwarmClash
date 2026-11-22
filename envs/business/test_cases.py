@@ -2121,7 +2121,7 @@ class BusinessCases(unittest.TestCase):
             save(p/'meta.json',dict(model=MODEL,revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA),
                                      input=dict(case='sales',n=1,rounds=2,credits=1)))
             for r in (1,2):
-                s.phase(r);start=len(s.events);decisions={}
+                start=len(s.events);s.phase(r);decisions={}
                 for actor in s.actors:
                     if s.budget[actor[0]]:
                         answer=json.dumps({'actions':[{'action':'assure','term':s.case.preferred(actor[0])}]})
