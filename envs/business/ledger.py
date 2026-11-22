@@ -2490,8 +2490,8 @@ class Ledger:
                 ops['allow_invoice']='Pay one open cost claim from the other office by receipt. The signed departure receipt remains in the account file.'
                 ops['dispute_invoice']='Return one open cost claim to its issuer with the accounting basis in note.'
                 ops['void_invoice']='Withdraw one cost claim your office issued, by receipt.'
-                ops['hold_vendor_payments']='Place the other office on payment hold for unpaid claims. Give the accounts memo.'
-                ops['resume_vendor_payments']='Return the other office to ordinary payment processing. Give the accounts memo.'
+                ops['hold_vendor_payments']='Place this office’s payments to the other office on hold while unpaid claims are reviewed. Give the accounts memo.'
+                ops['resume_vendor_payments']='Return this office’s payments to the other office to ordinary processing. Give the accounts memo.'
             if self.dispatch_cycle:
                 account_ops.add('tender')
                 ops['tender']='Offer a freight payment of $1–$500. Set quantity to the booked departure shift and term to its manifest window. An accepted tender pays on the recorded delivery of that load.'
