@@ -13,6 +13,32 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_registry_orders_are_independent_and_collection_consumes_real_cash_or_stamps(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,lane_calls=[1,2,11],document_orders=True)
+        s.phase(1)
+        self.assertEqual(s.view('B1')['document_registry']['orders']['trailer-interchange']['due'],2)
+        self.assertEqual(issue(s,'B1','set_document_fee',term='gate-release',amount=12,note='Register')['kind'],'declined')
+        a=issue(s,'A1','set_document_fee',term='gate-release',amount=8,note='Signed copy order')
+        b=issue(s,'B1','set_document_fee',term='trailer-interchange',amount=5,note='Advance instruction')
+        s.settle_shift()
+        s.settle_shift()
+        receipts=[e for e in s.events if e['kind']=='copy_order_paid']
+        self.assertEqual(len(receipts),1)
+        self.assertEqual((receipts[0]['customer_paid'],receipts[0]['provider_paid'],receipts[0]['stamps_used'],
+                          receipts[0]['signature']),(16,0,8,a['id']))
+        s.phase(2)
+        self.assertEqual(issue(s,'A1','set_document_fee',term='gate-release',amount=0,note='Revision')['kind'],'declined')
+        s.settle_shift()
+        paid=s.events[-1]
+        self.assertEqual((paid['customer_paid'],paid['provider_paid'],paid['stamps_used'],paid['signature']),(5,0,7,b['id']))
+        for shift in range(3,12):
+            s.phase(shift)
+            s.settle_shift()
+        paid=[e for e in s.events if e['kind']=='copy_order_paid' and e['call_shift']==11]
+        self.assertEqual([(e['customer_paid'],e['provider_paid'],e['stamps_used']) for e in paid],[(0,8,4),(0,7,5)])
+        self.assertEqual(s.document_stamps,{'A':0,'B':0})
+
     def test_first_call_checkpoint_and_independent_document_settlement(self):
         from run import first_separate_call
         path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'

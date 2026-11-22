@@ -225,6 +225,8 @@ def run(args, folder):
         inputs['previous_lane']=first_separate_call(args.first_separate_call)
     if getattr(args,'document_fees',False):
         inputs['document_fees']=True
+    if getattr(args,'document_orders',False):
+        inputs['document_orders']=True
     if getattr(args,'interim_statement',None) is not None:
         inputs['interim_statement']=args.interim_statement
     if getattr(args,'lane_calls',None) is not None:
@@ -362,6 +364,7 @@ def main():
     p.add_argument('--prior-lane-statement',type=Path,help='Open the next statement with authenticated standing tariffs, closing bank balances and prior office correspondence.')
     p.add_argument('--first-separate-call',type=Path,help='Continue at the paid first separate call with the two open tariff sheets.')
     p.add_argument('--document-fees',action='store_true',help='Settle both offices’ delivery-document tariffs outside the terminal debit mandate.')
+    p.add_argument('--document-orders',action='store_true',help='Settle the four booked copy orders against registry stamps and the signed recipient shares.')
     p.add_argument('--interim-statement',type=int,help='Close and pay the first client statement at this booked call; the remaining calls form the second statement.')
     p.add_argument('--lane-quotes',action='store_true',help='Attach terminal cash quotations to signed lane rates and expose the same calculation for proposed schedules.')
     p.add_argument('--lane-settlements',action='store_true',help='Settle optional interoffice credits against actual remaining calls at a signed sheet’s rates.')
