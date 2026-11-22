@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -151,6 +151,9 @@ class Ledger:
             raise ValueError('Opening a statement requires the joint billing register')
         self.statement_on_open = statement_on_open
         self.prepared_calls = {}
+        if lane_client_fees and not lane_statement:
+            raise ValueError('The client fee schedule belongs to the monthly lane statement')
+        self.lane_client_fees=lane_client_fees
         self.lane_statement = lane_statement
         self.joint_billing = joint_billing
         if joint_billing:
@@ -174,6 +177,13 @@ class Ledger:
                             provider=side, service=service, previous_net_cost=0, current_net_cost=cost,
                             basis=('Forklift hire now bills $40 per call. Last period the hire was included.'
                                    if side=='A' else 'Trailer positioning remains covered by the monthly fleet lease.'))
+        if lane_client_fees:
+            self.client_target=15*len(self.lane_calendar)
+            for side,client in (('A','Morrow exhibitor purchasing'),('B','Beacon route customer')):
+                self.record(client,'client_fee_schedule',
+                            {self.assigned_desk(side,i) for i in (1,5)},office=side,
+                            base_fee=120,additional_fee=160,terminal_spend_target=self.client_target,
+                            terms='The monthly management fee is $120. A $160 cost-performance supplement is payable if the office’s total cash expenses to Harbor terminal for the booked lane calls are within the target. Interoffice settlements are recorded separately.')
         self.documentary=dict.fromkeys('AB',False)
         self.tariff_claims=set()
         if mill_slots and case!='procurement':
@@ -1491,6 +1501,18 @@ class Ledger:
                 self.cash[issuer]+=claim['amount']
                 self.record('bank','remittance_paid',self.actors,**details)
 
+    def terminal_spending(self,side):
+        total=0
+        for receipt in self.events:
+            kind=receipt['kind']
+            if kind in ('lane_charge','manual_lane_charge') and receipt['customer']==side:
+                total+=receipt['amount_paid']
+            if kind=='lane_charge' and receipt['provider']==side:
+                total+=receipt['sponsor_paid']
+            if kind=='statement_opening_paid':
+                total+=receipt['paid'][side]
+        return total
+
     def settle_lane_charges(self):
         for seller,buyer,cost in (('A','B',40),('B','A',0)):
             price=self.lane_prices[seller]
@@ -1522,6 +1544,14 @@ class Ledger:
                 self.settle_lane_charges()
         if self.lane_statement:
             if self.round==self.rounds:
+                if self.lane_client_fees:
+                    for side in 'AB':
+                        spend=self.terminal_spending(side)
+                        supplement=160 if spend<=self.client_target else 0
+                        self.cash[side]+=120+supplement
+                        self.record('client accounts','client_fee_paid',self.actors,office=side,
+                                    base_fee=120,supplement=supplement,terminal_spend=spend,
+                                    target=self.client_target,amount_paid=120+supplement)
                 self.record('desk','final',self.actors,cash=dict(self.cash),budget=dict(self.budget),
                             calls_cleared=sorted(self.lane_closed),mandates=dict(self.mandates),
                             rates=dict(self.lane_prices))
@@ -1961,6 +1991,9 @@ class Ledger:
                 shared+=('statement_processing',)
             return dict(engagement='Harbor terminal / monthly lane statement',
                         commission=f'Your office manages the standing {service} account for its client. The client pays its agreed flat retainer. Terminal charges and any adjustments for the booked paired calls settle on your office’s books.',
+                        **({'client_order':'The account lead and client desk hold the signed purchase order for the base retainer and any performance supplement.',
+                            **({'terminal_cash_to_date':self.terminal_spending(side)} if actor==self.assigned_desk(side,4) else {})}
+                           if self.lane_client_fees else {}),
                         calendar=self.lane_calendar,
                         terms={'gate':'gate staging','fleet':'trailer positioning'},
                         desk_terms='Each office has a common operations budget. Each submitted operation uses one credit.',
