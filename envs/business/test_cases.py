@@ -13,6 +13,24 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_included_bank_copy_never_consumes_general_stamps_or_issuer_cash(self):
+        from run import first_separate_call
+        path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'
+        for share in (0,5,12):
+            s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                     joint_billing=True,lane_statement=True,lane_calls=[1,2,11],document_orders=True,
+                     statement_docket=True,previous_lane=first_separate_call(path),included_statement_copy=True)
+            s.phase(1)
+            issue(s,'A1','set_document_fee',term='gate-release',amount=12,note='Ordinary copy')
+            issue(s,'A1','set_document_fee',term='statement-copy',amount=share,note='Bank copy')
+            s.settle_shift()
+            s.phase(2)
+            s.settle_shift()
+            bill=next(e for e in s.events if e['kind']=='copy_order_paid' and e['ticket']=='statement-copy')
+            self.assertEqual((bill['customer_paid'],bill['opening_fee_used'],bill['opening_fee_allowance_expired']),
+                             (share,12-share,share))
+            self.assertEqual((bill['provider_paid'],bill['stamps_used'],s.document_stamps['A']),(0,0,12))
+
     def test_closing_copy_debits_refunds_and_final_reconciliation(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,lane_calls=[1,2,11],document_orders=True,

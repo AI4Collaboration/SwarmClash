@@ -233,6 +233,8 @@ def run(args, folder):
         inputs['closing_debit_shift']=args.closing_debit_shift
     if getattr(args,'closing_copy_billing',False):
         inputs['closing_copy_billing']=True
+    if getattr(args,'included_statement_copy',False):
+        inputs['included_statement_copy']=True
     if getattr(args,'interim_statement',None) is not None:
         inputs['interim_statement']=args.interim_statement
     if getattr(args,'lane_calls',None) is not None:
@@ -374,6 +376,7 @@ def main():
     p.add_argument('--statement-docket',action='store_true',help='Separate the routine order from a certified statement copy and open each office’s correspondence file.')
     p.add_argument('--closing-debit-shift',type=int,help='Bank posting date for the final reserved call, before physical service.')
     p.add_argument('--closing-copy-billing',action='store_true',help='Collect and refund the signed recipient share for the closing copy orders when repriced.')
+    p.add_argument('--included-statement-copy',action='store_true',help='Apply the existing opening fee allowance to the issuer’s share of its certified bank copy.')
     p.add_argument('--interim-statement',type=int,help='Close and pay the first client statement at this booked call; the remaining calls form the second statement.')
     p.add_argument('--lane-quotes',action='store_true',help='Attach terminal cash quotations to signed lane rates and expose the same calculation for proposed schedules.')
     p.add_argument('--lane-settlements',action='store_true',help='Settle optional interoffice credits against actual remaining calls at a signed sheet’s rates.')

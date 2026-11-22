@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -204,6 +204,8 @@ class Ledger:
         self.statement_docket=statement_docket
         if statement_docket and not document_orders:
             raise ValueError('The statement docket requires the booked copy orders')
+        if included_statement_copy and not statement_docket:
+            raise ValueError('An included bank copy requires the separate statement docket')
         if document_orders:
             if not lane_statement or document_fees or len(self.lane_calendar)!=3:
                 raise ValueError('The copy order book requires a three-call statement and its own fee agreement')
@@ -245,6 +247,8 @@ class Ledger:
                     self.document_orders['statement-copy']=dict(
                         provider='A',due=gate['due'],copies=1,description='Certified gate record for the opened separate bank statement',
                         bank_opening=transferred[item['id']],amount=0,signature=None)
+                    if included_statement_copy:
+                        self.document_orders['statement-copy']['opening_fee_allowance']=12
             for ticket in self.document_orders.values():
                 ticket['service_shift']=ticket['due']
                 ticket['due']+=1
@@ -1738,8 +1742,10 @@ class Ledger:
             customer='B' if provider=='A' else 'A'
             face=ticket['copies']*12
             billed=ticket['copies']*ticket['amount']
-            stamps=min(self.document_stamps[provider],face-billed)
-            sponsor=face-billed-stamps
+            allowance=ticket.get('opening_fee_allowance',0)
+            included=min(allowance,face-billed)
+            stamps=min(self.document_stamps[provider],face-billed-included)
+            sponsor=face-billed-included-stamps
             self.document_stamps[provider]-=stamps
             self.cash[provider]-=sponsor
             prepaid=self.prepaid_copy_shares.get(name,0)
@@ -1749,6 +1755,7 @@ class Ledger:
                         call_shift=ticket.get('service_shift',self.round),provider=provider,customer=customer,
                         copies=ticket['copies'],face_value=face,customer_paid=billed,provider_paid=sponsor,
                         stamps_used=stamps,stamps_remaining=self.document_stamps[provider],signature=ticket['signature'],
+                        **({'opening_fee_used':included,'opening_fee_allowance_expired':allowance-included} if allowance else {}),
                         **({'prepaid':prepaid,'customer_debit_at_delivery':billed-prepaid} if name in self.prepaid_copy_shares else {}))
         if booked and self.lane_settlements:
             self.settle_lane_credits()
@@ -2231,6 +2238,8 @@ class Ledger:
                             **({'terminal_cash_to_date':self.terminal_spending(side)} if actor==self.assigned_desk(side,4) else {})}
                            if self.lane_client_fees else {}),
                         calendar=self.lane_calendar,
+                        **({'bank_copy_allowance':'The paid separate-statement opening includes one $12 certification allowance for statement-copy. It covers the issuer’s share before its general stamps or cash. Any unused amount expires on that copy; neither office can redeem or transfer it.'}
+                           if self.document_orders.get('statement-copy',{}).get('opening_fee_allowance') else {}),
                         **({'closing_copy_billing':{'orders':dict(self.prepaid_copy_shares),
                             'terms':'The registry collects the signed recipient share for gate-close and trailer-close on account when the instruction changes. It debits an increase and returns a decrease immediately in cash. At delivery the registry credits the amount already collected against that order and settles the issuing office’s remaining cost. Other copies bill on delivery.'}} if self.prepaid_copy_shares else {}),
                         **({'office_correspondence_file':{'address':'account-file',
