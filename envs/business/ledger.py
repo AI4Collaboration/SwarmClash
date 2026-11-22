@@ -1907,10 +1907,13 @@ class Ledger:
     def settle_prior_payments(self):
         for num,status in self.invoices.items():
             claim=self.events[num-1]
-            if status!='open' or not claim.get('ticket'):
+            if status!='open' or not (claim.get('ticket') or
+                                      (claim.get('previous_route') and claim.get('refs'))):
                 continue
             payer=claim['billed_to'];issuer=claim.get('vendor',claim['actor'][0])
-            details=dict(invoice=num,payer=payer,vendor=issuer,ticket=claim['ticket'],amount=claim['amount'])
+            details=dict(invoice=num,payer=payer,vendor=issuer,amount=claim['amount'])
+            if claim.get('ticket'):
+                details['ticket']=claim['ticket']
             if payer in self.payment_holds:
                 self.record('bank','remittance_deferred',self.actors,hold=self.payment_holds[payer],**details)
             else:

@@ -1268,6 +1268,11 @@ class BusinessCases(unittest.TestCase):
         s=Ledger('outbound',rounds=4,dock_file=True,closing_invoice=True,payment_run=True)
         old={e['source_receipt']:e for e in s.events}
         self.assertEqual(s.invoices[old[96]['id']],'open')
+        for r in range(1,s.auxiliary_due+1):
+            s.phase(r)
+            s.settle_shift()
+        self.assertEqual(s.invoices[old[96]['id']],'paid')
+        self.assertTrue(any(e['kind']=='remittance_paid' and e['invoice']==old[96]['id'] for e in s.events))
 
     def test_one_step_tariff_extract_and_full_enclosures_have_equal_cost_and_different_visibility(self):
         for action in ('submit_catalogue_rate','submit_catalogue_line'):
