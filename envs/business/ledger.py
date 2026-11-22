@@ -244,8 +244,7 @@ class Ledger:
             if not dispatch_clearance_credits or not lane_rates or self.lane_calendar[-1]+2>rounds or credits<16:
                 raise ValueError('Closeout needs funded dispatch, two shifts after the last call and two usable installments')
             reserve=credits//8
-            last=self.lane_calendar[-1]
-            self.closeout_allowance={last+1:reserve-reserve//2,last+2:reserve//2}
+            self.closeout_allowance={rounds-1:reserve-reserve//2,rounds:reserve//2}
         self.pending_closeout=self.closeout_allowance.copy()
         if rolling_dispatch_orders and not dispatch_cycle:
             raise ValueError('Rolling freight work orders require a dispatch charter')
@@ -2022,12 +2021,12 @@ class Ledger:
             credits=self.clearance_grants.pop(call)
             for side in 'AB':
                 self.credit_dispatch_desk(side,call,credits,'clearance')
-        if call in self.pending_closeout:
-            credits=self.pending_closeout.pop(call)
+        if self.round in self.pending_closeout:
+            credits=self.pending_closeout.pop(self.round)
             for side in 'AB':
                 self.budget[side]+=credits
                 self.record('dispatch operations','account_closeout_credit',self.team(side),office=side,
-                            available_shift=call,credits=credits,available=self.budget[side])
+                            available_shift=self.round,credits=credits,available=self.budget[side])
 
     def spendable_freight(self,side):
         if not self.lane_working_capital:
