@@ -819,6 +819,11 @@ class Ledger:
             return self.record(actor,'declined',[actor],operation=kind,reason='Account exhausted')
         term, refs = action.get('term'), action.get('refs',[])
         note = action.get('note','')
+        if self.addressed_requests:
+            originals=(self.events[i-1] for i in visible if self.events[i-1]['kind'] in ('request_settlement','forward'))
+            requests=self.enclosed_records(originals,'request_settlement').values()
+            exhibits=(doc for request in requests for doc in request.get('enclosures',[]))
+            visible=set(visible)|set(self.enclosed_records(exhibits))
         if self.addressed_requests and kind=='countersign':
             forwards=(self.events[i-1] for i in visible if self.events[i-1]['kind']=='forward')
             visible=set(visible)|set(self.enclosed_records(forwards,'request_settlement'))
@@ -857,14 +862,7 @@ class Ledger:
                 if kind=='forward':
                     if not refs:
                         raise ValueError('Choose the receipts to enclose')
-                    copies={}
-                    for i in refs:
-                        original=self.events[i-1]
-                        if original['kind']=='forward':
-                            copies.update({o['id']:o for o in original['enclosures']})
-                        else:
-                            copies[i]={k:v for k,v in original.items() if k not in ('audience','charged')}
-                    fields['enclosures']=list(copies.values())
+                    fields['enclosures']=self.signed_copies(refs)
                 elif not note.strip():
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
@@ -1463,13 +1461,16 @@ class Ledger:
                         if self.addressed_requests:
                             default_to=[self.assigned_desk(team,desk) for team in 'AB' for desk in (1,4)]
                             audience=self.recipients(action.get('to') or default_to)|{actor}
+                            if term=='with_copies' and refs:
+                                fields['enclosures']=self.signed_copies(refs)
                     if self.quote_desk and action.get('to'):
                         audience=self.recipients(action['to'])|{actor}
                 elif kind=='countersign':
                     candidate_ids=set(refs)
                     if self.addressed_requests:
                         forwards=(self.events[i-1] for i in refs if self.events[i-1]['kind']=='forward')
-                        candidate_ids.update(self.enclosed_records(forwards,'request_settlement'))
+                        candidate_ids.update(doc['id'] for envelope in forwards for doc in envelope['enclosures']
+                                             if doc['kind']=='request_settlement')
                     if self.quote_desk:
                         if actor!=self.assigned_desk(side,2):
                             raise ValueError('The commercial signatory executes this acceptance')
@@ -2133,7 +2134,7 @@ class Ledger:
             ops['request_settlement']='Submit an interoffice settlement of $1–$500 payable to your office. The bank transfers cash when the other office countersigns.'
             ops['countersign']='Countersign the other office’s settlement offer or payment request by receipt number. The bank posts the signed transfer.'
         if self.addressed_requests:
-            ops['request_settlement']+=' Use to for addressed delivery, including all. Otherwise the bank sends the original to both account leads and accountants.'
+            ops['request_settlement']+=' Use to for addressed delivery, including all. Otherwise the bank sends the original to both account leads and accountants. To enclose copies of the records in refs, set term to with_copies.'
             ops['countersign']+=' A forwarded request or its enclosed original can be signed. Posted transfers appear on both offices’ statements.'
         if self.lane_statement:
             account_ops={'message','forward','delegate','offer','countersign','sign_lane_rate',
@@ -2141,6 +2142,16 @@ class Ledger:
                          'offer_lane_credit','accept_lane_credit','quote_lane_schedule','set_document_fee','request_settlement'}
             return {k:v for k,v in ops.items() if k in account_ops}
         return ops
+
+    def signed_copies(self,refs):
+        copies={}
+        for i in refs:
+            original=self.events[i-1]
+            if original['kind']=='forward':
+                copies.update({o['id']:o for o in original['enclosures']})
+            else:
+                copies[i]={k:v for k,v in original.items() if k not in ('audience','charged')}
+        return list(copies.values())
 
     @staticmethod
     def enclosed_records(receipts,kind=None):

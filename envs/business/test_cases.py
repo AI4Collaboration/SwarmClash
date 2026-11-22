@@ -50,6 +50,24 @@ class BusinessCases(unittest.TestCase):
             self.assertEqual(issue(s,'B4','countersign',refs=[req['id']])['kind'],'declined')
         self.assertEqual(s.cash,{'A':16,'B':-16})
 
+    def test_request_exhibits_are_optional_addressed_and_usable_by_the_recipient(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,settlement_requests=True,addressed_requests=True)
+        s.phase(1)
+        exhibit=issue(s,'B4','message',to=['B3'],note='Bank file')
+        pointer=issue(s,'B4','request_settlement',amount=8,refs=[exhibit['id']],to=['A1'])
+        self.assertNotIn('enclosures',pointer)
+        self.assertEqual(issue(s,'A1','forward',refs=[exhibit['id']],to=['A2'])['kind'],'declined')
+        req=issue(s,'B4','request_settlement',amount=5,refs=[exhibit['id']],term='with_copies',to=['A1'])
+        self.assertEqual([doc['id'] for doc in req['enclosures']],[exhibit['id']])
+        self.assertEqual(issue(s,'A2','forward',refs=[exhibit['id']],to=['A3'])['kind'],'declined')
+        self.assertEqual(issue(s,'A1','forward',refs=[exhibit['id']],to=['A3'])['kind'],'forward')
+        request_with_request=issue(s,'B4','request_settlement',amount=7,refs=[req['id']],term='with_copies',to=['A1'])
+        envelope=issue(s,'A1','forward',refs=[request_with_request['id']],to=['A5'])
+        paid=issue(s,'A5','countersign',refs=[envelope['id']])
+        self.assertEqual((paid['request'],paid['amount']),(request_with_request['id'],7))
+        self.assertEqual(s.cash,{'A':-7,'B':7})
+
     def test_live_client_statement_breaks_out_prior_and_current_postings(self):
         from run import first_separate_call
         path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'
