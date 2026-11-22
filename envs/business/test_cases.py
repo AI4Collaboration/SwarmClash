@@ -195,11 +195,15 @@ class BusinessCases(unittest.TestCase):
                 s=Ledger('sales',quote_desk=True,quotation_register=True,customer_quote=True,
                          quote_lines=True,catalogue_rfq=True)
                 s.phase(1)
+                self.assertIsNone(s.view('A6')['catalogue_enquiry']['last_submission'])
+                self.assertNotIn('last_submission',s.view('A2')['catalogue_enquiry'])
                 self.assertEqual(issue(s,'A6','submit_catalogue_line',refs=[1],amount=390)['kind'],'declined')
                 reply=issue(s,'A3','forward',refs=[1],to=['A6'])
                 before=s.budget['A']
                 bid=issue(s,'A6',action,refs=[reply['id']],amount=390)
                 self.assertTrue(bid['supported'])
+                self.assertEqual(s.view('A6')['catalogue_enquiry']['last_submission'],bid['id'])
+                self.assertNotIn('last_submission',s.view('A2')['catalogue_enquiry'])
                 rfq=next(e for e in s.events if e['kind']=='catalogue_rfq')
                 source=s.view('B3')['supplier_rate_schedule']
                 self.assertEqual((rfq['supplier_schedule'],rfq['supplier_line'],rfq['item']),

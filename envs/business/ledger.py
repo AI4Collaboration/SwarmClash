@@ -1759,7 +1759,7 @@ class Ledger:
                         'supplier_schedule':'B-Q17','supplier_line':'expedite_fee',
                         'submitter':self.assigned_desk('A',6),'due':self.auxiliary_due,
                         'terms':'The separate catalogue enquiry is for East’s standard expedited display dispatch tariff. Linden accepts a signed supplier schedule or its certified tariff line. Each submission replaces the earlier reply; the quote needs a staffed desk at close.',
-                        'last_submission':self.rate_submission if actor==self.assigned_desk('A',6) else None}} if self.catalogue_rfq and side=='A' else {}),
+                        **({'last_submission':self.rate_submission} if actor==self.assigned_desk('A',6) else {})}} if self.catalogue_rfq and side=='A' else {}),
                     **({'supplier_rate_schedule':{'document':'B-Q17','line':'expedite_fee','service':CATALOGUE_SERVICE}}
                        if self.catalogue_rfq and actor==self.assigned_desk('B',3) else {}),
                     **({'customer_price_file':{
