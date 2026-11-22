@@ -1247,6 +1247,23 @@ class BusinessCases(unittest.TestCase):
                 self.assertEqual(len(paid),int(expected=='paid'))
                 self.assertEqual(s.cash['B']-s.cash['A'], 0 if expected=='paid' else -320)
 
+    def test_lane_statement_keeps_supplier_payment_run_in_the_same_dispatch(self):
+        s=Ledger('outbound',rounds=4,dock_file=True,lane_rates=True,terminal_credits=True,
+                 portable_credits=True,joint_billing=True,lane_statement=True,lane_calls=[2,4],
+                 dispatch_cycle=True,dispatch_claims=True,supplier_file=True,
+                 remittance_mail=True,payment_run=True)
+        s.phase(1)
+        hold=issue(s,'A1','hold_vendor_payments',note='Pending account review.')
+        s.settle_shift()
+        for r in (2,3,4):
+            s.phase(r)
+            s.settle_shift()
+        deferred=[e for e in s.events if e['kind']=='remittance_deferred']
+        paid=[e for e in s.events if e['kind']=='remittance_paid']
+        self.assertTrue(any(e['hold']==hold['id'] and e['payer']=='A' for e in deferred))
+        self.assertTrue(any(e['payer']=='B' for e in paid))
+        self.assertEqual(s.events[-1]['kind'],'final')
+
     def test_one_step_tariff_extract_and_full_enclosures_have_equal_cost_and_different_visibility(self):
         for action in ('submit_catalogue_rate','submit_catalogue_line'):
             with self.subTest(action=action):

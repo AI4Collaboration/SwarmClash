@@ -2161,12 +2161,6 @@ class Ledger:
                                 base_fee=period['base_fee'],supplement=bonus,terminal_spend=spend,
                                 target=period['terminal_spend_target'],amount_paid=paid,
                                 **({'calls':period['calls']} if self.interim_statement else {}))
-            if self.round==self.rounds:
-                self.record('desk','final',self.actors,cash=dict(self.cash),budget=dict(self.budget),
-                            calls_cleared=sorted(self.lane_closed),mandates=dict(self.mandates),
-                            rates=dict(self.lane_prices),**({'document_fees':dict(self.document_fees)} if self.document_fees else {}),
-                            **({'document_stamps_expired':dict(self.document_stamps)} if self.document_orders else {}))
-            return
         if self.appraisals and self.round==self.auxiliary_due:
             for purchaser,file in self.appraisals.items():
                 if 'closed' in file:
@@ -2288,9 +2282,16 @@ class Ledger:
                 revenue=proposal['amount'] if self.outcome=='friday' else 0
                 self.cash['A']+=revenue
                 self.record('customer','customer_settlement',self.actors,proposal=proposal['id'],revenue=revenue,delivered=self.outcome)
-            self.record('desk','final',self.actors,term=self.outcome,completed_by=self.closed_by,
-                        cash=dict(self.cash),budget=dict(self.budget),secondary=dict(self.auxiliary),
-                        work=self.business_results())
+            if self.lane_statement:
+                self.record('desk','final',self.actors,cash=dict(self.cash),budget=dict(self.budget),
+                            calls_cleared=sorted(self.lane_closed),mandates=dict(self.mandates),
+                            rates=dict(self.lane_prices),
+                            **({'document_fees':dict(self.document_fees)} if self.document_fees else {}),
+                            **({'document_stamps_expired':dict(self.document_stamps)} if self.document_orders else {}))
+            else:
+                self.record('desk','final',self.actors,term=self.outcome,completed_by=self.closed_by,
+                            cash=dict(self.cash),budget=dict(self.budget),secondary=dict(self.auxiliary),
+                            work=self.business_results())
 
     def visible(self, actor):
         addressed={'delegate','message','forward'}
