@@ -248,6 +248,8 @@ def run(args, folder):
         inputs['full_client_statement']=True
     if getattr(args,'independent_mandates',False):
         inputs['independent_mandates']=True
+    if getattr(args,'lane_working_capital',False):
+        inputs['lane_working_capital']=True
     if getattr(args,'funded_freight',False):
         inputs['funded_freight']=True
     if getattr(args,'volume_contract',False):
@@ -421,6 +423,7 @@ def main():
     p.add_argument('--fixed-client-fee',action='store_true',help='Use a fixed client retainer on the signed terminal-expense statements.')
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
+    p.add_argument('--lane-working-capital',action='store_true',help='Fund new freight purchases from the same posted Harbor balance, credit line and outstanding holds.')
     p.add_argument('--funded-freight',action='store_true',help='Fund each office’s single purchasing order up to its four contracted service fees.')
     p.add_argument('--volume-contract',action='store_true',help='Renew each customer’s next three booked dates after three accepted orders in this four-call charter.')
     p.add_argument('--independent-mandates',action='store_true',help='Require each account holder to sign its own debit authorization separately from the joint tariff.')

@@ -99,6 +99,47 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.terminal_spending('A',[3]),30)
         self.assertEqual(s.terminal_spending('A',[5]),20)
 
+    def test_posted_harbor_cash_and_holds_limit_new_freight_without_unfunding_a_signed_tender(self):
+        from run import first_separate_call
+        previous=first_separate_call(Path(__file__).resolve().parents[2]/
+                                     'docs/research/terra-evidence/explore-carried-lane-terra-23.json')
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,
+                 through_charter=True,volume_contract=True,funded_freight=True,independent_mandates=True,
+                 lane_working_capital=True,previous_lane=previous)
+        self.assertEqual([s.spendable_freight(side) for side in 'AB'],[230,190])
+        s.phase(1)
+        self.assertEqual(issue(s,'A3','offer',amount=231)['kind'],'declined')
+        tender=issue(s,'A5','tender',amount=230,quantity=4,term='whole_load')
+        small=issue(s,'A3','offer',amount=1)
+        issue(s,'B5','countersign',refs=[tender['id']])
+        self.assertEqual(s.view('A1')['purchase_order']['available'],0)
+        self.assertEqual(issue(s,'B4','countersign',refs=[small['id']])['kind'],'declined')
+        s.settle_shift()
+        s.phase(2)
+        s.settle_shift()
+        self.assertEqual(s.spendable_freight('A'),0)
+        self.assertEqual(s.spendable_freight('B'),120)
+        s.phase(3)
+        issue(s,'A2','stage_consignment',quantity=4,term='whole_load')
+        issue(s,'B2','assign_pickup',quantity=4,term='whole_load')
+        s.settle_shift()
+        s.phase(4)
+        s.settle_shift()
+        paid=next(e for e in s.events if e['kind']=='dispatch_tender_cleared')
+        self.assertEqual((paid['amount_paid'],paid['spendable_freight']),(230,0))
+        self.assertEqual([s.spendable_freight(side) for side in 'AB'],[0,200])
+        s.phase(5)
+        refundable=issue(s,'B5','tender',amount=100,quantity=7,term='cutoff_load')
+        issue(s,'A5','countersign',refs=[refundable['id']])
+        self.assertEqual(s.spendable_freight('B'),100)
+        s.settle_shift()
+        for r in (6,7):
+            s.phase(r)
+            s.settle_shift()
+        released=[e for e in s.events if e['kind']=='dispatch_tender_cleared'][-1]
+        self.assertEqual((released['amount_paid'],released['authority_released'],released['spendable_freight']),(0,100,130))
+
     def test_freight_purchase_order_reserves_once_and_releases_only_unearned_payments(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,

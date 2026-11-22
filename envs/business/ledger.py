@@ -70,7 +70,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -202,6 +202,9 @@ class Ledger:
         if funded_freight and not volume_contract:
             raise ValueError('A freight purchasing order covers the four customer contract dates')
         self.freight_limit=FREIGHT_SERVICE_FEE*len(self.lane_calendar) if funded_freight else None
+        self.lane_working_capital=lane_working_capital
+        if lane_working_capital and not funded_freight:
+            raise ValueError('Account-funded freight requires a dated purchasing order')
         self.freight_available=dict.fromkeys('AB',self.freight_limit)
         self.independent_mandates=independent_mandates
         if independent_mandates and not through_charter:
@@ -1510,8 +1513,8 @@ class Ledger:
                     amount=action.get('amount')
                     if type(amount) is not int or not 1<=amount<=500:
                         raise ValueError('Offer must be $1 to $500')
-                    if self.freight_limit is not None and kind!='request_settlement' and amount>self.freight_available[side]:
-                        raise ValueError(f"The purchasing order has ${self.freight_available[side]} available")
+                    if self.freight_limit is not None and kind!='request_settlement' and amount>self.spendable_freight(side):
+                        raise ValueError(f"The purchasing order has ${self.spendable_freight(side)} available")
                     if kind=='tender' and (self.outcome or term not in self.case.terms):
                         raise ValueError('Name a delivery term before delivery has closed')
                     fields['amount']=amount
@@ -1550,8 +1553,8 @@ class Ledger:
                     if self.quote_desk:
                         fields['accepted_quote']=offer['id']
                     payer=side if offer['kind']=='request_settlement' else other
-                    if self.freight_limit is not None and offer['amount']>self.freight_available[payer]:
-                        raise ValueError(f"The payer's purchasing order has ${self.freight_available[payer]} available")
+                    if self.freight_limit is not None and offer['amount']>self.spendable_freight(payer):
+                        raise ValueError(f"The payer's purchasing order has ${self.spendable_freight(payer)} available")
                     if offer['kind']=='tender':
                         if self.outcome or (self.dispatch_cycle and offer['call_shift'] in self.lane_closed):
                             raise ValueError('The delivery for this tender has already closed')
@@ -1569,6 +1572,8 @@ class Ledger:
                     if self.freight_limit is not None:
                         self.freight_available[payer]-=offer['amount']
                         fields['purchase_authority_available']=self.freight_available[payer]
+                        if self.lane_working_capital:
+                            fields['spendable_freight']=self.spendable_freight(payer)
                     self.settled.add(offer['id'])
                     fields.update(amount=offer['amount'], payer=payer)
                 else:
@@ -1879,6 +1884,13 @@ class Ledger:
             for side in 'AB':
                 self.credit_dispatch_desk(side,call,credits,'clearance')
 
+    def spendable_freight(self,side):
+        if not self.lane_working_capital:
+            return self.freight_available[side]
+        held=sum(offer['amount'] for offer in self.conditional.values() if offer['actor'][0]==side)
+        bank=max(0,self.freight_limit+self.cash[side]-held)
+        return min(self.freight_available[side],bank)
+
     def dispatch_manifest(self,signatures):
         windows={side:self.events[num-1]['term'] for side,num in signatures.items()}
         return windows,windows.get('A') if windows.get('A')==windows.get('B') else None
@@ -1913,15 +1925,17 @@ class Ledger:
             payment=offer['amount'] if offer['term']==loaded else 0
             self.cash[payer]-=payment
             self.cash[recipient]+=payment
+            del self.conditional[ref]
             purchase={}
             if self.freight_limit is not None:
                 self.freight_available[payer]+=offer['amount']-payment
                 purchase=dict(authority_released=offer['amount']-payment,
                               purchase_authority_available=self.freight_available[payer])
+                if self.lane_working_capital:
+                    purchase['spendable_freight']=self.spendable_freight(payer)
             self.record('dispatch accounts','dispatch_tender_cleared',self.actors,call_shift=call,**purchase,
                         tender=ref,departure=actual['id'],payer=payer,recipient=recipient,
                         contracted_term=offer['term'],loaded=loaded,amount_paid=payment)
-            del self.conditional[ref]
 
     def settle_shift(self):
         booked=self.lane_rates and self.round in self.lane_calendar and self.round not in self.lane_closed
@@ -2494,6 +2508,11 @@ class Ledger:
                     packet['purchase_order']={
                         'authorized':self.freight_limit,'available':self.freight_available[side],
                         'terms':'The four-date order funds outgoing interoffice payments. Unsigned quotes commit no funds. Countersignature spends the amount for an immediate payment or reserves it until the dated freight clears. An unearned freight payment releases its reservation. Customer charges and terminal bills settle separately.'}
+                    if self.lane_working_capital:
+                        packet['purchase_order'].update(available=self.spendable_freight(side),
+                            unused_purchase_authority=self.freight_available[side],bank_credit_line=self.freight_limit,
+                            posted_cash=self.cash[side],
+                            terms='Freight clears on this office’s Harbor bank account. The bank funds new payments up to its credit line plus posted cash, less accepted freight still on hold and subject to unused purchasing authority. An accepted tender remains funded until delivery clears. Customer and terminal entries post to this same cash balance.')
                 if self.through_charter:
                     packet['through_charter']={
                         'nominations':{s:dict(receipt=i,window=self.events[i-1]['term']) for s,i in self.charter_signatures.items()},
