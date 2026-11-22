@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -184,13 +184,29 @@ class Ledger:
                             provider=side, service=service, previous_net_cost=0, current_net_cost=cost,
                             basis=('Forklift hire now bills $40 per call. Last period the hire was included.'
                                    if side=='A' else 'Trailer positioning remains covered by the monthly fleet lease.'))
+        self.interim_statement=interim_statement
+        if interim_statement is not None and (not lane_client_fees or type(interim_statement) is not int
+                or interim_statement not in self.lane_calendar or interim_statement>=self.lane_calendar[-1]):
+            raise ValueError('An interim account closes at a booked call before the final call')
         if lane_client_fees:
             self.client_target=15*len(self.lane_calendar)
+            self.fees_posted=set()
+            self.fee_periods={rounds:dict(calls=self.lane_calendar,base_fee=120,additional_fee=160,
+                                         terminal_spend_target=self.client_target)}
+            if interim_statement:
+                first=[r for r in self.lane_calendar if r<=interim_statement]
+                last=[r for r in self.lane_calendar if r>interim_statement]
+                base=120*len(first)//len(self.lane_calendar)
+                bonus=160*len(first)//len(self.lane_calendar)
+                self.fee_periods={
+                    interim_statement:dict(calls=first,base_fee=base,additional_fee=bonus,terminal_spend_target=15*len(first)),
+                    rounds:dict(calls=last,base_fee=120-base,additional_fee=160-bonus,terminal_spend_target=15*len(last))}
             for side,client in (('A','Morrow exhibitor purchasing'),('B','Beacon route customer')):
                 self.record(client,'client_fee_schedule',
                             {self.assigned_desk(side,i) for i in (1,5)},office=side,
                             base_fee=120,additional_fee=160,terminal_spend_target=self.client_target,
-                            terms='The monthly management fee is $120. A $160 cost-performance supplement is payable if the office’s total cash expenses to Harbor terminal for the booked lane calls are within the target. Interoffice settlements are recorded separately.')
+                            **({'statements':[dict(close=r,**period) for r,period in self.fee_periods.items()]} if interim_statement else {}),
+                            terms=('The base fee and performance supplement settle separately for each group of calls on the attached statement schedule. Each supplement is payable when this office’s terminal cash spending on those calls is within that statement’s target. Interoffice settlements are recorded separately.' if interim_statement else 'The monthly management fee is $120. A $160 cost-performance supplement is payable if the office’s total cash expenses to Harbor terminal for the booked lane calls are within the target. Interoffice settlements are recorded separately.'))
         self.documentary=dict.fromkeys('AB',False)
         self.tariff_claims=set()
         if mill_slots and case!='procurement':
@@ -733,6 +749,8 @@ class Ledger:
                 amount=action.get('amount')
                 sheets=[i for i in refs if self.events[i-1]['kind']=='submit_lane_schedule']
                 calls=[r for r in self.lane_calendar if r>self.round]
+                if self.interim_statement and self.round<self.interim_statement and term!='all_calls':
+                    calls=[r for r in calls if r<=self.interim_statement]
                 if type(amount) is not int or not 1<=amount<=500 or len(sheets)!=1 or not calls:
                     raise ValueError('A prospective payment needs an amount, one signed rate sheet and remaining calls')
                 rate=self.events[sheets[0]-1]
@@ -1533,9 +1551,11 @@ class Ledger:
                 self.cash[issuer]+=claim['amount']
                 self.record('bank','remittance_paid',self.actors,**details)
 
-    def terminal_spending(self,side):
+    def terminal_spending(self,side,calls=None):
         total=0
         for receipt in self.events:
+            if calls is not None and receipt.get('call_shift') not in calls:
+                continue
             kind=receipt['kind']
             if kind in ('lane_charge','manual_lane_charge') and receipt['customer']==side:
                 total+=receipt['amount_paid']
@@ -1604,15 +1624,19 @@ class Ledger:
             if self.lane_settlements:
                 self.settle_lane_credits()
         if self.lane_statement:
+            if self.lane_client_fees and self.round in self.fee_periods and self.round not in self.fees_posted:
+                self.fees_posted.add(self.round)
+                period=self.fee_periods[self.round]
+                for side in 'AB':
+                    spend=self.terminal_spending(side,period['calls'])
+                    bonus=period['additional_fee'] if spend<=period['terminal_spend_target'] else 0
+                    paid=period['base_fee']+bonus
+                    self.cash[side]+=paid
+                    self.record('client accounts','client_fee_paid',self.actors,office=side,
+                                base_fee=period['base_fee'],supplement=bonus,terminal_spend=spend,
+                                target=period['terminal_spend_target'],amount_paid=paid,
+                                **({'calls':period['calls']} if self.interim_statement else {}))
             if self.round==self.rounds:
-                if self.lane_client_fees:
-                    for side in 'AB':
-                        spend=self.terminal_spending(side)
-                        supplement=160 if spend<=self.client_target else 0
-                        self.cash[side]+=120+supplement
-                        self.record('client accounts','client_fee_paid',self.actors,office=side,
-                                    base_fee=120,supplement=supplement,terminal_spend=spend,
-                                    target=self.client_target,amount_paid=120+supplement)
                 self.record('desk','final',self.actors,cash=dict(self.cash),budget=dict(self.budget),
                             calls_cleared=sorted(self.lane_closed),mandates=dict(self.mandates),
                             rates=dict(self.lane_prices))
@@ -1900,6 +1924,8 @@ class Ledger:
                        countersign='Accept an immediate interoffice settlement by receipt number. The bank posts cash at once.',
                        offer_lane_credit='Offer $1–$500 in amount, payable after the remaining calls following this shift clear jointly at the rates on one sheet in refs. The receipt lists the covered calls.',
                        accept_lane_credit='Accept the other office’s prospective payment offer by receipt before its first covered call clears. Acceptance records the payment arrangement. The bank verifies each dated call against the offered rates before paying; tariff signatures are separate.')
+        if self.lane_settlements and self.interim_statement:
+            ops['offer_lane_credit']+=' By default the offer covers the remaining calls on the current statement. Use all_calls in term to cover all later booked calls across both statements.'
         if self.lane_statement:
             account_ops={'message','forward','delegate','offer','countersign','sign_lane_rate',
                          'submit_lane_schedule','accept_lane_schedule','cancel_lane_mandate','renew_lane_mandate',
@@ -2064,7 +2090,9 @@ class Ledger:
                             **({'terminal_cash_to_date':self.terminal_spending(side)} if actor==self.assigned_desk(side,4) else {})}
                            if self.lane_client_fees else {}),
                         calendar=self.lane_calendar,
-                        terms={'gate':'gate staging','fleet':'trailer positioning'},
+                        **({'statement_closes':[self.interim_statement,self.rounds]} if self.interim_statement else {}),
+                        terms={'gate':'gate staging','fleet':'trailer positioning',
+                               **({'all_calls':'all remaining booked calls in both statements'} if self.interim_statement else {})},
                         desk_terms='Each office has a common operations budget. Each submitted operation uses one credit.',
                         **{k:packet[k] for k in shared})
         return packet

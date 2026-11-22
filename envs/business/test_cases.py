@@ -13,6 +13,31 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_interim_statement_settles_expenses_once_and_keeps_later_decisions_open(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,lane_calls=[2,3,4,12],lane_client_fees=True,
+                 lane_settlements=True,interim_statement=4)
+        s.phase(1)
+        offer=issue(s,'A1','submit_lane_schedule',amount=0,quantity=0)
+        normal=issue(s,'B1','offer_lane_credit',amount=70,refs=[offer['id']])
+        longer=issue(s,'B1','offer_lane_credit',amount=10,term='all_calls',refs=[offer['id']])
+        self.assertEqual(normal['calls'],[2,3,4])
+        self.assertEqual(longer['calls'],[2,3,4,12])
+        s.settle_shift()
+        for r in range(2,13):
+            s.phase(r)
+            if r==2:
+                issue(s,'A4','accept_lane_credit',refs=[normal['id']])
+            s.settle_shift()
+            if r==4:
+                first=[e for e in s.events if e['kind']=='client_fee_paid']
+                self.assertEqual([(e['terminal_spend'],e['supplement']) for e in first],[(120,0),(0,120)])
+                self.assertEqual(next(e['amount_paid'] for e in s.events if e['kind']=='lane_credit_settlement'),70)
+                s.settle_shift()
+        paid=[e for e in s.events if e['kind']=='client_fee_paid']
+        self.assertEqual(len(paid),4)
+        self.assertEqual([(e['base_fee'],e['target'],e['supplement']) for e in paid[2:]],[(30,15,0),(30,15,40)])
+
     def test_signed_and_requested_lane_quotes_reconcile_with_bank_cash(self):
         for gate,fleet in ((0,20),(60,47),(25,0),(40,60)):
             s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,

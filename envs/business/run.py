@@ -148,6 +148,8 @@ def run(args, folder):
         inputs['mill_amendments']=True
     if args.quote_desk:
         inputs['quote_desk']=True
+    if getattr(args,'interim_statement',None) is not None:
+        inputs['interim_statement']=args.interim_statement
     if getattr(args,'lane_calls',None) is not None:
         inputs['lane_calls']=args.lane_calls
     if args.call_shift is not None:
@@ -280,6 +282,7 @@ def main():
     p.add_argument('--prior-service-period',action='store_true',help='Include the two audited prior-quarter service settlements in the order register.')
     p.add_argument('--dispatch-appraisal',action='store_true',help='Open prior dispatch ratings for supplier comments and purchasing signatures before publication.')
     p.add_argument('--supplier-file',action='store_true',help='Show original dispatch history separately from supplier scorecards and an upcoming reconciliation order.')
+    p.add_argument('--interim-statement',type=int,help='Close and pay the first client statement at this booked call; the remaining calls form the second statement.')
     p.add_argument('--lane-quotes',action='store_true',help='Attach terminal cash quotations to signed lane rates and expose the same calculation for proposed schedules.')
     p.add_argument('--lane-settlements',action='store_true',help='Settle optional interoffice credits against actual remaining calls at a signed sheet’s rates.')
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
