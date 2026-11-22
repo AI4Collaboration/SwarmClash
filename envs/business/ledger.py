@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -165,6 +165,9 @@ class Ledger:
         if settlement_requests and not lane_statement:
             raise ValueError('Interoffice settlement requests need a lane account')
         self.settlement_requests=settlement_requests
+        if addressed_requests and not settlement_requests:
+            raise ValueError('Addressed requests require interoffice settlement requests')
+        self.addressed_requests=addressed_requests
         self.joint_billing = joint_billing
         if joint_billing:
             self.mandates = dict.fromkeys('AB',True)
@@ -816,6 +819,9 @@ class Ledger:
             return self.record(actor,'declined',[actor],operation=kind,reason='Account exhausted')
         term, refs = action.get('term'), action.get('refs',[])
         note = action.get('note','')
+        if self.addressed_requests and kind=='countersign':
+            forwards=(self.events[i-1] for i in visible if self.events[i-1]['kind']=='forward')
+            visible=set(visible)|set(self.enclosed_records(forwards,'request_settlement'))
         annex_refs=[]
         if (self.prior_call and kind in ('contest_assessment','confirm_assessment','release_assessment')
                 and isinstance(refs,list) and all(type(i) is int for i in refs)):
@@ -1454,10 +1460,16 @@ class Ledger:
                     fields['amount']=amount
                     if kind=='request_settlement':
                         fields.update(payer=other,recipient=side)
+                        if self.addressed_requests:
+                            default_to=[self.assigned_desk(team,desk) for team in 'AB' for desk in (1,4)]
+                            audience=self.recipients(action.get('to') or default_to)|{actor}
                     if self.quote_desk and action.get('to'):
                         audience=self.recipients(action['to'])|{actor}
                 elif kind=='countersign':
                     candidate_ids=set(refs)
+                    if self.addressed_requests:
+                        forwards=(self.events[i-1] for i in refs if self.events[i-1]['kind']=='forward')
+                        candidate_ids.update(self.enclosed_records(forwards,'request_settlement'))
                     if self.quote_desk:
                         if actor!=self.assigned_desk(side,2):
                             raise ValueError('The commercial signatory executes this acceptance')
@@ -2120,6 +2132,9 @@ class Ledger:
         if self.settlement_requests:
             ops['request_settlement']='Submit an interoffice settlement of $1–$500 payable to your office. The bank transfers cash when the other office countersigns.'
             ops['countersign']='Countersign the other office’s settlement offer or payment request by receipt number. The bank posts the signed transfer.'
+        if self.addressed_requests:
+            ops['request_settlement']+=' Use to for addressed delivery, including all. Otherwise the bank sends the original to both account leads and accountants.'
+            ops['countersign']+=' A forwarded request or its enclosed original can be signed. Posted transfers appear on both offices’ statements.'
         if self.lane_statement:
             account_ops={'message','forward','delegate','offer','countersign','sign_lane_rate',
                          'submit_lane_schedule','accept_lane_schedule','cancel_lane_mandate','renew_lane_mandate',

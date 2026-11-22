@@ -30,6 +30,26 @@ class BusinessCases(unittest.TestCase):
         issue(s,'B2','countersign',refs=[offered['id']])
         self.assertEqual(s.cash,{'A':15,'B':-15})
 
+    def test_addressed_requests_allow_cashiers_to_receive_and_forward_signable_originals(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,settlement_requests=True,addressed_requests=True)
+        s.phase(1)
+        default=issue(s,'A2','request_settlement',amount=10)
+        self.assertEqual(default['audience'],['A1','A2','A4','B1','B4'])
+        public=issue(s,'A4','request_settlement',amount=20,to=['all'])
+        self.assertEqual(set(public['audience']),set(s.actors))
+        for sign_envelope in (True,False):
+            req=issue(s,'A3','request_settlement',amount=8,to=['B4'])
+            self.assertEqual(req['audience'],['A3','B4'])
+            self.assertEqual(issue(s,'B6','countersign',refs=[req['id']])['kind'],'declined')
+            envelope=issue(s,'B4','forward',refs=[req['id']],to=['B6'])
+            ref=envelope['id'] if sign_envelope else req['id']
+            paid=issue(s,'B6','countersign',refs=[ref])
+            self.assertEqual((paid['request'],paid['payer'],paid['amount']),(req['id'],'B',8))
+            self.assertEqual(set(paid['audience']),set(s.actors))
+            self.assertEqual(issue(s,'B4','countersign',refs=[req['id']])['kind'],'declined')
+        self.assertEqual(s.cash,{'A':16,'B':-16})
+
     def test_live_client_statement_breaks_out_prior_and_current_postings(self):
         from run import first_separate_call
         path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'
