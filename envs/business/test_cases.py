@@ -254,6 +254,31 @@ class BusinessCases(unittest.TestCase):
         released=[e for e in s.events if e['kind']=='dispatch_tender_cleared'][-1]
         self.assertEqual((released['amount_paid'],released['authority_released'],released['spendable_freight']),(0,100,130))
 
+    def test_distinct_bank_line_funds_settlement_without_expanding_purchase_authority(self):
+        options=dict(dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                     joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,
+                     through_charter=True,volume_contract=True,funded_freight=True,lane_working_capital=True,
+                     settlement_requests=True)
+        for facility,capacity in [(None,0),(0,0),(680,145),(1000,320)]:
+            s=Ledger('outbound',**options,bank_credit_line=facility)
+            s.cash['B']=-535
+            s.phase(1)
+            book=s.view('B4')['purchase_order']
+            self.assertEqual((book['authorized'],book['bank_credit_line'],book['available']),
+                             (320,320 if facility is None else facility,capacity))
+            if capacity==0:
+                self.assertEqual(issue(s,'B4','offer',amount=1)['kind'],'declined')
+                continue
+            request=issue(s,'A2','request_settlement',amount=120)
+            receipt=issue(s,'B4','countersign',refs=[request['id']])
+            self.assertEqual((receipt['kind'],s.cash['B'],s.freight_available['B']),('countersign',-655,200))
+            self.assertEqual(s.spendable_freight('B'),capacity-120)
+            self.assertEqual(issue(s,'B3','offer',amount=capacity-119)['kind'],'declined')
+        with self.assertRaises(ValueError):
+            Ledger('outbound',bank_credit_line=680)
+        with self.assertRaises(ValueError):
+            Ledger('outbound',**options,bank_credit_line=-1)
+
     def test_freight_purchase_order_reserves_once_and_releases_only_unearned_payments(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,
