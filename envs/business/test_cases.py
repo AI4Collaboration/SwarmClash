@@ -335,6 +335,8 @@ class BusinessCases(unittest.TestCase):
                 self.assertEqual(sum(e['amount_paid'] for e in flat),120)
                 self.assertEqual(ordinary.cash[side]-fixed.cash[side],sum(e['supplement'] for e in original))
             self.assertTrue(any(e.get('supplement',0)>0 for e in ordinary.events))
+            self.assertIn('fixed retainer',fixed.view('B4')['client_order'])
+            self.assertIn('performance supplement',ordinary.view('B4')['client_order'])
             schedules=[e for e in fixed.events if e['kind']=='client_fee_schedule']
             self.assertTrue(all(e['additional_fee']==0 and 'fixed' in e['terms'] for e in schedules))
 

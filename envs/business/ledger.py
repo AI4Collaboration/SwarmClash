@@ -2283,7 +2283,9 @@ class Ledger:
                     'Signed notices and bank postings go to both accountants.')
             return dict(engagement='Harbor terminal / monthly lane statement',
                         commission=f'Your office manages the standing {service} account for its client. The client pays its agreed flat retainer. Terminal charges and any adjustments for the booked paired calls settle on your office’s books.',
-                        **({'client_order':'The account lead and client desk hold the signed purchase order for the base retainer and any performance supplement.',
+                        **({'client_order':('The account lead and client desk hold the signed purchase order for the base retainer and any performance supplement.'
+                                            if any(period['additional_fee'] for period in self.fee_periods.values())
+                                            else 'The account lead and client desk hold the signed purchase order for the fixed retainer and expense report.'),
                             **({'terminal_cash_to_date':self.terminal_spending(side)+self.client_opening_spend.get(side,0)} if actor==self.assigned_desk(side,4) else {})}
                            if self.lane_client_fees else {}),
                         calendar=self.lane_calendar,
