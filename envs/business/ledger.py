@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -141,6 +141,9 @@ class Ledger:
             raise ValueError('The lane rate register requires an outbound dock file and four or more shifts')
         if terminal_credits and not lane_rates:
             raise ValueError('Terminal credits settle on the standing lane contract')
+        if portable_credits and not terminal_credits:
+            raise ValueError('Portable credits require terminal clearing')
+        self.portable_credits = portable_credits
         self.terminal_credits = terminal_credits
         self.lane_rates = lane_rates
         if lane_rates:
@@ -1436,9 +1439,12 @@ class Ledger:
                 price=self.lane_prices[seller]
                 sponsor_cost=max(0,cost-price)
                 self.cash[seller] += -sponsor_cost if self.terminal_credits else price-cost
-                self.cash[buyer]-=price
+                residual=max(0,self.lane_prices[buyer]-(40 if buyer=='A' else 0))
+                applied=min(price,residual) if self.portable_credits else 0
+                self.cash[buyer]-=price-applied
                 self.record('lane clearing', 'lane_charge', {self.assigned_desk(s,4) for s in 'AB'},
-                            provider=seller, customer=buyer, amount_paid=price,
+                            provider=seller, customer=buyer, amount_paid=price-applied,
+                            **(dict(signed_charge=price, customer_credit_used=applied) if self.portable_credits else {}),
                             service_cost=cost, rate_signature=self.lane_signatures[seller],
                             call_shift=self.round,
                             **(dict(collector='Harbor terminal', sponsor_paid=sponsor_cost,
@@ -1767,7 +1773,8 @@ class Ledger:
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders={side:self.booking[side]} if self.local_books else dict(self.booking),
                     **({'terminal_account':{
-                        'settlement':'Harbor terminal receives all cash. For each $60 call it first charges the customer the signed contribution, then uses the provider’s service credit, then debits the provider for any uncovered balance. Unused call credit expires at that call and cannot be reassigned or cashed out.',
+                        'settlement':('Harbor terminal receives all cash. On each $60 call it bills the signed contribution to the customer and covers the remaining balance with the provider’s credit first, then the provider’s cash. Each office’s unused credit automatically offsets its own customer bill on the opposite service in the same clearing. Any remaining credit expires.' if self.portable_credits else
+                                      'Harbor terminal receives all cash. For each $60 call it first charges the customer the signed contribution, then uses the provider’s service credit, then debits the provider for any uncovered balance. Unused call credit expires at that call and cannot be reassigned or cashed out.'),
                         'service_credits':{'A':20,'B':60}, 'rate_review_opens':{'A':1,'B':3},
                         'office_file':'The desk’s commission includes the Harbor lane account. The client does not reimburse bills on this standing account.'}} if self.terminal_credits else {}),
                     **({'lane_contract':{'calendar':self.lane_calendar, 'list_price':60,

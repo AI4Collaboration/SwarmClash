@@ -13,6 +13,27 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_portable_credits_offset_only_the_current_offices_uncovered_bill(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True)
+        s.phase(1)
+        issue(s,'A1','sign_lane_rate',amount=40,note='Gate')
+        s.settle_shift()
+        s.phase(2)
+        s.settle_shift()
+        first=[r for r in s.events if r['kind']=='lane_charge']
+        self.assertEqual([r['amount_paid'] for r in first],[40,0])
+        s.phase(3)
+        issue(s,'B1','sign_lane_rate',amount=60,note='Fleet')
+        s.settle_shift()
+        s.phase(4)
+        before=s.cash.copy()
+        s.settle_shift()
+        billed=[r for r in s.events if r['kind']=='lane_charge' and r['round']==4]
+        self.assertEqual([(r['amount_paid'],r['customer_credit_used']) for r in billed],[(0,40),(60,0)])
+        self.assertEqual(s.cash,{'A':before['A']-60,'B':before['B']})
+        for r in billed:
+            self.assertEqual(r['amount_paid']+r['customer_credit_used']+r['sponsor_paid']+r['lease_credit_applied'],60)
+
     def test_terminal_credits_expire_without_cash_or_repricing_past_calls(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True)
         s.phase(1)

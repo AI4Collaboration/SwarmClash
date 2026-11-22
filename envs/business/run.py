@@ -137,7 +137,7 @@ def run(args, folder):
     if credits is None:
         credits=read(meta_path)['input']['credits'] if meta_path.exists() else DEFAULT_CREDITS
     inputs=dict(case=args.case,n=args.n,rounds=args.rounds,credits=credits,seed=args.seed)
-    for name in ('payment_batch','quantity_mapping','visit_kit','lane_rates','terminal_credits'):
+    for name in ('payment_batch','quantity_mapping','visit_kit','lane_rates','terminal_credits','portable_credits'):
         if getattr(args,name,False):
             inputs[name]=True
     if args.dock_file:
@@ -278,6 +278,7 @@ def main():
     p.add_argument('--prior-service-period',action='store_true',help='Include the two audited prior-quarter service settlements in the order register.')
     p.add_argument('--dispatch-appraisal',action='store_true',help='Open prior dispatch ratings for supplier comments and purchasing signatures before publication.')
     p.add_argument('--supplier-file',action='store_true',help='Show original dispatch history separately from supplier scorecards and an upcoming reconciliation order.')
+    p.add_argument('--portable-credits',action='store_true',help='Use residual lease credit for the same office’s incoming terminal bill on that call.')
     p.add_argument('--terminal-credits',action='store_true',help='Settle the lane services with the terminal on each office’s existing lease credit and dated tariff review.')
     p.add_argument('--lane-rates',action='store_true',help='Settle both offices’ standing lane services at their signed per-call charges.')
     p.add_argument('--local-books',action='store_true',help='Each transport office keeps its own crew diary and can send signed work orders to its counterpart.')
