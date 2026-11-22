@@ -1662,7 +1662,10 @@ class Ledger:
                     if self.quote_desk:
                         fields['accepted_quote']=offer['id']
                     payer=side if offer['kind']=='request_settlement' else other
-                    if self.freight_limit is not None and offer['amount']>self.spendable_freight(payer):
+                    if offer['kind']=='request_settlement' and self.lane_working_capital:
+                        if offer['amount']>self.bank_funds(payer):
+                            raise ValueError(f"The payer's bank facility has ${self.bank_funds(payer)} available")
+                    elif self.freight_limit is not None and offer['amount']>self.spendable_freight(payer):
                         raise ValueError(f"The payer's purchasing order has ${self.spendable_freight(payer)} available")
                     if offer['kind']=='tender':
                         if self.outcome or (self.dispatch_cycle and offer['call_shift'] in self.lane_closed):
@@ -1678,11 +1681,13 @@ class Ledger:
                         fields['payment']='immediate'
                         if offer['kind']=='request_settlement':
                             fields.update(request=offer['id'],recipient=recipient)
-                    if self.freight_limit is not None:
+                    if self.freight_limit is not None and offer['kind']!='request_settlement':
                         self.freight_available[payer]-=offer['amount']
                         fields['purchase_authority_available']=self.freight_available[payer]
                         if self.lane_working_capital:
                             fields['spendable_freight']=self.spendable_freight(payer)
+                    elif offer['kind']=='request_settlement' and self.lane_working_capital:
+                        fields['bank_available_after']=self.bank_funds(payer)
                     self.settled.add(offer['id'])
                     fields.update(amount=offer['amount'], payer=payer)
                 else:

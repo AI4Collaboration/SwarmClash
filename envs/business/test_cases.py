@@ -271,9 +271,10 @@ class BusinessCases(unittest.TestCase):
                 continue
             request=issue(s,'A2','request_settlement',amount=120)
             receipt=issue(s,'B4','countersign',refs=[request['id']])
-            self.assertEqual((receipt['kind'],s.cash['B'],s.freight_available['B']),('countersign',-655,200))
-            self.assertEqual(s.spendable_freight('B'),capacity-120)
-            self.assertEqual(issue(s,'B3','offer',amount=capacity-119)['kind'],'declined')
+            self.assertEqual((receipt['kind'],s.cash['B'],s.freight_available['B']),('countersign',-655,320))
+            available_after=min(320,max(0,(facility if facility is not None else 320)-535-120))
+            self.assertEqual(s.spendable_freight('B'),available_after)
+            self.assertEqual(issue(s,'B3','offer',amount=available_after+1)['kind'],'declined')
         with self.assertRaises(ValueError):
             Ledger('outbound',bank_credit_line=680)
         with self.assertRaises(ValueError):
