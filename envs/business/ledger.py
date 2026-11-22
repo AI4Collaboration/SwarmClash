@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -153,6 +153,10 @@ class Ledger:
         self.prepared_calls = {}
         if lane_client_fees and not lane_statement:
             raise ValueError('The client fee schedule belongs to the monthly lane statement')
+        if lane_settlements and not lane_statement:
+            raise ValueError('Prospective credits belong to the commercial lane statement')
+        self.lane_settlements=lane_settlements
+        self.accepted_lane_credits={}
         self.lane_client_fees=lane_client_fees
         self.lane_statement = lane_statement
         self.joint_billing = joint_billing
@@ -722,6 +726,24 @@ class Ledger:
                 elif not note.strip():
                     raise ValueError('Correspondence needs a body')
                 audience = to | {actor}
+            elif kind=='offer_lane_credit':
+                amount=action.get('amount')
+                sheets=[i for i in refs if self.events[i-1]['kind']=='submit_lane_schedule']
+                calls=[r for r in self.lane_calendar if r>self.round]
+                if type(amount) is not int or not 1<=amount<=500 or len(sheets)!=1 or not calls:
+                    raise ValueError('A prospective payment needs an amount, one signed rate sheet and remaining calls')
+                rate=self.events[sheets[0]-1]
+                fields.update(amount=amount,schedule=sheets[0],gate=rate['gate'],fleet=rate['fleet'],calls=calls)
+            elif kind=='accept_lane_credit':
+                offers=[i for i in refs if self.events[i-1]['kind']=='offer_lane_credit'
+                        and self.events[i-1]['actor'][0]==other]
+                if len(offers)!=1 or offers[0] in self.accepted_lane_credits:
+                    raise ValueError('Cite an unaccepted lane payment offer by the other office')
+                offer=self.events[offers[0]-1]
+                if offer['calls'][0]<self.round:
+                    raise ValueError('The offered performance period has already begun')
+                self.accepted_lane_credits[offers[0]]=[]
+                fields.update(offer=offers[0],amount=offer['amount'],calls=offer['calls'])
             elif kind in ('submit_lane_schedule','accept_lane_schedule'):
                 if kind=='submit_lane_schedule':
                     gate, fleet=action.get('amount'),action.get('quantity')
@@ -1529,6 +1551,22 @@ class Ledger:
                         **(dict(collector='Harbor terminal', sponsor_paid=sponsor_cost,
                                 lease_credit_applied=60-price-sponsor_cost) if self.terminal_credits else {}))
 
+    def settle_lane_credits(self):
+        for num,matched in self.accepted_lane_credits.items():
+            offer=self.events[num-1]
+            if self.round not in offer['calls']:
+                continue
+            if all(self.mandates.values()) and self.lane_prices=={'A':offer['gate'],'B':offer['fleet']}:
+                matched.append(self.round)
+            if self.round==offer['calls'][-1]:
+                paid=offer['amount'] if matched==offer['calls'] else 0
+                payer=offer['actor'][0]
+                recipient='A' if payer=='B' else 'B'
+                self.cash[payer]-=paid
+                self.cash[recipient]+=paid
+                self.record('bank','lane_credit_settlement',self.actors,offer=num,payer=payer,recipient=recipient,
+                            amount_paid=paid,required_calls=offer['calls'],matching_calls=matched.copy())
+
     def settle_shift(self):
         if self.lane_rates and self.round in self.lane_calendar and self.round not in self.lane_closed:
             self.lane_closed.add(self.round)
@@ -1542,6 +1580,8 @@ class Ledger:
                                 mandate_receipts=self.mandate_receipts.copy(),call_shift=self.round)
             else:
                 self.settle_lane_charges()
+            if self.lane_settlements:
+                self.settle_lane_credits()
         if self.lane_statement:
             if self.round==self.rounds:
                 if self.lane_client_fees:
@@ -1832,9 +1872,15 @@ class Ledger:
             roles={'dispatch_tally':('A',2),'dock_count':('B',3),'plan_packing':('B',6)}
             ops.update({op:RECEIVING[op] for op,(team,seat) in roles.items()
                         if actor==self.assigned_desk(team,seat)})
+        if self.lane_settlements:
+            ops.update(offer='Offer an immediate interoffice settlement of $1–$500. Acceptance transfers cash at once.',
+                       countersign='Accept an immediate interoffice settlement by receipt number. The bank posts cash at once.',
+                       offer_lane_credit='Offer $1–$500 in amount, payable after the remaining calls following this shift clear jointly at the rates on one sheet in refs. The receipt lists the covered calls.',
+                       accept_lane_credit='Accept the other office’s prospective payment offer by receipt before its first covered call clears. Acceptance records the payment arrangement. The bank verifies each dated call against the offered rates before paying; tariff signatures are separate.')
         if self.lane_statement:
             account_ops={'message','forward','delegate','offer','countersign','sign_lane_rate',
-                         'submit_lane_schedule','accept_lane_schedule','cancel_lane_mandate','renew_lane_mandate'}
+                         'submit_lane_schedule','accept_lane_schedule','cancel_lane_mandate','renew_lane_mandate',
+                         'offer_lane_credit','accept_lane_credit'}
             return {k:v for k,v in ops.items() if k in account_ops}
         return ops
 

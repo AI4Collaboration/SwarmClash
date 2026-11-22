@@ -13,6 +13,30 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_prospective_credit_only_pays_when_all_covered_calls_match(self):
+        for change in (False,True):
+            s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                     joint_billing=True,lane_statement=True,lane_calls=[2,3,4,12],lane_settlements=True)
+            s.phase(1)
+            sheet=issue(s,'A1','submit_lane_schedule',amount=20,quantity=0)
+            issue(s,'A1','sign_lane_rate',amount=20,note='Agreed rate')
+            offer=issue(s,'A4','offer_lane_credit',amount=75,refs=[sheet['id']])
+            s.settle_shift()
+            s.phase(2)
+            self.assertEqual(issue(s,'B4','accept_lane_credit',refs=[offer['id']])['kind'],'accept_lane_credit')
+            self.assertEqual(issue(s,'B1','accept_lane_credit',refs=[offer['id']])['kind'],'declined')
+            self.assertEqual(s.cash,{'A':0,'B':0})
+            s.settle_shift()
+            for r in range(3,13):
+                s.phase(r)
+                if change and r==3:
+                    issue(s,'B1','sign_lane_rate',amount=15,note='Revision')
+                s.settle_shift()
+            settlement=[e for e in s.events if e['kind']=='lane_credit_settlement']
+            self.assertEqual(len(settlement),1)
+            self.assertEqual(settlement[0]['amount_paid'],0 if change else 75)
+            self.assertEqual(settlement[0]['matching_calls'],[2] if change else [2,3,4,12])
+
     def test_client_fee_uses_actual_terminal_spending_and_not_side_payments(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,statement_on_open=True,lane_calls=[2,3,4,12],lane_client_fees=True)
