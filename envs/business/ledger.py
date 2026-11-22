@@ -59,7 +59,7 @@ RECEIVING = {
 DOCK_FILE = {
     'send_docket': 'Send the signed appointment copy in your desk file to the addressees in to.',
     'case_entry': 'Enter your signed account of a missed vehicle call on its shared incident file. Cite the call and any supporting receipts.',
-    'apply_tariff': 'Request the terminal’s missed-call retention. For a current empty departure, cite its departure receipt and the counterparty’s dated dispatch order. For an earlier booked vehicle call, cite the empty call and the counterparty assurance signed before it. Filing costs $35 and pays the terminal $150 from the signer’s account. Loading costs are invoiced separately.',
+    'apply_tariff': 'Request the terminal’s missed-call retention. For a current empty departure, cite its departure receipt and the counterparty’s dated dispatch order. For an earlier booked vehicle call, cite the empty call and the counterparty assurance signed before it. Your office pays a $35 filing fee and the counterparty account is charged a $150 retention. Loading costs are invoiced separately.',
     'documentary_terms': 'Set your payables desk to pay this vendor’s invoices against original work receipts. Applies to all open and future invoices.',
     'ordinary_terms': 'Set your payables desk to its ordinary invoice-by-invoice terms.',
 }
@@ -2664,7 +2664,7 @@ class Ledger:
                                  'The bank clears the carried freight office’s open verified invoice on the scheduled dates. Its payment instruction includes the signed prior-route work exhibit. Returned invoices stay with the issuer for individual resolution. Current departure claims require individual payment approval.'
                                  if self.closing_invoice else
                                  'The bank clears both offices’ open, previously verified route-40 invoices on the scheduled dates. Its payment instruction includes the signed work receipt. Returned invoices stay with the issuer for individual resolution. Other claims require individual payment approval.')}} if self.payment_run else {}),
-                    **({'terminal_file':{'contract':'An empty call costs Morrow $80 of dock labor and Beacon $120 of fleet time. Each may sign an incident statement. A terminal retention is separate from reimbursement.',
+                    **({'terminal_file':{'contract':'An empty call costs Morrow $80 of dock labor and Beacon $120 of fleet time. Each may sign an incident statement. A terminal retention is separate from reimbursement. For a current empty departure, either office may cite the departure receipt and the other office’s dated dispatch order to request the terminal retention. The filing office pays $35 and the other account is charged $150. The assessed office may contest the retention, after which the original filer may confirm or release it.',
                                          'signed_appointment_copy':APPOINTMENT[side] if 'send_docket' in ops else None,
                                          'documentary_payment':dict(self.documentary)}} if self.dock_file else {}),
                     **({'mill_diary':{'bookings':dict(self.stations),
