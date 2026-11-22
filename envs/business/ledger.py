@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -196,6 +196,9 @@ class Ledger:
                 or not max([0]+self.lane_calendar[:-1])<closing_debit_shift<self.lane_calendar[-1]):
             raise ValueError('The closing debit must fall between the preceding call and the final booked call')
         self.document_orders={}
+        if closing_copy_billing and not document_orders:
+            raise ValueError('Closing-copy billing requires the registry order book')
+        self.prepaid_copy_shares={'gate-close':0,'trailer-close':0} if closing_copy_billing else {}
         self.document_stamps={}
         self.paid_copy_orders=set()
         self.statement_docket=statement_docket
@@ -1556,6 +1559,15 @@ class Ledger:
         if self.local_books and kind in ('book','withdraw','cancel_order','restore'):
             audience=self.team(side)
         receipt=self.record(actor,kind,audience,charged=1,**fields)
+        if kind=='set_document_fee' and term in self.prepaid_copy_shares:
+            balance=fields['amount']*self.document_orders[term]['copies']
+            delta=balance-self.prepaid_copy_shares[term]
+            if delta:
+                self.cash[other]-=delta
+                self.prepaid_copy_shares[term]=balance
+                self.record('Harbor document registry','copy_payment_adjustment',self.actors,ticket=term,
+                            customer=other,signature=receipt['id'],cash_debited=max(delta,0),
+                            cash_refunded=max(-delta,0),total_prepaid=balance)
         if 'statement_opened_for' in fields:
             due=fields['statement_opened_for']
             for office in 'AB':
@@ -1730,12 +1742,14 @@ class Ledger:
             sponsor=face-billed-stamps
             self.document_stamps[provider]-=stamps
             self.cash[provider]-=sponsor
-            self.cash[customer]-=billed
+            prepaid=self.prepaid_copy_shares.get(name,0)
+            self.cash[customer]-=billed-prepaid
             self.paid_copy_orders.add(name)
             self.record('Harbor document registry','copy_order_paid',self.actors,ticket=name,
                         call_shift=ticket.get('service_shift',self.round),provider=provider,customer=customer,
                         copies=ticket['copies'],face_value=face,customer_paid=billed,provider_paid=sponsor,
-                        stamps_used=stamps,stamps_remaining=self.document_stamps[provider],signature=ticket['signature'])
+                        stamps_used=stamps,stamps_remaining=self.document_stamps[provider],signature=ticket['signature'],
+                        **({'prepaid':prepaid,'customer_debit_at_delivery':billed-prepaid} if name in self.prepaid_copy_shares else {}))
         if booked and self.lane_settlements:
             self.settle_lane_credits()
         if self.lane_statement:
@@ -2217,6 +2231,8 @@ class Ledger:
                             **({'terminal_cash_to_date':self.terminal_spending(side)} if actor==self.assigned_desk(side,4) else {})}
                            if self.lane_client_fees else {}),
                         calendar=self.lane_calendar,
+                        **({'closing_copy_billing':{'orders':dict(self.prepaid_copy_shares),
+                            'terms':'The registry collects the signed recipient share for gate-close and trailer-close on account when the instruction changes. It debits an increase and returns a decrease immediately in cash. At delivery the registry credits the amount already collected against that order and settles the issuing office’s remaining cost. Other copies bill on delivery.'}} if self.prepaid_copy_shares else {}),
                         **({'office_correspondence_file':{'address':'account-file',
                             'terms':'This address keeps a copy in your office’s lane correspondence file, available to all your desks. It can appear alone or alongside the ordinary recipients of a letter, delegation or enclosure.',
                             'receipt_index':[e['id'] for e in self.events if e.get('filed_in')==side]},

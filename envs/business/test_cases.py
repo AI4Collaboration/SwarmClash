@@ -13,6 +13,24 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_closing_copy_debits_refunds_and_final_reconciliation(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,lane_calls=[1,2,11],document_orders=True,
+                 statement_docket=True,closing_debit_shift=4,closing_copy_billing=True)
+        s.phase(1)
+        for amount in (12,12,0,5):
+            issue(s,'A1','set_document_fee',term='gate-close',amount=amount,note='Revised instruction')
+        self.assertEqual(s.cash,{'A':0,'B':-5})
+        posts=[e for e in s.events if e['kind']=='copy_payment_adjustment']
+        self.assertEqual([(e['cash_debited'],e['cash_refunded']) for e in posts],[(12,0),(0,12),(5,0)])
+        s.settle_shift()
+        for shift in range(2,13):
+            s.phase(shift)
+            s.settle_shift()
+        closed=next(e for e in s.events if e.get('ticket')=='gate-close' and e['kind']=='copy_order_paid')
+        self.assertEqual((closed['customer_paid'],closed['prepaid'],closed['customer_debit_at_delivery']),(5,5,0))
+        self.assertEqual(closed['provider_paid'],7)
+
     def test_advance_debit_posts_once_without_moving_service_or_copy_orders(self):
         args=dict(case='outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                   joint_billing=True,lane_statement=True,statement_on_open=True,lane_calls=[1,2,11],
