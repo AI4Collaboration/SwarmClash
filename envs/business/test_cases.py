@@ -13,6 +13,23 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_settlement_request_moves_cash_once_from_acceptor_to_requester(self):
+        options=dict(dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                     joint_billing=True,lane_statement=True)
+        self.assertNotIn('request_settlement',Ledger('outbound',**options).menu('A3'))
+        s=Ledger('outbound',**options,settlement_requests=True)
+        s.phase(1)
+        request=issue(s,'A4','request_settlement',amount=20)
+        self.assertEqual(s.cash,{'A':0,'B':0})
+        self.assertEqual(issue(s,'A2','countersign',refs=[request['id']])['kind'],'declined')
+        paid=issue(s,'B3','countersign',refs=[request['id']])
+        self.assertEqual((paid['payer'],paid['recipient'],paid['request']),('B','A',request['id']))
+        self.assertEqual(issue(s,'B5','countersign',refs=[request['id']])['kind'],'declined')
+        self.assertEqual(s.cash,{'A':20,'B':-20})
+        offered=issue(s,'A5','offer',amount=5)
+        issue(s,'B2','countersign',refs=[offered['id']])
+        self.assertEqual(s.cash,{'A':15,'B':-15})
+
     def test_live_client_statement_breaks_out_prior_and_current_postings(self):
         from run import first_separate_call
         path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'

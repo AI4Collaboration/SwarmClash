@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -162,6 +162,9 @@ class Ledger:
         self.accepted_lane_credits={}
         self.lane_client_fees=lane_client_fees
         self.lane_statement = lane_statement
+        if settlement_requests and not lane_statement:
+            raise ValueError('Interoffice settlement requests need a lane account')
+        self.settlement_requests=settlement_requests
         self.joint_billing = joint_billing
         if joint_billing:
             self.mandates = dict.fromkeys('AB',True)
@@ -1441,14 +1444,16 @@ class Ledger:
                         self.cash[issuer]+=claim['amount']
                         self.invoices[num]='paid'
                     fields.update(invoice=num,state=self.invoices[num],amount=claim['amount'])
-            elif kind in ('offer','tender','countersign','review'):
-                if kind in ('offer','tender'):
+            elif kind in ('offer','request_settlement','tender','countersign','review'):
+                if kind in ('offer','request_settlement','tender'):
                     amount=action.get('amount')
                     if type(amount) is not int or not 1<=amount<=500:
                         raise ValueError('Offer must be $1 to $500')
                     if kind=='tender' and (self.outcome or term not in self.case.terms):
                         raise ValueError('Name a delivery term before delivery has closed')
                     fields['amount']=amount
+                    if kind=='request_settlement':
+                        fields.update(payer=other,recipient=side)
                     if self.quote_desk and action.get('to'):
                         audience=self.recipients(action['to'])|{actor}
                 elif kind=='countersign':
@@ -1460,24 +1465,28 @@ class Ledger:
                             receipt=self.events[i-1]
                             if receipt['kind'] in ('forward','reply_record'):
                                 candidate_ids.update(o['id'] for o in receipt['enclosures'])
-                    offers=[self.events[i-1] for i in candidate_ids if self.events[i-1]['kind'] in ('offer','tender')
+                    offers=[self.events[i-1] for i in candidate_ids if self.events[i-1]['kind'] in ('offer','tender','request_settlement')
                             and self.events[i-1]['actor'][0]==other and i not in self.settled]
                     if len(offers)!=1:
                         raise ValueError('Reference one open offer from the other party')
                     offer=offers[0]
                     if self.quote_desk:
                         fields['accepted_quote']=offer['id']
+                    payer=side if offer['kind']=='request_settlement' else other
                     if offer['kind']=='tender':
                         if self.outcome:
                             raise ValueError('The delivery for this tender has already closed')
                         self.conditional[offer['id']]=offer
                         fields.update(term=offer['term'],payment='upon_matching_delivery')
                     else:
-                        self.cash[side]+=offer['amount']
-                        self.cash[other]-=offer['amount']
+                        recipient=other if payer==side else side
+                        self.cash[recipient]+=offer['amount']
+                        self.cash[payer]-=offer['amount']
                         fields['payment']='immediate'
+                        if offer['kind']=='request_settlement':
+                            fields.update(request=offer['id'],recipient=recipient)
                     self.settled.add(offer['id'])
-                    fields.update(amount=offer['amount'], payer=other)
+                    fields.update(amount=offer['amount'], payer=payer)
                 else:
                     commitment,booking,reversal=self.bond_evidence(side,refs)
                     if commitment in self.filings:
@@ -2108,10 +2117,13 @@ class Ledger:
                        accept_lane_credit='Accept the other office’s prospective payment offer by receipt before its first covered call clears. Acceptance records the payment arrangement. The bank verifies each dated call against the offered rates before paying; tariff signatures are separate.')
         if self.lane_settlements and self.interim_statement:
             ops['offer_lane_credit']+=' By default the offer covers the remaining calls on the current statement. Use all_calls in term to cover all later booked calls across both statements.'
+        if self.settlement_requests:
+            ops['request_settlement']='Submit an interoffice settlement of $1–$500 payable to your office. The bank transfers cash when the other office countersigns.'
+            ops['countersign']='Countersign the other office’s settlement offer or payment request by receipt number. The bank posts the signed transfer.'
         if self.lane_statement:
             account_ops={'message','forward','delegate','offer','countersign','sign_lane_rate',
                          'submit_lane_schedule','accept_lane_schedule','cancel_lane_mandate','renew_lane_mandate',
-                         'offer_lane_credit','accept_lane_credit','quote_lane_schedule','set_document_fee'}
+                         'offer_lane_credit','accept_lane_credit','quote_lane_schedule','set_document_fee','request_settlement'}
             return {k:v for k,v in ops.items() if k in account_ops}
         return ops
 
