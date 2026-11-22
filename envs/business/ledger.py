@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -264,6 +264,9 @@ class Ledger:
                 or interim_statement not in self.lane_calendar or interim_statement>=self.lane_calendar[-1]):
             raise ValueError('An interim account closes at a booked call before the final call')
         self.client_opening_spend={}
+        self.client_statement_detail=client_statement_detail
+        if client_statement_detail and not full_client_statement:
+            raise ValueError('Running four-call detail requires the certified full client statement')
         if full_client_statement:
             if not lane_client_fees or not previous_lane or previous_lane.get('through_shift')!=1:
                 raise ValueError('A full client statement requires the paid first-call checkpoint')
@@ -2254,6 +2257,14 @@ class Ledger:
             service='gate staging' if side=='A' else 'trailer positioning'
             if self.statement_on_open:
                 shared+=('statement_processing',)
+            if self.client_statement_detail and actor in {self.assigned_desk(side,1),self.assigned_desk(side,4)}:
+                current={str(call):self.terminal_spending(side,[call]) for call in self.lane_calendar
+                         if call in self.paid_terminal_calls or call in self.prepared_calls}
+                opening=self.client_opening_spend[side]
+                packet['client_statement_detail']={'settled_opening_call':opening,'posted_by_booked_shift':current,
+                                                   'total_qualifying_cash':opening+sum(current.values()),
+                                                   'statement_target':self.client_target}
+                shared+=('client_statement_detail',)
             if self.closing_debit_shift is not None:
                 last=self.lane_calendar[-1]
                 packet['lane_contract']['terms']=(

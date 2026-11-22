@@ -13,6 +13,22 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_live_client_statement_breaks_out_prior_and_current_postings(self):
+        from run import first_separate_call
+        path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,lane_calls=[1,2,11],closing_debit_shift=4,
+                 previous_lane=first_separate_call(path),lane_client_fees=True,full_client_statement=True,
+                 client_statement_detail=True)
+        for r in range(1,5):
+            s.phase(r)
+            s.settle_shift()
+        detail=s.view('B1')['client_statement_detail']
+        self.assertEqual(detail,{'settled_opening_call':30,'posted_by_booked_shift':{'1':30,'2':30,'11':30},
+                                 'total_qualifying_cash':120,'statement_target':60})
+        self.assertEqual(detail,s.view('B4')['client_statement_detail'])
+        self.assertNotIn('client_statement_detail',s.view('B2'))
+
     def test_full_client_statement_counts_paid_opening_once_without_redebiting_cash(self):
         from run import first_separate_call
         path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'

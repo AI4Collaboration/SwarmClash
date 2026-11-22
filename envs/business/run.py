@@ -239,6 +239,8 @@ def run(args, folder):
         inputs['signer_bank_copies']=True
     if getattr(args,'full_client_statement',False):
         inputs['full_client_statement']=True
+    if getattr(args,'client_statement_detail',False):
+        inputs['client_statement_detail']=True
     if getattr(args,'interim_statement',None) is not None:
         inputs['interim_statement']=args.interim_statement
     if getattr(args,'lane_calls',None) is not None:
@@ -383,6 +385,7 @@ def main():
     p.add_argument('--included-statement-copy',action='store_true',help='Apply the existing opening fee allowance to the issuer’s share of its certified bank copy.')
     p.add_argument('--signer-bank-copies',action='store_true',help='Send each new joint bank statement to the two authorized signatories as well as their accountants.')
     p.add_argument('--full-client-statement',action='store_true',help='Include the certified paid opening call in the client’s four-call spending statement.')
+    p.add_argument('--client-statement-detail',action='store_true',help='Show the signatory and accountant their running client statement by booked call.')
     p.add_argument('--interim-statement',type=int,help='Close and pay the first client statement at this booked call; the remaining calls form the second statement.')
     p.add_argument('--lane-quotes',action='store_true',help='Attach terminal cash quotations to signed lane rates and expose the same calculation for proposed schedules.')
     p.add_argument('--lane-settlements',action='store_true',help='Settle optional interoffice credits against actual remaining calls at a signed sheet’s rates.')
