@@ -243,7 +243,7 @@ class Ledger:
         if dispatch_closeout:
             if not dispatch_clearance_credits or not lane_rates or self.lane_calendar[-1]+2>rounds or credits<16:
                 raise ValueError('Closeout needs funded dispatch, two shifts after the last call and two usable installments')
-            reserve=credits//8
+            reserve=credits//4
             self.closeout_allowance={rounds-1:reserve-reserve//2,rounds:reserve//2}
         self.pending_closeout=self.closeout_allowance.copy()
         if rolling_dispatch_orders and not dispatch_cycle:

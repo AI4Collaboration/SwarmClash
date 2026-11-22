@@ -488,7 +488,9 @@ class BusinessCases(unittest.TestCase):
         options=dict(dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                      joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,
                      rolling_dispatch_orders=True,dispatch_clearance_credits=True,dispatch_closeout=True)
-        for credits,installments in [(96,[6,6]),(105,[7,6])]:
+        for credits in (96,105):
+            reserve=credits//4
+            installments=[reserve-reserve//2,reserve//2]
             s=Ledger('outbound',credits=credits,**options)
             self.assertEqual(sum(s.dispatch_grants.values())+sum(installments),credits)
             for r in range(1,11):
