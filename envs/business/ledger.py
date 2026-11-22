@@ -70,7 +70,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -228,6 +228,15 @@ class Ledger:
                                or document_orders or document_fees or lane_client_fees):
             raise ValueError('Dispatch orders use the outbound joint lane and their own client contract')
         self.dispatch_signatures={call:{} for call in self.lane_calendar} if dispatch_cycle else {}
+        self.dispatch_rota=dispatch_rota
+        if dispatch_rota and not dispatch_cycle:
+            raise ValueError('Dated signing duties require a freight dispatch charter')
+        self.dispatch_signers={}
+        if dispatch_rota:
+            for side in 'AB':
+                assignments={call:self.assigned_desk(side,2 if index%2==0 else 6)
+                             for index,call in enumerate(self.lane_calendar)}
+                self.dispatch_signers[side]=assignments
         if document_fees and not lane_statement:
             raise ValueError('Delivery documentation requires the two-office lane statement')
         self.document_fees=dict.fromkeys('AB',0) if document_fees else {}
@@ -377,6 +386,9 @@ class Ledger:
             for side in 'AB':
                 for sequence,call in enumerate(self.lane_calendar):
                     self.issue_dispatch_order(side,sequence,call)
+        for side,assignments in self.dispatch_signers.items():
+            self.record('Harbor duty office','dispatch_duty_roster',self.team(side),office=side,
+                        dated_signers={str(call):owner for call,owner in assignments.items()})
         self.documentary=dict.fromkeys('AB',False)
         self.tariff_claims=set()
         if mill_slots and case!='procurement':
@@ -925,13 +937,28 @@ class Ledger:
                 if term not in self.case.terms or not any(call>=self.round and call not in self.lane_closed for call in self.lane_calendar):
                     raise ValueError('Select the standing manifest for the remaining booked departures')
                 fields.update(office=side,supersedes=self.charter_signatures.get(side))
-            elif kind in ('stage_consignment','assign_pickup'):
+            elif kind in ('stage_consignment','assign_pickup','assign_dispatch_cover'):
                 call=action.get('quantity')
                 if type(call) is not int or call not in self.dispatch_signatures or call<self.round or call in self.lane_closed:
                     raise ValueError('Use the shift number of an open booked departure in quantity')
-                if term not in self.case.terms:
-                    raise ValueError('Select a manifest window from the dispatch terms')
-                fields.update(call_shift=call,supersedes=self.dispatch_signatures[call].get(side))
+                if kind=='assign_dispatch_cover':
+                    current=self.dispatch_signers[side][call]
+                    if actor not in (current,self.assigned_desk(side,1)):
+                        raise ValueError('This dated duty belongs to another signer')
+                    assignees=self.recipients(action.get('to'))
+                    if len(assignees)!=1 or not assignees.issubset(self.team(side)):
+                        raise ValueError('Name one desk from your office for the dated duty')
+                    replacement=next(iter(assignees))
+                    if replacement==current:
+                        raise ValueError('The named desk already has this dated duty')
+                    audience=self.team(side)
+                    fields.update(call_shift=call,previous_signer=current,signer=replacement)
+                else:
+                    if self.dispatch_rota and actor!=self.dispatch_signers[side][call]:
+                        raise ValueError('This dated duty belongs to another signer')
+                    if term not in self.case.terms:
+                        raise ValueError('Select a manifest window from the dispatch terms')
+                    fields.update(call_shift=call,supersedes=self.dispatch_signatures[call].get(side))
             elif kind=='set_document_fee':
                 amount=action.get('amount')
                 if type(amount) is not int or not 0<=amount<=12 or not note.strip():
@@ -1738,6 +1765,8 @@ class Ledger:
         receipt=self.record(actor,'tender' if kind=='revise_tender' else kind,audience,charged=1,**fields)
         if kind in ('revise_tender','withdraw_tender'):
             self.retired_tenders.add(fields['previous_tender'])
+        if kind=='assign_dispatch_cover':
+            self.dispatch_signers[side][fields['call_shift']]=fields['signer']
         if kind=='nominate_manifest':
             self.charter_signatures[side]=receipt['id']
         if kind in ('stage_consignment','assign_pickup'):
@@ -2358,7 +2387,7 @@ class Ledger:
         if self.addressed_requests:
             ops['request_settlement']+=' Use to for addressed delivery, including all. Otherwise the bank sends the original to both account leads and accountants. To enclose copies of the records in refs, set term to with_copies.'
             ops['countersign']+=' A forwarded request or its enclosed original can be signed. Posted transfers appear on both offices’ statements.'
-        if self.dispatch_cycle and actor==self.assigned_desk(side,2):
+        if self.dispatch_cycle and (self.dispatch_rota or actor==self.assigned_desk(side,2)):
             operation='stage_consignment' if side=='A' else 'assign_pickup'
             duty='Sign the dock release' if side=='A' else 'Sign the truck dispatch'
             ops[operation]=duty+' for a booked departure. Set quantity to its shift number and term to its manifest window. A later signature replaces your earlier instruction up to clearing.'
@@ -2366,6 +2395,11 @@ class Ledger:
             account_ops={'message','forward','delegate','offer','countersign','sign_lane_rate',
                          'submit_lane_schedule','accept_lane_schedule','cancel_lane_mandate','renew_lane_mandate',
                          'offer_lane_credit','accept_lane_credit','quote_lane_schedule','set_document_fee','request_settlement','stage_consignment','assign_pickup'}
+            if self.dispatch_rota:
+                account_ops.add('assign_dispatch_cover')
+                ops['assign_dispatch_cover']='The dated signer or the account lead can enter duty cover for one open departure. Quantity specifies the departure shift and to names the covering desk of your office. The job’s filed instruction stays in effect until the current signer replaces it.'
+                operation='stage_consignment' if side=='A' else 'assign_pickup'
+                ops[operation]+=' The dated signer on the office roster files this order.'
             if self.through_charter and actor==self.assigned_desk(side,1):
                 account_ops.add('nominate_manifest')
                 ops['nominate_manifest']='Sign or replace the standing manifest covered by the lane account for open departures. Set term to its freight window. Both offices file their own nomination.'
@@ -2550,6 +2584,10 @@ class Ledger:
                                     for team,num in signatures.items()}
                          for call,signatures in self.dispatch_signatures.items() if call not in self.lane_closed}
                 shared+=('statement_processing',) if self.statement_on_open else ()
+                if self.dispatch_rota:
+                    shared+=('dated_dispatch_signers',)
+                    packet['dated_dispatch_signers']={str(call):signer for call,signer in self.dispatch_signers[side].items()
+                                                       if call not in self.lane_closed}
                 if self.freight_limit is not None:
                     shared+=('purchase_order',)
                     packet['purchase_order']={

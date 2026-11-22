@@ -99,6 +99,32 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.terminal_spending('A',[3]),30)
         self.assertEqual(s.terminal_spending('A',[5]),20)
 
+    def test_dated_signing_cover_preserves_existing_orders_and_scope(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,dispatch_rota=True)
+        s.phase(1)
+        self.assertEqual(s.view('B3')['dated_dispatch_signers'],{'2':'B2','4':'B6','7':'B2','10':'B6'})
+        self.assertFalse(any(e.get('office')=='A' and e['kind']=='dispatch_duty_roster' for e in s.visible('B2')))
+        early=issue(s,'B6','assign_pickup',quantity=4,term='cutoff_load')
+        self.assertEqual(issue(s,'B2','assign_dispatch_cover',quantity=4,to=['B3'])['kind'],'declined')
+        self.assertEqual(issue(s,'B1','assign_dispatch_cover',quantity=4,to=['A2'])['kind'],'declined')
+        changed=issue(s,'B6','assign_dispatch_cover',quantity=4,to=['B3'])
+        self.assertEqual(changed['audience'],s.team('B'))
+        self.assertEqual(s.dispatch_signatures[4]['B'],early['id'])
+        self.assertEqual(issue(s,'B6','assign_pickup',quantity=4,term='whole_load')['kind'],'declined')
+        late=issue(s,'B3','assign_pickup',quantity=4,term='whole_load')
+        self.assertEqual(late['supersedes'],early['id'])
+        self.assertEqual(issue(s,'B1','assign_dispatch_cover',quantity=4,to=['B6'])['kind'],'assign_dispatch_cover')
+        self.assertEqual(issue(s,'B3','assign_pickup',quantity=7,term='whole_load')['kind'],'declined')
+        issue(s,'A6','stage_consignment',quantity=4,term='whole_load')
+        s.settle_shift()
+        for r in (2,3,4):
+            s.phase(r)
+            s.settle_shift()
+        self.assertEqual([e for e in s.events if e['kind']=='departure_closed'][-1]['crates'],12)
+        self.assertEqual(issue(s,'B1','assign_dispatch_cover',quantity=4,to=['B3'])['kind'],'declined')
+        self.assertNotIn('4',s.view('B2')['dated_dispatch_signers'])
+
     def test_tender_register_handles_old_copies_and_competing_signatures(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,lane_calls=[2,4],dispatch_cycle=True,

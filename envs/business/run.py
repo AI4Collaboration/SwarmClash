@@ -250,6 +250,8 @@ def run(args, folder):
         inputs['independent_mandates']=True
     if getattr(args,'lane_working_capital',False):
         inputs['lane_working_capital']=True
+    if getattr(args,'dispatch_rota',False):
+        inputs['dispatch_rota']=True
     if getattr(args,'tender_revisions',False):
         inputs['tender_revisions']=True
     if getattr(args,'addressed_tenders',False):
@@ -428,6 +430,7 @@ def main():
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
     p.add_argument('--lane-working-capital',action='store_true',help='Fund new freight purchases from the same posted Harbor balance, credit line and outstanding holds.')
+    p.add_argument('--dispatch-rota',action='store_true',help='Use dated local signing duties and one-call dispatch cover.')
     p.add_argument('--tender-revisions',action='store_true',help='Allow an office to revise or withdraw its addressed, unaccepted freight quote.')
     p.add_argument('--addressed-tenders',action='store_true',help='Send unsigned freight tenders to named desks and accept forwarded signed copies.')
     p.add_argument('--funded-freight',action='store_true',help='Fund each office’s single purchasing order up to its four contracted service fees.')
