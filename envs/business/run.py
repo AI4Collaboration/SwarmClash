@@ -148,6 +148,8 @@ def run(args, folder):
         inputs['mill_amendments']=True
     if args.quote_desk:
         inputs['quote_desk']=True
+    if getattr(args,'lane_calls',None) is not None:
+        inputs['lane_calls']=args.lane_calls
     if args.call_shift is not None:
         inputs['call_shift']=args.call_shift
     if args.freight_mail:
@@ -278,6 +280,7 @@ def main():
     p.add_argument('--prior-service-period',action='store_true',help='Include the two audited prior-quarter service settlements in the order register.')
     p.add_argument('--dispatch-appraisal',action='store_true',help='Open prior dispatch ratings for supplier comments and purchasing signatures before publication.')
     p.add_argument('--supplier-file',action='store_true',help='Show original dispatch history separately from supplier scorecards and an upcoming reconciliation order.')
+    p.add_argument('--lane-calls',nargs='+',type=int,help='The ordered shifts of the booked standing lane calls.')
     p.add_argument('--lane-statement',action='store_true',help='Open the commercial statement for the booked lane calls as its own accounting period.')
     p.add_argument('--joint-billing',action='store_true',help='Keep two bank mandates and countersigned schedules for the same booked terminal calls.')
     p.add_argument('--portable-credits',action='store_true',help='Use residual lease credit for the same office’s incoming terminal bill on that call.')

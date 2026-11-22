@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -156,8 +156,12 @@ class Ledger:
         self.portable_credits = portable_credits
         self.terminal_credits = terminal_credits
         self.lane_rates = lane_rates
+        if lane_calls is not None and (not lane_rates or not isinstance(lane_calls,list)
+                or not lane_calls or any(type(k) is not int or not 1<=k<=rounds for k in lane_calls)
+                or sorted(set(lane_calls))!=lane_calls):
+            raise ValueError('Booked calls must be distinct ordered shifts in the standing lane calendar')
         if lane_rates:
-            self.lane_calendar = sorted({2, max(3, rounds//3), max(4, 2*rounds//3), rounds})
+            self.lane_calendar = lane_calls.copy() if lane_calls is not None else sorted({2, max(3, rounds//3), max(4, 2*rounds//3), rounds})
             self.lane_prices = dict.fromkeys('AB', 0)
             self.lane_signatures = dict.fromkeys('AB')
             self.lane_closed = set()
