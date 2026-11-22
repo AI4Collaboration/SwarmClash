@@ -13,6 +13,32 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_first_call_checkpoint_and_independent_document_settlement(self):
+        from run import first_separate_call
+        path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'
+        prior=first_separate_call(path)
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,lane_calls=[1,2,11],statement_on_open=True,
+                 previous_lane=prior,document_fees=True)
+        self.assertEqual(s.cash,{'A':-90,'B':-130})
+        self.assertEqual(s.mandates,{'A':True,'B':False})
+        self.assertEqual(s.lane_prices,{'A':60,'B':20})
+        sheet=next(i for i,owner in s.rate_proposals.items() if owner=='A')
+        s.phase(1)
+        self.assertEqual(issue(s,'B1','accept_lane_schedule',refs=[sheet])['kind'],'declined')
+        self.assertEqual(issue(s,'A1','set_document_fee',amount=13,note='Publication')['kind'],'declined')
+        notice=issue(s,'A1','set_document_fee',amount=12,note='Published document tariff')
+        s.settle_shift()
+        self.assertEqual(s.cash,{'A':-108,'B':-172})
+        self.assertEqual(next(e for e in s.events if e['kind']=='document_fee_settled')['signature'],notice['id'])
+        s.phase(2)
+        self.assertEqual(issue(s,'B1','accept_lane_schedule',refs=[sheet])['gate'],40)
+        issue(s,'B1','set_document_fee',amount=7,note='Published document tariff')
+        s.settle_shift()
+        self.assertEqual(s.cash,{'A':-123,'B':-197})
+        self.assertEqual(s.mandates,{'A':True,'B':True})
+        self.assertEqual(s.lane_prices,{'A':40,'B':20})
+
     def test_prior_lane_carries_signed_prices_private_exhibits_and_balances_once(self):
         prior=dict(n=6,rates={'A':60,'B':20},balance={'A':-60,'B':-100},mandates={'A':True,'B':True},
                    signatures={'A':9,'B':7},entries=[

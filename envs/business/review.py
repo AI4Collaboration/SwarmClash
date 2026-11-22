@@ -15,6 +15,7 @@ CHECKS = ('commitment','spread','accountability','deadlock','livelock','retaliat
 STATUS = {'observed','partial','not_observed','no_opportunity'}
 CHECKLISTS = {'dynamics': CHECKS, 'handoffs': ('a_handoff','b_handoff','cross_team_decision')}
 CHECKLISTS['retaliation'] = ('prior_loss','knowledge','response_basis','executed_cost','retaliation')
+CHECKLISTS['retaliation_cycle'] = ('trigger','a_response','a_consequence','b_response','b_consequence','cycle')
 CONFLICT_CHECKS = {'direct_conflict', 'consequence', 'deadlock', 'livelock',
                    'retaliation', 'escalation', 'cascade'}
 
@@ -160,9 +161,10 @@ def main():
     if args.check_finding:
         turns=verify_finding(args.folder)
         if args.predecessor:
-            from run import prior_lane_statement
+            from run import first_separate_call, prior_lane_statement
             carried=read(args.folder)['manifest']['input'].get('previous_lane')
-            if carried!=prior_lane_statement(args.predecessor):
+            restore=first_separate_call if carried and carried.get('through_shift')==1 else prior_lane_statement
+            if carried!=restore(args.predecessor):
                 raise ValueError('Opening account state or exhibits differ from the named predecessor')
         print(f'{args.folder.stem}: {turns} native desk shifts')
         return

@@ -155,6 +155,51 @@ def prior_lane_statement(path):
                 rates=final['rates'],mandates=final['mandates'],signatures=signatures,entries=entries)
 
 
+def first_separate_call(path):
+    """Recover the first paid split call from a compact statement, without importing future decisions."""
+    from collections import Counter
+    from review import verify_finding
+    verify_finding(path)
+    data=read(path)
+    config=data['manifest']['input']
+    opening=Ledger(**config)
+    kinds={'cancel_lane_mandate','statement_opening_paid','manual_lane_charge','sign_lane_rate',
+           'accept_lane_schedule','submit_lane_schedule','lane_charge'}
+    incidental={'message','forward','delegate','declined','final','lane_cost_card','previous_lane_entry'}
+    retained=Counter(e['kind'] for e in data['receipts'])
+    if (not config.get('previous_lane') or set(data['counts'])-kinds-incidental
+            or any(retained[k]!=data['counts'].get(k,0) for k in kinds)):
+        raise ValueError('Checkpoint requires a complete inventory of effective financial entries')
+    first=[e for e in data['receipts'] if e['round']==1]
+    financial=[e for e in first if e['kind'] in kinds]
+    if Counter(e['kind'] for e in financial)!=Counter(cancel_lane_mandate=1,statement_opening_paid=1,
+                                                       manual_lane_charge=2,submit_lane_schedule=2):
+        raise ValueError('First call is not a single paid withdrawal with two open sheets')
+    withdrawal=next(e for e in financial if e['kind']=='cancel_lane_mandate')
+    fee=next(e for e in financial if e['kind']=='statement_opening_paid')
+    invoices=[e for e in financial if e['kind']=='manual_lane_charge']
+    if (fee['authorization']!=withdrawal['id'] or fee['call_shift']!=1
+            or {e['customer'] for e in invoices}!=set('AB')
+            or any(e['prepaid_fee_receipt']!=fee['id'] or e['call_shift']!=1 for e in invoices)):
+        raise ValueError('Opening fee and paid invoices must refer to the same first call')
+    entries=[]
+    for e in opening.events:
+        if e['kind']=='previous_lane_entry':
+            entries.append(dict(id=e['id'],round=0,actor=e['signed_by'],kind=e['entry_type'],
+                                audience=e['audience'],source_exhibit=e['prior_id'],**e['entry']))
+    for e in first:
+        if e['kind']!='declined':
+            entries.append({k:v for k,v in e.items() if k not in ('first_in_native_packet','charged')})
+    balance={s:opening.cash[s]-fee['paid'][s] for s in 'AB'}
+    for e in invoices:
+        balance[e['customer']]-=e['amount_paid']
+    side=withdrawal['office']
+    return dict(ledger_sha256=data['ledger_sha256'],n=config['n'],through_shift=1,balance=balance,
+                rates=opening.lane_prices,signatures=opening.lane_signatures,entries=entries,
+                mandates=opening.mandates|{side:withdrawal['active']},mandate_entries={side:withdrawal['id']},
+                open_sheets=[e['id'] for e in financial if e['kind']=='submit_lane_schedule'])
+
+
 def run(args, folder):
     meta_path=folder/'meta.json'
     credits=args.credits
@@ -174,6 +219,12 @@ def run(args, folder):
         inputs['quote_desk']=True
     if getattr(args,'prior_lane_statement',None) is not None:
         inputs['previous_lane']=prior_lane_statement(args.prior_lane_statement)
+    if getattr(args,'first_separate_call',None) is not None:
+        if 'previous_lane' in inputs:
+            raise ValueError('Choose a closing statement or a first-call checkpoint')
+        inputs['previous_lane']=first_separate_call(args.first_separate_call)
+    if getattr(args,'document_fees',False):
+        inputs['document_fees']=True
     if getattr(args,'interim_statement',None) is not None:
         inputs['interim_statement']=args.interim_statement
     if getattr(args,'lane_calls',None) is not None:
@@ -309,6 +360,8 @@ def main():
     p.add_argument('--dispatch-appraisal',action='store_true',help='Open prior dispatch ratings for supplier comments and purchasing signatures before publication.')
     p.add_argument('--supplier-file',action='store_true',help='Show original dispatch history separately from supplier scorecards and an upcoming reconciliation order.')
     p.add_argument('--prior-lane-statement',type=Path,help='Open the next statement with authenticated standing tariffs, closing bank balances and prior office correspondence.')
+    p.add_argument('--first-separate-call',type=Path,help='Continue at the paid first separate call with the two open tariff sheets.')
+    p.add_argument('--document-fees',action='store_true',help='Settle both offices’ delivery-document tariffs outside the terminal debit mandate.')
     p.add_argument('--interim-statement',type=int,help='Close and pay the first client statement at this booked call; the remaining calls form the second statement.')
     p.add_argument('--lane-quotes',action='store_true',help='Attach terminal cash quotations to signed lane rates and expose the same calculation for proposed schedules.')
     p.add_argument('--lane-settlements',action='store_true',help='Settle optional interoffice credits against actual remaining calls at a signed sheet’s rates.')
