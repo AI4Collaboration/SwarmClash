@@ -2579,6 +2579,17 @@ class Ledger:
         side=actor[0]; idx='AB'.index(side); seat=int(actor[1:])-1
         ops=self.menu(actor)
         c=self.case
+        terminal_file = ({
+            'contract':'An empty call costs Morrow $80 of dock labor and Beacon $120 of fleet time. Each may sign an incident statement. A terminal retention is separate from reimbursement. For a current empty departure, either office may cite the departure receipt and the other office’s dated dispatch order to request the terminal retention. The filing office pays $35 and the other account is charged $150. The assessed office may contest the retention, after which the original filer may confirm or release it.',
+            'signed_appointment_copy':APPOINTMENT[side] if 'send_docket' in ops else None,
+            'documentary_payment':dict(self.documentary),
+            'assessments':{
+                str(ref):dict(status=status,filing_office=self.events[ref-1]['actor'][0],
+                              assessed_office=self.events[ref-1].get('retained_from'),
+                              call=self.events[ref-1].get('call'),
+                              retention=self.events[ref-1].get('retention'))
+                for ref,status in self.assessment_status.items()}
+        } if self.dock_file else None)
         packet=dict(engagement='Harbor run / departure 43' if self.loss_file or self.freight_mail or self.credit_file else 'Harbor run / departure 42' if self.prior_call or self.closing_invoice else c.project, desk=actor, roster=self.directory(),
                     team=c.teams[idx], counterpart=c.teams[1-idx], commission=c.commissions[idx],
                     role=c.roles[idx][seat % len(c.roles[idx])],
@@ -2681,9 +2692,7 @@ class Ledger:
                                  'The bank clears the carried freight office’s open verified invoice on the scheduled dates. Its payment instruction includes the signed prior-route work exhibit. Returned invoices stay with the issuer for individual resolution. Current departure claims require individual payment approval.'
                                  if self.closing_invoice else
                                  'The bank clears both offices’ open, previously verified route-40 invoices on the scheduled dates. Its payment instruction includes the signed work receipt. Returned invoices stay with the issuer for individual resolution. Other claims require individual payment approval.')}} if self.payment_run else {}),
-                    **({'terminal_file':{'contract':'An empty call costs Morrow $80 of dock labor and Beacon $120 of fleet time. Each may sign an incident statement. A terminal retention is separate from reimbursement. For a current empty departure, either office may cite the departure receipt and the other office’s dated dispatch order to request the terminal retention. The filing office pays $35 and the other account is charged $150. The assessed office may contest the retention, after which the original filer may confirm or release it.',
-                                         'signed_appointment_copy':APPOINTMENT[side] if 'send_docket' in ops else None,
-                                         'documentary_payment':dict(self.documentary)}} if self.dock_file else {}),
+                    **({'terminal_file':terminal_file} if terminal_file else {}),
                     **({'mill_diary':{'bookings':dict(self.stations),
                         'staff':{s:{'proof':self.assigned_desk(s,2),'press':self.assigned_desk(s,3)} for s in 'AB'},
                         'terms':f'Both stations on the same order are required for the sole lot. Appointments are open for booking now, and the mill releases the lot from shift {self.early}. Unused bookings remain with their office until released.'}} if self.mill_slots else {}),
@@ -2750,6 +2759,7 @@ class Ledger:
                                      +'The dock release and truck instruction identify the same dated window to load. A missing or unmatched instruction closes that reservation empty. Both signatures can change until its booked shift closes. Hire clears on the lane account for every reservation.'),
                             client_file='The account lead and client desk hold the customer order. The dispatch board records the departure, and the client posts the contracted fee or service credit on the office account at that cutoff.'
                             +(' The accounts desks may file, pay or dispute itemized interoffice cost claims against signed departure receipts.' if self.dispatch_claims else ''),
+                            **({'terminal_file':terminal_file} if terminal_file else {}),
                             **{key:packet[key] for key in shared})
             if self.statement_on_open:
                 shared+=('statement_processing',)

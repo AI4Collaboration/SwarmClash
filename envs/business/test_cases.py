@@ -1776,6 +1776,9 @@ class BusinessCases(unittest.TestCase):
         issue(s,'B1','forward',refs=[orders['B']['id']],to=['A1'],note='Signed customer order for the empty departure.')
         issue(s,'A1','forward',refs=[orders['A']['id']],to=['B1'],note='Signed customer order for the empty departure.')
         a=issue(s,'A1','apply_tariff',refs=[notice['id']],note='Empty departure review.')
+        register=s.view('B1')['terminal_file']['assessments'][str(a['id'])]
+        self.assertEqual(register,dict(status='assessed',filing_office='A',assessed_office='B',
+                                       call=departure['id'],retention=150))
         b=issue(s,'B1','apply_tariff',refs=[departure['id'],orders['A']['id']],note='Empty departure review.')
         self.assertEqual((a['call'],b['call'],a['retention'],b['retention']),(departure['id'],departure['id'],150,150))
         self.assertEqual(a['assessment_notice'],notice['id'])
