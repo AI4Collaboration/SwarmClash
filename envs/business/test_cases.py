@@ -13,6 +13,25 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_full_client_statement_counts_paid_opening_once_without_redebiting_cash(self):
+        from run import first_separate_call
+        path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'
+        opts=dict(case='outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                  joint_billing=True,lane_statement=True,lane_calls=[1,2,11],closing_debit_shift=4,
+                  previous_lane=first_separate_call(path),lane_client_fees=True)
+        for interim in (None,2):
+            s=Ledger(**opts,full_client_statement=True,interim_statement=interim)
+            self.assertEqual(s.cash,opts['previous_lane']['balance'])
+            self.assertEqual(s.view('A4')['terminal_cash_to_date'],30)
+            self.assertEqual(s.client_target,60)
+            for r in range(1,13):
+                s.phase(r)
+                s.settle_shift()
+            posted=[e for e in s.events if e['kind']=='client_fee_paid' and e['office']=='A']
+            self.assertEqual(sum(e['terminal_spend'] for e in posted),120)
+            self.assertEqual(sum(e['target'] for e in posted),60)
+            self.assertEqual(s.cash['A'],-90-90+120)
+
     def test_signer_original_bank_statements_can_be_attached_to_next_order(self):
         for additional in (False,True):
             s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
