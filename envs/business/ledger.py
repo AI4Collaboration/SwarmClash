@@ -827,6 +827,12 @@ class Ledger:
         if r != self.round + 1 or r > self.rounds:
             raise ValueError('Nonconsecutive round')
         self.round = r
+        if r in self.pending_closeout:
+            credits=self.pending_closeout.pop(r)
+            for side in 'AB':
+                self.budget[side]+=credits
+                self.record('dispatch operations','account_closeout_credit',self.team(side),office=side,
+                            available_shift=r,credits=credits,available=self.budget[side])
 
     def record(self, actor, kind, audience, **detail):
         event = dict(id=len(self.events) + 1, round=self.round, actor=actor, kind=kind,
@@ -2021,12 +2027,6 @@ class Ledger:
             credits=self.clearance_grants.pop(call)
             for side in 'AB':
                 self.credit_dispatch_desk(side,call,credits,'clearance')
-        if self.round in self.pending_closeout:
-            credits=self.pending_closeout.pop(self.round)
-            for side in 'AB':
-                self.budget[side]+=credits
-                self.record('dispatch operations','account_closeout_credit',self.team(side),office=side,
-                            available_shift=self.round,credits=credits,available=self.budget[side])
 
     def spendable_freight(self,side):
         if not self.lane_working_capital:
