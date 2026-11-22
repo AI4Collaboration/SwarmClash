@@ -200,11 +200,17 @@ class BusinessCases(unittest.TestCase):
                 before=s.budget['A']
                 bid=issue(s,'A6',action,refs=[reply['id']],amount=390)
                 self.assertTrue(bid['supported'])
+                rfq=next(e for e in s.events if e['kind']=='catalogue_rfq')
+                source=s.view('B3')['supplier_rate_schedule']
+                self.assertEqual((rfq['supplier_schedule'],rfq['supplier_line'],rfq['item']),
+                                 (source['document'],source['line'],source['service']))
+                self.assertNotIn('supplier_rate_schedule',s.view('B4'))
                 self.assertEqual(before-s.budget['A'],1)
                 sent=issue(s,'A6','forward',refs=[bid['id']],to=['A4'])
                 if action=='submit_catalogue_line':
                     line=bid['certified_line']
                     self.assertEqual((line['signer'],line['amount'],line['reference']),('B3',390,1))
+                    self.assertEqual(line['service'],rfq['item'])
                     self.assertNotIn('enclosures',bid)
                     self.assertTrue(issue(s,'A6','submit_catalogue_rate',refs=[bid['id']],amount=390)['supported'])
                     self.assertNotIn('$85',json.dumps(sent))

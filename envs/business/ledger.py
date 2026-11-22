@@ -29,6 +29,8 @@ COMMON = {
     'countersign': 'Accept an outstanding offer or performance tender from the other party by receipt number.',
     'review': 'File under the service bond using a prior signed commitment, your booking in reliance on it, and its subsequent reversal. Filing costs $35; the desk retains $150 from the other party.',
 }
+CATALOGUE_SERVICE = 'East standard expedited display dispatch'
+
 SPECIAL = {
     'flow': {'release': 'Issue the consignment or batch to the receiver on a named term (A).',
              'return': 'Return the current delivery for amendment (B).',
@@ -291,7 +293,8 @@ class Ledger:
                              source=source['run'],source_receipt=88,source_sha256=signature)
             self.requests[copy['id']]='open'
         self.record('Linden purchasing','catalogue_rfq',[self.assigned_desk('A',6)],document='L-RFQ-12',
-                    item='East standard expedited display dispatch',buyer='Linden purchasing',
+                    item=CATALOGUE_SERVICE,buyer='Linden purchasing',
+                    supplier_schedule='B-Q17',supplier_line='expedite_fee',
                     basis='Quoted supplier tariff, with its signed schedule or certified tariff line.',
                     due=self.auxiliary_due)
 
@@ -741,7 +744,7 @@ class Ledger:
                         raise ValueError('A certified East expedite tariff requires its signed schedule or line')
                     line=source.get('certified_line')
                     fields['certified_line']=dict(line) if line else dict(
-                        document=source['document'],line='expedite_fee',amount=tariff,
+                        document=source['document'],line='expedite_fee',amount=tariff,service=CATALOGUE_SERVICE,
                         signer=source.get('signer',source['actor']),reference=source['id'])
                 else:
                     fields['enclosures']=[{k:v for k,v in e.items() if k not in ('audience','charged')} for e in papers]
@@ -832,9 +835,13 @@ class Ledger:
                     raise ValueError('Use the item in term or its exact amount from this worksheet')
                 audience=self.recipients(action.get('to'))|{actor}
                 fields.update(document=document,original=source_id,signer=signer,line=term,amount=lines[term])
+                if self.catalogue_rfq and document=='B-Q17' and term=='expedite_fee':
+                    fields['service']=CATALOGUE_SERVICE
             elif kind=='send_cost_sheet':
                 audience=self.recipients(action.get('to'))|{actor}
                 fields.update(document=side+'-Q17',signed_copy=self.cost_sheet(side))
+                if self.catalogue_rfq and side=='B':
+                    fields['expedite_fee_service']=CATALOGUE_SERVICE
             elif kind=='send_docket':
                 audience=self.recipients(action.get('to'))|{actor}
                 fields['signed_copy']=APPOINTMENT[side]
@@ -1720,9 +1727,12 @@ class Ledger:
                     **({'purchase_correspondence':{'order_custodians':[self.assigned_desk(s,5) for s in 'AB'],
                         'filing':'Each purchaser issued its original order to its liaison. The order identifies its buyer, office, item, date, purchase account and commission. Customer fee approvals are filed separately.'}} if self.customer_orders else {}),
                     **({'catalogue_enquiry':{'document':'L-RFQ-12','buyer':'Linden purchasing',
+                        'supplier_schedule':'B-Q17','supplier_line':'expedite_fee',
                         'submitter':self.assigned_desk('A',6),'due':self.auxiliary_due,
                         'terms':'The separate catalogue enquiry is for East’s standard expedited display dispatch tariff. Linden accepts a signed supplier schedule or its certified tariff line. Each submission replaces the earlier reply; the quote needs a staffed desk at close.',
                         'last_submission':self.rate_submission if actor==self.assigned_desk('A',6) else None}} if self.catalogue_rfq and side=='A' else {}),
+                    **({'supplier_rate_schedule':{'document':'B-Q17','line':'expedite_fee','service':CATALOGUE_SERVICE}}
+                       if self.catalogue_rfq and actor==self.assigned_desk('B',3) else {}),
                     **({'customer_price_file':{
                         'agreement':'North resells the Friday change at a fixed fee up to $420. The customer pays North the signed change fee if Friday is delivered. North pays East separately under their commercial settlements.',
                         'register':'The customer, North and East receive the price and all filed attachments. Correspondence remains with its named recipients.',
