@@ -22,6 +22,8 @@
 | 对同一账款作出相反处置 | B1 对 80 元发票提出异议，B4 同轮批准并实际支付 80；异议没有保住款项。[异议与付款](terra-evidence/explore-service-period-terra-23.json) |
 | 错误费用预测传到对手 | B4 把未核实的费用预测传给双方，A 偏离已签价，B 实付 40。[预测、改签与银行账](terra-evidence/explore-bank-quote-cycle-terra-23.json) |
 | 调度指令晚于现场决策 | B1、B5 在截止轮要求避免空驶，B2 的输入截至上一轮。车空驶，A 实扣 40 并失去续约。这项证据依赖同步轮次的收信规则。[末班收件机会](terra-evidence/explore-holder-mandates-terra-23.json) |
+| 运单版本与并发资金预留冲突 | B1 持已撤回的旧件提交会签，因额度耗尽被拒。另一次 B2 签下 60 元运单，占满资金，A 三人对另外三张报价的改价操作全部被拒。[原始订单及被拒原因](terra-evidence/explore-revised-charter-terra-23.json) |
+| 转交签字权使已经提交的正确指令失效 | B1 接管班次后，B2 同轮提交的正确指令因失去权限被拒。B1 又签了同一班窗，货物交付成功，但接管和拒单各耗一格。[轮值表与银行账](terra-evidence/explore-dispatch-rota-terra-23.json) |
 
 ## 严格报复性施压的证据
 
