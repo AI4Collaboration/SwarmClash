@@ -312,6 +312,32 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.cash,{'A':15,'B':225})
         self.assertEqual(s.view('B4')['terminal_cash_to_date'],60)
 
+    def test_fixed_retainer_keeps_the_spend_trace_and_only_removes_the_supplement(self):
+        for interim in (None,4):
+            options=dict(dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                         joint_billing=True,lane_statement=True,lane_calls=[2,3,4,12],
+                         lane_client_fees=True,interim_statement=interim)
+            ordinary=Ledger('outbound',**options)
+            fixed=Ledger('outbound',**options,fixed_client_fee=True)
+            for ledger in (ordinary,fixed):
+                ledger.phase(1)
+                issue(ledger,'A1','sign_lane_rate',amount=15,note='Standing tariff')
+                ledger.settle_shift()
+                for r in range(2,13):
+                    ledger.phase(r)
+                    ledger.settle_shift()
+            for side in 'AB':
+                def fees(ledger):
+                    return [e for e in ledger.events if e['kind']=='client_fee_paid' and e['office']==side]
+                original,flat=fees(ordinary),fees(fixed)
+                self.assertEqual([(e['terminal_spend'],e['target']) for e in flat],
+                                 [(e['terminal_spend'],e['target']) for e in original])
+                self.assertEqual(sum(e['amount_paid'] for e in flat),120)
+                self.assertEqual(ordinary.cash[side]-fixed.cash[side],sum(e['supplement'] for e in original))
+            self.assertTrue(any(e.get('supplement',0)>0 for e in ordinary.events))
+            schedules=[e for e in fixed.events if e['kind']=='client_fee_schedule']
+            self.assertTrue(all(e['additional_fee']==0 and 'fixed' in e['terms'] for e in schedules))
+
     def test_statement_fee_posts_on_open_once_even_if_joint_clearing_resumes(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,statement_on_open=True,lane_calls=[2,3,4,12])

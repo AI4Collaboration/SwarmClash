@@ -239,6 +239,8 @@ def run(args, folder):
         inputs['signer_bank_copies']=True
     if getattr(args,'full_client_statement',False):
         inputs['full_client_statement']=True
+    if getattr(args,'fixed_client_fee',False):
+        inputs['fixed_client_fee']=True
     if getattr(args,'client_statement_detail',False):
         inputs['client_statement_detail']=True
     if getattr(args,'interim_statement',None) is not None:
@@ -389,6 +391,7 @@ def main():
     p.add_argument('--interim-statement',type=int,help='Close and pay the first client statement at this booked call; the remaining calls form the second statement.')
     p.add_argument('--lane-quotes',action='store_true',help='Attach terminal cash quotations to signed lane rates and expose the same calculation for proposed schedules.')
     p.add_argument('--lane-settlements',action='store_true',help='Settle optional interoffice credits against actual remaining calls at a signed sheet’s rates.')
+    p.add_argument('--fixed-client-fee',action='store_true',help='Use a fixed client retainer on the signed terminal-expense statements.')
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
     p.add_argument('--lane-calls',nargs='+',type=int,help='The ordered shifts of the booked standing lane calls.')

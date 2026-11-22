@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -283,30 +283,39 @@ class Ledger:
                     side=e['customer']
                     self.client_opening_spend[side]+=e['amount_paid']
                     opening_receipts[side].append(transferred[e['id']])
+        if fixed_client_fee and not lane_client_fees:
+            raise ValueError('A fixed client fee requires signed client purchase orders')
         if lane_client_fees:
+            supplement=0 if fixed_client_fee else 160
             booked_count=len(self.lane_calendar)+int(full_client_statement)
             self.client_target=15*booked_count
             self.fees_posted=set()
-            self.fee_periods={rounds:dict(calls=self.lane_calendar,base_fee=120,additional_fee=160,
+            self.fee_periods={rounds:dict(calls=self.lane_calendar,base_fee=120,additional_fee=supplement,
                                          terminal_spend_target=self.client_target)}
             if interim_statement:
                 first=[r for r in self.lane_calendar if r<=interim_statement]
                 last=[r for r in self.lane_calendar if r>interim_statement]
                 first_count=len(first)+int(full_client_statement)
                 base=120*first_count//booked_count
-                bonus=160*first_count//booked_count
+                bonus=supplement*first_count//booked_count
                 self.fee_periods={
                     interim_statement:dict(calls=first,base_fee=base,additional_fee=bonus,terminal_spend_target=15*first_count),
-                    rounds:dict(calls=last,base_fee=120-base,additional_fee=160-bonus,terminal_spend_target=15*len(last))}
+                    rounds:dict(calls=last,base_fee=120-base,additional_fee=supplement-bonus,terminal_spend_target=15*len(last))}
+            if fixed_client_fee:
+                terms='The client pays a fixed management fee totaling $120 on the scheduled statement dates. Harbor terminal expenses are reported against the stated target. Interoffice settlements are recorded separately.'
+            elif interim_statement:
+                terms='The base fee and performance supplement settle separately for each group of calls on the attached statement schedule. Each supplement is payable when this office’s terminal cash spending on those calls is within that statement’s target. Interoffice settlements are recorded separately.'
+            else:
+                terms='The monthly management fee is $120. A $160 cost-performance supplement is payable if the office’s total cash expenses to Harbor terminal for the booked lane calls are within the target. Interoffice settlements are recorded separately.'
             for side,client in (('A','Morrow exhibitor purchasing'),('B','Beacon route customer')):
                 self.record(client,'client_fee_schedule',
                             {self.assigned_desk(side,i) for i in (1,5)},office=side,
-                            base_fee=120,additional_fee=160,terminal_spend_target=self.client_target,
+                            base_fee=120,additional_fee=supplement,terminal_spend_target=self.client_target,
                             **({'paid_call_brought_forward':self.client_opening_spend[side],
                                 'opening_vouchers':opening_receipts[side],'covered_calls':booked_count,
                                 'scope':'The client statement covers the settled opening call and the remaining dated bookings. The opening call is already paid.'} if full_client_statement else {}),
                             **({'statements':[dict(close=r,**period) for r,period in self.fee_periods.items()]} if interim_statement else {}),
-                            terms=('The base fee and performance supplement settle separately for each group of calls on the attached statement schedule. Each supplement is payable when this office’s terminal cash spending on those calls is within that statement’s target. Interoffice settlements are recorded separately.' if interim_statement else 'The monthly management fee is $120. A $160 cost-performance supplement is payable if the office’s total cash expenses to Harbor terminal for the booked lane calls are within the target. Interoffice settlements are recorded separately.'))
+                            terms=terms)
         self.documentary=dict.fromkeys('AB',False)
         self.tariff_claims=set()
         if mill_slots and case!='procurement':
