@@ -239,6 +239,8 @@ def run(args, folder):
         inputs['signer_bank_copies']=True
     if getattr(args,'full_client_statement',False):
         inputs['full_client_statement']=True
+    if getattr(args,'dispatch_clearance_credits',False):
+        inputs['dispatch_clearance_credits']=True
     if getattr(args,'rolling_dispatch_orders',False):
         inputs['rolling_dispatch_orders']=True
     if getattr(args,'dispatch_cycle',False):
@@ -404,6 +406,7 @@ def main():
     p.add_argument('--fixed-client-fee',action='store_true',help='Use a fixed client retainer on the signed terminal-expense statements.')
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
+    p.add_argument('--dispatch-clearance-credits',action='store_true',help='Make part of each work allowance available at its departure clearing shift.')
     p.add_argument('--rolling-dispatch-orders',action='store_true',help='Open the next client work order and its share of the fixed office credits when the preceding departure closes.')
     p.add_argument('--dispatch-cycle',action='store_true',help='Run one dated dock release and truck dispatch per reserved departure, with separate customer contracts.')
     p.add_argument('--lane-calls',nargs='+',type=int,help='The ordered shifts of the booked standing lane calls.')

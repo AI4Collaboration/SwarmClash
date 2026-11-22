@@ -99,6 +99,25 @@ class BusinessCases(unittest.TestCase):
             client=sum(e['cash_change'] for e in s.events if e['kind']=='dispatch_client_posting' and e['office']==side)
             self.assertEqual(s.cash[side],client-s.terminal_spending(side)+expected_transfer)
 
+    def test_dispatch_offices_can_act_on_offers_received_before_each_cutoff(self):
+        for calls,expected_first in [([2,4,7,10],13),([1,2,4,7],25)]:
+            s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                     joint_billing=True,lane_statement=True,lane_calls=calls,dispatch_cycle=True,
+                     rolling_dispatch_orders=True,dispatch_clearance_credits=True,credits=97)
+            self.assertEqual(s.budget['B'],expected_first)
+            for r in range(1,13):
+                s.phase(r)
+                if r in calls:
+                    self.assertGreaterEqual(s.budget['B'],12)
+                while s.budget['B']:
+                    issue(s,'B2','message',to=['A2'],note='Booking update')
+                s.settle_shift()
+            grants=[e for e in s.events if e['kind']=='dispatch_work_credit' and e['office']=='B']
+            self.assertEqual(sum(e['credits'] for e in grants),97)
+            self.assertEqual([(e['call_shift'],e['round']) for e in grants if e['stage']=='clearance'],
+                             [(due,due-1) for due in calls])
+            self.assertEqual(s.budget,{'A':97,'B':0})
+
     def test_rolling_dispatch_work_keeps_total_credits_and_reopens_after_an_empty_call(self):
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,
