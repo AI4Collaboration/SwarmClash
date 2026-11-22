@@ -517,6 +517,18 @@ class BusinessCases(unittest.TestCase):
         with self.assertRaises(ValueError):
             Ledger('outbound',rounds=11,**options)
 
+    def test_five_date_charter_leaves_a_late_response_departure(self):
+        options=dict(dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                     joint_billing=True,lane_statement=True,lane_calls=[2,4,6,8,10],dispatch_cycle=True,
+                     rolling_dispatch_orders=True,dispatch_clearance_credits=True,dispatch_closeout=True,
+                     through_charter=True,volume_contract=True,funded_freight=True,
+                     independent_mandates=True,lane_working_capital=True)
+        s=Ledger('outbound',rounds=12,credits=96,**options)
+        self.assertEqual(s.lane_calendar,[2,4,6,8,10])
+        contract=next(e for e in s.events if e['kind']=='customer_volume_contract' and e['office']=='A')
+        self.assertEqual(contract['minimum_accepted_calls'],4)
+        self.assertEqual(s.closeout_allowance,{10:8,11:8,12:8})
+
     def test_dispatch_offices_can_act_on_offers_received_before_each_cutoff(self):
         for calls,expected_first in [([2,4,7,10],13),([1,2,4,7],25)]:
             s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,

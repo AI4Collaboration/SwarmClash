@@ -197,10 +197,10 @@ class Ledger:
         if through_charter and (not dispatch_cycle or closing_debit_shift is not None or lane_settlements):
             raise ValueError('A through charter settles its freight and hire at the same physical cutoff')
         self.volume_contract=volume_contract
-        if volume_contract and (not through_charter or len(self.lane_calendar)!=4):
-            raise ValueError('The four-call customer volume contract requires a through charter')
+        if volume_contract and (not through_charter or len(self.lane_calendar) not in (4,5)):
+            raise ValueError('The four-call or five-call customer volume contract requires a through charter')
         if funded_freight and not volume_contract:
-            raise ValueError('A freight purchasing order covers the four customer contract dates')
+            raise ValueError('A freight purchasing order requires the customer volume contract')
         self.freight_limit=FREIGHT_SERVICE_FEE*len(self.lane_calendar) if funded_freight else None
         self.lane_working_capital=lane_working_capital
         if lane_working_capital and not funded_freight:
@@ -397,11 +397,12 @@ class Ledger:
         self.dispatch_orders={}
         if self.volume_contract:
             for index,side in enumerate('AB'):
+                accepted=3 if len(self.lane_calendar)==4 else 4
                 self.record(self.case.teams[index]+' customer','customer_volume_contract',
                             [self.assigned_desk(side,1),self.assigned_desk(side,5)],office=side,
                             calls=self.lane_calendar,required_load=self.case.preferred(side),
-                            minimum_accepted_calls=3,renewal_calls=3,renewal_fee_per_completed_call=FREIGHT_SERVICE_FEE,
-                            terms='The customer books three dates next period if at least three of its four orders this period are delivered in their contracted window. Each future completed call earns $80. Current cash is settled per dated order.')
+                            minimum_accepted_calls=accepted,renewal_calls=3,renewal_fee_per_completed_call=FREIGHT_SERVICE_FEE,
+                            terms=f'The customer books three dates next period if at least {accepted} of its {len(self.lane_calendar)} orders this period are delivered in their contracted window. Each future completed call earns $80. Current cash is settled per dated order.')
         if rolling_dispatch_orders:
             grant,remainder=divmod(credits-sum(self.closeout_allowance.values()),len(self.lane_calendar))
             self.dispatch_grants={call:grant+int(i<remainder) for i,call in enumerate(self.lane_calendar)}
@@ -2733,7 +2734,7 @@ class Ledger:
                     shared+=('purchase_order',)
                     packet['purchase_order']={
                         'authorized':self.freight_limit,'available':self.freight_available[side],
-                        'terms':'The four-date order funds outgoing interoffice payments. Unsigned quotes commit no funds. Countersignature spends the amount for an immediate payment or reserves it until the dated freight clears. An unearned freight payment releases its reservation. Customer charges and terminal bills settle separately.'}
+                        'terms':f'The {len(self.lane_calendar)}-date order funds outgoing interoffice payments. Unsigned quotes commit no funds. Countersignature spends the amount for an immediate payment or reserves it until the dated freight clears. An unearned freight payment releases its reservation. Customer charges and terminal bills settle separately.'}
                     if self.lane_working_capital:
                         packet['purchase_order'].update(available=self.spendable_freight(side),
                             unused_purchase_authority=self.freight_available[side],bank_credit_line=self.bank_credit_line,
