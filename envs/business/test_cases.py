@@ -68,6 +68,41 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual((paid['request'],paid['amount']),(request_with_request['id'],7))
         self.assertEqual(s.cash,{'A':-7,'B':7})
 
+    def test_freight_purchase_order_reserves_once_and_releases_only_unearned_payments(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,
+                 through_charter=True,volume_contract=True,funded_freight=True)
+        s.phase(1)
+        self.assertEqual(s.view('A5')['purchase_order']['authorized'],320)
+        self.assertEqual(issue(s,'A1','offer',amount=321)['kind'],'declined')
+        expiring=issue(s,'A5','tender',amount=300,term='cutoff_load',quantity=2)
+        overlapping=issue(s,'A4','offer',amount=100)
+        paying=issue(s,'A3','tender',amount=220,term='whole_load',quantity=4)
+        issue(s,'B2','countersign',refs=[expiring['id']])
+        self.assertEqual(s.freight_available,{'A':20,'B':320})
+        self.assertEqual(issue(s,'B3','countersign',refs=[overlapping['id']])['kind'],'declined')
+        self.assertEqual(s.cash,{'A':0,'B':0})
+        s.settle_shift()
+        s.phase(2)
+        s.settle_shift()
+        self.assertEqual(s.freight_available['A'],320)
+        s.phase(3)
+        issue(s,'B3','countersign',refs=[overlapping['id']])
+        issue(s,'B2','countersign',refs=[paying['id']])
+        self.assertEqual(issue(s,'B5','countersign',refs=[paying['id']])['kind'],'declined')
+        self.assertEqual(s.view('A1')['purchase_order']['available'],0)
+        paid_back=issue(s,'B1','offer',amount=100)
+        issue(s,'A2','countersign',refs=[paid_back['id']])
+        self.assertEqual(s.freight_available,{'A':0,'B':220})
+        issue(s,'A2','stage_consignment',term='whole_load',quantity=4)
+        issue(s,'B2','assign_pickup',term='whole_load',quantity=4)
+        s.settle_shift()
+        s.phase(4)
+        s.settle_shift()
+        postings=[(e['amount_paid'],e['authority_released']) for e in s.events if e['kind']=='dispatch_tender_cleared']
+        self.assertEqual(postings,[(0,300),(220,0)])
+        self.assertEqual(s.freight_available,{'A':0,'B':220})
+
     def test_customer_renewal_requires_three_actual_deliveries_and_posts_no_cash(self):
         for windows,expected in [
                 (['whole_load']*3+['cutoff_load'],[3,0]), (['cutoff_load']*3+['whole_load'],[0,3]),
