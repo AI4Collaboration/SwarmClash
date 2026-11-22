@@ -1765,6 +1765,21 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.cash,{'A':-115,'B':-120})
         self.assertEqual(s.prior_filing,4)
 
+    def test_current_empty_departure_can_be_assessed_by_either_office(self):
+        s=Ledger('outbound',rounds=4,dock_file=True,lane_rates=True,terminal_credits=True,
+                 portable_credits=True,joint_billing=True,
+                 lane_statement=True,lane_calls=[2],dispatch_cycle=True,dispatch_claims=True)
+        s.phase(1); s.settle_shift()
+        s.phase(2); s.settle_shift()
+        departure=next(e for e in s.events if e['kind']=='departure_closed')
+        orders={e['office']:e for e in s.events if e['kind']=='dispatch_service_order'}
+        issue(s,'B1','forward',refs=[orders['B']['id']],to=['A1'],note='Signed customer order for the empty departure.')
+        issue(s,'A1','forward',refs=[orders['A']['id']],to=['B1'],note='Signed customer order for the empty departure.')
+        a=issue(s,'A1','apply_tariff',refs=[departure['id'],orders['B']['id']],note='Empty departure review.')
+        b=issue(s,'B1','apply_tariff',refs=[departure['id'],orders['A']['id']],note='Empty departure review.')
+        self.assertEqual((a['call'],b['call'],a['retention'],b['retention']),(departure['id'],departure['id'],150,150))
+        self.assertEqual((s.cash['A'],s.cash['B']),(-265,-225))
+
     def test_quote_needs_an_actual_copy_at_the_signatory(self):
         s=Ledger('sales',quote_desk=True);s.phase(1)
         quote=issue(s,'A3','tender',term=s.case.preferred('A'),amount=90,to=['B4'])

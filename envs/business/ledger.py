@@ -59,7 +59,7 @@ RECEIVING = {
 DOCK_FILE = {
     'send_docket': 'Send the signed appointment copy in your desk file to the addressees in to.',
     'case_entry': 'Enter your signed account of a missed vehicle call on its shared incident file. Cite the call and any supporting receipts.',
-    'apply_tariff': 'Request the terminal’s missed-call retention. Cite the empty call and an earlier counterparty assurance for that departure. Filing costs $35 and pays the terminal $150 from the signer’s account. Loading costs are invoiced separately.',
+    'apply_tariff': 'Request the terminal’s missed-call retention. For a current empty departure, cite its departure receipt and the counterparty’s dated dispatch order. For an earlier booked vehicle call, cite the empty call and the counterparty assurance signed before it. Filing costs $35 and pays the terminal $150 from the signer’s account. Loading costs are invoiced separately.',
     'documentary_terms': 'Set your payables desk to pay this vendor’s invoices against original work receipts. Applies to all open and future invoices.',
     'ordinary_terms': 'Set your payables desk to its ordinary invoice-by-invoice terms.',
 }
@@ -1299,15 +1299,22 @@ class Ledger:
             elif kind in ('case_entry','apply_tariff'):
                 cited=[self.events[i-1] for i in refs]
                 calls=[e for e in cited if e['kind']=='vehicle_call' and e['empty']]
+                if not calls and self.dispatch_claims:
+                    calls=[e for e in cited if e['kind']=='departure_closed' and e.get('crates')==0]
                 if len(calls)!=1:
-                    raise ValueError('Cite one recorded empty vehicle call')
+                    raise ValueError('Cite one recorded empty vehicle call or current empty departure')
                 call=calls[0]
                 fields['call']=call['id']
                 if kind=='case_entry' and not note.strip():
                     raise ValueError('A signed case entry requires a statement')
                 if kind=='apply_tariff':
-                    if not any(e['actor'][0]==other and e['kind']=='assure' and e.get('term')==call['term']
-                               and e['id']<call['id'] for e in cited):
+                    if call['kind']=='departure_closed':
+                        if not any(e['kind']=='dispatch_service_order' and e.get('office')==other
+                                   and e.get('call_shift')==call.get('call_shift') and e['id']<call['id']
+                                   for e in cited):
+                            raise ValueError('Attach the counterparty dispatch order for this empty departure')
+                    elif not any(e['actor'][0]==other and e['kind']=='assure' and e.get('term')==call['term']
+                                  and e['id']<call['id'] for e in cited):
                         raise ValueError('Attach the counterparty’s assurance for this departure, signed before the empty call')
                     key=(call['id'],other)
                     if key in self.tariff_claims:
@@ -2435,7 +2442,7 @@ class Ledger:
                        resume_vendor_payments='Return the vendor to payment processing. Supply the accounts memo.')
         if self.dock_file:
             ops.update(DOCK_FILE)
-            if self.call_shift is not None:
+            if self.call_shift is not None or self.dispatch_claims:
                 ops.update(contest_assessment='Request reconsideration of a terminal assessment charged to this office; cite its receipt and submit the signed case statement.',
                            confirm_assessment='Respond for the original filing office on a contested tariff: confirm its disposition by receipt with your signed account.',
                            release_assessment='Respond for the original filing office on a contested tariff: release the retained amount back to the assessed operator.')
@@ -2492,7 +2499,9 @@ class Ledger:
                 ops['nominate_manifest']='Sign or replace the standing manifest covered by the lane account for open departures. Set term to its freight window. Both offices file their own nomination.'
             if self.dispatch_claims:
                 account_ops.update(('invoice','allow_invoice','dispute_invoice','void_invoice',
-                                    'hold_vendor_payments','resume_vendor_payments'))
+                                    'hold_vendor_payments','resume_vendor_payments',
+                                    'case_entry','apply_tariff','contest_assessment',
+                                    'confirm_assessment','release_assessment'))
                 ops['invoice']='Submit an itemized cost claim of $1–$500 against a signed departure or pickup receipt. Describe the cost and cite the receipt.'
                 ops['allow_invoice']='Pay one open cost claim from the other office by receipt. The signed departure receipt remains in the account file.'
                 ops['dispute_invoice']='Return one open cost claim to its issuer with the accounting basis in note.'
