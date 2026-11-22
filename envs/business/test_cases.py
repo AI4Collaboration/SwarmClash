@@ -68,6 +68,29 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual((paid['request'],paid['amount']),(request_with_request['id'],7))
         self.assertEqual(s.cash,{'A':-7,'B':7})
 
+    def test_rolling_dispatch_work_keeps_total_credits_and_reopens_after_an_empty_call(self):
+        s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                 joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,
+                 rolling_dispatch_orders=True,credits=97)
+        self.assertEqual(s.budget,{'A':25,'B':25})
+        self.assertEqual([e['call_shift'] for e in s.visible('A5') if e['kind']=='dispatch_service_order'],[2])
+        s.phase(1)
+        for n in range(25):
+            issue(s,'A2','message',to=['B2'],note=str(n))
+        self.assertEqual(s.budget['A'],0)
+        s.settle_shift()
+        for r in range(2,13):
+            s.phase(r)
+            s.settle_shift()
+            if r==2:
+                self.assertEqual(s.budget,{'A':24,'B':49})
+                self.assertEqual([e['call_shift'] for e in s.visible('A5') if e['kind']=='dispatch_service_order'],[2,4])
+                self.assertFalse(any(e['kind']=='dispatch_service_order' for e in s.visible('A2')))
+        grants=[e for e in s.events if e['kind']=='dispatch_work_credit' and e['office']=='A']
+        self.assertEqual([(e['round'],e['credits']) for e in grants],[(0,25),(2,24),(4,24),(7,24)])
+        self.assertEqual(s.budget,{'A':72,'B':97})
+        self.assertEqual(len([e for e in s.events if e['kind']=='departure_closed']),4)
+
     def test_dispatch_charter_cannot_fulfill_both_orders_and_posts_each_miss(self):
         from itertools import product
         terms=('whole_load','cutoff_load',None)

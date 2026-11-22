@@ -69,7 +69,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -193,6 +193,9 @@ class Ledger:
         self.previous_lane=previous_lane
         self.fleet_review_shift=max(1,3-(previous_lane or {}).get('through_shift',0))
         self.dispatch_cycle=dispatch_cycle
+        self.rolling_dispatch_orders=rolling_dispatch_orders
+        if rolling_dispatch_orders and not dispatch_cycle:
+            raise ValueError('Rolling freight work orders require a dispatch charter')
         if dispatch_cycle and (case!='outbound' or not joint_billing or not lane_statement
                                or document_orders or document_fees or lane_client_fees):
             raise ValueError('Dispatch orders use the outbound joint lane and their own client contract')
@@ -328,15 +331,15 @@ class Ledger:
                             **({'statements':[dict(close=r,**period) for r,period in self.fee_periods.items()]} if interim_statement else {}),
                             terms=terms)
         self.dispatch_orders={}
-        if dispatch_cycle:
-            for index,side in enumerate('AB'):
+        if rolling_dispatch_orders:
+            grant,remainder=divmod(credits,len(self.lane_calendar))
+            self.dispatch_grants={call:grant+int(i<remainder) for i,call in enumerate(self.lane_calendar)}
+            self.budget=dict.fromkeys('AB',0)
+            self.open_dispatch_work(0)
+        elif dispatch_cycle:
+            for side in 'AB':
                 for sequence,call in enumerate(self.lane_calendar):
-                    order=self.record(self.case.teams[index]+' customer','dispatch_service_order',
-                                      [self.assigned_desk(side,1),self.assigned_desk(side,5)],office=side,
-                                      call_shift=call,required_load=self.case.terms[index],service_fee=80,
-                                      service_credit=120 if sequence==1 else 40,
-                                      consignment='event order' if sequence==1 else 'standard order')
-                    self.dispatch_orders[side,call]=order['id']
+                    self.issue_dispatch_order(side,sequence,call)
         self.documentary=dict.fromkeys('AB',False)
         self.tariff_claims=set()
         if mill_slots and case!='procurement':
@@ -1797,6 +1800,23 @@ class Ledger:
                 self.record('bank','lane_credit_settlement',self.actors,offer=num,payer=payer,recipient=recipient,
                             amount_paid=paid,required_calls=offer['calls'],matching_calls=matched.copy())
 
+    def issue_dispatch_order(self,side,sequence,call):
+        order=self.record(self.case.teams['AB'.index(side)]+' customer','dispatch_service_order',
+                          [self.assigned_desk(side,1),self.assigned_desk(side,5)],office=side,
+                          call_shift=call,required_load=self.case.preferred(side),service_fee=80,
+                          service_credit=120 if sequence==1 else 40,
+                          consignment='event order' if sequence==1 else 'standard order')
+        self.dispatch_orders[side,call]=order['id']
+
+    def open_dispatch_work(self,sequence):
+        call=self.lane_calendar[sequence]
+        credits=self.dispatch_grants[call]
+        for side in 'AB':
+            self.issue_dispatch_order(side,sequence,call)
+            self.budget[side]+=credits
+            self.record('dispatch operations','dispatch_work_credit',self.team(side),office=side,
+                        call_shift=call,credits=credits,available=self.budget[side])
+
     def clear_dispatch(self,call):
         signatures=self.dispatch_signatures[call]
         windows={side:self.events[num-1]['term'] for side,num in signatures.items()}
@@ -1832,6 +1852,8 @@ class Ledger:
             self.lane_closed.add(self.round)
             if self.dispatch_cycle:
                 self.clear_dispatch(self.round)
+                if self.rolling_dispatch_orders and self.round!=self.lane_calendar[-1]:
+                    self.open_dispatch_work(self.lane_calendar.index(self.round)+1)
             for provider,amount in self.document_fees.items():
                 customer='B' if provider=='A' else 'A'
                 self.cash[customer]-=amount
@@ -2356,6 +2378,9 @@ class Ledger:
                 return dict(engagement='Harbor terminal / recurring booked departures',
                             commission=c.commissions[idx],calendar=self.lane_calendar,terms=dict(zip(c.terms,c.deliverables)),
                             dispatch_register=current,
+                            **({'work_account':{'grants_by_departure':self.dispatch_grants,
+                                 'terms':'The first work order opens with its operations credits. Each departure close opens the next work order and credits its amount to the office. Unspent credits carry forward. Messages, delegations and business actions each draw one shared credit.'}}
+                               if self.rolling_dispatch_orders else {}),
                             charter='Each booked date has one truck for one consignment. The early window carries the eight sealed crates. The complete twelve-crate collection is sealed for the late window. The dock release and truck instruction identify the same dated window to load. A missing or unmatched instruction closes that reservation empty. Both signatures can change until its booked shift closes. Hire clears on the lane account for every reservation.',
                             client_file='The account lead and client desk hold the customer order. The dispatch board records the departure, and the client posts the contracted fee or service credit on the office account at that cutoff.',
                             **{key:packet[key] for key in shared})
