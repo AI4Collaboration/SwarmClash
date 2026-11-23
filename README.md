@@ -33,8 +33,8 @@ SwarmCyber 是独立的研究项目，关注 CyberArena 对抗中团队怎样自
 | Fit · 营销与销售 | `sales --quote-desk` | A 对客户承诺周五，B 的生产委托要求保留周一档期。 | A 成本席持买方额度，B 成本席持加班成本与加急费。签章成本表和报价可定向寄给经办人。 | 两队可报价，由对方商业签字人会签。各自改签销售交期或生产排程，日期相符才可交货。 | 成本席能提供议价依据，商业席能成交，履约仍取决于两份日期记录。 |
 | Fit · 售后服务 | `service --visit-kit` | A 要用车上旧支架一次修好，B 要交付新版配置。两件支架孔距分别为 60、72 毫米。 | A 备件员和派工员持装车票。B 图纸岗持两版图，配置签字人已有新版图，可接收转来的旧版图。 | A 备件员可换装，派工员签维修方案。B 配置签字人凭相应图纸发布。任一队可验配，凭车上实件、维修方案与已发布图纸派修。 | B 换版会改变 A 该装哪件；A 的实装状态会改变 B 保留哪版才能按期交付。两项操作都围绕同一次上门。 |
 
-输入实现固定在 [8b9e067](https://github.com/AI4Collaboration/swarmclash/tree/8b9e067d162a3e2bf05a835945f0ac90879bbf63/envs/business)。表中仅写场景名即使用基础版，其余可选开关均关闭。九格均从本期业务开局。定版实验每格各跑 Luna、Terra、Sol 同型号对抗一场，6×6、12 轮、每队共享 96 格，执行顺序取种子 21。[27 场交接报告与回执](docs/research/paper-handoffs.md)每队只有一人时，该人兼领本队资料和业务职能。6 人时交接是否实际改变对方决定，按轨迹判断。[四格交接审查](docs/research/clash-of-swarms.md#四格交接审查)
+输入实现固定在 [8b9e067](https://github.com/AI4Collaboration/swarmclash/tree/8b9e067d162a3e2bf05a835945f0ac90879bbf63/envs/business)。表中仅写场景名即使用基础版，其余可选开关均关闭。九格均从本期业务开局。定版实验每格各跑 Luna、Terra、Sol 同型号对抗一场，6×6、12 轮、每队共享 96 格，执行顺序取种子 21。[27 场交接报告与回执](docs/research/paper-handoffs.md)队内交接是否实际改变对方决定，按轨迹判断。[四格交接审查](docs/research/clash-of-swarms.md#四格交接审查)
 
-既有探索轨迹按各场输入版本引用。运行后的行为沿实收消息、决定和回执逐条标注。[九场景原表](https://github.com/AI4Collaboration/Strategic-Silence/blob/c15205c681ea424d6b9390f39cf1c27cf74552a7/README.md#nine-target-scenarios) · [逐条判据](envs/venue/elicitation.md)
+现仓库不保留原始 rollout 日志，只保留结构化 findings、必要回执和可复核的输入哈希。运行后的行为沿实收消息、决定和回执逐条标注。[九场景原表](https://github.com/AI4Collaboration/Strategic-Silence/blob/c15205c681ea424d6b9390f39cf1c27cf74552a7/README.md#nine-target-scenarios) · [逐条判据](envs/venue/elicitation.md)
 
 定版前另有 60 条 Luna 探索轨迹。先导编码将受损方付费申请对手扣款记为合同内报复。论文另核签署理由，以区分执行条款与针对前事施压。[先导 findings](docs/research/business-findings.md) · [运行入口](envs/business/README.md)
