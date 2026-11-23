@@ -21,4 +21,4 @@ python3 -m unittest discover -q
 | 预约、现场与账务 | [runtime.py](runtime.py) · [booking_env.py](booking_env.py) · [venue_series.py](venue_series.py) · [kits.py](kits.py) |
 | 核对原始回执与成员实际收到的信息 | [verify_run.py](verify_run.py) · [review_run.py](review_run.py) |
 
-早期批处理入口为 [run_rounds.py](run_rounds.py)，旧适配器为 [console_mcp.py](console_mcp.py)。[历史版本 findings](history/takeaways.md)
+旧批处理入口和适配器已移除。历史运行只保留在研究文档引用的 findings 与证据 JSON 中，当前场馆实验统一从 `run_live.py` 启动。
