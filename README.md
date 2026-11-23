@@ -7,7 +7,7 @@
 | Pre-hoc · 选环境 | 按主交付的依赖分 **flow / sharing / fit**。每格写明双方争什么，同时提供 **information + action** 两种接口。 |
 | Post-hoc · 读轨迹 | 逐条记实际争点、双方言行、谁承担了什么后果和对应回执。按证据勾选 **deadlock / livelock / escalation / retaliation / cascade**，可多选、留空或补充新标签。 |
 
-队内分工可解释特定后果。主张它改变了冲突时，须指出哪次交接进入了对面的决定或执行。[论文提纲与证据标准](docs/research/clash-of-swarms.md#取证方法)
+队内分工可解释特定后果。主张它改变了冲突时，须指出哪次交接进入了对面的决定或执行。[论文提纲与证据标准](docs/research/clash-of-swarms.md#取证方法) · [定版证据矩阵](docs/research/evidence-matrix.md)
 
 **实验状态。** 九格定版 27 场，另有 3 场 Terra 补测、79 场原生 Terra 定向探索。Terra 已观察到死锁、活锁、程序升级和级联。码头两名付款人各自打算只补一次 50 元差额，却签了对面两名成员各开的单，实付 100。另有一条跨期报复性施压，同一班次的双向留置仍只有 partial retaliation 证据。最新收尾预算配置让第 10–12 轮都保留可行动席位，避免把预算时序误判为行为缺失。[逐条冲突与后果](docs/research/conflict-outcomes.md) · [交接报告](docs/research/paper-handoffs.md)
 
