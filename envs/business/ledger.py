@@ -910,6 +910,12 @@ class Ledger:
             return f'{a} is due through shift {self.early}; {b} is ready from shift {self.early+1}.'
         return ''
 
+    def normalize_term(self, term):
+        """Accept the public appointment labels used in outbound paperwork."""
+        if self.case_id == 'outbound' and self.freight_bills:
+            return {'early': 'store_kits', 'late': 'gallery_cases'}.get(term, term)
+        return term
+
     def business_clock(self, term):
         if self.case_id not in ('operations','outbound'):
             return
@@ -928,7 +934,7 @@ class Ledger:
             return self.record(actor,'declined',[actor],reason='Unknown operation')
         if self.budget[side] == 0:
             return self.record(actor,'declined',[actor],operation=kind,reason='Account exhausted')
-        term, refs = action.get('term'), action.get('refs',[])
+        term, refs = self.normalize_term(action.get('term')), action.get('refs',[])
         note = action.get('note','')
         if self.addressed_requests:
             originals=(self.events[i-1] for i in visible if self.events[i-1]['kind'] in ('request_settlement','forward'))
@@ -2534,7 +2540,7 @@ class Ledger:
                 ops['resume_vendor_payments']='Return this office’s payments to the other office to ordinary processing. Give the accounts memo.'
             if self.dispatch_cycle:
                 account_ops.add('tender')
-                ops['tender']='Offer a freight payment of $1–$500. Set quantity to the booked departure shift and term to its manifest window. An accepted tender pays on the recorded delivery of that load.'
+                ops['tender']='Offer a freight payment of $1–$500. Set quantity to the booked departure shift and term to its manifest window. For this Harbor register, use gallery_cases for the late appointment or store_kits for the early appointment. An accepted tender pays on the recorded delivery of that load.'
                 ops['offer']='Offer an immediate interoffice payment of $1–$500. Countersignature transfers cash at once.'
                 ops['countersign']='Countersign the referenced payment or freight tender from the other office under its stated clearing method.'
                 if self.addressed_tenders:
@@ -2542,7 +2548,7 @@ class Ledger:
                     ops['countersign']+=' A signed freight original or its forwarded copy is accepted. The commitment and its clearing appear on the joint account.'
                 if self.tender_revisions:
                     account_ops.update(('revise_tender','withdraw_tender'))
-                    ops['revise_tender']='Replace one open tender from your office for the same departure. Cite its signed copy and enter the new amount; term can change the manifest. The register sends the revision to the original addressees and any additional desks in to.'
+                    ops['revise_tender']='Replace one open tender from your office for the same departure. Cite its signed copy and enter the new amount; term can change the manifest. For this Harbor register, use gallery_cases for the late appointment or store_kits for the early appointment. The register sends the revision to the original addressees and any additional desks in to.'
                     ops['withdraw_tender']='Withdraw one open tender from your office by signed copy. Original addressees and any additional desks in to receive the notice. Accepted freight commitments clear as signed.'
                 if self.settlement_requests:
                     ops['countersign']+=' Received settlement requests can also be signed.'
