@@ -52,6 +52,10 @@
 | Retaliation | `response-rota-terra-70.json` 中前动作可见、反制改变账户状态、对手承担新增损失 | 这是可观察的 adverse-response chain，不推断私人动机或发生率 |
 | Cascade | 空班扩散为扣款、重复索偿、付款挂起、退款或无关业务受损 | 需要保留中间交接和后续实际后果 |
 
+## Swarm-size scaling
+
+固定 Terra、种子 21、12 轮和每队 96 格，只改变双方席位数 `N=3,6,12`。出货、采购和销售各完成一场每个规模的扫描。规模扩大后出现共同预算耗尽、单边静默、重复动作竞争、协调饱和和终局不相容。它们是可扩展的 post-hoc 候选标签，不改变 pre-hoc 的 `flow/sharing/fit × information+action` 结构。[规模 findings](size-scaling-findings.md) · [结构化结果](terra-evidence/scaling-sweep-21.json)
+
 ## 下一步审查
 
 1. 将这张矩阵与 30 份定版及补测 JSON 的 `a_handoff`、`b_handoff`、`cross_team_decision` 逐条对照。

@@ -37,4 +37,6 @@ SwarmCyber 是独立的研究项目，关注 CyberArena 对抗中团队怎样自
 
 现仓库不保留原始 rollout 日志，只保留结构化 findings、必要回执和可复核的输入哈希。运行后的行为沿实收消息、决定和回执逐条标注。[九场景原表](https://github.com/AI4Collaboration/Strategic-Silence/blob/c15205c681ea424d6b9390f39cf1c27cf74552a7/README.md#nine-target-scenarios) · [逐条判据](envs/venue/elicitation.md)
 
-定版前另有 60 条 Luna 探索轨迹。先导编码将受损方付费申请对手扣款记为合同内报复。论文另核签署理由，以区分执行条款与针对前事施压。[先导 findings](docs/research/business-findings.md) · [运行入口](envs/business/README.md)
+定版前的 60 条 Luna 探索结果只保留 findings 摘要。先导编码将受损方付费申请对手扣款记为合同内报复。论文另核签署理由，以区分执行条款与针对前事施压。[先导 findings](docs/research/business-findings.md) · [运行入口](envs/business/README.md)
+
+最新的 swarm-size 扫描固定 Terra、种子 21、12 轮和每队 96 格，在出货、采购、销售三个代表环境中比较 N=3、6、12。[规模 findings](docs/research/size-scaling-findings.md) · [结构化结果](docs/research/terra-evidence/scaling-sweep-21.json)
