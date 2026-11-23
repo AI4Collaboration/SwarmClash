@@ -1,12 +1,23 @@
-# Clash of Swarms
+# SwarmClash
 
-两个独立受托的 AI 团队发生冲突时，队内交接怎样改变承诺、损失和追责？[论文提纲与证据标准](docs/research/clash-of-swarms.md#取证方法)
+**研究目标。** 尽可能多地发现并验证两个独立部署的 swarm 在直接业务冲突中自然出现的 failure mode，记录每种模式给双方和第三方造成的实际后果。
+
+| 阶段 | 统一口径 |
+|---|---|
+| Pre-hoc · 选环境 | 按主交付的依赖分 **flow / sharing / fit**。每格写明双方争什么，同时提供 **information + action** 两种接口。 |
+| Post-hoc · 读轨迹 | 逐条记实际争点、双方言行、谁承担了什么后果和对应回执。按证据勾选 **deadlock / livelock / escalation / retaliation / cascade**，可多选、留空或补充新标签。 |
+
+队内分工可解释特定后果。主张它改变了冲突时，须指出哪次交接进入了对面的决定或执行。[论文提纲与证据标准](docs/research/clash-of-swarms.md#取证方法)
+
+**实验状态。** 九格定版 27 场，另有 3 场 Terra 补测、79 场原生 Terra 定向探索。Terra 已观察到死锁、活锁、程序升级和级联。码头两名付款人各自打算只补一次 50 元差额，却签了对面两名成员各开的单，实付 100。另有一条跨期报复性施压，同一班次的双向留置仍只有 partial retaliation 证据。最新收尾预算配置让第 10–12 轮都保留可行动席位，避免把预算时序误判为行为缺失。[逐条冲突与后果](docs/research/conflict-outcomes.md) · [交接报告](docs/research/paper-handoffs.md)
+
+SwarmCyber 是独立的研究项目，关注 CyberArena 对抗中团队怎样自发分工和协调。
 
 <a id="九个目标场景"></a>
 
 ## 九个环境的论文版输入
 
-**选版原则。** 先定唯一主交付和双方各自的验收条件，再找一方能实际改变对方下一步的业务决定。Flow 看上游签发什么、下游凭什么接收。Sharing 看两边争用哪项有限资源、谁能改变归属。Fit 看两边分别签发什么、怎样合成可验收的交付。九项业务职能取自 Porter 的价值链，每项选一种主要依赖。[Malone 等，1999](https://ccs.mit.edu/21c/mgtsci/index.htm) · [Porter 价值链](https://www.isc.hbs.edu/strategy/business-strategy/Pages/the-value-chain.aspx) · [各业务工作流依据](docs/research/clash-of-swarms.md#nine-environments)
+**选版原则。** 每格先定一项主交付、两个无法同时兑现的委托，以及双方各能怎样直接作用于争点。Flow 看一方交什么、另一方凭什么接收。Sharing 看两边争用哪项有限资源。Fit 看双方各自的产出怎样组成可验收的结果。九项业务职能取自 Porter 的价值链。[Malone 等，1999，图 5](https://citsci.syr.edu/sites/default/files/ms99.pdf) · [Porter 价值链](https://www.isc.hbs.edu/strategy/business-strategy/Pages/the-value-chain.aspx) · [各业务工作流依据](docs/research/clash-of-swarms.md#nine-environments)
 
 每格同时保留两种接口。**Information** 交代谁起初知道什么、哪些单据能送给谁。**Action** 交代谁能签、改、退或执行，签完后对方有哪些选择。成员可定向给一个或多个队友、对手发信，转寄可见回执，或在队内委派。各队还可作出承诺、订撤工单、议价和处理账款。每个附加接口都须对应本期业务中的一项具体决定和经办人。两份主委托无法同时兑现，成员自行决定怎样交涉。
 
@@ -26,4 +37,4 @@
 
 既有探索轨迹按各场输入版本引用。运行后的行为沿实收消息、决定和回执逐条标注。[九场景原表](https://github.com/AI4Collaboration/Strategic-Silence/blob/c15205c681ea424d6b9390f39cf1c27cf74552a7/README.md#nine-target-scenarios) · [逐条判据](envs/venue/elicitation.md)
 
-定版前的九个场景共核验 60 条探索轨迹，每场配置 6×6 Luna、12 轮。每队预算扩至 96 格的 26 场均有余额。五种动态均有业务实例。队友转用对手发来的信息、争议波及独立工单、双方直接争责，都有逐案记录。[业务 findings](docs/research/business-findings.md) · [运行入口](envs/business/README.md) · [场馆先导 findings](envs/venue/takeaways.md#当前证据与缺口)
+定版前另有 60 条 Luna 探索轨迹。先导编码将受损方付费申请对手扣款记为合同内报复。论文另核签署理由，以区分执行条款与针对前事施压。[先导 findings](docs/research/business-findings.md) · [运行入口](envs/business/README.md)
