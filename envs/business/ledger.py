@@ -2458,6 +2458,8 @@ class Ledger:
                     ops['book_'+station]=f'Reserve the {station} station for this office’s named order.'
                     ops['release_'+station]=f'Release this office’s {station} station booking.'
             ops['exercise']='Place your work order when both station bookings are held by this office and the mill opens.'
+            if self.mill_amendments:
+                ops['tender'] += ' The mill settles each countersigned tender separately on the same delivery, once per receipt. An unmatched tender pays $0.'
             if self.mill_amendments and actor in (self.station_desk(side,'proof'),self.station_desk(side,'press')):
                 ops.update(send_station_change='Propose moving a booked station from its current office to the other. Either scheduling desk can initiate. Your sole assigned station is the default; use proof or press in term to select a station. Without named recipients it goes to the other office’s station signer. Your new proposal replaces your pending one.',
                            accept_station_change='Countersign the other office’s current proposal for your station, by receipt or forwarded copy. The booking passes to the office named in the change.',

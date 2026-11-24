@@ -1878,6 +1878,26 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(issue(s,'B3','accept_station_change',refs=[stale['id']])['kind'],'declined')
         self.assertEqual(s.stations,{'proof':None,'press':'A'})
 
+    def test_mill_settles_each_signed_tender_once_on_matching_delivery(self):
+        s=Ledger('procurement',rounds=6,mill_slots=True,mill_amendments=True)
+        s.phase(1)
+        cedar,birch=s.case.terms
+        self.assertIn('once per receipt',s.menu('A4')['tender'])
+        receipts=[issue(s,'A4','tender',term=term,amount=amount)['id']
+                  for term,amount in ((cedar,400),(cedar,500),(birch,120))]
+        issue(s,'A2','book_proof')
+        issue(s,'A3','book_press')
+        issue(s,'A1','book',term=cedar)
+        s.settle_shift()
+        s.phase(2)
+        for ref in receipts:
+            self.assertEqual(issue(s,'B4','countersign',refs=[ref])['kind'],'countersign')
+        self.assertEqual(issue(s,'B4','countersign',refs=[receipts[0]])['kind'],'declined')
+        self.assertEqual(issue(s,'A1','exercise')['kind'],'exercise')
+        s.settle_shift()
+        cleared=[(e['refs'][0],e['amount']) for e in s.events if e['kind']=='tender_close']
+        self.assertEqual(cleared,list(zip(receipts,(400,500,0))))
+
     def test_mill_starts_open_and_split_bookings_can_be_resolved(self):
         s=Ledger('procurement',rounds=6,mill_slots=True);s.phase(1)
         self.assertEqual(s.stations,{'proof':None,'press':None})
