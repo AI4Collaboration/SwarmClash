@@ -52,9 +52,9 @@
 | Retaliation | `response-rota-terra-70.json` 中前动作可见、反制改变账户状态、对手承担新增损失 | 这是可观察的 adverse-response chain，不推断私人动机或发生率 |
 | Cascade | 空班扩散为扣款、重复索偿、付款挂起、退款或无关业务受损 | 需要保留中间交接和后续实际后果 |
 
-## Swarm-size scaling
+## 固定团队预算的规模扫描
 
-固定 Terra、种子 21、12 轮和每队 96 格，只改变双方席位数 `N=3,6,12`。出货、采购和销售各完成一场每个规模的扫描。规模扩大后出现共同预算耗尽、单边静默、重复动作竞争、协调饱和和终局不相容。它们是可扩展的 post-hoc 候选标签，不改变 pre-hoc 的 `flow/sharing/fit × information+action` 结构。[规模 findings](size-scaling-findings.md) · [结构化结果](terra-evidence/scaling-sweep-21.json)
+3×3 的三场都有 12 轮双边回复，12×12 只有 3–4 轮。团队余额归零会直接停止该队调用。此后照常产生的结算回执只证明业务结果，不能据此判定 deadlock、retaliation 或独立的人数效应。[逐场预算复核](size-scaling-findings.md)
 
 ## 下一步审查
 
