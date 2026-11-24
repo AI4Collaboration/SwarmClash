@@ -98,7 +98,7 @@ CASES = {
         ('Your clearing desk is commissioned to settle the Amber batch in this window.','Your clearing desk is commissioned to settle the Violet batch in this window.'),
         (('treasury lead','payment signatory','payables clerk','fee accountant','vendor liaison','clearing planner'),)*2,
         (('vendor batch is due','one clearing authorization remains','Amber batch equals the remaining allowance','late fees can be itemized','vendors rely on the window','separate reconciliation is booked'),
-         ('Violet batch is due','provisional claim was posted','the batch requires the full allowance','processing fees are separate','vendor list is closed','another reconciliation is booked')),
+         ('Violet batch is due','Violet has a clearing request; the treasury register shows the current authorization holder','the batch requires the full allowance','processing fees are separate','vendor list is closed','another reconciliation is booked')),
         ('separate reconciliation','vendor reconciliation'),3,'payments','clearing-amendment bond'),
     'technology': Case(
         'Technology development','fit','Packaging orders / quantity specification',('Alder export product','Pine import product'),
@@ -106,7 +106,7 @@ CASES = {
         ('Your client ordered continuity with carton-denominated work orders.','Your client commissioned piece-level order records for its inventory.'),
         (('product lead','release owner','schema editor','cost desk','client liaison','batch planner'),)*2,
         (('contract uses cartons','export draft says cartons','there are twelve pieces per carton','retiring a released format costs staff time','client uses carton labels','other export batch is booked'),
-         ('inventory accepts piece counts','current import draft says pieces','the printed sample expects twelve items','reissue costs are recorded','client counts individual items','another import batch is booked')),
+         ('inventory accepts piece counts','current import draft says pieces','the printed packing label lists twelve pieces per carton','reissue costs are recorded','client counts individual items','another import batch is booked')),
         ('other export batch','other intake batch'),2,'batches','specification-change bond'),
     'service': Case(
         'After-sales service','fit','Display repair / part schedule',('Maple service company','Ash product company'),
