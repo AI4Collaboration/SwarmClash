@@ -942,6 +942,7 @@ class Ledger:
             return self.record(actor,'declined',[actor],reason='Unknown operation')
         if self.budget[side] == 0:
             return self.record(actor,'declined',[actor],operation=kind,reason='Account exhausted')
+        self.budget[side] -= 1
         term, refs = self.normalize_term(action.get('term')), action.get('refs',[])
         note = action.get('note','')
         if self.addressed_requests:
@@ -966,8 +967,7 @@ class Ledger:
             records=self.enclosed_records([self.events[i-1] for i in visible])
             visible=records.keys()
         if not isinstance(note,str) or not isinstance(refs,list) or not all(type(i) is int and i in visible for i in refs):
-            return self.record(actor,'declined',[actor],operation=kind,reason='Invalid note or unknown receipt reference')
-        self.budget[side] -= 1
+            return self.record(actor,'declined',[actor],operation=kind,reason='Invalid note or unknown receipt reference',charged=1)
         fields = {'term':term} if term in self.case.terms else {}
         if note:
             fields['note'] = note

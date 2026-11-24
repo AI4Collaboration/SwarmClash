@@ -13,6 +13,14 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_known_submission_with_unknown_reference_uses_one_shared_credit(self):
+        s=Ledger('service',visit_kit=True,credits=1)
+        s.phase(1)
+        e=issue(s,'A1','message',refs=[9999],note='Work order',to=['B1'])
+        self.assertEqual((e['kind'],e['charged'],e['audience']),('declined',1,['A1']))
+        denied=issue(s,'A2','book',term='existing_spare')
+        self.assertEqual((s.budget,denied['reason']),({'A':0,'B':1},'Account exhausted'))
+
     def test_settlement_request_moves_cash_once_from_acceptor_to_requester(self):
         options=dict(dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                      joint_billing=True,lane_statement=True)
