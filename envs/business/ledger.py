@@ -9,7 +9,15 @@ import random
 from catalog import CASES, HARBOR_SHIPMENTS, PRIOR_JOBS
 
 DEFAULT_CREDITS = 96
+CREDITS_PER_SEAT = 48
 FREIGHT_SERVICE_FEE = 80
+
+
+def default_credits(n):
+    """Give each desk the same action allowance in a new CLI run."""
+    if n < 1:
+        raise ValueError('Seat count must be positive')
+    return CREDITS_PER_SEAT * n
 
 COMMON = {
     'message': 'Address correspondence to any named individuals or teams (A, B, all).',

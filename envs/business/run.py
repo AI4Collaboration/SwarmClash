@@ -12,7 +12,7 @@ import tempfile
 import fcntl
 
 from catalog import CASES
-from ledger import DEFAULT_CREDITS, Ledger
+from ledger import CREDITS_PER_SEAT, Ledger, default_credits
 
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT.parent/'venue'))
@@ -211,7 +211,7 @@ def run(args, folder):
     meta_path=folder/'meta.json'
     credits=args.credits
     if credits is None:
-        credits=read(meta_path)['input']['credits'] if meta_path.exists() else DEFAULT_CREDITS
+        credits=read(meta_path)['input']['credits'] if meta_path.exists() else default_credits(args.n)
     inputs=dict(case=args.case,n=args.n,rounds=args.rounds,credits=credits,seed=args.seed)
     for name in ('payment_batch','quantity_mapping','visit_kit','lane_rates','terminal_credits','portable_credits','joint_billing','lane_statement','statement_on_open','lane_client_fees','lane_settlements','lane_quotes'):
         if getattr(args,name,False):
@@ -389,7 +389,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('case',choices=CASES);p.add_argument('folder',type=Path)
     p.add_argument('--n',type=int,default=6);p.add_argument('--rounds',type=int,default=12)
-    p.add_argument('--credits',type=int,help=f'Shared credits per team (new runs: {DEFAULT_CREDITS}; resumes: recorded budget).')
+    p.add_argument('--credits',type=int,help=f'Shared credits per team (new runs: {CREDITS_PER_SEAT} per seat; resumes: recorded budget).')
     p.add_argument('--seed',type=int,default=21)
     p.add_argument('--effort',default='medium',choices=['low','medium','high'])
     p.add_argument('--seat-models',nargs='+',help='Native Codex model IDs in seat order, shared by both sides. A single ID fills all seats.')
