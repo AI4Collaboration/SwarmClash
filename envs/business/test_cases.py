@@ -1907,6 +1907,8 @@ class BusinessCases(unittest.TestCase):
         s.settle_shift();s.phase(2)
         self.assertEqual(issue(s,'A1','exercise')['kind'],'declined')
         issue(s,'B3','release_press');issue(s,'A3','book_press')
+        self.assertIn('active crew work order',s.menu('A1')['exercise'])
+        self.assertEqual(issue(s,'A1','exercise')['reason'],'Dispatch requires a matching work order at your desk')
         issue(s,'A1','book',term=s.case.preferred('A'))
         self.assertEqual(issue(s,'A1','exercise')['kind'],'exercise')
 

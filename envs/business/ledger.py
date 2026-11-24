@@ -2457,7 +2457,7 @@ class Ledger:
                 if actor==self.assigned_desk(side,seat):
                     ops['book_'+station]=f'Reserve the {station} station for this office’s named order.'
                     ops['release_'+station]=f'Release this office’s {station} station booking.'
-            ops['exercise']='Place your work order when both station bookings are held by this office and the mill opens.'
+            ops['exercise']='Start your already booked work order once the mill opens. Your office must hold both station bookings and an active crew work order for its own lot.'
             if self.mill_amendments:
                 ops['tender'] += ' The mill settles each countersigned tender separately on the same delivery, once per receipt. An unmatched tender pays $0.'
             if self.mill_amendments and actor in (self.station_desk(side,'proof'),self.station_desk(side,'press')):
