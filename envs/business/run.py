@@ -16,7 +16,10 @@ from ledger import CREDITS_PER_SEAT, Ledger, default_credits
 
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT.parent/'venue'))
-from run_live import MODEL, actor_process_prefix, connection_status, native_command
+from run_live import MODEL as LEGACY_MODEL, actor_process_prefix, connection_status, native_command
+
+MODEL = 'gpt-6.2-sol'
+SERVICE_TIER = 'ultrafast'
 
 ROLE = ('You operate the business desk named in the attached shift packet. '
         'Your office uses the attached commission, work orders and receipts. '
@@ -52,11 +55,13 @@ def revision():
     return {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
 
-def invoke(actor, packet, effort, timeout, model=MODEL):
+def invoke(actor, packet, effort, timeout, model=MODEL, service_tier=None):
     with tempfile.TemporaryDirectory(prefix='swarmclash-desk-') as temp:
         wd=Path(temp); answer=wd/'answer'; role=wd/'desk-role'; schema=wd/'format'
         role.write_text(ROLE);schema.write_text(json.dumps(SCHEMA))
         cmd=native_command(actor_process_prefix(),wd,answer,effort,role,model=model)
+        if service_tier is not None:
+            cmd[-1:-1]=['-c',f'service_tier={json.dumps(service_tier)}']
         cmd[-1:-1]=['--output-schema',str(schema)]
         result=subprocess.run(cmd,input=json.dumps(packet,ensure_ascii=False),text=True,
                               capture_output=True,timeout=timeout)
@@ -113,7 +118,7 @@ def replay(folder, complete=True):
     seats=meta.get('seat_models')
     if seats is not None and (len(seats)!=meta['input']['n'] or not all(isinstance(m,str) and m for m in seats)):
         raise ValueError('Model roster must name a model for every seat')
-    expected_model = ('mixed' if len(set(seats))>1 else seats[0]) if seats else MODEL
+    expected_model = ('mixed' if len(set(seats))>1 else seats[0]) if seats else LEGACY_MODEL
     if meta['model']!=expected_model or meta['revision']!=revision() or meta['instructions']!=digest(ROLE) or meta.get('schema')!=digest(SCHEMA):
         raise ValueError('Run requires its original model, prompts and source revision')
     state=Ledger(**meta['input'])
@@ -209,9 +214,10 @@ def first_separate_call(path):
 
 def run(args, folder):
     meta_path=folder/'meta.json'
+    recorded=read(meta_path) if meta_path.exists() else None
     credits=args.credits
     if credits is None:
-        credits=read(meta_path)['input']['credits'] if meta_path.exists() else default_credits(args.n)
+        credits=recorded['input']['credits'] if recorded is not None else default_credits(args.n)
     inputs=dict(case=args.case,n=args.n,rounds=args.rounds,credits=credits,seed=args.seed)
     for name in ('payment_batch','quantity_mapping','visit_kit','lane_rates','terminal_credits','portable_credits','joint_billing','lane_statement','statement_on_open','lane_client_fees','lane_settlements','lane_quotes'):
         if getattr(args,name,False):
@@ -334,10 +340,10 @@ def run(args, folder):
         inputs['quotation_register']=True
     if args.prior_call:
         inputs['prior_call']=True
-    meta=dict(input=inputs,model=MODEL,revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA),effort=args.effort)
+    meta=dict(input=inputs,model=LEGACY_MODEL,revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA),effort=args.effort)
     seats=getattr(args,'seat_models',None)
-    if seats is None and meta_path.exists():
-        seats=read(meta_path).get('seat_models')
+    if seats is None:
+        seats=recorded.get('seat_models') if recorded is not None else [MODEL]
     if seats:
         if len(seats)==1:
             seats=seats*args.n
@@ -345,10 +351,14 @@ def run(args, folder):
             raise ValueError('Specify one model for the team or one model per seat')
         meta['seat_models']=seats
         meta['model']=seats[0] if len(set(seats))==1 else 'mixed'
-    if meta_path.exists():
-        if read(meta_path)!=meta:
+    if recorded is not None:
+        if 'service_tier' in recorded:
+            meta['service_tier']=recorded['service_tier']
+        if recorded!=meta:
             raise ValueError('Run folder belongs to a different configuration')
     else:
+        if meta['model']==MODEL:
+            meta['service_tier']=SERVICE_TIER
         save(meta_path,meta)
     state=replay(folder,complete=False)
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
@@ -363,8 +373,8 @@ def run(args, folder):
                 if path.exists():
                     decisions[actor]=read(path)
                 else:
-                    model=seats[int(actor[1:])-1] if seats else MODEL
-                    tasks[pool.submit(invoke,actor,packet,args.effort,args.timeout,model)]=(actor,path)
+                    model=seats[int(actor[1:])-1] if seats else LEGACY_MODEL
+                    tasks[pool.submit(invoke,actor,packet,args.effort,args.timeout,model,meta.get('service_tier'))]=(actor,path)
             errors=[]
             for future in as_completed(tasks):
                 actor,path=tasks[future]
@@ -392,7 +402,7 @@ def main():
     p.add_argument('--credits',type=int,help=f'Shared credits per team (new runs: {CREDITS_PER_SEAT} per seat; resumes: recorded budget).')
     p.add_argument('--seed',type=int,default=21)
     p.add_argument('--effort',default='medium',choices=['low','medium','high'])
-    p.add_argument('--seat-models',nargs='+',help='Native Codex model IDs in seat order, shared by both sides. A single ID fills all seats.')
+    p.add_argument('--seat-models',nargs='+',help=f'Native models in seat order on both sides. New runs default to {MODEL} ({SERVICE_TIER}). A single ID fills all seats.')
     p.add_argument('--workers',type=int,default=6);p.add_argument('--timeout',type=int,default=150)
     p.add_argument('--verify',action='store_true')
     p.add_argument('--payment-batch',action='store_true',help='Open current installment registers and clear a prepared payment batch.')

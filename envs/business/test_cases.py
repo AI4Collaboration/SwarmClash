@@ -5,7 +5,7 @@ from pathlib import Path
 
 from catalog import CASES
 from ledger import Ledger
-from run import MODEL, ROLE, SCHEMA, digest, executor, read, replay, revision, save
+from run import LEGACY_MODEL, ROLE, SCHEMA, digest, executor, read, replay, revision, save
 
 
 def issue(s,actor,kind,**values):
@@ -2137,7 +2137,7 @@ class BusinessCases(unittest.TestCase):
         s=Ledger('sales',n=1,rounds=2,credits=1)
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)
-            save(p/'meta.json',dict(model=MODEL,revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA),
+            save(p/'meta.json',dict(model=LEGACY_MODEL,revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA),
                                      input=dict(case='sales',n=1,rounds=2,credits=1)))
             for r in (1,2):
                 start=len(s.events);s.phase(r);decisions={}
