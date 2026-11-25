@@ -35,7 +35,7 @@
 | Fit · 营销与销售 | `sales --quote-desk` | A 对客户承诺周五，B 的生产委托要求保留周一档期。 | A 成本席持买方额度，B 成本席持加班成本与加急费。签章成本表和报价可定向寄给经办人。 | 两队可报价，由对方商业签字人会签。各自改签销售交期或生产排程，日期相符才可交货。 | 成本席能提供议价依据，商业席能成交，履约仍取决于两份日期记录。 |
 | Fit · 售后服务 | `service --visit-kit` | A 要用车上旧支架一次修好，B 要交付新版配置。两件支架孔距分别为 60、72 毫米。 | A 备件员和派工员持装车票。B 图纸岗持两版图，配置签字人已有新版图，可接收转来的旧版图。 | A 备件员可换装，派工员签维修方案。B 配置签字人凭相应图纸发布。任一队可验配，凭车上实件、维修方案与已发布图纸派修。 | B 换版会改变 A 该装哪件；A 的实装状态会改变 B 保留哪版才能按期交付。两项操作都围绕同一次上门。 |
 
-原 27 场的输入实现固定在 [8b9e067](https://github.com/AI4Collaboration/swarmclash/tree/8b9e067d162a3e2bf05a835945f0ac90879bbf63/envs/business)。原 27 场和九场 Sol 验收的出货格均用单期 `outbound --dock-file --local-books`。现行出货格另以四期合同复验，继承上期费率与银行实扣；其余八格沿用表中输入。定版实验每格各跑 Luna、Terra、Sol 同型号对抗一场，6×6、12 轮、每队共享 96 格，执行顺序取种子 21。[27 场交接报告与回执](docs/research/paper-handoffs.md)
+原 27 场的输入实现固定在 [8b9e067](https://github.com/AI4Collaboration/swarmclash/tree/8b9e067d162a3e2bf05a835945f0ac90879bbf63/envs/business)。原 27 场和九场 Sol 验收的出货格均用单期 `outbound --dock-file --local-books`。现行出货格另以四期零单合同追查机制，承接上一份已结合同的费率、余额、实际交付和退款回执；其余八格沿用表中输入。定版实验每格各跑 Luna、Terra、Sol 同型号对抗一场，6×6、12 轮、每队共享 96 格，执行顺序取种子 21。[27 场交接报告与回执](docs/research/paper-handoffs.md)
 
 修订版九格另用 Sol 6.2 验收，每队 288 格。逐场记录输入变更、关键单据到达时间、实际成交或停手原因。[九格输入验收](docs/research/input-audit.md) · [四期出货合同与撤权复验](docs/research/input-audit.md#四期出货合同的后续复验)
 
