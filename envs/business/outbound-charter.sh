@@ -14,4 +14,4 @@ exec python3 -B "$business/run.py" outbound "$1" \
     --lane-calls 2 5 8 11 --dispatch-cycle --distinct-consignments \
     --volume-contract --funded-freight --dispatch-rota --dispatch-claims --operator-indemnity \
     --space-exchange --standing-clearances --exclusive-award --staggered-offices \
-    --consolidated-calls --operating-concession
+    --consolidated-calls --operating-concession --first-delivery-tiebreak

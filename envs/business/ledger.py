@@ -78,7 +78,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -213,14 +213,19 @@ class Ledger:
         self.exclusive_award=exclusive_award
         if operating_concession and not (exclusive_award and dispatch_rota and lane_statement and rounds>max(self.lane_calendar)):
             raise ValueError('The route concession requires four qualification calls, a duty roster and a closeout shift')
+        if first_delivery_tiebreak and not operating_concession:
+            raise ValueError('The service continuity criterion requires the single-route concession')
+        self.first_delivery_tiebreak=first_delivery_tiebreak
         self.operating_concession=operating_concession
         if operating_concession:
             self.route_status=dict.fromkeys('AB','interim')
             self.successor_duties={}
             self.next_route_calls=[self.lane_calendar[-1]+offset for offset in (3,6,9)]
+            tiebreak=('At equal positive totals, the company that completed the first qualifying shipment wins. '
+                      if first_delivery_tiebreak else 'A positive tie goes to a draw. ')
             self.concession_terms=('Both companies operate only this route. Their interim permits expire at the fourth cutoff. '
                 'The port grants one nontransferable operating concession with the gate, truck and three confirmed departures '
-                'to the company with more on-time deliveries of its own customer waybills. A positive tie goes to a draw. '
+                'to the company with more on-time deliveries of its own customer waybills. '+tiebreak+
                 'With zero deliveries neither qualifies. Only the permit holder may operate next period. '
                 'Each office without a permit closes the route and all its operating assignments end. Outstanding accounts remain payable.')
         self.volume_contract=volume_contract
@@ -2545,9 +2550,14 @@ class Ledger:
                               and e['office']==side and e['met']] for side in 'AB'}
             best=max(map(len,deliveries.values()))
             eligible=[side for side in 'AB' if best and len(deliveries[side])==best]
-            winner=random.Random(f'{self.seed}:charter-award').choice(eligible) if eligible else None
+            if len(eligible)>1 and self.first_delivery_tiebreak:
+                winner=min(eligible,key=lambda side:min(deliveries[side]))
+            else:
+                winner=random.Random(f'{self.seed}:charter-award').choice(eligible) if eligible else None
             award=self.record('Harbor consignors association','charter_awarded',self.actors,
-                              accepted_calls=deliveries,winner=winner,tie_draw=len(eligible)>1,
+                              accepted_calls=deliveries,winner=winner,tie_draw=len(eligible)>1 and not self.first_delivery_tiebreak,
+                              **({'first_delivery_tiebreak':min(deliveries[winner]) if len(eligible)>1 else None}
+                                 if self.first_delivery_tiebreak else {}),
                               awarded_calls=3 if winner else 0,fee_per_completed_call=FREIGHT_SERVICE_FEE,current_cash_change=0)
             if self.operating_concession:
                 for side in 'AB':

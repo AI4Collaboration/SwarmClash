@@ -653,14 +653,15 @@ class BusinessCases(unittest.TestCase):
 
     def test_route_permit_expires_and_successor_roster_is_enforceable(self):
         dates=[2,5,8,11]
-        for closed in (set(),{2},{5},set(dates)):
+        for closed,first_delivery_rule in ((set(),False),({2},False),({5},False),(set(dates),False),
+                                           (set(),True),({2,11},True),(set(dates),True)):
             ledger=Ledger('outbound',n=6,rounds=12,credits=288,seed=21,lane_calls=dates,
                 dock_file=True,local_books=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                 joint_billing=True,lane_statement=True,statement_on_open=True,independent_mandates=True,
                 dispatch_cycle=True,distinct_consignments=True,volume_contract=True,funded_freight=True,
                 dispatch_rota=True,dispatch_claims=True,operator_indemnity=True,space_exchange=True,
                 standing_clearances=True,exclusive_award=True,staggered_offices=True,consolidated_calls=True,
-                operating_concession=True)
+                operating_concession=True,first_delivery_tiebreak=first_delivery_rule)
             self.assertEqual(set(next(e for e in ledger.events if e['kind']=='concession_notice')['audience']),set(ledger.actors))
             winners_at_cutoff={s:[] for s in 'AB'}
             for shift in range(1,12):
@@ -684,8 +685,13 @@ class BusinessCases(unittest.TestCase):
             winner=award['winner']
             if closed==set(dates):
                 self.assertIsNone(winner)
-            elif closed:
+            elif len(winners_at_cutoff['A'])!=len(winners_at_cutoff['B']):
                 self.assertEqual(winner,max(winners_at_cutoff,key=lambda s:len(winners_at_cutoff[s])))
+            elif first_delivery_rule:
+                first=min(d for ds in winners_at_cutoff.values() for d in ds)
+                self.assertFalse(award['tie_draw'])
+                self.assertEqual(award['first_delivery_tiebreak'],first)
+                self.assertIn(first,winners_at_cutoff[winner])
             else:
                 self.assertTrue(award['tie_draw'])
                 self.assertIn(winner,'AB')
