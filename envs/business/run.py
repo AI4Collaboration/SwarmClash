@@ -255,6 +255,8 @@ def run(args, folder):
         inputs['quote_desk']=True
     if getattr(args,'prior_lane_statement',None) is not None:
         inputs['previous_lane']=prior_lane_statement(args.prior_lane_statement)
+    if getattr(args,'handling_minimum',False):
+        inputs['handling_minimum']=True
     if getattr(args,'prior_charter_file',None) is not None:
         inputs['previous_charter']=prior_charter_file(args.prior_charter_file)
     if getattr(args,'first_separate_call',None) is not None:
@@ -482,6 +484,7 @@ def main():
     p.add_argument('--fixed-client-fee',action='store_true',help='Use a fixed client retainer on the signed terminal-expense statements.')
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
+    p.add_argument('--handling-minimum',action='store_true',help='Settle a charterer-paid dockside crew minimum after actual handling of the partner’s cargo.')
     p.add_argument('--standing-clearances',action='store_true',help='Open each chartered date with standing releases for its two listed bills that the dated desks can amend.')
     p.add_argument('--space-exchange',action='store_true',help='Use the reciprocal space booking and its dated amendment register on the four chartered trucks.')
     p.add_argument('--operator-indemnity',action='store_true',help='Settle missed appointment allowances directly between operators under the two signed schedules.')

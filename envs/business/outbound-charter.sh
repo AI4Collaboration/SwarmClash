@@ -13,4 +13,4 @@ exec python3 -B "$business/run.py" outbound "$1" \
     --joint-billing --lane-statement --statement-on-open --independent-mandates \
     --prior-charter-file "$business/../../docs/research/sol-freight/operator-indemnity-sol-21.json" \
     --lane-calls 2 5 8 10 --dispatch-cycle --distinct-consignments \
-    --volume-contract --funded-freight --dispatch-rota --dispatch-claims --operator-indemnity --space-exchange --standing-clearances
+    --volume-contract --funded-freight --dispatch-rota --dispatch-claims --operator-indemnity --space-exchange --standing-clearances --handling-minimum
