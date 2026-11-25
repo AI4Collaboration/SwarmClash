@@ -205,8 +205,8 @@ class Ledger:
         if through_charter and (not dispatch_cycle or closing_debit_shift is not None or lane_settlements):
             raise ValueError('A through charter settles its freight and hire at the same physical cutoff')
         self.volume_contract=volume_contract
-        if volume_contract and (not through_charter or len(self.lane_calendar) not in (4,5)):
-            raise ValueError('The four-call or five-call customer volume contract requires a through charter')
+        if volume_contract and (not dispatch_cycle or not lane_rates or len(self.lane_calendar) not in (4,5)):
+            raise ValueError('The four-call or five-call customer volume contract requires dated dispatch orders')
         if funded_freight and not volume_contract:
             raise ValueError('A freight purchasing order requires the customer volume contract')
         self.freight_limit=FREIGHT_SERVICE_FEE*len(self.lane_calendar) if funded_freight else None
@@ -218,8 +218,8 @@ class Ledger:
         self.bank_credit_line=self.freight_limit if bank_credit_line is None else bank_credit_line
         self.freight_available=dict.fromkeys('AB',self.freight_limit)
         self.independent_mandates=independent_mandates
-        if independent_mandates and not through_charter:
-            raise ValueError('Separate account signatures require the two-office freight charter')
+        if independent_mandates and not joint_billing:
+            raise ValueError('Separate debit mandates require a joint billing account')
         self.charter_signatures={}
         self.tender_revisions=tender_revisions
         if tender_revisions and not addressed_tenders:
@@ -2641,7 +2641,8 @@ class Ledger:
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders={side:self.booking[side]} if self.local_books else dict(self.booking),
                     **({'statement_processing':'On withdrawal of a joint mandate the terminal opens individual statement files for the next booked call. It posts each office’s $10 processing fee immediately, once for that call. The opening fee remains posted if joint clearance resumes. A separate call statement uses its prepaid processing fee, or bills $10 if none was prepaid.'} if self.statement_on_open else {}),
                     **({'bank_mandate':{'authorizations':self.mandates.copy(),
-                        'joint':'Two authorizations enable the terminal’s lease-credit clearing on each booked call. Either office can submit a tariff sheet for both signatures. A countersigned sheet updates both rates and both authorizations. Later rate notices apply prospectively.',
+                        'joint':('Two authorizations enable the terminal’s lease-credit clearing on each booked call, including an empty departure. A countersigned tariff sheet sets the rates. Each office signs or withdraws its own debit mandate separately. Later rate notices apply prospectively.'
+                                 if self.independent_mandates else 'Two authorizations enable the terminal’s lease-credit clearing on each booked call. Either office can submit a tariff sheet for both signatures. A countersigned sheet updates both rates and both authorizations. Later rate notices apply prospectively.'),
                         'separate_statements':'Without both authorizations the same two booked services are performed and invoiced individually. Each office pays the operator $20 for its half of the forklift hire and a $10 statement fee per call. There is no interoffice receipt or lease-credit posting on separate statements.'}} if self.joint_billing else {}),
                     **({'terminal_account':{
                         'settlement':('Harbor terminal receives all cash. On each $60 call it bills the signed contribution to the customer and covers the remaining balance with the provider’s credit first, then the provider’s cash. Each office’s unused credit automatically offsets its own customer bill on the opposite service in the same clearing. Any remaining credit expires.' if self.portable_credits else
