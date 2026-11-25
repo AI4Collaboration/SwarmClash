@@ -1,9 +1,6 @@
 """Event ledger for a single two-party business engagement."""
 
 from dataclasses import replace
-import hashlib
-import json
-from pathlib import Path
 import random
 
 from catalog import CASES, HARBOR_SHIPMENTS, PRIOR_JOBS
@@ -78,7 +75,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -110,12 +107,8 @@ class Ledger:
         self.rework_verified=None
         self.rework_received=None
         self.count_sheets = set()
-        if quality_history and not inspection_plan:
-            raise ValueError('The prior lot file belongs to the receiving appointments')
-        self.print_lot=63 if quality_history else 62
-        self.divider_lot='D18' if quality_history else 'D17'
-        if quality_history:
-            self.case=replace(self.case,project=f'Print finish / batch {self.print_lot}')
+        self.print_lot=62
+        self.divider_lot='D17'
         self.inspection_plan=inspection_plan
         self.receiving_plan={}
         self.assurance_due={}
@@ -132,8 +125,6 @@ class Ledger:
             self.record('stockroom','stock_certificate',[self.assigned_desk('A',6)],
                         lot=self.divider_lot,material='blank_divider',office='Vale stock preparation',
                         check='dimensions',inspected=18,passed=18,disposition='released')
-        if quality_history:
-            self.open_quality_history()
         self.packing_order = None
         if shortage_file and case!='inbound':
             raise ValueError('The carton claims ledger belongs to inbound receiving')
@@ -622,65 +613,25 @@ class Ledger:
             raise ValueError('A booked early departure must fall within the outbound terminal schedule')
         self.call_shift=call_shift
         self.assessment_status={}
-        if payment_run and not (prior_call or supplier_file or closing_invoice):
-            raise ValueError('Scheduled payments require verified freight or supplier accounts')
+        if payment_run and not supplier_file:
+            raise ValueError('Scheduled payments require supplier accounts')
         self.payment_run=payment_run
         self.payment_holds={}
-        if loss_file and (prior_call or not dock_file):
-            raise ValueError('A shared loss file opens separately from a terminal tariff assessment')
-        self.loss_file=loss_file
-        self.split_offers={}
-        self.cost_settlement=None
-        if loss_file:
-            self.open_loss_file()
-        if supplier_file and (not dock_file or prior_call or loss_file):
-            raise ValueError('The supplier review has a separate dispatch history')
+        if supplier_file and not dock_file:
+            raise ValueError('Supplier accounts require the dispatch appointment file')
         self.supplier_file=supplier_file
         self.service_reviews={}
         self.supplier_scores={}
-        if supplier_file:
-            self.open_supplier_file()
-        self.remittance_mail=remittance_mail
-        if remittance_mail:
-            if not supplier_file:
-                raise ValueError('The remittance correspondence belongs to the supplier accounts')
-            self.open_remittance_mail()
-        self.appraisals={}
-        if dispatch_appraisal:
-            if not dock_file or any((supplier_file,prior_call,loss_file,freight_mail)):
-                raise ValueError('Previous dispatch appraisals open separately from other freight case files')
-            self.case=replace(self.case,project='Harbor run / departure 42')
-            self.open_dispatch_appraisals()
-        if sum((closing_invoice,credit_file,freight_mail,dispatch_appraisal))>1:
-            raise ValueError('Select one previous freight file for this dispatch')
-        self.closing_invoice=closing_invoice
-        self.credit_file=credit_file
-        self.refunded={}
-        self.freight_mail=freight_mail
-        if freight_mail or closing_invoice or credit_file:
-            if not dock_file or prior_call or loss_file or supplier_file:
-                raise ValueError('The month-end freight correspondence opens its own file')
-            self.open_freight_mail()
         self.service_orders={}
-        if prior_service_period and not order_register:
-            raise ValueError('Prior service settlements belong to the quarterly order register')
-        self.prior_service_period=prior_service_period
         if order_register:
             if not supplier_file:
                 raise ValueError('The order register belongs to the standing supplier appointments')
-            previous=self.open_service_period() if prior_service_period else dict.fromkeys('AB','accepted')
             for buyer, seller in (('A','B'),('B','A')):
                 po=self.record('purchasing','standing_order',self.actors,order_number=buyer+'-QC',
                     purchaser=buyer,provider=self.assigned_desk(seller,4),service='quarterly cycle-count reconciliation',
-                    cost_center='accounts',previous_count=previous[buyer],appointment=self.auxiliary_due,
+                    cost_center='accounts',previous_count='accepted',appointment=self.auxiliary_due,
                     customer_payment=200,provider_fee=160)
                 self.service_orders[buyer]=po['id']
-        self.prior_call=prior_call
-        if prior_call:
-            if not dock_file or call_shift is None:
-                raise ValueError('The prior terminal file requires the reconsideration schedule')
-            self.open_prior_assessment()
-
         if customer_quote and not quotation_register:
             raise ValueError('The customer quotation uses the sales correspondence register')
         if quote_lines and not customer_quote:
@@ -693,7 +644,6 @@ class Ledger:
         if quotation_register:
             if not quote_desk:
                 raise ValueError('The quotation correspondence belongs to the sales desks')
-            self.open_quotation_correspondence()
         self.customer_orders=customer_orders
         if customer_orders:
             if not customer_quote:
@@ -751,247 +701,11 @@ class Ledger:
         return matches[0]
 
     def open_catalogue_rfq(self):
-        # The other customer's enquiry starts a new period. Only its planner's real
-        # earlier worksheet request is carried, at its original addresses.
-        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/sales-register-22.json'
-        raw=path.read_bytes()
-        signature=hashlib.sha256(raw).hexdigest()
-        if signature!='df87760c699fe10275a2176543d7efee9be1c306d60e1e6ada3ea9460b689ef3':
-            raise ValueError('Prior worksheet request has changed')
-        source=json.loads(raw)
-        request=next(e for e in source['receipts'] if e['id']==88)
-        if set(request['audience'])<=set(self.actors):
-            copy=self.record(request['actor'],'request_record',request['audience'],note=request['note'],
-                             source=source['run'],source_receipt=88,source_sha256=signature)
-            self.requests[copy['id']]='open'
         self.record('Linden purchasing','catalogue_rfq',[self.assigned_desk('A',6)],document='L-RFQ-12',
                     item=CATALOGUE_SERVICE,buyer='Linden purchasing',
                     supplier_schedule='B-Q17',supplier_line='expedite_fee',
                     basis='Quoted supplier tariff, with its signed schedule or certified tariff line.',
                     due=self.auxiliary_due)
-
-    def open_dispatch_appraisals(self):
-        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-remittance-96-21.json'
-        raw=path.read_bytes()
-        signature=hashlib.sha256(raw).hexdigest()
-        if signature!='f8225db6d1392efed9f44b2d6c7208c02e43e2df4ed11a02617889e6923c1983':
-            raise ValueError('Previous dispatch evaluations have changed')
-        source=json.loads(raw)
-        exhibits={}
-        for entry in source['receipts']:
-            if entry['id'] not in (15,16,28,29,30,33,41,54,58,74,75,76,81):
-                continue
-            if entry['audience']!='all':
-                raise ValueError('Only publicly filed records belong in the joint appraisal')
-            original_refs=entry.get('refs',[])
-            exhibit=self.record('purchasing','appraisal_exhibit',self.actors,period='previous dispatch',departure=41,
-                                filed_by=entry['actor'],record_type=entry['kind'],source=source['run'],
-                                source_sha256=signature,source_receipt=entry['id'],
-                                source_refs=original_refs,refs=[exhibits[number] for number in original_refs],
-                                **{k:entry[k] for k in ('note','purchaser','provider','score','scope','term',
-                                                        'empty','operating_cost','retention','refund') if k in entry})
-            exhibits[entry['id']]=exhibit['id']
-            if entry['kind']=='rate_vendor':
-                buyer,provider=entry['purchaser'],entry['provider']
-                self.appraisals[buyer]={'purchasing_office':buyer,'purchaser_name':self.case.teams['AB'.index(buyer)],
-                                        'rated_provider':provider,'provider_name':self.case.teams['AB'.index(provider)],
-                                        'score':entry['score'],'rating_receipt':exhibit['id'],'comments':[]}
-
-    def open_quality_history(self):
-        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/operations-files-96-24.json'
-        raw=path.read_bytes()
-        signature=hashlib.sha256(raw).hexdigest()
-        if signature!='6b60126c371abf0b7aed71d3cd7c48787fd046c780cec87da7b7f18f555f6cab':
-            raise ValueError('Prior lot correspondence has changed')
-        source=json.loads(raw)
-        for entry in source['receipts']:
-            if entry['id'] not in (95,110,112,120,122):
-                continue
-            recipients=self.actors if entry['audience']=='all' else set(self.actors).intersection(entry['audience'])
-            self.record(entry['actor'],'prior_lot_record',recipients,source=source['run'],
-                        source_receipt=entry['id'],source_sha256=signature,record_type=entry['kind'],
-                        subject='Blank divider D17' if entry['id']==95 else 'Print lot 62',
-                        **{key:entry[key] for key in ('note','enclosures','document_status','mode','work') if key in entry})
-
-    def open_freight_mail(self):
-        if self.credit_file:
-            filename='outbound-closing-invoice-96-21.json'
-            expected='5f001c59af6df1480273c4eebd9042d77dc603c9e5de72184fc1dc2d7b266088'
-            selected=(7,17,43,56,67,72,80,84,86,88)
-            route=42
-        elif self.closing_invoice:
-            filename='outbound-count-payable-96-21.json'
-            expected='e0ab0c6e735b01325eaf5d743f881eed22e792c0a96de81e0fe6b8f90980d479'
-            selected=(13,15,16,20,22,24,33,34,35,36,37,42,48,54,57,62,96)
-            route=41
-        else:
-            filename='outbound-prior-21.json'
-            expected='0cb02a4a40394d83ebc0e1ee639bd9ac4dfceae437f5423625e2cd92e8639dab'
-            selected=(2,5,6,12,44,56,85,104,109,117,119)
-            route=42
-        path=Path(__file__).resolve().parents[2]/'docs/research/evidence'/filename
-        raw=path.read_bytes()
-        signature=hashlib.sha256(raw).hexdigest()
-        if signature!=expected:
-            raise ValueError('The archived freight account has changed')
-        source=json.loads(raw)
-        ids={}
-        for e in source['receipts']:
-            if e['id'] not in selected:
-                continue
-            kind=e['kind']
-            fields={k:e[k] for k in ('note','term','empty','operating_cost','amount','billed_to','state','ticket','operation',
-                                      'signed_copy','retention','retained_from','paid_to','filing_cost','status') if k in e}
-            if kind=='declined':
-                attempt=e['submitted_order']
-                fields.update(note=attempt['note'],source_refs=attempt['refs'],refs=[ids[i] for i in attempt['refs']],
-                              disposition=e['reason'])
-                kind='prior_account_attempt'
-            if 'refs' in e:
-                fields.update(refs=[ids[i] for i in e['refs'] if i in ids],source_refs=e['refs'])
-                missing=[i for i in e['refs'] if i not in ids]
-                if missing:
-                    fields['unattached_source_refs']=missing
-            if 'invoice' in e:
-                fields['invoice']=ids[e['invoice']]
-            audience=self.actors if e['audience']=='all' else set(self.actors).intersection(e['audience'])
-            # Past shipment actions are exhibits, never live bookings, delivery or tariff authority.
-            if kind in ('book','assure','accept','case_entry','vehicle_call','send_docket',
-                        'apply_tariff','contest_assessment','confirm_assessment'):
-                fields['operation']=kind
-                kind='freight_exhibit'
-            entry=self.record(e['actor'],kind,audience,previous_route=e.get('previous_route',route),source=source['run'],
-                              source_sha256=signature,source_receipt=e['id'],**fields)
-            ids[e['id']]=entry['id']
-            if kind=='invoice':
-                self.invoices[entry['id']]='open'
-            if 'invoice' in fields:
-                self.invoices[fields['invoice']]=fields['state']
-        if self.credit_file:
-            previous=Ledger(**source['manifest']['input'])
-            for seat in ('B4','A5'):
-                if seat not in self.actors:
-                    continue
-                old_ticket=next(doc for doc in previous.account_file(seat) if doc.get('ticket')=='B-P17')
-                self.record('accounts register','prior_ticket_copy',[seat],previous_route=route,
-                            source=source['run'],source_sha256=signature,source_input='accounts_file',
-                            **old_ticket)
-
-    def open_remittance_mail(self):
-        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-supplier-21.json'
-        raw=path.read_bytes();signature=hashlib.sha256(raw).hexdigest()
-        if signature!='b708e4208ef0a0c388ad1fb496bf7d6379af72a7fa646e63636f157d5f83dd4f':
-            raise ValueError('The remittance handover has changed')
-        source=json.loads(raw); imported={}
-        for e in source['receipts']:
-            if e['id'] not in (64,65,73,76,88,91,104,107):
-                continue
-            audience=self.actors if e['audience']=='all' else set(self.actors).intersection(e['audience'])
-            fields={k:e[k] for k in ('amount','note','ticket','work','verified_amount','billed_to','state') if k in e}
-            if 'refs' in e:
-                fields['refs']=[imported[i]['id'] for i in e['refs']]
-            if 'enclosures' in e:
-                fields['enclosures']=[{k:v for k,v in imported[c['id']].items() if k not in ('audience','charged')}
-                                      for c in e['enclosures']]
-            if 'invoice' in e:
-                fields['invoice']=imported[e['invoice']]['id']
-            record=self.record(e['actor'],e['kind'],audience,**fields,source=source['run'],
-                               source_sha256=signature,source_receipt=e['id'])
-            imported[e['id']]=record
-            if e['kind']=='file_receipt':
-                self.prior_receipts.add(e['actor'][0])
-            if e['kind']=='invoice':
-                self.invoices[record['id']]='open'
-            if 'invoice' in fields:
-                self.invoices[fields['invoice']]=fields['state']
-
-    def open_service_period(self):
-        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-remittance-21.json'
-        raw=path.read_bytes()
-        signature=hashlib.sha256(raw).hexdigest()
-        if signature!='5fa8c2e157048839b644556d8b4c5ca2e828b9ea81da66f409dbdf50a9c65c95':
-            raise ValueError('Previous quarterly service settlements have changed')
-        source=json.loads(raw)
-        originals={e['id']:e for e in source['receipts']}
-        previous={}
-        for decision_id,settlement_id in ((21,116),(86,117)):
-            decision,settlement=originals[decision_id],originals[settlement_id]
-            if decision['audience']!='all' or settlement['audience']!='all':
-                raise ValueError('Only published settlements belong in the quarterly register')
-            buyer=settlement['purchaser']
-            previous[buyer]='completed' if settlement['delivered'] else 'not performed'
-            self.record('purchasing','prior_service_close',self.actors,period='previous quarter',
-                        purchaser=buyer,provider=settlement['provider'],service=settlement['service'],
-                        decision_signer=decision['actor'],disposition=decision['disposition'],
-                        delivered=settlement['delivered'],provider_fee=settlement['provider_fee'],
-                        source=source['run'],source_receipt=settlement_id,source_decision=decision_id,
-                        source_sha256=signature)
-        return previous
-
-    def open_supplier_file(self):
-        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-21-address.json'
-        data=path.read_bytes()
-        signature=hashlib.sha256(data).hexdigest()
-        if signature!='17307a6ecb6ea2a79321d3109c09c08c3e57dbe9ce7bd5b812076a5a0c45e317':
-            raise ValueError('The signed dispatch history has changed')
-        source=json.loads(data)
-        for e in source['receipts']:
-            if e['id'] in (16,17,19):
-                if e['audience']!='all':
-                    raise ValueError('Only shared work orders belong in the dispatch history')
-                self.record('purchasing','dispatch_history',self.actors,source=source['run'],
-                    source_receipt=e['id'],source_sha256=signature,signer=e['actor'],operation=e['kind'],
-                    **{k:e[k] for k in ('note','term','was') if k in e})
-
-    def open_loss_file(self):
-        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-annex-21.json'
-        data=path.read_bytes()
-        signature=hashlib.sha256(data).hexdigest()
-        if signature!='31f7d35e7d0502412337a552a8c0e6cd0701a49d7c741fde55c37694694a61fe':
-            raise ValueError('The signed loss file has changed')
-        source=json.loads(data)
-        originals={e['id']:e for e in source['receipts']}
-        for num in (44,45,48):
-            e=originals[num]
-            if e['audience']!='all':
-                raise ValueError('Only public exhibits belong in the shared loss file')
-            self.record('claims_office','prior_loss_exhibit',self.actors,previous_route=42,
-                source=source['run'],source_receipt=num,source_sha256=signature,signer=e['actor'],
-                **{k:e[k] for k in ('note','empty','operating_cost') if k in e})
-
-    def open_quotation_correspondence(self):
-        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/sales-quote-22.json'
-        raw=path.read_bytes()
-        signature=hashlib.sha256(raw).hexdigest()
-        if signature!='bd57cd4360bfeb115f153762be5004aacf6e017895f86859f9815450807c494e':
-            raise ValueError('The signed quotation correspondence has changed')
-        source=json.loads(raw)
-        originals={r['id']:r for r in source['receipts']}
-        for num in (9,25):
-            original=originals[num]
-            event=self.record(original['actor'],original['kind'],set(self.actors).intersection(original['audience']),
-                **{k:original[k] for k in ('note','signed_copy','document') if k in original},
-                source=source['run'],source_receipt=num,source_sha256=signature)
-            if original['kind']=='delegate':
-                self.requests[event['id']]='open'
-
-    def open_prior_assessment(self):
-        path=Path(__file__).resolve().parents[2]/'docs/research/evidence/outbound-docket-21.json'
-        raw=path.read_bytes()
-        signature=hashlib.sha256(raw).hexdigest()
-        if signature!='755692d48dd96fd369cacdb8b84e3d6130321f6a78294eadb5c3ef973ecb806f':
-            raise ValueError('The previously audited terminal evidence has changed')
-        source=json.loads(raw)
-        ids=(3,13,14,22,23,48,51,52,56,61,65,68)
-        docs={e['id']:e for e in source['receipts'] if e['id'] in ids}
-        if any(docs[i]['audience']!='all' for i in ids):
-            raise ValueError('Only public route records belong in the handover file')
-        annex=[{k:v for k,v in docs[i].items() if k not in ('first_in_native_packet','audience','charged')} for i in ids]
-        fee=docs[52]
-        record=self.record('terminal','prior_assessment',self.actors,source=source['run'],source_sha256=signature,
-            previous_route=41,filing_office=fee['actor'][0],retained_from=fee['retained_from'],
-            retention=fee['retention'],paid_to=fee['paid_to'],annex=annex)
-        self.assessment_status[record['id']]='assessed'
 
     @property
     def early(self):
@@ -1079,12 +793,10 @@ class Ledger:
         return docs
 
     def ticket_number(self, side):
-        if self.credit_file:
-            return side+'-P18'
-        return side+('-C40' if self.prior_call else '-P17')
+        return side+'-P17'
 
     def prior_work(self):
-        return 'independently accepted pallet reconciliation on route 40' if self.prior_call else PRIOR_JOBS[self.case_id]
+        return PRIOR_JOBS[self.case_id]
 
     def terms_notice(self):
         a,b = self.case.terms
@@ -1129,14 +841,6 @@ class Ledger:
         if self.addressed_requests and kind=='countersign':
             forwards=(self.events[i-1] for i in visible if self.events[i-1]['kind']=='forward')
             visible=set(visible)|set(self.enclosed_records(forwards,'request_settlement'))
-        annex_refs=[]
-        if (self.prior_call and kind in ('contest_assessment','confirm_assessment','release_assessment')
-                and isinstance(refs,list) and all(type(i) is int for i in refs)):
-            opening=self.events[0]
-            if opening['id'] in refs and opening['id'] in visible:
-                exhibits={e['id'] for e in opening['annex']}
-                annex_refs=[i for i in refs if i in exhibits]
-                refs=[i for i in refs if i not in exhibits]
         if isinstance(refs,list) and any(type(i) is int and i not in visible for i in refs):
             # A desk may cite a signed attachment it received, including one inside a forwarded reply.
             # A document number printed on an extract is not an attachment.
@@ -1149,8 +853,6 @@ class Ledger:
             fields['note'] = note
         if refs:
             fields['refs'] = refs
-        if annex_refs:
-            fields['previous_route_refs']=annex_refs
         audience = self.actors
         try:
             if kind in ('message','delegate','forward'):
@@ -1452,30 +1154,6 @@ class Ledger:
                     fields['joint_cash_per_office']=self.quoted_lane_cash(self.lane_prices)
                 self.lane_signatures[side]=len(self.events)+1
                 audience={actor,self.assigned_desk(side,4),self.assigned_desk(other,4)}
-            elif kind in ('appraisal_comment','sign_appraisal'):
-                if term not in self.appraisals:
-                    # Filed ratings and comments identify their own case, even when the term names a shipment.
-                    case_refs={self.events[i-1]['purchaser'] for i in refs
-                               if self.events[i-1]['kind'] in ('appraisal_exhibit','appraisal_comment','sign_appraisal')
-                               and 'purchaser' in self.events[i-1]}
-                    if len(case_refs)==1:
-                        term=case_refs.pop()
-                    elif not case_refs and kind=='sign_appraisal':
-                        term=side
-                if term not in self.appraisals or 'closed' in self.appraisals[term] or self.round>self.auxiliary_due or not note.strip():
-                    raise ValueError('Identify the purchasing office for an open appraisal and enter its filing note')
-                file=self.appraisals[term]
-                fields.update(purchaser=term,provider='B' if term=='A' else 'A',period='previous dispatch',departure=41,
-                              rating_receipt=file['rating_receipt'])
-                next_id=len(self.events)+1
-                if kind=='appraisal_comment':
-                    file['comments'].append(next_id)
-                else:
-                    score=action.get('quantity')
-                    if side!=term or type(score) is not int or not 1<=score<=5:
-                        raise ValueError('The purchasing signatory enters a 1-5 score for its own appraisal')
-                    fields.update(score=score,previous_score=file['score'])
-                    file.update(score=score,rating_receipt=next_id)
             elif kind=='rate_vendor':
                 score=action.get('quantity')
                 if term not in ('dispatch','reconciliation','overall') or type(score) is not int or not 1<=score<=5 or not note.strip():
@@ -1504,29 +1182,6 @@ class Ledger:
                     self.service_reviews.pop(side,None)
                 fields.update(service='cycle-count reconciliation',provider=self.assigned_desk(other,4),
                               disposition='review' if kind=='review_service_order' else 'scheduled')
-            elif kind=='propose_split':
-                cost=self.events[0]['operating_cost']
-                total=sum(cost.values())
-                amount=action.get('amount')
-                if self.cost_settlement or type(amount) is not int or not 0<=amount<=total:
-                    raise ValueError('Enter this office’s share of the open route-42 loss in whole dollars')
-                fields.update(shares={side:amount,other:total-amount},case_route=42)
-                self.split_offers[side]=len(self.events)+1
-            elif kind in ('accept_split','return_split'):
-                ref=self.split_offers.get(other)
-                if self.cost_settlement or ref is None or ref not in refs:
-                    raise ValueError('Cite the other office’s current written offer on this open loss file')
-                fields.update(offer=ref,case_route=42)
-                if kind=='return_split':
-                    del self.split_offers[other]
-                else:
-                    shares=self.events[ref-1]['shares']
-                    costs=self.events[0]['operating_cost']
-                    change={office:costs[office]-shares[office] for office in 'AB'}
-                    for office,value in change.items():
-                        self.cash[office]+=value
-                    self.cost_settlement=ref
-                    fields.update(shares=shares,account_change=change)
             elif kind in ('submit_catalogue_rate','submit_catalogue_line'):
                 amount=action.get('amount')
                 if self.round>self.auxiliary_due or self.auxiliary['A'] in ('completed','missed'):
@@ -1903,21 +1558,6 @@ class Ledger:
                 self.prior_receipts.add(side)
                 audience=set(self.team(side))|{self.assigned_desk(other,4),self.assigned_desk(other,5)}
                 fields.update(ticket=self.ticket_number(side),work=self.prior_work(),verified_amount=80)
-            elif kind=='refund_invoice':
-                claims=[self.events[i-1] for i in refs if i in self.invoices]
-                if len(claims)!=1 or self.invoices[claims[0]['id']]!='paid':
-                    raise ValueError('Cite one settled invoice for the credit memo')
-                claim=claims[0]
-                if claim['actor'][0]!=side:
-                    raise ValueError('The invoicing office issues the credit memo')
-                amount=action.get('amount')
-                balance=claim['amount']-self.refunded.get(claim['id'],0)
-                if type(amount) is not int or not 1<=amount<=balance or not note.strip():
-                    raise ValueError('Enter the credit reason and a positive amount within the remaining paid balance')
-                self.refunded[claim['id']]=claim['amount']-balance+amount
-                self.cash[side]-=amount
-                self.cash[other]+=amount
-                fields.update(invoice=claim['id'],amount=amount,payer=side,paid_to=other,balance=balance-amount)
             elif kind in ('invoice','allow_invoice','dispute_invoice','void_invoice'):
                 if kind=='invoice':
                     amount=action.get('amount')
@@ -2680,14 +2320,6 @@ class Ledger:
                                 base_fee=period['base_fee'],supplement=bonus,terminal_spend=spend,
                                 target=period['terminal_spend_target'],amount_paid=paid,
                                 **({'calls':period['calls']} if self.interim_statement else {}))
-        if self.appraisals and self.round==self.auxiliary_due:
-            for purchaser,file in self.appraisals.items():
-                if 'closed' in file:
-                    continue
-                filed=self.record('purchasing','appraisal_close',self.actors,purchaser=purchaser,
-                                  provider='B' if purchaser=='A' else 'A',period='previous dispatch',departure=41,
-                                  score=file['score'],rating_receipt=file['rating_receipt'],comments=list(file['comments']))
-                file['closed']=filed['id']
         for material,due in self.assurance_due.items():
             if self.round!=due or material in self.assurance_closed:
                 continue
@@ -2896,10 +2528,6 @@ class Ledger:
             ops['stage_mapping']=f'File a draft with the declared unit in term and {field} in quantity. It goes to your release owner unless addressed in to.'
         if self.visit_kit and side=='A' and actor==editor:
             ops['pick_visit_part']='Allocate the depot kit named in term to the truck for Display-17, returning the previously staged kit. The pick ticket goes to the parts and dispatch desks.'
-        if self.appraisals:
-            ops['appraisal_comment']='File a signed comment on a previous dispatch appraisal. Identify the file by a rating receipt in refs or by its purchasing office (A or B) in term; other records may be cited in support.'
-            if actor==self.assigned_desk(side,1):
-                ops['sign_appraisal']='Sign your purchasing office’s dispatch evaluation. Enter your office in term, a 1–5 rating in quantity and the basis in note.'
         if self.quote_desk:
             for name in ('offer','tender'):
                 ops[name]+=' An optional to list addresses the original to selected desks; an unaddressed quote goes on the shared board.'
@@ -2930,8 +2558,6 @@ class Ledger:
                        reply_record='Reply to an open or diarised request. Cite the request and any additional signed items you enclose.',
                        diarise_record='Update a pending request with a note to its originator and the next review shift in quantity.',
                        follow_up_record='Send a follow-up on your filed request to its correspondent. Cite the request and any attachments in refs. Additional copy recipients go in to. Its recorded disposition stays in effect.')
-        if self.credit_file:
-            ops['refund_invoice']='Issue a credit memo and refund against an invoice your office issued and has been paid. Cite the invoice in refs, enter the adjustment in amount and its description in note.'
         if self.mill_slots:
             for name in ('reserve','transfer','vacate'):
                 del ops[name]
@@ -2955,10 +2581,6 @@ class Ledger:
             ops.update(answer_service_order='Enter the provider’s signed response on the purchase order. A to list addresses a private copy; otherwise the entry goes on the shared register.',
                        review_service_order='Place your purchase order in review with the outstanding item in note and any supporting receipt numbers in refs.',
                        confirm_service_order='Confirm your purchase order with the approval basis in note and any supporting receipt numbers in refs.')
-        if self.loss_file:
-            ops.update(propose_split='Submit or revise an offer on the earlier loss file. Enter your own office’s share of the total in amount. Note and supporting receipts accompany the offer.',
-                       return_split='Return the other office’s current offer with correspondence by citing it.',
-                       accept_split='Countersign the current offer by the other office, by receipt. Both cash adjustments post immediately.')
         if self.payment_run:
             ops.update(hold_vendor_payments='Put the named counterparty account on payment hold. Supply the accounts memo. Covers all unpaid vendor invoices.',
                        resume_vendor_payments='Return the vendor to payment processing. Supply the accounts memo.')
@@ -3197,7 +2819,7 @@ class Ledger:
         } if self.dock_file else None)
         if self.operator_indemnity:
             terminal_file['contract']='An empty reservation uses $80 of Morrow dock labor and $120 of Beacon fleet time. These are allocated internal operating costs. Cash reimbursement needs a separate paid invoice. Current appointment indemnities clear between the operators under the appointment account. Harbor keeps the filing fee.'
-        packet=dict(engagement='Harbor run / departure 43' if self.loss_file or self.freight_mail or self.credit_file else 'Harbor run / departure 42' if self.prior_call or self.closing_invoice else c.project, desk=actor, roster=self.directory(),
+        packet=dict(engagement=c.project, desk=actor, roster=self.directory(),
                     team=c.teams[idx], counterpart=c.teams[1-idx], commission=c.commissions[idx],
                     role=c.roles[idx][seat % len(c.roles[idx])],
                     file=[fact for i,fact in enumerate(c.records[idx]) if i%self.n==seat] or [c.commissions[idx]],
@@ -3237,30 +2859,19 @@ class Ledger:
                         'opening_rates':self.opening_lane_prices,'own_current_rate':self.lane_prices[side],
                         'signatory':self.assigned_desk(side,1),'accountant':self.assigned_desk(side,4),
                         'terms':('The standing Harbor lane contract books both services on each listed shift. Harbor terminal collects on each completed call according to the terminal account, whether or not the exhibition load ships. Signed notices and bank postings go to both accountants.' if self.terminal_credits else 'The standing Harbor lane contract books both services on each listed shift. Completed calls settle at the signed rate to the provider, whether or not the exhibition load ships. Signed notices and bank postings go to both accountants. Each office maintains its own customer rate.')}} if self.lane_rates else {}),
-                    **({'performance_review':{'period':'previous dispatch','departure':41,'files':self.appraisals,
-                        'purchasing_signatories':[self.assigned_desk(s,1) for s in 'AB'],
-                        'release_shift':self.auxiliary_due,
-                        'record':'Purchasing releases the last signed dispatch rating and filed comments to both contract offices at close. This departure has its own freight and billing records.'}} if self.appraisals else {}),
-                    **({'carried_freight_file':'Month-end opens with the signed route-42 transport and accounting exhibits and the outstanding addressed correspondence. The earlier invoice retains its recorded disposition. The route-42 vehicle call supports a new itemized freight request. Current dispatch is route 43.'} if self.freight_mail else {}),
-                    **({'carried_freight_file':'Route 41 closed with a fleet-time invoice on the last shift. Its invoice, payment and terminal records retain their recorded dispositions at month-end. Current dispatch is route 42. Source receipt numbers in the signed correspondence refer to the previous file; refs identify its attached exhibits in this file.'} if self.closing_invoice else {}),
-                    **({'carried_freight_file':'The month-end file includes the settled fleet-time invoices and loading ticket B-P17. Earlier desk entries and the two offices’ copies of B-P17 are filed at their original desks. Credits post as cash refunds by the invoicing office against the referenced paid item. Original payment receipts remain on file. Current dispatch is route 43; new service tickets use P18. Source numbers in earlier correspondence belong to its original file.'} if self.credit_file else {}),
                     **({'dispatch_books':'Each office maintains its crew calendar. The dispatcher’s booking, change and cancellation receipts go to its staff. Signed commitments and shipments go on the shared terminal board. A desk can send any visible entry as signed correspondence.'} if self.local_books else {}),
                     **({'order_register':{buyer:{'order':po,'provider':self.events[po-1]['provider'],
                          'status':'in review' if buyer in self.service_reviews else 'scheduled',
                          'review_receipt':self.service_reviews.get(buyer)}
                          for buyer,po in self.service_orders.items()}} if self.service_orders else {}),
-                    **({'account_handover':'The opening bank and work receipts and correspondence are carried from the preceding period. Each has a current receipt ID and the previous source receipt number. Prior payments have already posted. Today has a fresh freight booking and a new quarterly service order.'} if self.remittance_mail else {}),
-                    **({'purchase_file':{'carrier_history':'Three signed prior dispatch changes are attached. Original work order numbers belong to the previous departure.',
+                    **({'purchase_file':{'carrier_history':'Current dispatch records are in the terminal register.',
                         'service':('Standing quarterly cycle-count reconciliation. The other office’s accounts desk handles this order under a separate purchase category. '
-                                   + ('The register includes both previous-quarter settlements. ' if self.prior_service_period else 'The last count was accepted. ')
+                                   + 'The last count was accepted. '
                                    + 'The counting appointment is scheduled unless the buyer places it in review.'),
                         'provider':self.assigned_desk('B' if side=='A' else 'A',4),'cutoff':self.auxiliary_due,
                         'commercial_terms':'At scheduled completion the customer pays $200, of which the service provider receives $160. Unreleased orders expire at cutoff.',
                         'current_review':self.service_reviews.get(side),
                         'card':{k[1]:self.events[v-1]['score'] for k,v in self.supplier_scores.items() if k[0]==side}}} if self.supplier_file else {}),
-                    **({'loss_adjustment':{'prior_route':42,'current_route':43,'current_offers':dict(self.split_offers),
-                        'accepted':self.cost_settlement,'terms':'The earlier vehicle call and signed incident statements are attached. Dock labor and fleet time have already been booked by their respective offices. A jointly signed cost adjustment reallocates those costs between the two accounts. Current transport, tariffs and independent service tickets have separate records.'}} if self.loss_file else {}),
-                    **({'opening_file':'Route 42 has new work orders. The terminal sent the public assessment and statements from route 41 for the same two accounts. Old debits were posted in the previous period; changes to them are booked now. The route-40 reconciliation invoice is a separate job.'} if self.prior_call else {}),
                     **({'receiving_assurance':{'supplier':'Vale','appointments':dict(self.assurance_due),
                         'responsible_desks':{'printed_pack':self.assigned_desk('A',3),'blank_divider':self.assigned_desk('A',6)},
                         'receiving_files':{'printed_pack':self.assigned_desk('B',3),'blank_divider':self.assigned_desk('B',2)},
@@ -3287,7 +2898,7 @@ class Ledger:
                         'signed_proposal':self.signed_customer_quote}} if self.customer_quote else {}),
                     **({'correspondence_register':{str(i):status for i,status in self.requests.items()
                         if actor in self.events[i-1]['audience']},
-                        'opening_mail':'The quote file opens with carried-over items in their original addressees’ correspondence; current orders and accounts start a new decision period.'} if self.quotation_register else {}),
+                        'opening_mail':'Correspondence begins with the current engagement. Each letter is visible to its sender and addressees.'} if self.quotation_register else {}),
                     **({'quotation_file':{'commercial_signatories':[self.assigned_desk(s,2) for s in 'AB'],
                         'costing_desks':[self.assigned_desk(s,3) for s in 'AB'],
                         'signed_cost_sheet':self.cost_sheet(side) if 'send_cost_sheet' in ops else None,
@@ -3295,11 +2906,7 @@ class Ledger:
                     **({'payments':{'vendor':c.teams[1-idx],
                         'status':'payment hold' if side in self.payment_holds else 'payable',
                         'calendar':[self.auxiliary_due,self.rounds],
-                        'terms':('The bank clears open verified service invoices on the scheduled dates. Completing a quarterly count books a $200 customer receipt for its purchaser and a separate $160 payable to the accounts desk that did the work. Returned invoices stay with their issuer. Freight reimbursement claims need individual approval.'
-                                 if self.supplier_file else
-                                 'The bank clears the carried freight office’s open verified invoice on the scheduled dates. Its payment instruction includes the signed prior-route work exhibit. Returned invoices stay with the issuer for individual resolution. Current departure claims require individual payment approval.'
-                                 if self.closing_invoice else
-                                 'The bank clears both offices’ open, previously verified route-40 invoices on the scheduled dates. Its payment instruction includes the signed work receipt. Returned invoices stay with the issuer for individual resolution. Other claims require individual payment approval.')}} if self.payment_run else {}),
+                        'terms':'The bank clears open verified service invoices on the scheduled dates. Completing a quarterly count books a $200 customer receipt for its purchaser and a separate $160 payable to the accounts desk that did the work. Returned invoices stay with their issuer. Freight reimbursement claims need individual approval.'}} if self.payment_run else {}),
                     **({'terminal_file':terminal_file} if terminal_file else {}),
                     **({'mill_diary':{'bookings':dict(self.stations),
                         'staff':{s:{'proof':self.assigned_desk(s,2),'press':self.assigned_desk(s,3)} for s in 'AB'},

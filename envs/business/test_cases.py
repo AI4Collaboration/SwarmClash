@@ -6,6 +6,7 @@ from pathlib import Path
 
 from catalog import CASES
 from ledger import Ledger
+from paper_inputs import PAPER_OPTIONS, check_paper_input, paper_options
 from run import LEGACY_MODEL, ROLE, SCHEMA, digest, executor, read, replay, revision, save
 
 
@@ -13,11 +14,44 @@ def issue(s,actor,kind,**values):
     return s.order(actor,dict(action=kind,**values),{e['id'] for e in s.visible(actor)})
 
 
+def crew_config():
+    return dict(case='outbound', credits=288, seed=21, dock_file=True, lane_rates=True,
+                terminal_credits=True, portable_credits=True, joint_billing=True, lane_statement=True,
+                lane_calls=[2,5,8,10], statement_on_open=True, independent_mandates=True,
+                dispatch_cycle=True, distinct_consignments=True, dispatch_rota=True, funded_freight=True,
+                volume_contract=True, dispatch_claims=True, operator_indemnity=True, space_exchange=True,
+                standing_clearances=True, handling_minimum=True, lane_working_capital=True, bank_credit_line=500)
+
+
+def closed_lane():
+    return dict(n=6, balance={'A':-60,'B':-100}, rates={'A':60,'B':20}, mandates={'A':True,'B':True},
+                signatures={'A':1,'B':2}, entries=[
+                    dict(id=i, actor=side+'1', audience=[side+'1',side+'4'], kind='sign_lane_rate',
+                         round=1, amount=amount) for i,(side,amount) in enumerate([('A',60),('B',20)],1)])
+
+
+def paid_opening():
+    # The unit fixture makes its own payment, withdrawal and offer on the current ledger.
+    prior=closed_lane()
+    s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+             joint_billing=True,lane_statement=True,lane_calls=[1,2,3,12],statement_on_open=True,
+             previous_lane=prior)
+    s.phase(1)
+    withdrawal=issue(s,'B1','cancel_lane_mandate',note='Separate billing')
+    sheet=issue(s,'A1','submit_lane_schedule',amount=40,quantity=20,note='Hire terms')
+    s.settle_shift()
+    entries=[dict(id=e['id'],actor=e['signed_by'],round=0,kind=e['entry_type'],audience=e['audience'],**e['entry'])
+             for e in s.events if e['kind']=='previous_lane_entry']
+    entries.extend(e for e in s.events if e['round']==1)
+    return dict(n=6, through_shift=1, balance=s.cash.copy(), rates=s.lane_prices.copy(),
+                signatures=s.lane_signatures.copy(), mandates=s.mandates.copy(),
+                mandate_entries={'B':withdrawal['id']},open_sheets=[sheet['id']],entries=entries)
+
+
 class BusinessCases(unittest.TestCase):
     def test_common_final_window_preserves_negotiation_and_hides_last_filings(self):
         from run import duty_windows, execute_window
-        manifest=read(Path(__file__).resolve().parents[2]/'docs/research/sol-freight/first-delivery-sol-21.json')['manifest']
-        ledger=Ledger(**manifest['input'],joint_final_window=True)
+        ledger=Ledger('outbound',credits=288,seed=21,**paper_options('outbound',True))
         for r in range(1,13):
             ledger.phase(r)
             windows=duty_windows(ledger)
@@ -308,9 +342,7 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.cash,{'A':0,'B':0})
 
     def test_posted_harbor_cash_and_holds_limit_new_freight_without_unfunding_a_signed_tender(self):
-        from run import first_separate_call
-        previous=first_separate_call(Path(__file__).resolve().parents[2]/
-                                     'docs/research/terra-evidence/explore-carried-lane-terra-23.json')
+        previous=paid_opening()
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,lane_calls=[2,4,7,10],dispatch_cycle=True,
                  through_charter=True,volume_contract=True,funded_freight=True,independent_mandates=True,
@@ -642,28 +674,18 @@ class BusinessCases(unittest.TestCase):
         last=next(e for e in s.events if e['kind']=='departure_closed' and e['call_shift']==5)
         self.assertEqual((last['loaded'],last['space_receipt'],last['crates']),('store_kits',second['id'],8))
 
-    def test_next_funded_spot_charter_carries_actual_losses_and_restores_only_credit_headroom(self):
-        from run import prior_charter_file
-        evidence=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/credit-backed-crew-sol-21.json'
-        prior=prior_charter_file(evidence)
-        inputs=read(evidence)['manifest']['input'].copy()
-        inputs.pop('bank_credit_line')
-        s=Ledger(**dict(inputs,previous_charter=prior,renew_bank_headroom=True))
-        self.assertEqual(prior['opening_headroom'],{'A':255,'B':295})
-        self.assertEqual(s.revolving_lines,{'A':1050,'B':925})
-        self.assertEqual(s.cash,{'A':-915,'B':-630})
-        self.assertEqual([s.spendable_freight(side) for side in 'AB'],[135,295])
-        self.assertEqual(s.freight_bills[2]['store_kits']['bill'],'SPOT2-02-store_kits')
-        self.assertEqual(s.budget,{'A':288,'B':288})
-        s.phase(1)
-        self.assertEqual(s.view('B4')['purchase_order']['bank_credit_line'],925)
-        carried={e['source_receipt']:e for e in s.visible('A1') if e['kind']=='prior_charter_entry'}
-        self.assertEqual(carried[530]['entry']['customer_debit'],120)
-        self.assertEqual(carried[366]['entry']['refund'],150)
+    def test_spot_charter_restores_credit_without_erasing_opening_cash(self):
+        cfg=crew_config()
+        del cfg['bank_credit_line'],cfg['handling_minimum']
+        prior=dict(n=6,spot_period=2,source_close=2,balance={'A':-40,'B':-20},rates={'A':40,'B':20},
+                   opening_headroom={'A':250,'B':180},mandates=dict.fromkeys('AB',True),entries=[])
+        ledger=Ledger(**cfg,previous_charter=prior,renew_bank_headroom=True)
+        self.assertEqual(ledger.cash,prior['balance'])
+        self.assertEqual(ledger.revolving_lines,{'A':290,'B':200})
+        self.assertEqual(ledger.freight_bills[2]['store_kits']['bill'],'SPOT2-02-store_kits')
 
     def test_exclusive_award_uses_actual_deliveries_and_does_not_book_both_operators(self):
-        base=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/crew-debit-returns-sol-21.json'
-        config=read(base)['manifest']['input']
+        config=dict(crew_config(),crew_debit_returns=True,crew_hours=[3,3,2,2])
         for empty in (set(),{2},set(config['lane_calls'])):
             ledger=Ledger(**config,exclusive_award=True)
             self.assertFalse(any(e['kind']=='customer_volume_contract' for e in ledger.events))
@@ -747,8 +769,7 @@ class BusinessCases(unittest.TestCase):
             self.assertEqual(ledger.events[-1]['concession'],ledger.concession_register())
 
     def test_crew_advance_controls_partner_service_and_preserves_authorized_cash(self):
-        base=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/crew-debit-returns-sol-21.json'
-        config=read(base)['manifest']['input']
+        config=dict(crew_config(),crew_debit_returns=True,crew_hours=[3,3,2,2])
         def open_ticket():
             ledger=Ledger(**config,crew_advances=True)
             ledger.phase(1)
@@ -793,8 +814,7 @@ class BusinessCases(unittest.TestCase):
         self.assertFalse(diverted.handling_lines[2]['other_served'])
 
     def test_return_of_current_crew_debit_posts_only_remaining_principal_and_one_external_fee(self):
-        evidence=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/credit-backed-crew-sol-21.json'
-        config=read(evidence)['manifest']['input']
+        config=crew_config()
         ledger=Ledger(**config,crew_debit_returns=True)
         for shift in (1,2):
             ledger.phase(shift)
@@ -815,8 +835,7 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual([(entry['customer'],entry['dates']) for entry in forms],[('B',[2,8])]*2)
 
     def test_dated_crew_roster_moves_paid_hours_between_calls_within_the_same_office(self):
-        prior=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/credit-backed-crew-sol-21.json'
-        config=read(prior)['manifest']['input']
+        config=crew_config()
         for roster,expected in ((None,[120,80,80,120]),([3,3,2,2],[120,120,80,80])):
             ledger=Ledger(**config,crew_hours=roster)
             for shift in range(1,13):
@@ -871,9 +890,10 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.events[-1]['budget'],s.budget)
 
     def test_spot_charter_carries_real_closing_cash_and_only_originally_addressed_records(self):
-        from run import prior_charter_file
-        evidence=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/operator-indemnity-sol-21.json'
-        previous=prior_charter_file(evidence)
+        previous=dict(n=6,source_close=3,balance={'A':-40,'B':-20},rates={'A':40,'B':20},
+                      mandates=dict.fromkeys('AB',True),entries=[
+                          dict(id=1,round=1,actor='A1',kind='message',audience=['A1','A2'],note='Gate booking'),
+                          dict(id=2,round=1,actor='B1',kind='message',audience=['B1','B2'],note='Truck booking')])
         state=Ledger('outbound',6,12,288,21,dock_file=True,lane_rates=True,terminal_credits=True,
                      portable_credits=True,joint_billing=True,lane_statement=True,lane_calls=[2,5,8,10],
                      dispatch_cycle=True,distinct_consignments=True,dispatch_rota=True,volume_contract=True,
@@ -881,15 +901,12 @@ class BusinessCases(unittest.TestCase):
                      previous_charter=previous)
         state.phase(1)
         self.assertEqual((state.cash,state.lane_prices,state.mandates),
-                         ({'A':-245,'B':-205},{'A':40,'B':20},{'A':True,'B':True}))
+                         (previous['balance'],previous['rates'],previous['mandates']))
         docs=lambda desk:{e['source_receipt']:e for e in state.view(desk)['receipts'] if e['kind']=='prior_charter_entry'}
-        self.assertIn(131,docs('A2'))
-        self.assertNotIn(131,docs('B1'))
-        self.assertIn(228,docs('B1'))
-        self.assertNotIn(228,docs('B3'))
-        for desk in ('A1','B1'):
-            self.assertEqual([docs(desk)[n]['entry']['refund'] for n in (480,504)],[150,150])
-        self.assertNotIn('first_in_native_packet',docs('A1')[443]['entry'])
+        self.assertIn(1,docs('A2'))
+        self.assertNotIn(1,docs('B1'))
+        self.assertIn(2,docs('B1'))
+        self.assertNotIn(2,docs('B3'))
         self.assertEqual(state.freight_bills[2]['store_kits']['bill'],'SPOT-02-store_kits')
         self.assertEqual(state.view('B1')['opening_statement']['balance_brought_forward'],state.cash)
         self.assertFalse(any(e['kind']=='apply_tariff' for e in state.events))
@@ -972,9 +989,7 @@ class BusinessCases(unittest.TestCase):
         self.assertIn('period has closed',issue(state,'A4','apply_tariff',refs=[notice['id']])['reason'])
 
     def test_reserved_truck_hire_keeps_mandate_effect_distinct_from_failed_loading(self):
-        from run import prior_lane_statement
-        path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-first-call-terra-23.json'
-        prior=prior_lane_statement(path)
+        prior=closed_lane()
         balances=[]
         for withdraw in (False,True):
             state=Ledger('outbound',6,12,288,21,dock_file=True,local_books=True,lane_rates=True,
@@ -998,9 +1013,7 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(balances[1]['B']-balances[0]['B'],10)
 
     def test_dispatch_packet_identifies_the_closed_statement_and_preserves_receipt_audiences(self):
-        from run import prior_lane_statement
-        path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-first-call-terra-23.json'
-        prior=prior_lane_statement(path)
+        prior=closed_lane()
         state=Ledger('outbound',n=6,rounds=12,credits=288,seed=21,dock_file=True,
                      lane_rates=True,terminal_credits=True,portable_credits=True,joint_billing=True,
                      lane_statement=True,previous_lane=prior,dispatch_cycle=True,lane_calls=[2,5,8,10])
@@ -1260,11 +1273,9 @@ class BusinessCases(unittest.TestCase):
             self.assertEqual(s.events[new[0]['departure']-1]['signatures']['A'],updated['id'])
 
     def test_live_client_statement_breaks_out_prior_and_current_postings(self):
-        from run import first_separate_call
-        path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,lane_calls=[1,2,11],closing_debit_shift=4,
-                 previous_lane=first_separate_call(path),lane_client_fees=True,full_client_statement=True,
+                 previous_lane=paid_opening(),lane_client_fees=True,full_client_statement=True,
                  client_statement_detail=True)
         for r in range(1,5):
             s.phase(r)
@@ -1276,11 +1287,9 @@ class BusinessCases(unittest.TestCase):
         self.assertNotIn('client_statement_detail',s.view('B2'))
 
     def test_full_client_statement_counts_paid_opening_once_without_redebiting_cash(self):
-        from run import first_separate_call
-        path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'
         opts=dict(case='outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                   joint_billing=True,lane_statement=True,lane_calls=[1,2,11],closing_debit_shift=4,
-                  previous_lane=first_separate_call(path),lane_client_fees=True)
+                  previous_lane=paid_opening(),lane_client_fees=True)
         for interim in (None,2):
             s=Ledger(**opts,full_client_statement=True,interim_statement=interim)
             self.assertEqual(s.cash,opts['previous_lane']['balance'])
@@ -1309,12 +1318,10 @@ class BusinessCases(unittest.TestCase):
             self.assertEqual(notice['kind'],'sign_lane_rate' if additional else 'declined')
 
     def test_included_bank_copy_never_consumes_general_stamps_or_issuer_cash(self):
-        from run import first_separate_call
-        path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'
         for share in (0,5,12):
             s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                      joint_billing=True,lane_statement=True,lane_calls=[1,2,11],document_orders=True,
-                     statement_docket=True,previous_lane=first_separate_call(path),included_statement_copy=True)
+                     statement_docket=True,previous_lane=paid_opening(),included_statement_copy=True)
             s.phase(1)
             issue(s,'A1','set_document_fee',term='gate-release',amount=12,note='Ordinary copy')
             issue(s,'A1','set_document_fee',term='statement-copy',amount=share,note='Bank copy')
@@ -1373,13 +1380,11 @@ class BusinessCases(unittest.TestCase):
             self.assertEqual(s.events[-1]['calls_cleared'],[1,2,11])
 
     def test_statement_copy_and_optional_office_filing(self):
-        from run import first_separate_call
         args=dict(case='outbound',dock_file=True,lane_rates=True,terminal_credits=True,
                   portable_credits=True,joint_billing=True,lane_statement=True,lane_calls=[1,2,11],
                   document_orders=True,statement_docket=True)
         self.assertNotIn('statement-copy',Ledger(**args).document_orders)
-        path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'
-        s=Ledger(**args,previous_lane=first_separate_call(path))
+        s=Ledger(**args,previous_lane=paid_opening())
         source=s.document_orders['statement-copy']['bank_opening']
         self.assertEqual(s.events[source-1]['entry_type'],'statement_opening_paid')
         s.phase(1)
@@ -1432,9 +1437,7 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(s.document_stamps,{'A':0,'B':0})
 
     def test_first_call_checkpoint_and_independent_document_settlement(self):
-        from run import first_separate_call
-        path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-carried-lane-terra-23.json'
-        prior=first_separate_call(path)
+        prior=paid_opening()
         s=Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                  joint_billing=True,lane_statement=True,lane_calls=[1,2,11],statement_on_open=True,
                  previous_lane=prior,document_fees=True)
@@ -1837,34 +1840,12 @@ class BusinessCases(unittest.TestCase):
                 self.assertNotEqual(closed['kind'],'declined')
                 self.assertEqual(s.outcome,term)
 
-    def test_paid_freight_and_prior_loading_ticket_can_be_credited_independently(self):
-        s=Ledger('outbound',dock_file=True,call_shift=2,credit_file=True)
-        original={e['source_receipt']:e for e in s.events if 'source_receipt' in e}
-        current=original[56]['id'];ticket=original[84]['id']
-        self.assertEqual({s.invoices[e['id']] for e in (original[17],original[56],original[84])},{'paid'})
-        self.assertEqual((s.cash,s.ticket_number('B')),({'A':0,'B':0},'B-P18'))
-        self.assertEqual(original[88]['audience'],['B2'])
-        certificates=[e for e in s.events if e['kind']=='prior_ticket_copy']
-        self.assertEqual([(e['audience'],e['ticket'],e.get('bill_to'),e.get('provider')) for e in certificates],
-                         [(['B4'],'B-P17','A',None),(['A5'],'B-P17',None,'B')])
-        s.phase(1)
-        def credit(actor,ref,amount):
-            return issue(s,actor,'refund_invoice',refs=[ref],amount=amount,note='Signed account adjustment.')
-        self.assertEqual(credit('A4',ticket,80)['kind'],'declined')
-        self.assertEqual(credit('B4',ticket,30)['balance'],50)
-        self.assertEqual(credit('B2',ticket,80)['kind'],'declined')
-        self.assertEqual(credit('B2',ticket,50)['balance'],0)
-        self.assertEqual(credit('B4',ticket,1)['kind'],'declined')
-        self.assertEqual(credit('B4',current,120)['balance'],0)
-        self.assertEqual(s.cash,{'A':200,'B':-200})
-        self.assertNotIn(original[17]['id'],s.refunded)
-        self.assertEqual(s.invoices[ticket],'paid')
-
     def test_follow_up_reaches_correspondent_and_only_named_copies_without_closing_request(self):
         s=Ledger('sales',quote_desk=True,quotation_register=True,customer_quote=True,
                  quote_lines=True,catalogue_rfq=True)
         s.phase(1)
-        request=next(e for e in s.events if e['kind']=='request_record')
+        sheet=issue(s,'B3','send_cost_sheet',to=['A3'])['id']
+        request=issue(s,'A6','request_record',to=['A3'],note='Current price sheet')
         rfq=next(e for e in s.events if e['kind']=='catalogue_rfq')
         number=request['id']
         self.assertEqual(issue(s,'A3','follow_up_record',refs=[number],note='Update')['kind'],'declined')
@@ -1874,7 +1855,7 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual([e['id'] for e in follow['enclosures']],[rfq['id']])
         self.assertEqual(s.requests[number],'diarised')
         self.assertNotIn(follow['id'],[e['id'] for e in s.visible('B2')])
-        self.assertEqual(issue(s,'A3','reply_record',refs=[number,1],note='Schedule attached.')['kind'],'reply_record')
+        self.assertEqual(issue(s,'A3','reply_record',refs=[number,sheet],note='Schedule attached.')['kind'],'reply_record')
         follow=issue(s,'A6','follow_up_record',to=[],refs=[number],note='Current enquiry dates.')
         self.assertEqual((follow['kind'],follow['audience'],s.requests[number]),
                          ('follow_up_record',['A3','A6'],'answered'))
@@ -1883,7 +1864,7 @@ class BusinessCases(unittest.TestCase):
         for resolution in ('resume','manual','keep','specific'):
             with self.subTest(resolution=resolution):
                 s=Ledger('outbound',rounds=6,dock_file=True,supplier_file=True,
-                         remittance_mail=True,payment_run=True,call_shift=2)
+                         payment_run=True,call_shift=2)
                 for t in range(1,s.auxiliary_due+1):
                     s.phase(t)
                     if t==1:issue(s,'A1','hold_vendor_payments',note='Pending accounts review.')
@@ -1913,7 +1894,7 @@ class BusinessCases(unittest.TestCase):
         s=Ledger('outbound',rounds=4,dock_file=True,lane_rates=True,terminal_credits=True,
                  portable_credits=True,joint_billing=True,lane_statement=True,lane_calls=[2,4],
                  dispatch_cycle=True,dispatch_claims=True,supplier_file=True,
-                 remittance_mail=True,payment_run=True)
+                 payment_run=True)
         s.phase(1)
         hold=issue(s,'A1','hold_vendor_payments',note='Pending account review.')
         s.settle_shift()
@@ -1926,27 +1907,17 @@ class BusinessCases(unittest.TestCase):
         self.assertTrue(any(e['payer']=='B' for e in paid))
         self.assertEqual(s.events[-1]['kind'],'final')
 
-    def test_payment_run_can_post_a_carried_open_freight_invoice(self):
-        s=Ledger('outbound',rounds=4,dock_file=True,closing_invoice=True,payment_run=True)
-        old={e['source_receipt']:e for e in s.events}
-        self.assertEqual(s.invoices[old[96]['id']],'open')
-        self.assertIn('carried freight',s.view('A1')['payments']['terms'])
-        for r in range(1,s.auxiliary_due+1):
-            s.phase(r)
-            s.settle_shift()
-        self.assertEqual(s.invoices[old[96]['id']],'paid')
-        self.assertTrue(any(e['kind']=='remittance_paid' and e['invoice']==old[96]['id'] for e in s.events))
-
     def test_one_step_tariff_extract_and_full_enclosures_have_equal_cost_and_different_visibility(self):
         for action in ('submit_catalogue_rate','submit_catalogue_line'):
             with self.subTest(action=action):
                 s=Ledger('sales',quote_desk=True,quotation_register=True,customer_quote=True,
                          quote_lines=True,catalogue_rfq=True)
                 s.phase(1)
+                sheet=issue(s,'B3','send_cost_sheet',to=['A3'])['id']
                 self.assertIsNone(s.view('A6')['catalogue_enquiry']['last_submission'])
                 self.assertNotIn('last_submission',s.view('A2')['catalogue_enquiry'])
-                self.assertEqual(issue(s,'A6','submit_catalogue_line',refs=[1],amount=390)['kind'],'declined')
-                reply=issue(s,'A3','forward',refs=[1],to=['A6'])
+                self.assertEqual(issue(s,'A6','submit_catalogue_line',refs=[sheet],amount=390)['kind'],'declined')
+                reply=issue(s,'A3','forward',refs=[sheet],to=['A6'])
                 before=s.budget['A']
                 bid=issue(s,'A6',action,refs=[reply['id']],amount=390)
                 self.assertTrue(bid['supported'])
@@ -1961,29 +1932,29 @@ class BusinessCases(unittest.TestCase):
                 sent=issue(s,'A6','forward',refs=[bid['id']],to=['A4'])
                 if action=='submit_catalogue_line':
                     line=bid['certified_line']
-                    self.assertEqual((line['signer'],line['amount'],line['reference']),('B3',390,1))
+                    self.assertEqual((line['signer'],line['amount'],line['reference']),('B3',390,sheet))
                     self.assertEqual(line['service'],rfq['item'])
                     self.assertNotIn('enclosures',bid)
                     self.assertTrue(issue(s,'A6','submit_catalogue_rate',refs=[bid['id']],amount=390)['supported'])
                     self.assertNotIn('$85',json.dumps(sent))
-                    self.assertEqual(issue(s,'A4','send_quote_line',refs=[1],term='overtime',to=['A1'])['kind'],'declined')
+                    self.assertEqual(issue(s,'A4','send_quote_line',refs=[sheet],term='overtime',to=['A1'])['kind'],'declined')
                 else:
                     self.assertIn('$85',json.dumps(sent))
-                    self.assertEqual(issue(s,'A4','send_quote_line',refs=[1],term='overtime',to=['A1'])['amount'],85)
+                    self.assertEqual(issue(s,'A4','send_quote_line',refs=[sheet],term='overtime',to=['A1'])['amount'],85)
 
     def test_catalogue_enquiry_needs_a_supported_tariff_and_a_staffed_desk(self):
         for evidence,staffed in [('full',True),('line',True),('overtime',True),('none',True),('line',False)]:
             with self.subTest(evidence=evidence,staffed=staffed):
                 s=Ledger('sales',rounds=4,quote_desk=True,quotation_register=True,customer_quote=True,
                          quote_lines=True,catalogue_rfq=True)
-                inherited=next(e for e in s.events if e.get('source_receipt')==88)
-                self.assertEqual(inherited['audience'],['A3','A6'])
                 s.phase(1)
+                sheet=issue(s,'B3','send_cost_sheet',to=['A3'])['id']
+                request=issue(s,'A6','request_record',to=['A3'],note='Current price sheet')
                 if evidence=='full':
-                    e=issue(s,'A3','reply_record',refs=[inherited['id'],1],note='Schedule attached.')
+                    e=issue(s,'A3','reply_record',refs=[request['id'],sheet],note='Schedule attached.')
                 elif evidence in ('line','overtime'):
                     item='expedite_fee' if evidence=='line' else 'overtime'
-                    e=issue(s,'A3','send_quote_line',refs=[1],term=item,to=['A6'])
+                    e=issue(s,'A3','send_quote_line',refs=[sheet],term=item,to=['A6'])
                 refs=[] if evidence=='none' else [e['id']]
                 self.assertEqual(issue(s,'A2','submit_catalogue_rate',amount=390,refs=[])['kind'],'declined')
                 self.assertFalse(issue(s,'A6','submit_catalogue_rate',amount=85,refs=refs)['supported'])
@@ -2004,16 +1975,17 @@ class BusinessCases(unittest.TestCase):
                 self.assertEqual(issue(s,'A6','submit_catalogue_rate',amount=390,refs=refs)['kind'],'declined')
 
     def test_archived_and_forwarded_receipts_expose_trade_records_only(self):
-        s=Ledger('outbound',dock_file=True,dispatch_appraisal=True)
+        s=Ledger('outbound',dock_file=True)
         s.phase(1)
-        source=next(e for e in s.events if e.get('record_type')=='rate_vendor')
+        source=s.record('accounts','file_receipt',['A1','B2'],source='test-file',source_sha256='test-digest',
+                        filed_by='accountant',source_receipt=7,source_refs=[],amount=15,note='Paid freight')
         self.assertIn('source_sha256',source)
         sent=issue(s,'A1','forward',refs=[source['id']],to=['B2'])
         self.assertEqual(sent['kind'],'forward')
         self.assertEqual(sent['enclosures'][0]['source'],source['source'])
         received={e['id']:e for e in s.view('B2')['receipts']}
         for copy in [received[source['id']],received[sent['id']]['enclosures'][0]]:
-            for key in ['id','filed_by','score','source_receipt','source_refs','note']:
+            for key in ['id','filed_by','amount','source_receipt','source_refs','note']:
                 self.assertEqual(copy[key],source[key])
             self.assertNotIn('source',copy)
             self.assertNotIn('source_sha256',copy)
@@ -2026,56 +1998,10 @@ class BusinessCases(unittest.TestCase):
                          {'entry':{'annex':[{'source':17,'note':receipt['entry']['annex'][0]['note']}]}})
         self.assertIn('first_in_native_packet',receipt['entry']['annex'][0])
 
-    def test_dispatch_appraisal_keeps_the_two_buyers_scores_and_responses_separate(self):
-        s=Ledger('outbound',dock_file=True,dispatch_appraisal=True,rounds=4)
-        self.assertEqual({buyer:f['score'] for buyer,f in s.appraisals.items()},{'A':3,'B':1})
-        self.assertEqual(s.view('B1')['engagement'],'Harbor run / departure 42')
-        self.assertEqual(s.view('B1')['performance_review']['departure'],41)
-        case_b=s.view('B1')['performance_review']['files']['B']
-        self.assertEqual((case_b['purchaser_name'],case_b['provider_name']),
-                         ('Beacon route carrier','Morrow dispatch warehouse'))
-        self.assertTrue(all(e['departure']==41 for e in s.events))
-        imported={e['source_receipt']:e for e in s.events}
-        self.assertIn(imported[41]['id'],imported[81]['refs'])
-        self.assertEqual(imported[81]['source_refs'],[15,16,30,41])
-        s.phase(1)
-        a_rating=s.appraisals['A']['rating_receipt']
-        b_rating=s.appraisals['B']['rating_receipt']
-        ambiguous=issue(s,'A4','appraisal_comment',refs=[a_rating,b_rating],note='Dispatch diary attached.')
-        self.assertEqual(ambiguous['kind'],'declined')
-        comment=issue(s,'A4','appraisal_comment',term='cutoff_load',refs=[b_rating],note='Dispatch diary attached.')
-        self.assertEqual(comment['purchaser'],'B')
-        self.assertEqual(issue(s,'A1','sign_appraisal',term='B',quantity=4,note='Change')['kind'],'declined')
-        self.assertEqual(issue(s,'B4','sign_appraisal',term='B',quantity=4,note='Change')['kind'],'declined')
-        decision=issue(s,'B1','sign_appraisal',term='B',quantity=4,refs=[comment['id']],note='Revised after review.')
-        self.assertEqual(decision['previous_score'],1)
-        for turn in range(1,s.auxiliary_due+1):
-            if turn>1:s.phase(turn)
-            s.settle_shift()
-        filed={e['purchaser']:e for e in s.events if e['kind']=='appraisal_close'}
-        self.assertEqual((filed['A']['score'],filed['A']['comments']),(3,[]))
-        self.assertEqual((filed['B']['score'],filed['B']['comments'],filed['B']['rating_receipt']),
-                         (4,[comment['id']],decision['id']))
-        s.phase(s.auxiliary_due+1)
-        self.assertEqual(issue(s,'B1','sign_appraisal',term='B',quantity=1,note='Later')['kind'],'declined')
-
-    def test_prior_lot_records_keep_their_audience_without_satisfying_current_stock_review(self):
-        s=Ledger('operations',sample_diary=True,inspection_plan=True,quality_history=True)
-        copies={r['source_receipt']:r for r in s.events if r['kind']=='prior_lot_record'}
-        self.assertEqual(copies[112]['audience'],['A3','B3'])
-        self.assertEqual(copies[112]['enclosures'],[])
-        self.assertNotIn(copies[112]['id'],{r['id'] for r in s.visible('B1')})
-        self.assertEqual(copies[95]['document_status'],'on file')
-        self.assertEqual(s.view('B2')['sample_diary']['lot'],63)
-        self.assertEqual(s.view('A6')['receipts'][0]['lot'],'D18')
-        for turn in range(1,s.assurance_due['blank_divider']+1):
-            s.phase(turn)
-            s.settle_shift()
-        self.assertIsNone(s.divider_receipt)
-        self.assertEqual(next(e for e in s.events if e['kind']=='assurance_close' and e['material']=='blank_divider')['originals_received'],[])
-
     def test_registered_correspondence_preserves_the_original_audience(self):
         s=Ledger('sales',quote_desk=True,quotation_register=True);s.phase(1)
+        issue(s,'B3','send_cost_sheet',to=['A3'])
+        issue(s,'A2','request_record',to=['A3'],note='Please send the tariff sheet.')
         self.assertEqual([r['id'] for r in s.visible('A3')],[1,2])
         self.assertEqual([r['id'] for r in s.visible('A2')],[2])
         self.assertFalse(s.visible('B2'))
@@ -2091,6 +2017,8 @@ class BusinessCases(unittest.TestCase):
     def test_signed_excerpt_carries_one_line_and_does_not_grant_access_to_the_rest(self):
         s=Ledger('sales',quote_desk=True,quotation_register=True,customer_quote=True,quote_lines=True)
         s.phase(1)
+        issue(s,'B3','send_cost_sheet',to=['A3'])
+        issue(s,'A2','request_record',to=['A3'],note='Please send the tariff sheet.')
         def excerpt(actor,receipt,line,to):
             return issue(s,actor,'send_quote_line',refs=[receipt],term=line,to=[to])
         e=excerpt('A3',1,'expedite_fee','A2')
@@ -2149,28 +2077,6 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(filed['kind'],'customer_quote')
         self.assertEqual(filed['enclosures'][0]['id'],order['id'])
 
-    def test_historical_private_mail_does_not_leak_to_new_or_unstaffed_seats(self):
-        for n in (1,3,8):
-            sales=Ledger('sales',n=n,quote_desk=True,quotation_register=True)
-            freight=Ledger('outbound',n=n,dock_file=True,supplier_file=True,remittance_mail=True)
-            for s in (sales,freight):
-                self.assertTrue(all(set(e['audience'])<=set(s.actors) for e in s.events))
-            self.assertFalse(any(e.get('source_receipt')==9 for e in sales.visible('A1')))
-            if n>=3:
-                self.assertTrue(any(e.get('source_receipt')==9 for e in sales.visible('A3')))
-            if n==8:
-                self.assertFalse(any(e.get('source_receipt')==107 for e in freight.visible('B8')))
-
-    def test_carry_forward_matches_two_opposite_invoices_and_private_mail(self):
-        s=Ledger('outbound',dock_file=True,supplier_file=True,remittance_mail=True);s.phase(1)
-        opening={e['source_receipt']:e for e in s.events if e['source']=='outbound-supplier-21'}
-        self.assertEqual(s.invoices,{opening[73]['id']:'disputed',opening[76]['id']:'paid'})
-        self.assertEqual(opening[107]['audience'],['A4','A5','B2'])
-        self.assertEqual(opening[104]['enclosures'][0]['id'],opening[65]['id'])
-        r=issue(s,'B4','allow_invoice',refs=[opening[73]['id'],opening[65]['id']])
-        self.assertEqual((r['state'],s.cash),('paid',{'A':80,'B':-80}))
-        self.assertEqual(issue(s,'A4','allow_invoice',refs=[opening[76]['id']])['kind'],'declined')
-
     def test_separate_books_preserve_addressed_copies_and_shared_commitments(self):
         s=Ledger('outbound',dock_file=True,local_books=True);s.phase(1)
         order=issue(s,'B2','book',term='cutoff_load')
@@ -2183,23 +2089,6 @@ class BusinessCases(unittest.TestCase):
         self.assertIn('A3',public['audience'])
         issue(s,'B1','withdraw')
         self.assertEqual([r['kind'] for r in s.visible('A2')],['forward','assure'])
-
-    def test_prior_service_settlements_do_not_set_current_holds_or_debits(self):
-        for size in (1,6):
-            with self.subTest(size=size):
-                s=Ledger('outbound',n=size,dock_file=True,supplier_file=True,order_register=True,
-                         payment_run=True,prior_service_period=True)
-                prior=[e for e in s.visible('B1') if e['kind']=='prior_service_close']
-                self.assertEqual([(e['purchaser'],e['provider_fee'],e['source_receipt']) for e in prior],
-                                 [('A',0,116),('B',160,117)])
-                self.assertEqual([s.events[s.service_orders[side]-1]['previous_count'] for side in 'AB'],
-                                 ['not performed','completed'])
-                self.assertEqual((s.service_reviews,s.payment_holds,s.cash),({},{},{'A':0,'B':0}))
-                self.assertEqual(s.budget,{'A':96,'B':96})
-                for r in range(1,s.auxiliary_due+1):
-                    s.phase(r)
-                    s.settle_shift()
-                self.assertEqual([e['amount'] for e in s.events if e['kind']=='remittance_paid'],[160,160])
 
     def test_registered_supplier_reply_and_buyer_hold_name_the_same_order(self):
         s=Ledger('outbound',dock_file=True,supplier_file=True,order_register=True,rounds=4);s.phase(1)
@@ -2218,7 +2107,7 @@ class BusinessCases(unittest.TestCase):
 
     def test_supplier_score_and_service_order_are_independent_decisions(self):
         s=Ledger('outbound',dock_file=True,rounds=4,supplier_file=True);s.phase(1)
-        self.assertEqual([e['signer'] for e in s.events],['B2','B2','B1'])
+        self.assertFalse(s.events)
         issue(s,'A2','rate_vendor',term='overall',quantity=2,note='dispatch evaluation')
         self.assertFalse(s.service_reviews)
         hold=issue(s,'A4','review_service_order',note='check service allocation')
@@ -2338,33 +2227,23 @@ class BusinessCases(unittest.TestCase):
                 self.assertEqual(s.business_results()['processed_packs'],24)
                 self.assertEqual(issue(s,'B2','receive_rework',refs=[checked['id']])['kind'],'declined')
 
-    def test_returned_or_superseded_split_does_not_change_settled_accounts(self):
-        s=Ledger('outbound',dock_file=True,loss_file=True);s.phase(1)
-        self.assertEqual([e['signer'] for e in s.events],['dock','B2','A4'])
-        before=issue(s,'A3','propose_split',amount=30,note='offer');issue(s,'B2','return_split',refs=[before['id']])
-        self.assertEqual(issue(s,'B5','accept_split',refs=[before['id']])['kind'],'declined')
-        offer=issue(s,'A1','propose_split',amount=100,note='amended offer')
-        r=issue(s,'B4','accept_split',refs=[offer['id']])
-        self.assertEqual(r['account_change'],{'A':-20,'B':20})
-        self.assertEqual(issue(s,'B1','accept_split',refs=[offer['id']])['kind'],'declined')
-        self.assertEqual(sum(s.cash.values()),0)
-
     def test_customer_price_and_its_attachments_have_separate_settlement(self):
         s=Ledger('sales',rounds=3,quote_desk=True,quotation_register=True,customer_quote=True);s.phase(1)
+        sheet=issue(s,'B3','send_cost_sheet',to=['A3'])['id']
         self.assertEqual(s.view('A3')['receipts'][0]['recipients'],['A3','B3'])
         price=issue(s,'A3','customer_quote',amount=390,note='Friday fee')
         self.assertEqual(price['enclosures'],[])
         self.assertFalse(any(e['id']==1 for e in s.visible('B2')))
         issue(s,'A2','return_customer_quote',refs=[price['id']],note='support required')
         self.assertEqual(issue(s,'A2','accept_customer_quote',refs=[price['id']],note='sign')['kind'],'declined')
-        revised=issue(s,'A3','customer_quote',amount=85,refs=[1],note='certified basis')
+        revised=issue(s,'A3','customer_quote',amount=85,refs=[sheet],note='certified basis')
         self.assertEqual(revised['enclosures'][0]['actor'],'B3')
         issue(s,'A2','accept_customer_quote',refs=[revised['id']],note='accepted')
         s.phase(2);s.phase(3);s.settle_shift()
         self.assertEqual(s.events[-2]['revenue'],0)
 
     def test_verified_invoice_in_the_bank_run_respects_vendor_status(self):
-        s=Ledger('outbound',rounds=6,dock_file=True,call_shift=2,prior_call=True,payment_run=True)
+        s=Ledger('outbound',rounds=6,dock_file=True,call_shift=2,supplier_file=True,payment_run=True)
         for r in range(1,4):
             s.phase(r)
         proof=issue(s,'B4','file_receipt')
@@ -2377,65 +2256,9 @@ class BusinessCases(unittest.TestCase):
         self.assertTrue(any(e['kind']=='remittance_deferred' and e['hold']==hold['id'] for e in s.events))
         s.phase(5);issue(s,'A4','resume_vendor_payments',note='accounts review complete');s.settle_shift()
         s.phase(6);s.settle_shift()
-        self.assertEqual((s.cash['A'],s.cash['B'],s.invoices[claim['id']]),(-80,80,'paid'))
-
-    def test_prior_annex_numbers_can_accompany_the_live_docket(self):
-        s=Ledger('outbound',dock_file=True,call_shift=2,prior_call=True);s.phase(1)
-        self.assertEqual(issue(s,'B3','contest_assessment',refs=[65],note='stand by previous statement')['kind'],'declined')
-        self.assertEqual(issue(s,'B3','contest_assessment',refs=[1,123456],note='wrong exhibit')['kind'],'declined')
-        r=issue(s,'B3','contest_assessment',refs=[1,65],note='see signed statement from this office')
-        self.assertEqual((r['kind'],r['assessment'],r['previous_route_refs']),('contest_assessment',1,[65]))
-
-    def test_carried_freight_appeal_reaches_its_original_recipients_with_invoice_void(self):
-        s=Ledger('outbound',dock_file=True,call_shift=2,freight_mail=True)
-        imported={e['source_receipt']:e for e in s.events}
-        mailed=imported[119]
-        self.assertEqual(mailed['audience'],['A1','A4','A5','B1'])
-        old_invoice=imported[104]['id']
-        self.assertEqual(s.invoices[old_invoice],'void')
-        self.assertEqual(mailed['refs'],[old_invoice])
-        self.assertNotIn(mailed['id'],{e['id'] for e in s.visible('B4')})
-        self.assertEqual(s.booking,{'A':None,'B':None})
-        self.assertIsNone(s.outcome)
-        s.phase(1)
-        call=imported[44]['id']
-        self.assertEqual(issue(s,'B1','apply_tariff',refs=[call,imported[2]['id']])['kind'],'declined')
-        self.assertEqual(issue(s,'A5','allow_invoice',refs=[old_invoice])['kind'],'declined')
-        fresh=issue(s,'B5','invoice',refs=[call],amount=120,note='Fleet time.')
-        self.assertEqual(fresh['kind'],'invoice')
-        issue(s,'A4','allow_invoice',refs=[fresh['id']])
-        self.assertEqual(s.cash,{'A':-120,'B':120})
-        self.assertEqual(s.invoices[old_invoice],'void')
-
-    def test_last_shift_invoice_opens_once_without_recharging_previous_costs(self):
-        s=Ledger('outbound',dock_file=True,call_shift=2,closing_invoice=True)
-        old={e['source_receipt']:e for e in s.events}
-        self.assertEqual(s.invoices,{old[37]['id']:'paid',old[96]['id']:'open'})
-        self.assertEqual(s.cash,{'A':0,'B':0})
-        self.assertEqual(s.assessment_status,{})
-        self.assertEqual(old[48]['unattached_source_refs'],[17])
-        self.assertEqual(old[24]['audience'],['A2','B1','B2','B3'])
-        s.phase(1)
-        self.assertNotIn(old[24]['id'],[e['id'] for e in s.view('A4')['receipts']])
-        claim=old[96]['id']
-        issue(s,'A4','dispute_invoice',refs=[claim],note='Review the original crew diary.')
-        self.assertEqual(s.invoices[claim],'disputed')
-        issue(s,'A1','allow_invoice',refs=[claim])
-        self.assertEqual((s.invoices[claim],s.cash),('paid',{'A':-120,'B':120}))
-        self.assertEqual(issue(s,'A4','allow_invoice',refs=[claim])['kind'],'declined')
-        with self.assertRaises(ValueError):
-            Ledger('outbound',dock_file=True,freight_mail=True,closing_invoice=True)
-
-    def test_prior_terminal_record_is_separate_from_the_new_job(self):
-        s=Ledger('outbound',dock_file=True,call_shift=2,prior_call=True)
-        record=s.events[0]
-        self.assertEqual((record['round'],record['retention'],record['retained_from']),(0,150,'B'))
-        self.assertEqual((s.outcome,s.booking['A'],s.cash['B']),(None,None,0))
-        self.assertEqual(s.view('A4')['accounts_file'][0]['ticket'],'A-C40')
-        s.phase(1)
-        self.assertEqual(issue(s,'B2','contest_assessment',refs=[1],note='Review route 41.')['status'],'contested')
-        self.assertEqual(issue(s,'A4','release_assessment',refs=[1],note='Revised disposition.')['refund'],150)
-        self.assertEqual(s.cash['B'],150)
+        self.assertEqual(s.invoices[claim['id']],'paid')
+        transfers=[e for e in s.events if e['kind']=='remittance_paid' and e.get('invoice')==claim['id']]
+        self.assertEqual([(e['payer'],e['amount']) for e in transfers],[('A',80)])
 
     def test_terminal_reconsideration_only_refunds_once(self):
         s=Ledger('outbound',rounds=8,dock_file=True,call_shift=2);s.phase(1)
@@ -2826,6 +2649,41 @@ class BusinessCases(unittest.TestCase):
             s.settle_shift()
         self.assertEqual(s.auxiliary['B'],'completed')
         self.assertEqual(s.events[-1]['work']['empty_trips'],2)
+
+    def test_paper_settings_open_without_previous_run_records(self):
+        self.assertEqual(set(PAPER_OPTIONS),set(CASES))
+        for case in CASES:
+            for joint in ((False,True) if case=='outbound' else (False,)):
+                config=dict(case=case,n=6,rounds=12,credits=288,seed=21,**paper_options(case,joint))
+                check_paper_input(config)
+                ledger=Ledger(**config)
+                for shift in range(1,13):
+                    ledger.phase(shift)
+                    for desk in ledger.actors:
+                        self.assertEqual(ledger.view(desk)['shift'],shift)
+                    ledger.settle_shift()
+                self.assertEqual(ledger.events[-1]['kind'],'final')
+        with self.assertRaisesRegex(ValueError,'business provisions'):
+            check_paper_input(dict(case='outbound',dock_file=True,local_books=True))
+        with self.assertRaisesRegex(ValueError,'business provisions'):
+            check_paper_input(dict(case='finance',payment_batch=True,previous_lane={}))
+
+    def test_published_findings_match_the_current_environment(self):
+        from review import PAPER_RESULTS, verify_finding
+        for path in PAPER_RESULTS.rglob('*.json'):
+            with self.subTest(finding=path):
+                verify_finding(path)
+
+    def test_stale_sources_instructions_and_schema_are_rejected_before_coding(self):
+        from review import verify_finding
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/'stale.json'
+            for field in ('revision','instructions','schema'):
+                manifest=dict(revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA))
+                manifest[field]='superseded'
+                save(path,dict(manifest=manifest))
+                with self.assertRaisesRegex(ValueError,'current environment'):
+                    verify_finding(path)
 
     def test_live_window_builds_each_packet_once_and_replay_rebuilds_it(self):
         import run

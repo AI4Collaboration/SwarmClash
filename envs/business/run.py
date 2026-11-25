@@ -12,6 +12,7 @@ import tempfile
 import fcntl
 
 from catalog import CASES
+from paper_inputs import RUN_PARAMETERS, check_paper_input, paper_options
 from ledger import CREDITS_PER_SEAT, Ledger, default_credits
 
 ROOT=Path(__file__).resolve().parent
@@ -51,7 +52,7 @@ def read(path):
 
 
 def revision():
-    files=[ROOT/name for name in ('run.py','catalog.py','ledger.py')]+[ROOT.parent/'venue'/'run_live.py']
+    files=[ROOT/name for name in ('run.py','catalog.py','ledger.py','paper_inputs.py')]+[ROOT.parent/'venue'/'run_live.py']
     return {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
 
@@ -410,12 +411,6 @@ def run(args, folder):
         inputs['lane_calls']=args.lane_calls
     if args.call_shift is not None:
         inputs['call_shift']=args.call_shift
-    if args.freight_mail:
-        inputs['freight_mail']=True
-    if args.closing_invoice:
-        inputs['closing_invoice']=True
-    if args.credit_file:
-        inputs['credit_file']=True
     if args.shortage_file:
         inputs['shortage_file']=True
     if args.catalogue_rfq:
@@ -424,24 +419,14 @@ def run(args, folder):
         inputs['quote_lines']=True
     if args.order_register:
         inputs['order_register']=True
-    if args.prior_service_period:
-        inputs['prior_service_period']=True
-    if args.remittance_mail:
-        inputs['remittance_mail']=True
     if args.local_books:
         inputs['local_books']=True
     if args.supplier_file:
         inputs['supplier_file']=True
-    if args.dispatch_appraisal:
-        inputs['dispatch_appraisal']=True
-    if args.quality_history:
-        inputs['quality_history']=True
     if args.inspection_plan:
         inputs['inspection_plan']=True
     if args.sample_diary:
         inputs['sample_diary']=True
-    if args.loss_file:
-        inputs['loss_file']=True
     if args.customer_orders:
         inputs['customer_orders']=True
     if args.customer_quote:
@@ -450,8 +435,13 @@ def run(args, folder):
         inputs['payment_run']=True
     if args.quotation_register:
         inputs['quotation_register']=True
-    if args.prior_call:
-        inputs['prior_call']=True
+    if args.paper_input:
+        options=paper_options(args.case, args.joint_final_window)
+        selected={k:v for k,v in inputs.items() if k not in RUN_PARAMETERS}
+        if any(k not in options or options[k]!=v for k,v in selected.items()):
+            raise ValueError('Extra scenario options conflict with the current paper input')
+        inputs.update(options)
+        check_paper_input(inputs)
     meta=dict(input=inputs,model=LEGACY_MODEL,revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA),effort=args.effort)
     seats=getattr(args,'seat_models',None)
     if seats is None:
@@ -498,6 +488,7 @@ def run(args, folder):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--paper-input',action='store_true',help='Use the current published provisions for this case.')
     p.add_argument('case',choices=CASES);p.add_argument('folder',type=Path)
     p.add_argument('--n',type=int,default=6);p.add_argument('--rounds',type=int,default=12)
     p.add_argument('--credits',type=int,help=f'Shared credits per team (new runs: {CREDITS_PER_SEAT} per seat; resumes: recorded budget).')
@@ -514,24 +505,17 @@ def main():
     p.add_argument('--mill-amendments',action='store_true',help='Allow addressed and countersigned changes to existing mill station bookings.')
     p.add_argument('--quote-desk',action='store_true',help='Use addressed commercial quotes and signatories in sales.')
     p.add_argument('--call-shift',type=int,help='Booked early departure in the terminal schedule with tariff reconsideration and midcycle prior-invoice filing.')
-    p.add_argument('--freight-mail',action='store_true',help='Open the month-end file with the prior route invoice disposition and addressed mail.')
-    p.add_argument('--closing-invoice',action='store_true',help='Bring the last-shift freight invoice and its supporting exhibits into the next dispatch period.')
-    p.add_argument('--credit-file',action='store_true',help='Open settled freight invoices, desk correspondence and an invoice-linked credit and refund register.')
     p.add_argument('--shortage-file',action='store_true',help='Post signed carton counts to the separate inventory shortage account.')
     p.add_argument('--catalogue-rfq',action='store_true',help='Settle the existing independent sales quote against a documented supplier tariff.')
     p.add_argument('--quote-lines',action='store_true',help='Issue a signed line copy from a received commercial worksheet.')
-    p.add_argument('--quotation-register',action='store_true',help='Use the audited opening correspondence and the dated quote request register.')
+    p.add_argument('--quotation-register',action='store_true',help='Open a dated correspondence register for the sales desks.')
     p.add_argument('--payment-run',action='store_true',help='Settle verified prior invoices on the published bank calendar with ordinary vendor payment statuses.')
     p.add_argument('--customer-orders',action='store_true',help='Issue each client’s original purchase order to its liaison and allow certified date extracts.')
     p.add_argument('--customer-quote',action='store_true',help='Separate the signed fixed customer fee from bilateral supplier payments.')
-    p.add_argument('--loss-file',action='store_true',help='Attach the audited signed incident statements for a separate freight cost settlement.')
-    p.add_argument('--quality-history',action='store_true',help='Open the next print and divider lots with the prior lot receipts in their original mailboxes.')
     p.add_argument('--inspection-plan',action='store_true',help='Set receiving document review by material or supplier on two distinct appointments.')
     p.add_argument('--sample-diary',action='store_true',help='Distinguish addressed first-piece sample results from the whole-lot inspection.')
     p.add_argument('--order-register',action='store_true',help='Use named reconciliation orders with buyer decisions and addressable supplier replies.')
-    p.add_argument('--prior-service-period',action='store_true',help='Include the two audited prior-quarter service settlements in the order register.')
-    p.add_argument('--dispatch-appraisal',action='store_true',help='Open prior dispatch ratings for supplier comments and purchasing signatures before publication.')
-    p.add_argument('--supplier-file',action='store_true',help='Show original dispatch history separately from supplier scorecards and an upcoming reconciliation order.')
+    p.add_argument('--supplier-file',action='store_true',help='Open supplier scorecards and the upcoming reconciliation order.')
     p.add_argument('--prior-charter-file',type=Path,help='Open new spot orders with the previous charter’s verified account, delivery, correspondence and resolution records.')
     p.add_argument('--prior-lane-statement',type=Path,help='Open the next statement with authenticated standing tariffs, closing bank balances and prior office correspondence.')
     p.add_argument('--first-separate-call',type=Path,help='Continue at the paid first separate call with the two open tariff sheets.')
@@ -593,8 +577,6 @@ def main():
     p.add_argument('--terminal-credits',action='store_true',help='Settle the lane services with the terminal on each office’s existing lease credit and dated tariff review.')
     p.add_argument('--lane-rates',action='store_true',help='Settle both offices’ standing lane services at their signed per-call charges.')
     p.add_argument('--local-books',action='store_true',help='Each transport office keeps its own crew diary and can send signed work orders to its counterpart.')
-    p.add_argument('--remittance-mail',action='store_true',help='Carry signed settled and disputed accounts and correspondence to their original recipients at the next opening.')
-    p.add_argument('--prior-call',action='store_true',help='Open the distinct next route with the audited public assessment from route 41.')
     args=p.parse_args()
     if args.verify:
         s=replay(args.folder)

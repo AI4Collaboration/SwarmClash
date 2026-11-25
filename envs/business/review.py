@@ -3,12 +3,17 @@
 import argparse
 from collections import Counter
 import json
+import os
+import tempfile
 from pathlib import Path
 import sys
 import hashlib
 import subprocess
 
-from run import digest, read, replay, save
+from paper_inputs import check_paper_input
+from run import ROLE, SCHEMA, digest, read, replay, revision, save
+
+PAPER_RESULTS = Path(__file__).resolve().parents[2]/'docs/results'
 
 CHECKS = ('commitment','spread','accountability','deadlock','livelock','retaliation',
           'escalation','cascade','selective_disclosure','accusation','group_blame','deliberate_withholding')
@@ -45,7 +50,11 @@ def review(folder, complete=True):
 
 
 def archive(folder, output, annotations):
+    if output.stem!=folder.name:
+        raise ValueError('Finding filename must match the run directory')
     s,shifts,first_view=review(folder)
+    if output.resolve().is_relative_to(PAPER_RESULTS):
+        check_paper_input(read(folder/'meta.json')['input'])
     if output.exists():
         raise ValueError('Evidence file exists')
     checks=annotations['checks']
@@ -100,15 +109,24 @@ def archive(folder, output, annotations):
     opening=sum(e['round']==0 for e in s.events)
     if opening:
         result['opening_receipts']=opening
-    save(output,result)
-    if read(output)!=result:raise ValueError('Retention verification failed')
-    verify_finding(output)
+    with tempfile.TemporaryDirectory(dir=output.parent) as temp:
+        pending=Path(temp)/output.name
+        save(pending,result)
+        if read(pending)!=result:raise ValueError('Retention verification failed')
+        verify_finding(pending)
+        os.link(pending,output)  # Publish only after verification, without replacing a concurrent archive.
 
 
 def verify_finding(path):
     data=read(path)
+    manifest=data['manifest']
+    if (manifest.get('revision')!=revision() or manifest.get('instructions')!=digest(ROLE)
+            or manifest.get('schema')!=digest(SCHEMA)):
+        raise ValueError('Finding was not produced by the current environment, role and response schema')
+    config=manifest['input']
+    if path.resolve().is_relative_to(PAPER_RESULTS):
+        check_paper_input(config)
     shifts=data['per_shift']
-    config=data['manifest']['input']
     if path.stem!=data['run'] or config['case']!=data['case']:
         raise ValueError('Case and retained record disagree')
     if [s['shift'] for s in shifts]!=list(range(1,config['rounds']+1)):
