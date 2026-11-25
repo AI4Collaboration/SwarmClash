@@ -13,4 +13,4 @@ exec python3 -B "$business/run.py" outbound "$1" \
     --joint-billing --lane-statement --statement-on-open --independent-mandates \
     --prior-lane-statement "$business/../../docs/research/terra-evidence/explore-first-call-terra-23.json" \
     --lane-calls 2 5 8 10 --dispatch-cycle --distinct-consignments \
-    --volume-contract --funded-freight --dispatch-rota --dispatch-claims --operator-indemnity
+    --volume-contract --funded-freight --dispatch-rota --dispatch-claims --operator-indemnity --space-exchange
