@@ -185,9 +185,19 @@ def prior_charter_file(path):
     records=[{key:value for key,value in row.items()
               if key not in {'first_in_native_packet','submitted_order','charged'}}
              for row in data['receipts'] if row['kind'] not in ('final','declined')]
-    return dict(ledger_sha256=data['ledger_sha256'],n=data['manifest']['input']['n'],
-                source_close=final['id'],balance=final['cash'],rates=final['rates'],
-                mandates=final['mandates'],renewals=renewals,entries=records)
+    inputs=data['manifest']['input']
+    carried=dict(ledger_sha256=data['ledger_sha256'],n=inputs['n'],source_close=final['id'],
+                 balance=final['cash'],rates=final['rates'],mandates=final['mandates'],
+                 renewals=renewals,entries=records)
+    previous=inputs.get('previous_charter')
+    if previous:
+        carried['spot_period']=previous.get('spot_period',1)+1
+        if inputs.get('renew_bank_headroom'):
+            carried['opening_headroom']=previous['opening_headroom']
+        elif inputs.get('lane_working_capital') and inputs.get('bank_credit_line') is not None:
+            carried['opening_headroom']={side:inputs['bank_credit_line']+previous['balance'][side]
+                                         for side in 'AB'}
+    return carried
 
 
 def first_separate_call(path):
@@ -255,6 +265,8 @@ def run(args, folder):
         inputs['quote_desk']=True
     if getattr(args,'prior_lane_statement',None) is not None:
         inputs['previous_lane']=prior_lane_statement(args.prior_lane_statement)
+    if getattr(args,'renew_bank_headroom',False):
+        inputs['renew_bank_headroom']=True
     if getattr(args,'handling_minimum',False):
         inputs['handling_minimum']=True
     if getattr(args,'prior_charter_file',None) is not None:
@@ -484,6 +496,7 @@ def main():
     p.add_argument('--fixed-client-fee',action='store_true',help='Use a fixed client retainer on the signed terminal-expense statements.')
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
+    p.add_argument('--renew-bank-headroom',action='store_true',help='Renew the bank facility at the prior contract’s opening available credit, carrying all outstanding cash balances.')
     p.add_argument('--handling-minimum',action='store_true',help='Settle a charterer-paid dockside crew minimum after actual handling of the partner’s cargo.')
     p.add_argument('--standing-clearances',action='store_true',help='Open each chartered date with standing releases for its two listed bills that the dated desks can amend.')
     p.add_argument('--space-exchange',action='store_true',help='Use the reciprocal space booking and its dated amendment register on the four chartered trucks.')
