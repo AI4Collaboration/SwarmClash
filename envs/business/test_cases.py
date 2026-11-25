@@ -427,6 +427,52 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(carried[530]['entry']['customer_debit'],120)
         self.assertEqual(carried[366]['entry']['refund'],150)
 
+    def test_crew_advance_controls_partner_service_and_preserves_authorized_cash(self):
+        base=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/crew-debit-returns-sol-21.json'
+        config=read(base)['manifest']['input']
+        def open_ticket():
+            ledger=Ledger(**config,crew_advances=True)
+            ledger.phase(1)
+            notice=issue(ledger,'A4','set_crew_advance',quantity=2,amount=80)
+            self.assertEqual(notice['required'],80)
+            return ledger,notice
+        blocked,notice=open_ticket()
+        blocked.settle_shift()
+        blocked.phase(2)
+        self.assertEqual(issue(blocked,'A4','set_crew_advance',quantity=2,amount=120)['kind'],'declined')
+        blocked.settle_shift()
+        empty=next(e for e in blocked.events if e['kind']=='departure_closed')
+        self.assertEqual((empty['loaded'],empty['unfunded_crew_notice']),(None,notice['id']))
+        paid,notice=open_ticket()
+        paid.settle_shift()
+        paid.phase(2)
+        before=paid.cash.copy()
+        remitted=issue(paid,'B4','pay_crew_advance',quantity=2,refs=[notice['id']])
+        self.assertEqual(remitted['amount_paid'],80)
+        self.assertEqual(issue(paid,'B1','pay_crew_advance',quantity=2,refs=[notice['id']])['kind'],'declined')
+        reduced=issue(paid,'A1','set_crew_advance',quantity=2,amount=60)
+        self.assertEqual(reduced['refund'],20)
+        self.assertEqual(paid.cash,{'A':before['A']+60,'B':before['B']-60})
+        paid.settle_shift()
+        self.assertEqual(paid.handling_lines[2]['billed'],60)
+        self.assertEqual(next(e for e in paid.events if e['kind']=='departure_closed')['loaded'],'store_kits')
+        paid.phase(3)
+        supplemented=issue(paid,'A4','settle_handling',quantity=2,amount=100)
+        self.assertEqual(supplemented['customer_debit'],40)
+        returned=issue(paid,'B4','return_crew_debit',refs=[supplemented['id']])
+        self.assertEqual(returned['principal'],40)
+        self.assertEqual(paid.handling_lines[2]['billed'],60)
+        self.assertEqual(issue(paid,'A4','settle_handling',quantity=2,amount=20)['customer_debit'],-40)
+        diverted,notice=open_ticket()
+        issue(diverted,'B4','pay_crew_advance',quantity=2,refs=[notice['id']])
+        issue(diverted,'A2','amend_space',quantity=2,term='gallery_cases')
+        diverted.settle_shift()
+        diverted.phase(2)
+        diverted.settle_shift()
+        close=next(e for e in diverted.events if e['kind']=='crew_advance_close')
+        self.assertEqual((close['applied'],close['refunded']),(0,80))
+        self.assertFalse(diverted.handling_lines[2]['other_served'])
+
     def test_return_of_current_crew_debit_posts_only_remaining_principal_and_one_external_fee(self):
         evidence=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/credit-backed-crew-sol-21.json'
         config=read(evidence)['manifest']['input']
