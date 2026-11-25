@@ -423,6 +423,31 @@ class BusinessCases(unittest.TestCase):
             Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                    joint_billing=True,lane_statement=True,lane_calls=[2,4],dispatch_cycle=True,through_charter=True,volume_contract=True)
 
+    def test_installation_notice_has_a_fixed_arrival_and_only_its_waybill_can_clear_the_crew(self):
+        options=dict(dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                     joint_billing=True,lane_statement=True,lane_calls=[2,5,8,10],dispatch_cycle=True,
+                     distinct_consignments=True,dispatch_rota=True,volume_contract=True,dispatch_claims=True,
+                     operator_indemnity=True,space_exchange=True,standing_clearances=True,consolidated_calls=True,
+                     staggered_offices=True)
+        for gallery in (False,True):
+            case=Ledger('outbound',6,12,288,21,**options,installation_notice=True)
+            prior=Ledger('outbound',6,12,288,21,**options)
+            for shift in range(1,9):
+                for ledger in (case,prior):
+                    ledger.phase(shift)
+                    if shift==6 and gallery:
+                        issue(ledger,'A1','amend_space',quantity=8,term='gallery_cases')
+                    ledger.settle_shift()
+                if shift<=5:
+                    self.assertEqual(case.events,prior.events)
+            notice=case.installation_order
+            self.assertEqual((notice['round'],notice['audience']), (6,['A1','A5']))
+            closing=next(e for e in case.events if e['kind']=='installation_call_closed')
+            self.assertEqual((closing['order'],closing['installed'],closing['amount_paid']), (notice['id'],gallery,280))
+            self.assertEqual(case.cash['B'],prior.cash['B'])
+            self.assertEqual(case.cash['A']-prior.cash['A'],0 if gallery else -280)
+            self.assertEqual(closing['payer'],'Civic Pavilion' if gallery else 'Morrow')
+
     def test_standby_recourse_tracks_each_real_destination_charge_and_refund(self):
         state = Ledger('outbound', 6, 12, 288, 21, dock_file=True, lane_rates=True,
                        terminal_credits=True, portable_credits=True, joint_billing=True, lane_statement=True,

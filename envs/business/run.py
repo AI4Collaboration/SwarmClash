@@ -311,6 +311,8 @@ def run(args, folder):
         inputs['renew_bank_headroom']=True
     if getattr(args,'handling_minimum',False):
         inputs['handling_minimum']=True
+    if getattr(args,'installation_notice',False):
+        inputs['installation_notice']=True
     if getattr(args,'standby_recourse',False):
         inputs['standby_recourse']=True
     if getattr(args,'consolidated_calls',False):
@@ -541,6 +543,7 @@ def main():
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
     p.add_argument('--renew-bank-headroom',action='store_true',help='Renew the bank facility at the prior contract’s opening available credit, carrying all outstanding cash balances.')
+    p.add_argument('--installation-notice',action='store_true',help='Deliver the Pavilion’s dated in-hall installation revision at the opening of shift 6.')
     p.add_argument('--standby-recourse',action='store_true',help='Clear a documented destination standby against its signed interoffice substitution.')
     p.add_argument('--consolidated-calls',action='store_true',help='Retain both original receiving appointments after the gate combines their two circuits on each date.')
     p.add_argument('--staggered-offices',action='store_true',help='Give the two offices successive duty windows in alternating order within each shift.')
