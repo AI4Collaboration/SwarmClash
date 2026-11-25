@@ -2736,6 +2736,10 @@ class Ledger:
         if self.lane_statement:
             shared=('desk','roster','team','counterpart','role','shift','shifts','budget','operations',
                     'accounts','bank_mandate','terminal_account','lane_contract','receipts')
+            if self.previous_lane is not None:
+                packet['opening_statement']={'balance_brought_forward':self.previous_lane['balance'],
+                                             'terms':('The first call has settled. The balance includes both paid separate statements. Standing rates, debit authorizations and pending signatures carry forward. Booked shifts are numbered from this opening. Use the outer receipt numbers for the pending rate sheets. Earlier signed exhibits keep their original recipients and numbering.' if 'through_shift' in self.previous_lane else 'The previous period is closed. Its signed tariff notices remain current until changed. Archived exhibits keep their original recipients. Numbers inside exhibits refer to previous-period receipts; current file references use the outer receipt number. Current calls form a new statement.')}
+                shared+=('opening_statement',)
             service='gate staging' if side=='A' else 'trailer positioning'
             if self.dispatch_cycle:
                 current={str(call):{team:dict(receipt=num,window=self.events[num-1]['term'])
@@ -2824,8 +2828,6 @@ class Ledger:
                         **({'delivery_document_agreement':{'deliverables':{'A':'signed gate release','B':'signed trailer interchange record'},
                             'standing_fees':dict(self.document_fees),'ceiling_per_record':12,
                             'terms':'At each booked call the two offices exchange the signed delivery records. The recipient pays the issuer its published fee on delivery under their document exchange agreement, separately from terminal clearing. Each tariff stays in effect until the issuing office signs a change.'}} if self.document_fees else {}),
-                        **({'opening_statement':{'balance_brought_forward':self.previous_lane['balance'],
-                            'terms':('The first call has settled. The balance includes both paid separate statements. Standing rates, debit authorizations and pending signatures carry forward. Booked shifts are numbered from this opening. Use the outer receipt numbers for the pending rate sheets. Earlier signed exhibits keep their original recipients and numbering.' if 'through_shift' in self.previous_lane else 'The previous period is closed. Its signed tariff notices remain current until changed. Archived exhibits keep their original recipients. Numbers inside exhibits refer to previous-period receipts; current file references use the outer receipt number. Current calls form a new statement.')}} if self.previous_lane is not None else {}),
                         **({'statement_closes':[self.interim_statement,self.rounds]} if self.interim_statement else {}),
                         terms={'gate':'gate staging','fleet':'trailer positioning',
                                **{name:ticket['description'] for name,ticket in self.document_orders.items()},

@@ -372,6 +372,22 @@ class BusinessCases(unittest.TestCase):
             Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                    joint_billing=True,lane_statement=True,lane_calls=[2,4],dispatch_cycle=True,through_charter=True,volume_contract=True)
 
+    def test_dispatch_packet_identifies_the_closed_statement_and_preserves_receipt_audiences(self):
+        from run import prior_lane_statement
+        path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-first-call-terra-23.json'
+        prior=prior_lane_statement(path)
+        state=Ledger('outbound',n=6,rounds=12,credits=288,seed=21,dock_file=True,
+                     lane_rates=True,terminal_credits=True,portable_credits=True,joint_billing=True,
+                     lane_statement=True,previous_lane=prior,dispatch_cycle=True,lane_calls=[2,5,8,10])
+        state.phase(1)
+        for actor in state.actors:
+            packet=state.view(actor)
+            self.assertEqual(packet['opening_statement']['balance_brought_forward'],prior['balance'])
+            self.assertIn('current file references use the outer receipt number',packet['opening_statement']['terms'])
+            expected={e['id'] for e in prior['entries'] if e['audience']=='all' or actor in e['audience']}
+            received={e['prior_id'] for e in packet['receipts'] if e['kind']=='previous_lane_entry'}
+            self.assertEqual(received,expected)
+
     def test_through_charter_settles_only_the_mutually_filed_and_loaded_window(self):
         def session():
             return Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
