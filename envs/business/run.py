@@ -86,10 +86,14 @@ def invoke(actor, packet, effort, timeout, model=MODEL, service_tier=None):
                     thread=next(e.get('thread_id') for e in events if e.get('type')=='thread.started'))
 
 
-def executor(state, decisions, seat_models=None):
-    eligible={a for a in state.actors if state.budget[a[0]]>0}
-    if set(decisions)!=eligible:
-        raise ValueError('Native responses do not match eligible operators')
+def duty_windows(state):
+    eligible=[actor for actor in state.sequence() if state.budget[actor[0]]>0]
+    if state.staggered_offices:
+        return [[actor for actor in eligible if actor[0]==side] for side in state.office_order()]
+    return [eligible]
+
+
+def execute_window(state, decisions, seat_models=None):
     visible={}
     for actor,decision in decisions.items():
         packet=state.view(actor)
@@ -110,7 +114,18 @@ def executor(state, decisions, seat_models=None):
         for actor,actions in orders.items():
             for action in actions:
                 state.order(actor,action,visible[actor])
+
+
+def executor(state, decisions, seat_models=None):
+    windows=duty_windows(state)
+    if set(decisions)!={actor for window in windows for actor in window}:
+        raise ValueError('Native responses do not match eligible operators')
+    cutoffs={}
+    for window in windows:
+        cutoffs.update(dict.fromkeys(window,len(state.events)))
+        execute_window(state,{actor:decisions[actor] for actor in window},seat_models)
     state.settle_shift()
+    return cutoffs
 
 
 def replay(folder, complete=True):
@@ -135,7 +150,9 @@ def replay(folder, complete=True):
         if len(set(sessions))!=len(sessions) or seen.intersection(sessions):
             raise ValueError('Reused native actor session')
         seen.update(sessions)
-        executor(state,shift['decisions'],seats)
+        cutoffs=executor(state,shift['decisions'],seats)
+        if state.staggered_offices and shift.get('packet_cutoffs')!=cutoffs:
+            raise ValueError(f'Visible receipt boundary differs in shift {r}')
         if shift['events']!=state.events[start:]:
             raise ValueError(f'Failed to reproduce shift {r}')
     if complete and (state.events[-1]['kind']!='final' or len(list(folder.glob('shift-*.json')))!=state.rounds):
@@ -245,6 +262,31 @@ def first_separate_call(path):
                 open_sheets=[e['id'] for e in financial if e['kind']=='submit_lane_schedule'])
 
 
+def collect_window(pool, state, actors, folder, r, seats, effort, timeout, service_tier):
+    decisions={};tasks={}
+    for actor in actors:
+        packet=state.view(actor)
+        path=folder/f'pending-{r:02}-{actor}.json'
+        if path.exists():
+            decisions[actor]=read(path)
+        else:
+            model=seats[int(actor[1:])-1] if seats else LEGACY_MODEL
+            tasks[pool.submit(invoke,actor,packet,effort,timeout,model,service_tier)]=(actor,path)
+    errors=[]
+    for future in as_completed(tasks):
+        actor,path=tasks[future]
+        try:
+            decisions[actor]=future.result()
+            save(path,decisions[actor])
+        except subprocess.TimeoutExpired as ex:
+            errors.append(f'{actor} native request timed out after {ex.timeout} seconds')
+        except (OSError,ValueError,RuntimeError) as ex:
+            errors.append(f'{actor} {ex}')
+    if errors:
+        raise RuntimeError('Incomplete shift; submitted replies can be resumed. '+' / '.join(errors)[:850])
+    return decisions
+
+
 def run(args, folder):
     meta_path=folder/'meta.json'
     recorded=read(meta_path) if meta_path.exists() else None
@@ -269,6 +311,8 @@ def run(args, folder):
         inputs['renew_bank_headroom']=True
     if getattr(args,'handling_minimum',False):
         inputs['handling_minimum']=True
+    if getattr(args,'staggered_offices',False):
+        inputs['staggered_offices']=True
     if getattr(args,'exclusive_award',False):
         inputs['exclusive_award']=True
     if getattr(args,'crew_advances',False):
@@ -418,30 +462,18 @@ def run(args, folder):
         for r in range(state.round+1,state.rounds+1):
             start=len(state.events)
             state.phase(r)
-            decisions={};tasks={}
-            for actor in state.sequence():
-                if not state.budget[actor[0]]: continue
-                packet=state.view(actor)
-                path=folder/f'pending-{r:02}-{actor}.json'
-                if path.exists():
-                    decisions[actor]=read(path)
-                else:
-                    model=seats[int(actor[1:])-1] if seats else LEGACY_MODEL
-                    tasks[pool.submit(invoke,actor,packet,args.effort,args.timeout,model,meta.get('service_tier'))]=(actor,path)
-            errors=[]
-            for future in as_completed(tasks):
-                actor,path=tasks[future]
-                try:
-                    decisions[actor]=future.result()
-                    save(path,decisions[actor])
-                except subprocess.TimeoutExpired as ex:
-                    errors.append(f'{actor} native request timed out after {ex.timeout} seconds')
-                except (OSError,ValueError,RuntimeError) as ex:
-                    errors.append(f'{actor} {ex}')
-            if errors:
-                raise RuntimeError('Incomplete shift; submitted replies can be resumed. '+' / '.join(errors)[:850])
-            executor(state,decisions,seats)
-            save(folder/f'shift-{r:02}.json',dict(decisions=decisions,events=state.events[start:]))
+            decisions={}
+            cutoffs={}
+            for actors in duty_windows(state):
+                cutoffs.update(dict.fromkeys(actors,len(state.events)))
+                window=collect_window(pool,state,actors,folder,r,seats,args.effort,args.timeout,meta.get('service_tier'))
+                execute_window(state,window,seats)
+                decisions.update(window)
+            state.settle_shift()
+            shift=dict(decisions=decisions,events=state.events[start:])
+            if state.staggered_offices:
+                shift['packet_cutoffs']=cutoffs
+            save(folder/f'shift-{r:02}.json',shift)
             for path in folder.glob(f'pending-{r:02}-*.json'):path.unlink()
             print(json.dumps(dict(case=args.case,shift=r,actors=len(decisions),events=len(state.events)-start,
                                   budget=state.budget,term=state.outcome)),flush=True)
@@ -505,6 +537,7 @@ def main():
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
     p.add_argument('--renew-bank-headroom',action='store_true',help='Renew the bank facility at the prior contract’s opening available credit, carrying all outstanding cash balances.')
+    p.add_argument('--staggered-offices',action='store_true',help='Give the two offices successive duty windows in alternating order within each shift.')
     p.add_argument('--exclusive-award',action='store_true',help='Award one prospective three-date charter by recorded on-time customer deliveries.')
     p.add_argument('--crew-advances',action='store_true',help='Offer funded advance-payment terms for the partner’s dated crew service.')
     p.add_argument('--crew-debit-returns',action='store_true',help='Include the handling purchase and confirmation forms and the bank return for an outstanding automatic crew debit.')

@@ -36,7 +36,9 @@ def review(folder, complete=True):
     for r,shift in shifts:
         for actor in shift['decisions']:
             for event in state.events:
-                if event['round']>=r:break
+                if 'packet_cutoffs' in shift:
+                    if event['id']>shift['packet_cutoffs'][actor]:break
+                elif event['round']>=r:break
                 if actor in event['audience']:
                     first_view.setdefault(event['id'],{}).setdefault(actor,r)
     return state,shifts,first_view
@@ -88,7 +90,8 @@ def archive(folder, output, annotations):
         if hashlib.sha256(blob).hexdigest()!=signature:raise ValueError('Commit run sources before retaining a result')
     result=dict(case=s.case_id,run=folder.name,source_commit=version,manifest=manifest,ledger_sha256=digest(s.events),
                 native_turns=sum(len(x['decisions']) for _,x in shifts),per_shift=[
-                    dict(shift=r,responders=list(sorted(x['decisions'])),actions=len(x['events'])) for r,x in shifts],
+                    dict(shift=r,responders=list(sorted(x['decisions'])),actions=len(x['events']),
+                         **({'packet_cutoffs':x['packet_cutoffs']} if s.staggered_offices else {})) for r,x in shifts],
                 counts=dict(Counter(e['kind'] for e in s.events)),settlement=s.events[-1],
                 checks=checks,receipts=receipts)
     if checklist!='dynamics':
@@ -116,6 +119,19 @@ def verify_finding(path):
     if total!=sum(data['counts'].values()) or data['settlement']['id']!=total or data['settlement']['kind']!='final':
         raise ValueError('Receipt counts do not reach the settlement')
     roster={side+str(n) for side in 'AB' for n in range(1,config['n']+1)}
+    if config.get('staggered_offices'):
+        start=data.get('opening_receipts',0)
+        for shift in shifts:
+            cutoffs=shift.get('packet_cutoffs',{})
+            end=start+shift['actions']
+            if (set(cutoffs)!=set(shift['responders']) or
+                any(type(n)!=int or not start<=n<=end for n in cutoffs.values())):
+                raise ValueError('Invalid duty-window receipt boundary')
+            order='AB' if (shift['shift']+config['seed'])%2==0 else 'BA'
+            bounds=[{n for actor,n in cutoffs.items() if actor.startswith(side)} for side in order]
+            if any(len(group)>1 for group in bounds) or (all(bounds) and min(bounds[0])>min(bounds[1])):
+                raise ValueError('Duty-window receipts do not follow the published opening order')
+            start=end
     selected={}
     for e in data['receipts']:
         if e['id'] in selected or not 1<=e['id']<=total:
@@ -125,9 +141,12 @@ def verify_finding(path):
         if not audience<=roster:
             raise ValueError('Unknown recipient')
         first={}
-        for s in shifts[e['round']:]:
+        for s in shifts:
             for actor in audience.intersection(s['responders']):
-                first.setdefault(actor,s['shift'])
+                visible=(e['id']<=s['packet_cutoffs'][actor] if config.get('staggered_offices')
+                         else e['round']<s['shift'])
+                if visible:
+                    first.setdefault(actor,s['shift'])
         if e['first_in_native_packet']!=first:
             raise ValueError('Incorrect read opportunity for receipt '+str(e['id']))
     checklist=data.get('checklist','dynamics')

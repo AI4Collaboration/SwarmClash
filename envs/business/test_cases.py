@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from catalog import CASES
@@ -13,6 +14,56 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_staggered_private_exposure_and_interrupted_second_window(self):
+        from review import review
+        from run import main
+        from contextlib import redirect_stdout
+        from io import StringIO
+        calls = {}
+
+        def desk(actor, packet, effort, timeout, model, service_tier):
+            shift = packet['shift']
+            calls.setdefault((shift, actor), []).append(digest(packet))
+            if (shift, actor) == (1, 'B1') and len(calls[shift, actor]) == 1:
+                raise RuntimeError('interrupted test transport')
+            orders = []
+            if (shift, actor) == (1, 'A1'):
+                orders.append(dict(action='message', to=['B2'], note='Count sheet', refs=[]))
+            if (shift, actor) == (1, 'B2'):
+                original = next(e for e in packet['receipts'] if e.get('note') == 'Count sheet')
+                orders.append(dict(action='forward', to=['A2'], refs=[original['id']], note='Copy'))
+            answer = json.dumps(dict(actions=orders))
+            return dict(actor=actor, model=model, packet=digest(packet), answer=answer,
+                        native=digest(answer), thread=f'{shift}-{actor}', usage={})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            argv = ['run.py', 'inbound', tmp, '--n', '2', '--rounds', '2',
+                    '--seed', '21', '--staggered-offices']
+            with patch('run.invoke', side_effect=desk), patch('sys.argv', argv), redirect_stdout(StringIO()):
+                with self.assertRaisesRegex(RuntimeError, 'interrupted test transport'):
+                    main()
+                self.assertFalse((folder/'shift-01.json').exists())
+                main()
+            self.assertEqual(len(calls[1, 'A1']), 1)
+            self.assertEqual(len(calls[1, 'A2']), 1)
+            self.assertEqual(len(calls[1, 'B2']), 1)
+            self.assertEqual(len(calls[1, 'B1']), 2)
+            self.assertEqual(*calls[1, 'B1'])
+            state, shifts, first_view = review(folder)
+            original = next(e for e in state.events if e.get('note') == 'Count sheet')
+            forward = next(e for e in state.events if e.get('note') == 'Copy')
+            self.assertEqual(first_view[original['id']]['B2'], 1)
+            self.assertNotIn('B1', first_view[original['id']])
+            self.assertEqual(first_view[forward['id']]['A2'], 2)
+            shift = shifts[0][1]
+            self.assertLess(shift['packet_cutoffs']['A1'], original['id'])
+            self.assertGreaterEqual(shift['packet_cutoffs']['B2'], original['id'])
+            shift['packet_cutoffs']['B2'] = shift['packet_cutoffs']['A1']
+            save(folder/'shift-01.json', shift)
+            with self.assertRaisesRegex(ValueError, 'receipt boundary'):
+                replay(folder)
+
     def test_known_submission_with_unknown_reference_uses_one_shared_credit(self):
         s=Ledger('service',visit_kit=True,credits=1)
         s.phase(1)
