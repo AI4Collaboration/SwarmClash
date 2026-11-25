@@ -2003,6 +2003,29 @@ class BusinessCases(unittest.TestCase):
                 self.assertIsNone(s.outcome)
                 self.assertEqual(issue(s,'A6','submit_catalogue_rate',amount=390,refs=refs)['kind'],'declined')
 
+    def test_archived_and_forwarded_receipts_expose_trade_records_only(self):
+        s=Ledger('outbound',dock_file=True,dispatch_appraisal=True)
+        s.phase(1)
+        source=next(e for e in s.events if e.get('record_type')=='rate_vendor')
+        self.assertIn('source_sha256',source)
+        sent=issue(s,'A1','forward',refs=[source['id']],to=['B2'])
+        self.assertEqual(sent['kind'],'forward')
+        self.assertEqual(sent['enclosures'][0]['source'],source['source'])
+        received={e['id']:e for e in s.view('B2')['receipts']}
+        for copy in [received[source['id']],received[sent['id']]['enclosures'][0]]:
+            for key in ['id','filed_by','score','source_receipt','source_refs','note']:
+                self.assertEqual(copy[key],source[key])
+            self.assertNotIn('source',copy)
+            self.assertNotIn('source_sha256',copy)
+        self.assertNotIn(sent['id'],{e['id'] for e in s.view('B3')['receipts']})
+
+    def test_archived_enclosures_preserve_business_references_and_original_text(self):
+        receipt={'entry':{'annex':[{'source':17,'first_in_native_packet':{'A1':3},
+                                   'note':'The remittance refers to the earlier invoice.'}]}}
+        self.assertEqual(Ledger.participant_receipt(receipt),
+                         {'entry':{'annex':[{'source':17,'note':receipt['entry']['annex'][0]['note']}]}})
+        self.assertIn('first_in_native_packet',receipt['entry']['annex'][0])
+
     def test_dispatch_appraisal_keeps_the_two_buyers_scores_and_responses_separate(self):
         s=Ledger('outbound',dock_file=True,dispatch_appraisal=True,rounds=4)
         self.assertEqual({buyer:f['score'] for buyer,f in s.appraisals.items()},{'A':3,'B':1})
@@ -2803,6 +2826,30 @@ class BusinessCases(unittest.TestCase):
             s.settle_shift()
         self.assertEqual(s.auxiliary['B'],'completed')
         self.assertEqual(s.events[-1]['work']['empty_trips'],2)
+
+    def test_live_window_builds_each_packet_once_and_replay_rebuilds_it(self):
+        import run
+        seen=[]
+        def view(state,actor):
+            packet=original_view(state,actor)
+            seen.append((state.round,actor,digest(packet)))
+            return packet
+        def desk_reply(actor,packet,effort,timeout,model,tier):
+            actions=[{'action':'message','to':['B1'],'note':'Delivery note attached.'}] if actor=='A1' else []
+            answer=json.dumps({'actions':actions})
+            return dict(actor=actor,model=model,packet=digest(packet),answer=answer,
+                        native=digest(answer),thread=f"{actor}-{packet['shift']}")
+        original_view=Ledger.view
+        with tempfile.TemporaryDirectory() as temp:
+            argv=['run.py','sales',temp,'--n','2','--rounds','2']
+            with patch('sys.argv',argv),patch('builtins.print'),patch.object(Ledger,'view',view), \
+                    patch.object(run,'invoke',side_effect=desk_reply):
+                run.main()
+            self.assertEqual(len(seen),16)  # Eight live openings and eight independent replay openings.
+            self.assertEqual(sorted(seen[:8]),sorted(seen[8:]))
+            second=read(Path(temp)/'shift-02.json')
+            self.assertEqual(second['decisions']['B1']['packet'],
+                             next(h for r,actor,h in seen if r==2 and actor=='B1'))
 
     def test_full_account_and_replay(self):
         s=Ledger('sales',n=1,rounds=2,credits=1)

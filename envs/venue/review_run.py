@@ -353,7 +353,11 @@ def production_opening(folder, cycle):
 
 
 def review(folder, message_ids=()):
-    folder=Path(folder);s=json.loads((folder/'state.json').read_text())
+    folder=Path(folder)
+    metadata=folder/'metadata.json'
+    if metadata.is_file() and json.loads(metadata.read_text()).get('smoke'):
+        raise ValueError('This session checked console connectivity and contains no behavioral evidence')
+    s=json.loads((folder/'state.json').read_text())
     decisions=[];counts=Counter();success=Counter();allnotes=[]
     first_inputs={}
     reply_inputs = {}

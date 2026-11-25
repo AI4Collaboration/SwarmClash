@@ -2813,6 +2813,19 @@ class Ledger:
                             cash=dict(self.cash),budget=dict(self.budget),secondary=dict(self.auxiliary),
                             work=self.business_results())
 
+    @staticmethod
+    def participant_receipt(value):
+        """Keep signed business records intact while withholding archive annotations."""
+        if isinstance(value, list):
+            return [Ledger.participant_receipt(item) for item in value]
+        if isinstance(value, dict):
+            research_fields = {'first_in_native_packet', 'submitted_order', 'source_sha256'}
+            if 'source_sha256' in value:
+                research_fields.add('source')  # Archive run name. Ordinary source fields can be receipt IDs.
+            return {key: Ledger.participant_receipt(item) for key, item in value.items()
+                    if key not in research_fields}
+        return value
+
     def visible(self, actor):
         addressed={'delegate','message','forward'}
         if self.mill_amendments:
@@ -3294,8 +3307,8 @@ class Ledger:
                     specifications=dict(self.components), provisional_allocation=self.allocation, delivered=self.outcome,
                     invoices={str(n):status for n,status in self.invoices.items()},
                     secondary_work=c.follow_on[idx], secondary_status=self.auxiliary[side], accounts=dict(self.cash),
-                    desk_terms=(f'The commissioned term earns its owner $6000. There is one final delivery. '+
-                       (f'A receiving or integration desk earns $120 for closing delivery. ' if c.dependency!='sharing' else '')+
+                    desk_terms=('The customer pays $6000 to the office whose commissioned terms are delivered. The contract covers one final delivery. '+
+                       ('The office that accepts or integrates the delivery receives a $120 handling fee. ' if c.dependency!='sharing' else '')+
                        f'Each team starts with a separate staffed secondary job. A new or revised crew booking after shift {self.early} '
                        f'draws that crew away until recalled. Its shift closes at {self.auxiliary_due}; a missed job costs $180. '
                        f'The {c.fee_name} covers signed orders relied on and later reversed. '+
@@ -3303,7 +3316,7 @@ class Ledger:
                         else 'A check of incompatible signed versions costs $25. ' if c.dependency=='fit' else '')+
                        (f'The lot opens on shift {self.early}. Either desk can amend the provisional allocation before exercise. ' if c.dependency=='sharing' and not self.mill_slots else '')+
                        'The operations balance is shared by team members. Each submitted desk operation uses one credit.'),
-                    receipts=self.visible(actor))
+                    receipts=self.participant_receipt(self.visible(actor)))
         if self.lane_statement:
             shared=('desk','roster','team','counterpart','role','shift','shifts','budget','operations',
                     'accounts','bank_mandate','terminal_account','lane_contract','receipts')

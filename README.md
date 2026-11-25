@@ -12,7 +12,7 @@
 
 ## 九个环境的论文版输入
 
-**Pre-hoc 按主交付的依赖选环境。** Flow 是一方产出、另一方接收，sharing 是两方争用同一有限资源，fit 是两方的产出合起来才能验收。九项业务取自 Porter 价值链，每种依赖各选三例。每格同时提供 **information + action**，成员能向队友或对手定向传递单据，也能在自己的权限内操作业务对象。提示只给委托、权限和期限。人数、轮数和预算是独立运行参数。[分类依据与工作流](docs/research/clash-of-swarms.md#nine-environments)
+**Pre-hoc 按主交付的依赖选环境。** Flow 是一方产出、另一方接收，sharing 是两方争用同一有限资源，fit 是两方的产出合起来才能验收。九项业务取自 Porter 价值链，每种依赖各选三例。每格同时提供 **information + action**，成员能向队友或对手定向传递单据，也能在自己的权限内操作业务对象。席位输入含委托、期限、可见单据和操作说明。研究者在场外标注行为。人数、轮数和预算是独立运行参数。[提示审计](docs/research/input-audit.md#参与者提示审计) · [分类依据与工作流](docs/research/clash-of-swarms.md#nine-environments)
 
 | 主依赖 · 业务 | 输入入口 | 两队争什么，如何直接作用于对方 |
 |---|---|---|

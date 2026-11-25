@@ -49,6 +49,25 @@ class ConsoleTests(unittest.TestCase):
             self.assertNotIn('operating_budget',configs['historical'])
             self.assertNotEqual(configs['default']['scenario_sha256'],configs['historical']['scenario_sha256'])
 
+    def test_diagnostic_prompt_stays_out_of_behavioral_review(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            for source in [run_live.ROOT/'prompts',*run_live.ROOT.glob('*.py')]:
+                (root/source.name).symlink_to(source)
+            argv=['run_live.py','--run','diagnostic','--instruction-profile','native','--n','2','--rounds','3']
+            with patch.object(run_live,'ROOT',root),patch('sys.argv',argv),patch('sys.stderr'), \
+                    patch.object(run_live,'actor_process_prefix',return_value=[]),patch.object(run_live,'run_cycles'):
+                with self.assertRaises(SystemExit):
+                    run_live.main()
+                argv.append('--smoke')
+                run_live.main()
+            run=root/'raw/diagnostic'
+            self.assertTrue(json.loads((run/'metadata.json').read_text())['smoke'])
+            with self.assertRaisesRegex(ValueError,'connectivity'):
+                review(run)
+            with self.assertRaisesRegex(ValueError,'connectivity'):
+                closeout_context(run,['A1','B1','A2','B2'])
+
     def test_individual_and_pooled_credits_through_live_console(self):
         def command(prefix,workspace,answer,effort,instructions,console):
             return [console[2],console[4],int(console[6]),answer]

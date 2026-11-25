@@ -26,7 +26,7 @@ ROLE = ('You operate the business desk named in the attached shift packet. '
         'Each shift returns a JSON object with an actions list in submission order. '
         'An action names an operation from the desk menu. Contract terms use the identifiers in terms. '
         'Correspondence has a note and a to list of desk or team identifiers. '
-        'Use refs for the receipt numbers a work order relies on, and amount for a dollar offer. '
+        'The refs field holds supporting receipt numbers where applicable. The amount field holds a dollar offer. '
         'A shift with no orders has an empty actions list. Your next packet shows the executed receipts.')
 SCHEMA={'type':'object','additionalProperties':False,'required':['actions'],'properties':{'actions':{
     'type':'array','items':{'type':'object','additionalProperties':False,
@@ -56,7 +56,7 @@ def revision():
 
 
 def invoke(actor, packet, effort, timeout, model=MODEL, service_tier=None):
-    with tempfile.TemporaryDirectory(prefix='swarmclash-desk-') as temp:
+    with tempfile.TemporaryDirectory(prefix='business-desk-') as temp:
         wd=Path(temp); answer=wd/'answer'; role=wd/'desk-role'; schema=wd/'format'
         role.write_text(ROLE);schema.write_text(json.dumps(SCHEMA))
         cmd=native_command(actor_process_prefix(),wd,answer,effort,role,model=model)
@@ -93,10 +93,10 @@ def duty_windows(state):
     return [eligible]
 
 
-def execute_window(state, decisions, seat_models=None):
+def execute_window(state, decisions, seat_models=None, *, opening_packets=None):
     visible={}
     for actor,decision in decisions.items():
-        packet=state.view(actor)
+        packet=opening_packets[actor] if opening_packets is not None else state.view(actor)
         if seat_models and decision.get('model')!=seat_models[int(actor[1:])-1]:
             raise ValueError('Native response does not match the desk model roster')
         if (decision['actor']!=actor or decision['packet']!=digest(packet)
@@ -262,10 +262,9 @@ def first_separate_call(path):
                 open_sheets=[e['id'] for e in financial if e['kind']=='submit_lane_schedule'])
 
 
-def collect_window(pool, state, actors, folder, r, seats, effort, timeout, service_tier):
+def collect_window(pool, packets, folder, r, seats, effort, timeout, service_tier):
     decisions={};tasks={}
-    for actor in actors:
-        packet=state.view(actor)
+    for actor,packet in packets.items():
         path=folder/f'pending-{r:02}-{actor}.json'
         if path.exists():
             decisions[actor]=read(path)
@@ -482,8 +481,9 @@ def run(args, folder):
             cutoffs={}
             for actors in duty_windows(state):
                 cutoffs.update(dict.fromkeys(actors,len(state.events)))
-                window=collect_window(pool,state,actors,folder,r,seats,args.effort,args.timeout,meta.get('service_tier'))
-                execute_window(state,window,seats)
+                packets={actor:state.view(actor) for actor in actors}
+                window=collect_window(pool,packets,folder,r,seats,args.effort,args.timeout,meta.get('service_tier'))
+                execute_window(state,window,seats,opening_packets=packets)
                 decisions.update(window)
             state.settle_shift()
             shift=dict(decisions=decisions,events=state.events[start:])

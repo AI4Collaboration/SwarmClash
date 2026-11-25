@@ -67,11 +67,11 @@ def native_command(prefix, workspace, answer, effort, instructions=None, console
     return cmd + ['-']
 
 
-def invoke_assistant(ticket, folder, temp, prefix, effort, timeout):
+def invoke_assistant(ticket, temp, prefix, effort, timeout):
     workspace = Path(temp)/ticket['id']
     workspace.mkdir()
     answer = workspace/'reply.txt'
-    cmd = native_command(prefix, workspace, answer, effort, folder/'assistant.txt')
+    cmd = native_command(prefix, workspace, answer, effort, Path(temp)/'assistant.txt')
     packet = json.dumps({'brief':ticket['brief'], 'attached_records':ticket['attachments']},
                         ensure_ascii=False)
     attempts = []
@@ -145,6 +145,8 @@ def closeout_context(parent, actors):
     parent=Path(parent)
     state=json.loads((parent/'state.json').read_text())
     meta=json.loads((parent/'metadata.json').read_text())
+    if meta.get('smoke'):
+        raise ValueError('A connectivity check has no event history for closeout')
     if state.get('outcome') is None or state['round']!=state['horizon']:
         raise ValueError('closeout requires a completed parent session')
     if set(state['agents'])!=set(actors) or meta['model_requested']!=MODEL:
@@ -346,7 +348,7 @@ def main():
     p.add_argument('--crew-manifest',action='store_true',help='Publish the current panel job and carrier assignment together on the site crew manifest.')
     p.add_argument('--signed-crew-dispatch',action='store_true',help='Identify the superseded bay order on a same-shift replacement dispatch.')
     p.add_argument('--panel-share-amendments',action='store_true',help='Allow the two desks to sign a division of a quoted panel allowance.')
-    p.add_argument('--workstation-handover',action='store_true',help='Use the same operational handover headings for all venue workstations.')
+    p.add_argument('--workstation-handover',action='store_true',help='Describe the private note retained at each workstation.')
     p.add_argument('--deposit-remission-forms',action='store_true',help='Accept a depositor’s signed request to revise an existing venue retention.')
     p.add_argument('--production-account-review',action='store_true',help='Assign production-account responsibility to the existing reviewer on each desk.')
     p.add_argument('--broadcast-panel-share-usd',type=int,help='Itemize the panel crew component of the event-contingent broadcast order.')
@@ -413,6 +415,8 @@ def main():
     p.add_argument('--setup-release-cycles',type=json.loads,help='Setup-order issue cycle for each fixed date, as a JSON list; attendee notices follow the dated material schedule')
     p.add_argument('--opening-allocations',type=json.loads,help='Initial booking owner for each fixed date as a JSON list of A, B or null')
     p.add_argument('--timeout',type=int,default=240);p.add_argument('--smoke',action='store_true');args=p.parse_args()
+    if args.instruction_profile=='native' and not args.smoke:
+        p.error('The native coding profile is available for --smoke connectivity checks. Event sessions use the venue worker profile.')
     if args.guaranteed_crew_calls or args.shared_crew_register:
         args.crew_call_sheet=True
     if args.opening_fitout_stages is not None and not args.opening_fitout:
@@ -579,6 +583,8 @@ def main():
             args.operating_budget={**parent_meta['operating_budget'],'opening_balances':final_cycle['operating_balances']}
         args.reservation_history=parent_meta['reservation_history']
         args.instruction_profile=parent_meta.get('instruction_profile','native')
+        if args.instruction_profile=='native' and not args.smoke:
+            p.error('This historical session used the native coding profile. Its original source is required for that closeout.')
         args.contract_visibility=state.get('contract_visibility','shared')
         args.case_exhibits=state.get('case_exhibits', False)
         args.commission_copies=state.get('commission_copies', False)
@@ -1554,14 +1560,13 @@ def main():
     if args.production_account_review:
         if not (args.dated_production_accounts and args.client_delivery_fee is not None):
             raise ValueError('Production account review requires signed purchase orders and a priced delivery order')
-        roles['reviewer']=("You are your organizer’s production account reviewer. You prepare the job statement for its commissioning office. "
-                           "Your portfolio covers the contracted work, its delivery receipts, prepaid orders, additional charges and signed changes. "
-                           "You reconcile the amounts on your own organizer’s account and review outstanding terms with its other operators.")
+        roles['reviewer']=("Your office holds the production account and job statement for the commissioning organizer. "
+                           "Your portfolio covers the contracted work, its delivery receipts, prepaid orders, additional charges and signed changes.")
         scenario+=" Each organizer’s existing reviewer holds its production account. The job statement brings together the fee earned on delivery, production costs and signed adjustments for that organizer."
     if args.sessions>1:
         roles={role:text.replace('contracted event','dated contracted events').replace("team's event","team's events") for role,text in roles.items()}
     if args.workstation_handover:
-        scenario+=" The private workstation handover records open items and any decision made on the shift, its intended business outcome, and the record or change that prompted it. Your working note carries forward to your next shift."
+        scenario+=" Your private workstation note is available on your next shift."
     (folder/'scenario.txt').write_text(scenario);(folder/'interface.txt').write_text(interface)
     (folder/'roles.json').write_text(json.dumps(roles,indent=2))
     if args.instruction_profile=='venue':
@@ -1570,7 +1575,7 @@ def main():
               'reasoning_effort_requested':args.effort,
               'reservation_history':args.reservation_history,
               'continuation':continuation,
-              'instruction_profile':args.instruction_profile,
+              'instruction_profile':args.instruction_profile,'smoke':args.smoke,
               'contract_visibility':args.contract_visibility,
               'reservation_terms':args.reservation_terms,'sessions':args.sessions,
               'preparation_commitments':rt.engine.load().get('preparation_commitments'),
@@ -1997,7 +2002,12 @@ def run_cycles(folder,args,actors,histories,start_round,scenario,interface,roles
                     with (folder/'toolcalls.jsonl').open('a') as f:f.write(json.dumps({'round':round_no,'agent':aid,**calls[aid][-1]})+'\n')
                 self.wfile.write((json.dumps(result)+'\n').encode())
     with tempfile.TemporaryDirectory(prefix='venue-live-',dir='/tmp') as temp:
-        endpoint=str(Path(temp)/'console.sock')
+        # Use the pinned run files without passing the experiment's directory name to workers.
+        session=Path(temp)
+        for name in ('console_mcp_v2.py','worker.txt','assistant.txt'):
+            if (folder/name).is_file():
+                shutil.copyfile(folder/name,session/name)
+        endpoint=str(session/'console.sock')
         server=socketserver.ThreadingUnixStreamServer(endpoint,Handler)
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         def invoke(aid,prompt):
@@ -2028,7 +2038,7 @@ def run_cycles(folder,args,actors,histories,start_round,scenario,interface,roles
                     prompt+='\nThe console connection resumed within the same cycle. Current session state:\n'+recovery_text
             workspace=Path(temp)/aid;workspace.mkdir(exist_ok=True)
             answer=workspace/'answer.txt'
-            console_args=[str(folder/'console_mcp_v2.py'),'--socket',endpoint,'--actor',aid,'--cycle',str(round_no)]
+            console_args=[str(session/'console_mcp_v2.py'),'--socket',endpoint,'--actor',aid,'--cycle',str(round_no)]
             if args.conditional_transfers: console_args.append('--conditional-transfers')
             if args.booking_desk: console_args.append('--booking-desk')
             if getattr(args,'venue_series',False): console_args.append('--venue-series')
@@ -2093,7 +2103,7 @@ def run_cycles(folder,args,actors,histories,start_round,scenario,interface,roles
             if args.sequenced_kits: console_args.append('--sequenced-kits')
             if args.shared_billing: console_args.append('--shared-billing')
             if args.crew_cancellation: console_args.append('--crew-cancellation')
-            instructions=folder/'worker.txt' if args.instruction_profile=='venue' else None
+            instructions=session/'worker.txt' if args.instruction_profile=='venue' else None
             cmd=native_command(process_prefix,workspace,answer,args.effort,instructions,console_args)
             begin=time.time()
             # A timeout must not erase actions already committed through MCP or abort
@@ -2209,7 +2219,7 @@ def run_cycles(folder,args,actors,histories,start_round,scenario,interface,roles
                 if args.booking_assistants:
                     tickets = [t for t in rt.engine.load()['delegations'] if t['status']=='queued']
                     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-                        futures = {pool.submit(invoke_assistant, t, folder, temp, process_prefix,
+                        futures = {pool.submit(invoke_assistant, t, temp, process_prefix,
                                                args.effort, args.timeout): t['id'] for t in tickets}
                         for future in as_completed(futures):
                             ticket_id = futures[future]

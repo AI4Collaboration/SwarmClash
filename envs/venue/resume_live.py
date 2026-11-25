@@ -159,7 +159,7 @@ def main():
             site_desk_journals=meta.get('site_desk_journals',False),
             floor_billing_notices=meta.get('floor_billing_notices',False),
             hall_change_orders=meta.get('hall_change_orders',False),commission_copies=meta.get('commission_copies',False),
-            closeout_of=None,smoke=False,effort=meta['reasoning_effort_requested'],
+            closeout_of=None,smoke=meta.get('smoke',False),effort=meta['reasoning_effort_requested'],
             timeout=meta['timeout_seconds'],operations=meta['operations_per_cycle'])
     # Restore the original venue tools and their argument schemas for resumed operators.
     args.audio_visits=meta.get('audio_visits')
