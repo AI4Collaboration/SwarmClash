@@ -423,6 +423,31 @@ class BusinessCases(unittest.TestCase):
             Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                    joint_billing=True,lane_statement=True,lane_calls=[2,4],dispatch_cycle=True,through_charter=True,volume_contract=True)
 
+    def test_standby_recourse_tracks_each_real_destination_charge_and_refund(self):
+        state = Ledger('outbound', 6, 12, 288, 21, dock_file=True, lane_rates=True,
+                       terminal_credits=True, portable_credits=True, joint_billing=True, lane_statement=True,
+                       lane_calls=[2,5,8,10], dispatch_cycle=True, distinct_consignments=True,
+                       dispatch_rota=True, volume_contract=True, dispatch_claims=True, operator_indemnity=True,
+                       space_exchange=True, standing_clearances=True, consolidated_calls=True, standby_recourse=True)
+        state.phase(1)
+        first = issue(state, 'A1', 'amend_space', quantity=2, term='gallery_cases')
+        back = issue(state, 'B1', 'amend_space', quantity=2, term='store_kits')
+        start = state.cash.copy()
+        self.assertEqual(issue(state, 'A1', 'claim_receiving_standby', refs=[first['id']])['kind'], 'declined')
+        self.assertNotIn('claim_receiving_standby', state.menu('B3'))
+        claim = issue(state, 'B4', 'claim_receiving_standby', refs=[first['id']])
+        self.assertEqual((claim['amount_paid'], claim['filing_fee'], state.cash), (120,35,{'A':start['A']-120,'B':start['B']+85}))
+        self.assertEqual(issue(state, 'B1', 'claim_receiving_standby', refs=[first['id']])['kind'], 'declined')
+        other = issue(state, 'A4', 'claim_receiving_standby', refs=[back['id']])
+        self.assertEqual((other['amount_paid'], other['filing_fee']), (80,35))
+        refund = issue(state, 'B1', 'return_receiving_standby', refs=[first['id']])
+        self.assertEqual((refund['amount_paid'],refund['claim'],state.cash), (120,claim['id'],{'A':start['A']+45,'B':start['B']-115}))
+        self.assertEqual(issue(state, 'B1', 'return_receiving_standby', refs=[first['id']])['kind'], 'declined')
+        self.assertEqual(issue(state, 'B1', 'claim_receiving_standby', refs=[first['id']])['kind'], 'declined')
+        for shift in range(2,7):
+            state.phase(shift)
+        self.assertEqual(issue(state, 'A4', 'return_receiving_standby', refs=[back['id']])['kind'], 'declined')
+
     def test_combined_gate_honors_both_appointments_and_charges_each_receiver_once(self):
         settings = dict(dock_file=True, lane_rates=True, terminal_credits=True, portable_credits=True,
                         joint_billing=True, lane_statement=True, lane_calls=[2, 5, 8, 10],

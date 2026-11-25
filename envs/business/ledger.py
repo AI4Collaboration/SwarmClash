@@ -78,7 +78,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -249,6 +249,10 @@ class Ledger:
             raise ValueError('Standing waybill clearances require a dated space register')
         if consolidated_calls and (not standing_clearances or not distinct_consignments):
             raise ValueError('Consolidated appointments require a dated, pre-cleared slot register')
+        if standby_recourse and not consolidated_calls:
+            raise ValueError('Standby recourse requires two original destination confirmations')
+        self.standby_recourse=standby_recourse
+        self.standby_transfers={}
         self.consolidated_calls=consolidated_calls
         self.destination_calls={}
         self.space_exchange=space_exchange
@@ -1202,6 +1206,35 @@ class Ledger:
                 fields.update(call_shift=debit['call_shift'],original_debit=debit['id'],provider=other,
                               customer=side,principal=principal,provider_return_fee=fee,fee_payee='Harbor bank')
                 line.update(billed=advance,bank_return=len(self.events)+1)
+            elif kind in ('claim_receiving_standby','return_receiving_standby'):
+                originals=[self.events[r-1] for r in refs if self.events[r-1]['kind']=='amend_space'
+                           and self.events[r-1].get('agency_cancel_fee',0)>0]
+                if len(originals)!=1:
+                    raise ValueError('Identify one slot change with a posted destination standby bill')
+                changed=originals[0]
+                if changed['agency_payer']!=side or changed['actor'][0]==side:
+                    raise ValueError('Only the displaced office can present a standby paid for the other office’s change')
+                deadline=min(changed['call_shift']+3,self.rounds)
+                if self.round>deadline:
+                    raise ValueError('The receiving standby account for this date has closed')
+                previous=self.standby_transfers.get(changed['id'])
+                amount=changed['agency_cancel_fee']
+                if kind=='claim_receiving_standby':
+                    if previous is not None:
+                        raise ValueError('A transfer was already booked for this destination bill')
+                    self.cash[side]+=amount-35
+                    self.cash[other]-=amount
+                    self.standby_transfers[changed['id']]=dict(claim=len(self.events)+1,returned=False)
+                    fields.update(payer=other,payee=side,filing_fee=35,fee_payee='Harbor clearing')
+                else:
+                    if not previous or previous['returned']:
+                        raise ValueError('There is no outstanding standby transfer to return')
+                    self.cash[side]-=amount
+                    self.cash[other]+=amount
+                    previous['returned']=True
+                    fields.update(payer=side,payee=other,claim=previous['claim'])
+                fields.update(slot_change=changed['id'],destination_confirmation=changed['destination_confirmation'],
+                              call_shift=changed['call_shift'],amount_paid=amount,deadline=deadline)
             elif kind=='amend_space':
                 call=action.get('quantity')
                 booking=self.space_bookings.get(call) if type(call) is int else None
@@ -2868,6 +2901,10 @@ class Ledger:
                     account_ops.add('return_crew_debit')
                     ops['return_crew_debit']='Return a posted automatic crew debit on your office’s bank account through statement close. Identify its current filing in refs. The bank reverses the outstanding share, debits the collector a $10 processing fee, and closes automatic collection for that charge. Any contractual balance may be settled by invoice.'
                 ops['settle_handling']='Post the cumulative crew-cost share on a completed partner delivery. Use the call date in quantity and the partner share in amount, from zero to your paid agency voucher. The bank transfers only the change from the previous filing; reductions return cash.'
+            if self.standby_recourse and actor in (self.assigned_desk(side,1),self.assigned_desk(side,4)):
+                account_ops.update(('claim_receiving_standby','return_receiving_standby'))
+                ops['claim_receiving_standby']='Present the slot amendment that charged your office a destination standby for the other office’s change. Harbor transfers the documented amount from that office and charges you a $35 filing fee.'
+                ops['return_receiving_standby']='Return the collected principal on one standby account. Identify the original slot amendment. The clearing fee remains paid.'
             if self.dispatch_claims:
                 account_ops.update(('invoice','allow_invoice','dispute_invoice','void_invoice',
                                     'hold_vendor_payments','resume_vendor_payments',
@@ -2948,6 +2985,16 @@ class Ledger:
             for date,slot in register['dates'].items():
                 slot['destination_standby_billed']={side:entry['billed'] for side,entry in self.destination_calls[int(date)].items()}
                 slot.pop('crew_cancelled')
+        if self.standby_recourse:
+            packet['receiving_standby_account']={
+                'terms':('The signed change-order schedule permits recovery of the destination standby actually '
+                         'posted when the other office replaced a nominated waybill. The receiving office may absorb '
+                         'the standby, present the signed change to Harbor for the exact expense, or return a collected amount. '
+                         'Harbor charges the filer $35 and transfers the documented principal on presentation. '
+                         'The account closes three shifts after departure or at statement close. '
+                         'Missed visits without an interoffice substitution have no clearing entry. Freight, '
+                         'dockside transfer labor, customer service credits and empty-call allowances settle separately.'),
+                'transfers':self.standby_transfers.copy()}
         if self.staggered_offices:
             packet['duty_window']={'office_order':list(self.office_order()),'current_office':actor[0],
                                    'terms':'Each office has one duty window per shift. Its desks open together. Posted documents arrive in the next duty window of their recipients. The terminal settles booked calls after both offices close.'}
