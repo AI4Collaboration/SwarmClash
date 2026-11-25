@@ -423,6 +423,26 @@ class BusinessCases(unittest.TestCase):
             Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                    joint_billing=True,lane_statement=True,lane_calls=[2,4],dispatch_cycle=True,through_charter=True,volume_contract=True)
 
+    def test_prior_exchange_remains_a_business_record_even_if_one_office_refiles(self):
+        state=Ledger('outbound',6,12,288,21,dock_file=True,lane_rates=True,terminal_credits=True,
+                     portable_credits=True,joint_billing=True,lane_statement=True,lane_calls=[2,5,8,10],
+                     dispatch_cycle=True,distinct_consignments=True,dispatch_rota=True,volume_contract=True,
+                     dispatch_claims=True,operator_indemnity=True,space_exchange=True,standing_clearances=True,
+                     consolidated_calls=True,signed_space_rider=True)
+        rider=next(e for e in state.events if e['kind']=='executed_space_rider')
+        self.assertEqual(rider['round'],0)
+        self.assertEqual(set(rider['reserved_bills']),{'5','8','10'})
+        self.assertEqual(rider['reserved_bills']['8'],state.freight_bills[8]['store_kits']['bill'])
+        for actor in ('A1','B1',state.dispatch_signers['A'][8],state.dispatch_signers['B'][10]):
+            self.assertIn(rider['id'],{e['id'] for e in state.visible(actor)})
+        for shift in range(1,7):
+            state.phase(shift)
+            state.settle_shift()
+        changed=issue(state,'A1','amend_space',quantity=8,term='gallery_cases')
+        self.assertEqual(changed['kind'],'amend_space')
+        self.assertEqual(rider['reserved_bills']['8'],state.freight_bills[8]['store_kits']['bill'])
+        self.assertFalse(any(e['kind']=='installation_call_revision' for e in state.events))
+
     def test_installation_notice_has_a_fixed_arrival_and_only_its_waybill_can_clear_the_crew(self):
         options=dict(dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                      joint_billing=True,lane_statement=True,lane_calls=[2,5,8,10],dispatch_cycle=True,
