@@ -254,6 +254,8 @@ def run(args, folder):
         inputs['full_client_statement']=True
     if getattr(args,'independent_mandates',False):
         inputs['independent_mandates']=True
+    if getattr(args,'standing_clearances',False):
+        inputs['standing_clearances']=True
     if getattr(args,'space_exchange',False):
         inputs['space_exchange']=True
     if getattr(args,'operator_indemnity',False):
@@ -454,6 +456,7 @@ def main():
     p.add_argument('--fixed-client-fee',action='store_true',help='Use a fixed client retainer on the signed terminal-expense statements.')
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
+    p.add_argument('--standing-clearances',action='store_true',help='Open each chartered date with standing releases for its two listed bills that the dated desks can amend.')
     p.add_argument('--space-exchange',action='store_true',help='Use the reciprocal space booking and its dated amendment register on the four chartered trucks.')
     p.add_argument('--operator-indemnity',action='store_true',help='Settle missed appointment allowances directly between operators under the two signed schedules.')
     p.add_argument('--dispatch-claims',action='store_true',help='Expose itemized cost claims against signed dated departures to both accounts desks.')

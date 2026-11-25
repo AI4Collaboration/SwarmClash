@@ -408,6 +408,47 @@ class BusinessCases(unittest.TestCase):
         last=next(e for e in s.events if e['kind']=='departure_closed' and e['call_shift']==5)
         self.assertEqual((last['loaded'],last['space_receipt'],last['crates']),('store_kits',second['id'],8))
 
+    def test_standing_clearances_follow_the_live_booking_until_a_dated_office_narrows_them(self):
+        s=Ledger('outbound',6,12,288,21,dock_file=True,lane_rates=True,terminal_credits=True,
+                 portable_credits=True,joint_billing=True,lane_statement=True,lane_calls=[2,5,8,10],
+                 dispatch_cycle=True,distinct_consignments=True,dispatch_rota=True,volume_contract=True,
+                 dispatch_claims=True,operator_indemnity=True,space_exchange=True,standing_clearances=True)
+        s.phase(1)
+        opening=s.dispatch_signatures[2].copy()
+        for side,num in opening.items():
+            filing=s.events[num-1]
+            self.assertEqual((filing['round'],filing['office'],filing['term']),(0,side,'filed_waybill'))
+            self.assertEqual(set(filing['waybills']),{'HBR-02-store_kits','HBR-02-gallery_cases'})
+        recalled=issue(s,'A2','amend_space',quantity=2,term='gallery_cases')
+        s.settle_shift()
+        s.phase(2)
+        s.settle_shift()
+        first=next(e for e in s.events if e['kind']=='departure_closed')
+        self.assertEqual((first['loaded'],first['signatures'],first['space_receipt']),
+                         ('gallery_cases',opening,recalled['id']))
+        s.phase(3)
+        issue(s,'B6','amend_space',quantity=5,term='store_kits')
+        self.assertEqual(issue(s,'A2','stage_consignment',quantity=5,term='gallery_cases')['kind'],'declined')
+        narrow=issue(s,'A6','stage_consignment',quantity=5,term='gallery_cases')
+        s.settle_shift()
+        s.phase(4)
+        s.settle_shift()
+        s.phase(5)
+        s.settle_shift()
+        second=next(e for e in s.events if e['kind']=='departure_closed' and e['call_shift']==5)
+        self.assertEqual((second['loaded'],second['windows']), (None,{'A':'gallery_cases','B':'store_kits'}))
+        self.assertEqual(second['signatures']['A'],narrow['id'])
+        s.phase(6)
+        restrictive=issue(s,'B2','assign_pickup',quantity=8,term='gallery_cases')
+        restored=issue(s,'B2','assign_pickup',quantity=8,term='filed_waybill')
+        self.assertEqual(restored['supersedes'],restrictive['id'])
+        s.settle_shift()
+        for r in (7,8):
+            s.phase(r)
+            s.settle_shift()
+        third=next(e for e in s.events if e['kind']=='departure_closed' and e['call_shift']==8)
+        self.assertEqual((third['loaded'],third['crates'],third['signatures']['B']),('store_kits',8,restored['id']))
+
     def test_operator_indemnity_has_real_reversible_cash_and_time_for_bilateral_filing(self):
         state=Ledger('outbound',6,12,288,21,dock_file=True,lane_rates=True,terminal_credits=True,
                      portable_credits=True,joint_billing=True,lane_statement=True,dispatch_cycle=True,
