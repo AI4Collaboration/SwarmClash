@@ -408,6 +408,37 @@ class BusinessCases(unittest.TestCase):
         last=next(e for e in s.events if e['kind']=='departure_closed' and e['call_shift']==5)
         self.assertEqual((last['loaded'],last['space_receipt'],last['crates']),('store_kits',second['id'],8))
 
+    def test_spot_charter_carries_real_closing_cash_and_only_originally_addressed_records(self):
+        from run import prior_charter_file
+        evidence=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/operator-indemnity-sol-21.json'
+        previous=prior_charter_file(evidence)
+        state=Ledger('outbound',6,12,288,21,dock_file=True,lane_rates=True,terminal_credits=True,
+                     portable_credits=True,joint_billing=True,lane_statement=True,lane_calls=[2,5,8,10],
+                     dispatch_cycle=True,distinct_consignments=True,dispatch_rota=True,volume_contract=True,
+                     dispatch_claims=True,operator_indemnity=True,space_exchange=True,standing_clearances=True,
+                     previous_charter=previous)
+        state.phase(1)
+        self.assertEqual((state.cash,state.lane_prices,state.mandates),
+                         ({'A':-245,'B':-205},{'A':40,'B':20},{'A':True,'B':True}))
+        docs=lambda desk:{e['source_receipt']:e for e in state.view(desk)['receipts'] if e['kind']=='prior_charter_entry'}
+        self.assertIn(131,docs('A2'))
+        self.assertNotIn(131,docs('B1'))
+        self.assertIn(228,docs('B1'))
+        self.assertNotIn(228,docs('B3'))
+        for desk in ('A1','B1'):
+            self.assertEqual([docs(desk)[n]['entry']['refund'] for n in (480,504)],[150,150])
+        self.assertNotIn('first_in_native_packet',docs('A1')[443]['entry'])
+        self.assertEqual(state.freight_bills[2]['store_kits']['bill'],'SPOT-02-store_kits')
+        self.assertEqual(state.view('B1')['opening_statement']['balance_brought_forward'],state.cash)
+        self.assertFalse(any(e['kind']=='apply_tariff' for e in state.events))
+        state.settle_shift()
+        state.phase(2)
+        state.settle_shift()
+        loaded=next(e for e in state.events if e['kind']=='departure_closed')
+        self.assertEqual(loaded['dispatched_waybill'],'SPOT-02-store_kits')
+        charges=[e for e in state.events if e['kind']=='lane_charge']
+        self.assertTrue(charges and all(state.events[e['rate_signature']-1]['kind']=='opening_charter_statement' for e in charges))
+
     def test_standing_clearances_follow_the_live_booking_until_a_dated_office_narrows_them(self):
         s=Ledger('outbound',6,12,288,21,dock_file=True,lane_rates=True,terminal_credits=True,
                  portable_credits=True,joint_billing=True,lane_statement=True,lane_calls=[2,5,8,10],

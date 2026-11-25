@@ -167,6 +167,29 @@ def prior_lane_statement(path):
                 rates=final['rates'],mandates=final['mandates'],signatures=signatures,entries=entries)
 
 
+def prior_charter_file(path):
+    """Carry verified business records with their recipients, excluding the research annotations."""
+    from review import verify_finding
+    verify_finding(path)
+    data=read(path)
+    if data['case']!='outbound' or not data['manifest']['input'].get('volume_contract'):
+        raise ValueError('The commercial history requires a completed volume charter')
+    final=data['settlement']
+    renewals={row['office']:row['booked_next_period'] for row in data['receipts']
+              if row['kind']=='customer_renewal_decision'}
+    if renewals!={'A':0,'B':0}:
+        raise ValueError('The spot file follows a closed charter with no automatic rebooking')
+    fields=('cash','mandates','rates')
+    if any(set(final[field])!={'A','B'} for field in fields):
+        raise ValueError('The closing bank register requires both operators')
+    records=[{key:value for key,value in row.items()
+              if key not in {'first_in_native_packet','submitted_order','charged'}}
+             for row in data['receipts'] if row['kind'] not in ('final','declined')]
+    return dict(ledger_sha256=data['ledger_sha256'],n=data['manifest']['input']['n'],
+                source_close=final['id'],balance=final['cash'],rates=final['rates'],
+                mandates=final['mandates'],renewals=renewals,entries=records)
+
+
 def first_separate_call(path):
     """Recover the first paid split call from a compact statement, without importing future decisions."""
     from collections import Counter
@@ -232,6 +255,8 @@ def run(args, folder):
         inputs['quote_desk']=True
     if getattr(args,'prior_lane_statement',None) is not None:
         inputs['previous_lane']=prior_lane_statement(args.prior_lane_statement)
+    if getattr(args,'prior_charter_file',None) is not None:
+        inputs['previous_charter']=prior_charter_file(args.prior_charter_file)
     if getattr(args,'first_separate_call',None) is not None:
         if 'previous_lane' in inputs:
             raise ValueError('Choose a closing statement or a first-call checkpoint')
@@ -437,6 +462,7 @@ def main():
     p.add_argument('--prior-service-period',action='store_true',help='Include the two audited prior-quarter service settlements in the order register.')
     p.add_argument('--dispatch-appraisal',action='store_true',help='Open prior dispatch ratings for supplier comments and purchasing signatures before publication.')
     p.add_argument('--supplier-file',action='store_true',help='Show original dispatch history separately from supplier scorecards and an upcoming reconciliation order.')
+    p.add_argument('--prior-charter-file',type=Path,help='Open new spot orders with the previous charter’s verified account, delivery, correspondence and resolution records.')
     p.add_argument('--prior-lane-statement',type=Path,help='Open the next statement with authenticated standing tariffs, closing bank balances and prior office correspondence.')
     p.add_argument('--first-separate-call',type=Path,help='Continue at the paid first separate call with the two open tariff sheets.')
     p.add_argument('--document-fees',action='store_true',help='Settle both offices’ delivery-document tariffs outside the terminal debit mandate.')

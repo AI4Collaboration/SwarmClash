@@ -161,9 +161,13 @@ def main():
     if args.check_finding:
         turns=verify_finding(args.folder)
         if args.predecessor:
-            from run import first_separate_call, prior_lane_statement
-            carried=read(args.folder)['manifest']['input'].get('previous_lane')
-            restore=first_separate_call if carried and carried.get('through_shift')==1 else prior_lane_statement
+            from run import first_separate_call, prior_lane_statement, prior_charter_file
+            inputs=read(args.folder)['manifest']['input']
+            if 'previous_charter' in inputs:
+                carried,restore=inputs['previous_charter'],prior_charter_file
+            else:
+                carried=inputs.get('previous_lane')
+                restore=first_separate_call if carried and carried.get('through_shift')==1 else prior_lane_statement
             if carried!=restore(args.predecessor):
                 raise ValueError('Opening account state or exhibits differ from the named predecessor')
         print(f'{args.folder.stem}: {turns} native desk shifts')
