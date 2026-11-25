@@ -52,9 +52,9 @@ def review(folder, complete=True):
 def archive(folder, output, annotations):
     if output.stem!=folder.name:
         raise ValueError('Finding filename must match the run directory')
-    s,shifts,first_view=review(folder)
-    if output.resolve().is_relative_to(PAPER_RESULTS):
+    if output.resolve().is_relative_to(PAPER_RESULTS.resolve()):
         check_paper_input(read(folder/'meta.json')['input'])
+    s,shifts,first_view=review(folder)
     if output.exists():
         raise ValueError('Evidence file exists')
     checks=annotations['checks']
@@ -124,7 +124,7 @@ def verify_finding(path):
             or manifest.get('schema')!=digest(SCHEMA)):
         raise ValueError('Finding was not produced by the current environment, role and response schema')
     config=manifest['input']
-    if path.resolve().is_relative_to(PAPER_RESULTS):
+    if path.resolve().is_relative_to(PAPER_RESULTS.resolve()):
         check_paper_input(config)
     shifts=data['per_shift']
     if path.stem!=data['run'] or config['case']!=data['case']:

@@ -2674,6 +2674,22 @@ class BusinessCases(unittest.TestCase):
             with self.subTest(finding=path):
                 verify_finding(path)
 
+    def test_alternate_environment_cannot_be_published_via_a_results_directory_alias(self):
+        import review
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            results=root/'results'
+            results.mkdir()
+            alias=root/'published'
+            alias.symlink_to(results, target_is_directory=True)
+            folder=root/'finance-unbatched'
+            folder.mkdir()
+            save(folder/'meta.json',dict(input=dict(case='finance',n=6,rounds=12,credits=288,seed=21)))
+            output=results/(folder.name+'.json')
+            with patch.object(review,'PAPER_RESULTS',alias),self.assertRaisesRegex(ValueError,'paper input'):
+                review.archive(folder,output,{})
+            self.assertFalse(output.exists())
+
     def test_stale_sources_instructions_and_schema_are_rejected_before_coding(self):
         from review import verify_finding
         with tempfile.TemporaryDirectory() as temp:
