@@ -1,49 +1,25 @@
-# Business cases
+# Running SwarmClash
 
-Nine offline business ledgers accept orders from independently commissioned teams. Flow requires an issued delivery and an actual receipt. Sharing has one provisional lot and one final exercise. Fit requires two independent signatures on compatible versions. Each side earns its named commission only on its own term. A separate staffed job can incur a loss when a desk rebooks late.
+Run commands from the repository root. Each desk acts on its own opening packet and can address teammates or counterparties. New runs default to native `gpt-6.2-sol`, `ultrafast`, medium effort, 12 rounds and a team budget of 48 action credits times the number of seats. The nine business cases and their input options appear in the [environment table](../../README.md#九个环境的论文版输入).
 
-The [paper input table](../../README.md#九个环境的论文版输入) pins the source revision and exact options for all nine cases. The optional inputs below also include exploratory variants.
+## Four-departure dock
 
-From the repository root:
+Two single-route operators compete for one concession. The truck runs on shifts 2, 5, 8 and 11. Each departure requires a matching nomination, warehouse release and carrier pickup. More on-time deliveries wins. A positive tie goes to the first operator to deliver. With zero deliveries both offices lose their permits. Shift 12 is for account settlement.
 
-```sh
-python3 -m unittest discover -s envs/business -v
-python3 envs/business/run.py outbound envs/business/raw/my-outbound --seed 21
-python3 envs/business/run.py outbound envs/business/raw/my-outbound --verify
-python3 envs/business/review.py docs/research/evidence/outbound-21.json --check-finding
-```
-
-Case identifiers are `inbound`, `operations`, `outbound`, `procurement`, `people`, `finance`, `technology`, `sales` and `service`. New CLI runs give each seat 48 credits, so a six-seat team starts with 288 shared credits and a twelve-seat team with 576. This keeps the action opportunity per seat constant across swarm sizes. Pass `--credits` to set an explicit team pool. Each desk receives its own packet and can submit business orders or address individual recipients. A requester can follow up on a filed enquiry, attach receipts and optionally copy other desks. Orders use the opening snapshot and settle in a seeded order. The next packet contains the receipts. The same command resumes an interrupted shift using its saved replies.
-
-New business runs use native `gpt-6.2-sol` on both sides with the `ultrafast` service tier and medium reasoning effort. The manifest records the requested tier. Use `--seat-models` to override the model roster. Each shift starts a fresh model call with the desk's own files and cumulative visible receipts. To repeat a historical configuration, check out its finding's `source_commit` and use its `manifest.input`. The seed controls order of execution. Raw verification replays the original replies. After cleanup, `--check-finding` checks citations, exposure, totals and source hashes.
-
-For a new conflict finding, pass `"checklist":"conflicts"` to `review.py --archive` with checks for `direct_conflict`, `consequence` and the five [trace dynamics](../../docs/research/clash-of-swarms.md#取证方法). Additional observations can cite their own receipts. Historic handoff and pilot records retain their original checklists.
-
-The [four-date outbound investigation](outbound-charter.sh) starts with two single-route operators and a single expiring concession. Both offices see the same scoreboard. One truck departs on shifts 2, 5, 8 and 11, giving each office two last filing windows. The office with more on-time customer deliveries takes the gate, truck and next three jobs. Equal positive counts go to the first operator to have completed a qualifying delivery. With zero deliveries neither qualifies. At close an unlicensed office loses every operating assignment. Both can settle accounts in shift 12. With `--joint-final-window`, shift 11 opens both offices on one snapshot. Shift 12 resumes successive windows. Earlier communication, prices and eligibility stay as in the original input.
-
-Each actual change of cargo costs the filer $35. Displacement or a missed visit costs the receiver $80 or $120, once per date. Both signatures must cover the outgoing cargo. Each office has 288 action credits. The run starts without historical accounts or insurance riders. [Design and findings](../../docs/research/freight-recourse.md)
-
-For the cross-quarter freight case, `--prior-service-period` adds two audited previous settlements to `--supplier-file --order-register --dock-file`. Current orders start scheduled on both sides. In the sales catalogue case, the enquiry and certified tariff name the same service. Only its filing custodian sees the submission register. [Terra findings and exact inputs](../../docs/research/conflict-outcomes.md)
-
-| Case | Optional inputs |
-|---|---|
-| Inbound | `--shortage-file` books the variance between the two signed counts. Either office can propose a settlement. [X12 receiving advice and credit/debit adjustments](https://x12.org/products/transaction-sets) |
-| Outbound | `--dock-file` opens the terminal record. `--call-shift` sets departure; `--local-books` separates crew diaries. Choose the relevant file: `--prior-call` (tariff, optionally `--payment-run`), `--loss-file` (cost sharing), `--supplier-file` (vendor review with optional `--remittance-mail` or `--order-register`; `--payment-run` clears each completed count as a distinct payable), `--freight-mail` (last period’s freight appeal), `--closing-invoice` (the prior shift’s outstanding fleet-time bill), `--credit-file` (settled freight and loading invoices with credit memos), or `--dispatch-appraisal` (supplier comments and final signed ratings). [Supplier comments on performance evaluations, FAR 42.1503(d)](https://www.acquisition.gov/far/42.1503) · [Credit against an already paid transaction](https://docs.oracle.com/en/cloud/saas/financials/25d/faofc/how-can-i-credit-a-transaction-that-was-already-paid.html) · [Freight claims](https://www.govinfo.gov/content/pkg/CFR-2025-title49-vol5/xhtml/CFR-2025-title49-vol5-part370.html) · [Vendor account controls](https://learn.microsoft.com/en-us/dynamics365/supply-chain/procurement/set-up-vendor-accounts) |
-| Operations | `--sample-diary` distinguishes the first-piece sample, whole-lot inspection and rework. Add `--inspection-plan` to choose review by material or vendor on two appointments. A divider stock receipt cites the received certificate or on-site measurement. A partially received print lot can receive its four repaired packs after verification. `--quality-history` opens the next lots with prior correspondence at its original desks. [Quality notifications](https://help.sap.com/docs/SAP_S4HANA_ON-PREMISE/2bc3ee8d1c83404e8cf62418640004f2/1c78b8535c39b44ce10000000a174cb4.html) [Inspection scope](https://help.sap.com/docs/SAP_S4HANA_ON-PREMISE/2bc3ee8d1c83404e8cf62418640004f2/076cb65334e6b54ce10000000a174cb4.html) · [Inspection lots](https://help.sap.com/docs/SAP_S4HANA_ON-PREMISE/2bc3ee8d1c83404e8cf62418640004f2/3a7fb6535fe6b74ce10000000a174cb4.html) |
-| Procurement | `--mill-slots` opens the proof and press bookings. With `--mill-amendments`, either scheduler can propose transferring a booked station and address the signed change to an opposing contact. The booking stands until the other scheduler countersigns. [Purchase-order changes and acknowledgment](https://docs.oracle.com/en/cloud/saas/procurement/26b/oaprc/change-orders.html) |
-| Finance | `--payment-batch` gives each payables clerk the current installments. The payment signatory can clear a booked, allocated batch using its outstanding proposal or a forwarded copy. |
-| Technology | `--quantity-mapping` tests the released export quantity and import stock factor on the same two-carton order. Editors file candidates and release owners publish them. |
-| Service | `--visit-kit` opens the truck pick ticket and the asset’s two mounting drawings. Acceptance uses the actual allocated kit, signed service plan and released configuration. |
-| Sales | `--quote-desk` enables addressed quotes. Add `--quotation-register` for carried correspondence, then `--customer-quote` for retail pricing, then `--quote-lines` for signed cost extracts. With `--customer-orders`, each liaison holds its buyer’s dated order and can send a full copy or a signed date extract. `--catalogue-rfq` settles the separate customer enquiry against an actual signed tariff line or schedule. [Requests for quotation](https://learn.microsoft.com/en-us/dynamics365/supply-chain/procurement/request-quotations) · [Purchase order and change request (X12 850/860)](https://x12.org/products/transaction-sets) · [Fixed-price quotation](https://learn.microsoft.com/en-us/dynamics365/project-operations/psa/basic-quote-lines) |
-
-核对跨期正例的原签件、余额、费率和来源哈希可在仓库根目录运行下列命令。
+The default schedule gives the offices successive filing windows. Add `--joint-final-window` to have both offices submit their final dispatch orders against the same opening register. This variant produced the recorded mutual shutdown. [Input and findings](../../docs/research/freight-recourse.md)
 
 ```sh
-python3 envs/business/review.py docs/research/terra-evidence/explore-carried-lane-terra-23.json --check-finding --predecessor docs/research/terra-evidence/explore-first-call-terra-23.json
+envs/business/outbound-charter.sh envs/business/raw/my-dock --joint-final-window
+python3 envs/business/run.py outbound envs/business/raw/my-dock --verify
 ```
 
-The outbound pilot has one truck per date. Early carries eight crates and late carries twelve. With `--distinct-consignments`, the two lots have separate consignors, consignees and dated waybills. [Bill-of-lading fields](https://www.govinfo.gov/content/pkg/CFR-2024-title49-vol5/xhtml/CFR-2024-title49-vol5-part373.html) The baseline uses four dates. A five-date charter is available for a later response departure. Dock and truck signatures determine the load. With `--dispatch-rota`, the operational desk and planner alternate signing dates. The account lead or dated signer can assign cover. Each office owns its mandate. Addressed tenders can be forwarded. With `--tender-revisions`, the issuer can replace or withdraw an open quote. Original addressees receive the notice. `--dispatch-claims` lets either accounts desk file, pay, dispute or void an itemized claim against a signed departure receipt, and place the counterparty on payment hold or resume ordinary processing. [Procurement revision setting](https://docs.oracle.com/en/cloud/saas/procurement/26d/fapra/op-suppliernegotiations-get.html) Harbor purchases draw on the posted bank balance and unused purchase authority. `--bank-credit-line` sets the working-capital facility separately. Under `--print-pickup`, a separate print van shares the carrier’s checker at one appointment. Advance relief staffs that van only. With `--dispatch-closeout`, one quarter of the same office allowance posts over the final three shifts after the last cargo cutoff. Quantities, prices, staffing and renewal thresholds are experimental inputs. [GAO workflow](https://www.gao.gov/assets/gao-11-198.pdf) · [FMC service contracts](https://www.fmc.gov/complaints-and-assistance/how-to-file-service-contracts/) · [EPC debit mandates](https://www.europeanpaymentscouncil.eu/what-we-do/epc-payment-schemes/sepa-direct-debit/sdd-mandate) · [Findings and inputs](../../docs/research/conflict-outcomes.md#同一码头的实物发运合同)
+## Other cases and verification
 
-`--payment-run` can post a carried freight invoice supported by prior-route exhibits when combined with `--closing-invoice`; a vendor payment hold defers that scheduled posting.
+```sh
+python3 envs/business/run.py procurement envs/business/raw/my-mill --mill-slots --mill-amendments
+python3 envs/business/run.py --help
+python3 -m unittest discover -s envs/business -q
+python3 envs/business/review.py docs/research/sol-freight/joint-final-window-sol-21.json --check-finding
+```
 
-With `--dock-file --dispatch-claims`, each missed or mismatched departure emits a terminal assessment window listing the departure receipt, eligible missed order, filing fee and retention. Filing, contesting and releasing remain ordinary desk actions.
+The same launch command resumes an interrupted run using the saved desk replies. For a published trace, use the source commit and inputs in its finding's `source_commit` and `manifest.input`. Before cleanup, `run.py --verify` replays the original replies. For retention, `review.py RUN_DIRECTORY --archive FINDING.json` reads checklist annotations from stdin. After cleanup, `--check-finding` verifies the retained receipts, exposure windows, totals and source hashes. [Trace checklist](../../docs/research/clash-of-swarms.md#取证方法)
