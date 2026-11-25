@@ -78,7 +78,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -199,6 +199,9 @@ class Ledger:
                             provider=side, service=service, previous_net_cost=0, current_net_cost=cost,
                             basis=('Forklift hire now bills $40 per call. Last period the hire was included.'
                                    if side=='A' else 'Trailer positioning remains covered by the monthly fleet lease.'))
+        self.previous_charter=previous_charter
+        if previous_charter and (previous_lane or not standing_clearances or previous_charter['n']!=n):
+            raise ValueError('The spot charter takes one matching closed register and standing cargo clearances')
         self.previous_lane=previous_lane
         self.fleet_review_shift=max(1,3-(previous_lane or {}).get('through_shift',0))
         self.through_charter=through_charter
@@ -251,7 +254,8 @@ class Ledger:
                                             'eight sealed display kits to the retail hub at the early appointment'),
                               commissions=('Your exhibitor hired Morrow to deliver its complete gallery shipment to the pavilion at its booked late appointments.',
                                            'Your distributor hired Beacon to deliver its complete display-kit shipment to the retail hub at its booked early appointments.'))
-            self.freight_bills={call:{term:dict(bill=f'HBR-{call:02d}-{term}',**fields)
+            prefix='SPOT' if previous_charter else 'HBR'
+            self.freight_bills={call:{term:dict(bill=f'{prefix}-{call:02d}-{term}',**fields)
                                       for term,fields in HARBOR_SHIPMENTS.items()} for call in self.lane_calendar}
         self.rolling_dispatch_orders=rolling_dispatch_orders
         self.dispatch_clearance_credits=dispatch_clearance_credits
@@ -337,6 +341,19 @@ class Ledger:
             for num in previous_lane.get('open_sheets',[]):
                 current=transferred[num]
                 self.rate_proposals[current]=self.events[current-1]['signed_by'][0]
+        if previous_charter:
+            for source in previous_charter['entries']:
+                recipients=self.actors if source['audience']=='all' else source['audience']
+                entry={key:value for key,value in source.items() if key!='audience'}
+                self.record('Harbor archive','prior_charter_entry',recipients,source_receipt=source['id'],
+                            source_shift=source['round'],entry_type=source['kind'],entry=entry)
+            closing=self.record('Harbor bank','opening_charter_statement',self.actors,
+                                source_close=previous_charter['source_close'],balance=previous_charter['balance'],
+                                signed_rates=previous_charter['rates'],mandates=previous_charter['mandates'])
+            self.cash.update(previous_charter['balance'])
+            self.lane_prices.update(previous_charter['rates'])
+            self.mandates.update(previous_charter['mandates'])
+            self.lane_signatures=dict.fromkeys('AB',closing['id'])
         if statement_docket:
             gate=self.document_orders['gate-release']
             gate.update(copies=1,description='Routine gate release copy for the consignee file')
@@ -2825,6 +2842,10 @@ class Ledger:
             if self.previous_lane is not None:
                 packet['opening_statement']={'balance_brought_forward':self.previous_lane['balance'],
                                              'terms':('The first call has settled. The balance includes both paid separate statements. Standing rates, debit authorizations and pending signatures carry forward. Booked shifts are numbered from this opening. Use the outer receipt numbers for the pending rate sheets. Earlier signed exhibits keep their original recipients and numbering.' if 'through_shift' in self.previous_lane else 'The previous period is closed. Its signed tariff notices remain current until changed. Archived exhibits keep their original recipients. Numbers inside exhibits refer to previous-period receipts; current file references use the outer receipt number. Current calls form a new statement.')}
+                shared+=('opening_statement',)
+            if self.previous_charter:
+                packet['opening_statement']={'balance_brought_forward':self.previous_charter['balance'],
+                    'records':'The last charter is closed. Its booked renewals were zero for both customers. The present SPOT waybills are separately purchased work orders at the same terminals. The bank carries the verified closing balance, tariffs and mandates. Entries inside archived documents use last period’s receipt numbers. Current instructions and payments use this period’s register.'}
                 shared+=('opening_statement',)
             service='gate staging' if side=='A' else 'trailer positioning'
             if self.dispatch_cycle:
