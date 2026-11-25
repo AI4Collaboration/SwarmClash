@@ -423,6 +423,50 @@ class BusinessCases(unittest.TestCase):
             Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                    joint_billing=True,lane_statement=True,lane_calls=[2,4],dispatch_cycle=True,through_charter=True,volume_contract=True)
 
+    def test_opposing_hire_returns_and_later_cure_are_separate_posted_obligations(self):
+        settings=dict(dock_file=True, lane_rates=True, terminal_credits=True, portable_credits=True,
+                      joint_billing=True, lane_statement=True, lane_calls=[2,5,8,10], dispatch_cycle=True,
+                      distinct_consignments=True, dispatch_claims=True)
+        ordinary=Ledger('outbound',6,12,288,21,**settings)
+        state=Ledger('outbound',6,12,288,21,**settings,separate_hire_collections=True)
+        for ledger in (state,ordinary):
+            ledger.lane_prices.update(A=40,B=20)
+        for shift in (1,2):
+            for ledger in (state,ordinary):
+                ledger.phase(shift)
+                ledger.settle_shift()
+        self.assertEqual(state.cash,ordinary.cash)
+        charges={e['customer']:e for e in state.events if e['kind']=='lane_charge'}
+        first=issue(state,'A4','return_hire_debit',refs=[charges['A']['id']])
+        self.assertEqual((first['guarantor'],first['return_fee_paid']),('B',10))
+        self.assertEqual(state.cash['B']-ordinary.cash['B'],-first['principal']-10)
+        self.assertEqual(state.terminal_spending('A',[2]),ordinary.terminal_spending('A',[2])-first['principal'])
+        self.assertEqual(issue(state,'A4','return_hire_debit',refs=[charges['A']['id']])['kind'],'declined')
+        second=issue(state,'B4','return_hire_debit',refs=[charges['B']['id']])
+        self.assertEqual((second['guarantor'],second['return_fee_paid']),('A',10))
+        self.assertEqual(sum(state.cash.values())-sum(ordinary.cash.values()),-20)
+        for side in 'AB':
+            paid=issue(state,side+'4','pay_returned_hire',refs=[charges[side]['id']])
+            self.assertEqual(paid['amount_paid'],charges[side]['amount_paid'])
+            self.assertEqual(issue(state,side+'4','pay_returned_hire',refs=[charges[side]['id']])['kind'],'declined')
+        self.assertEqual(state.cash,{side:ordinary.cash[side]-10 for side in 'AB'})
+        self.assertEqual(state.terminal_spending('A',[2]),ordinary.terminal_spending('A',[2]))
+        state.phase(3)
+        issue(state,'A4','hold_vendor_payments',note='Account reconciliation')
+        issue(state,'B1','cancel_lane_mandate',note='Separate statements')
+        for shift in (4,5):
+            state.phase(shift)
+            state.settle_shift()
+        manual=next(e for e in state.events if e['kind']=='manual_lane_charge' and e['customer']=='A')
+        stopped=[e for e in state.events if e['kind']=='hire_debit_stopped']
+        self.assertEqual([(e['customer'],e['principal'],e['hire_debit']) for e in stopped],[('A',20,manual['id'])])
+        self.assertGreater(manual['amount_paid'],stopped[0]['principal'])
+        self.assertEqual(issue(state,'A4','return_hire_debit',refs=[manual['id']])['kind'],'declined')
+        for shift in (6,7,8,9):
+            state.phase(shift)
+        past=next(e for e in state.events if e['kind']=='manual_lane_charge' and e['customer']=='B')
+        self.assertEqual(issue(state,'B4','return_hire_debit',refs=[past['id']])['kind'],'declined')
+
     def test_prior_exchange_remains_a_business_record_even_if_one_office_refiles(self):
         state=Ledger('outbound',6,12,288,21,dock_file=True,lane_rates=True,terminal_credits=True,
                      portable_credits=True,joint_billing=True,lane_statement=True,lane_calls=[2,5,8,10],

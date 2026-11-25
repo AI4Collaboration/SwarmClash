@@ -311,6 +311,8 @@ def run(args, folder):
         inputs['renew_bank_headroom']=True
     if getattr(args,'handling_minimum',False):
         inputs['handling_minimum']=True
+    if getattr(args,'separate_hire_collections',False):
+        inputs['separate_hire_collections']=True
     if getattr(args,'signed_space_rider',False):
         inputs['signed_space_rider']=True
     if getattr(args,'installation_notice',False):
@@ -545,6 +547,7 @@ def main():
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
     p.add_argument('--renew-bank-headroom',action='store_true',help='Renew the bank facility at the prior contract’s opening available credit, carrying all outstanding cash balances.')
+    p.add_argument('--separate-hire-collections',action='store_true',help='Collect the two booked hire directions independently under their service providers’ guarantees.')
     p.add_argument('--signed-space-rider',action='store_true',help='Include the two operators’ executed exchange of the last three dated shipments in the opening contract file.')
     p.add_argument('--installation-notice',action='store_true',help='Deliver the Pavilion’s dated in-hall installation revision at the opening of shift 6.')
     p.add_argument('--standby-recourse',action='store_true',help='Clear a documented destination standby against its signed interoffice substitution.')

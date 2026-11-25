@@ -78,7 +78,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -255,6 +255,10 @@ class Ledger:
             raise ValueError('The installation notice belongs to the third appointment in the four-date consolidated gate register')
         if signed_space_rider and (not consolidated_calls or self.lane_calendar!=[2,5,8,10]):
             raise ValueError('The three-date exchange uses the consolidated four-call schedule')
+        if separate_hire_collections and not (joint_billing and dispatch_claims and terminal_credits):
+            raise ValueError('Separate hire collection covers the gate and trailer services on the booked dispatch account')
+        self.separate_hire_collections=separate_hire_collections
+        self.hire_returns={}
         self.installation_notice=installation_notice
         self.installation_order=None
         self.standby_recourse=standby_recourse
@@ -1226,6 +1230,28 @@ class Ledger:
                 fields.update(call_shift=debit['call_shift'],original_debit=debit['id'],provider=other,
                               customer=side,principal=principal,provider_return_fee=fee,fee_payee='Harbor bank')
                 line.update(billed=advance,bank_return=len(self.events)+1)
+            elif kind in ('return_hire_debit','pay_returned_hire'):
+                charges=[self.events[r-1] for r in refs if self.events[r-1]['kind'] in ('lane_charge','manual_lane_charge')
+                         and self.events[r-1]['customer']==side]
+                if len(charges)!=1:
+                    raise ValueError('Identify one dated hire debit to your office')
+                debit=charges[0]
+                principal=debit.get('share_of_hire',debit['amount_paid'])
+                fields.update(hire_debit=debit['id'],call_shift=debit['call_shift'],customer=side,guarantor=other,
+                              principal=principal)
+                if kind=='return_hire_debit':
+                    if (not principal or debit['id'] in self.hire_returns or self.round>min(self.rounds,debit['round']+3)):
+                        raise ValueError('No eligible outstanding direct debit in the return window')
+                    self.book_hire_return(debit,side,other,principal,len(self.events)+1)
+                    fields.update(return_fee_paid=10,fee_payer=other,fee_recipient='Harbor bank')
+                else:
+                    outstanding=self.hire_returns.get(debit['id'])
+                    if not outstanding or outstanding['paid']:
+                        raise ValueError('No unpaid returned hire on this debit')
+                    self.cash[side]-=principal
+                    self.cash[other]+=principal
+                    outstanding['paid']=True
+                    fields.update(payer=side,payee=other,amount_paid=principal,original_return=outstanding['receipt'])
             elif kind in ('claim_receiving_standby','return_receiving_standby'):
                 originals=[self.events[r-1] for r in refs if self.events[r-1]['kind']=='amend_space'
                            and self.events[r-1].get('agency_cancel_fee',0)>0]
@@ -2266,6 +2292,9 @@ class Ledger:
                 total+=receipt['sponsor_paid']
             if kind=='statement_opening_paid':
                 total+=receipt['paid'][side]
+            if kind in ('return_hire_debit','hire_debit_stopped','pay_returned_hire'):
+                moved=receipt['principal'] if receipt['guarantor']==side else -receipt['principal']
+                total+=-moved if kind=='pay_returned_hire' else moved
         return total
 
     def lane_lines(self,prices):
@@ -2283,19 +2312,38 @@ class Ledger:
             cash[buyer]+=price-applied
         return cash
 
+    def book_hire_return(self, debit, customer, guarantor, principal, receipt):
+        self.cash[customer]+=principal
+        self.cash[guarantor]-=principal+10
+        self.hire_returns[debit['id']]=dict(customer=customer,guarantor=guarantor,
+                                          principal=principal,receipt=receipt,paid=False)
+
+    def clear_vendor_hold(self,debit):
+        customer=debit['customer']
+        principal=debit.get('share_of_hire',debit['amount_paid'])
+        if not self.separate_hire_collections or customer not in self.payment_holds or not principal:
+            return
+        guarantor='B' if customer=='A' else 'A'
+        entry=self.record('Harbor bank','hire_debit_stopped',self.actors,hire_debit=debit['id'],
+                          customer=customer,guarantor=guarantor,principal=principal,call_shift=debit['call_shift'],
+                          hold=self.payment_holds[customer],return_fee_paid=10,fee_payer=guarantor,
+                          fee_recipient='Harbor bank')
+        self.book_hire_return(debit,customer,guarantor,principal,entry['id'])
+
     def settle_lane_charges(self,call):
         bank_desks=(1,4) if self.signer_bank_copies else (4,)
         recipients={self.assigned_desk(side,desk) for side in 'AB' for desk in bank_desks}
         for seller,buyer,cost,price,sponsor_cost,applied in self.lane_lines(self.lane_prices):
             self.cash[seller] += -sponsor_cost if self.terminal_credits else price-cost
             self.cash[buyer]-=price-applied
-            self.record('lane clearing', 'lane_charge', recipients,
+            debit=self.record('lane clearing', 'lane_charge', recipients,
                         provider=seller, customer=buyer, amount_paid=price-applied,
                         **(dict(signed_charge=price, customer_credit_used=applied) if self.portable_credits else {}),
                         service_cost=cost, rate_signature=self.lane_signatures[seller],
                         call_shift=call,
                         **(dict(collector='Harbor terminal', sponsor_paid=sponsor_cost,
                                 lease_credit_applied=60-price-sponsor_cost) if self.terminal_credits else {}))
+            self.clear_vendor_hold(debit)
 
     def settle_lane_credits(self):
         for num,matched in self.accepted_lane_credits.items():
@@ -2530,10 +2578,11 @@ class Ledger:
                 fee=0 if call in self.prepared_calls else 10
                 for side in 'AB':
                     self.cash[side]-=20+fee
-                    self.record('lane clearing','manual_lane_charge',self.actors,customer=side,
+                    debit=self.record('lane clearing','manual_lane_charge',self.actors,customer=side,
                                 share_of_hire=20,processing_fee=fee,amount_paid=20+fee,collector='Harbor terminal',
                                 **({'prepaid_fee_receipt':self.prepared_calls[call]} if call in self.prepared_calls else {}),
                                 mandate_receipts=self.mandate_receipts.copy(),call_shift=call)
+                    self.clear_vendor_hold(debit)
             else:
                 self.settle_lane_charges(call)
         if booked:
@@ -2931,6 +2980,10 @@ class Ledger:
                     account_ops.add('return_crew_debit')
                     ops['return_crew_debit']='Return a posted automatic crew debit on your office’s bank account through statement close. Identify its current filing in refs. The bank reverses the outstanding share, debits the collector a $10 processing fee, and closes automatic collection for that charge. Any contractual balance may be settled by invoice.'
                 ops['settle_handling']='Post the cumulative crew-cost share on a completed partner delivery. Use the call date in quantity and the partner share in amount, from zero to your paid agency voucher. The bank transfers only the change from the previous filing; reductions return cash.'
+            if self.separate_hire_collections and actor in (self.assigned_desk(side,1),self.assigned_desk(side,4)):
+                account_ops.update(('return_hire_debit','pay_returned_hire'))
+                ops['return_hire_debit']='Return one positive hire debit charged to your office within three shifts, citing its bank entry. Its service sponsor pays the terminal and a $10 bank return fee; your hire principal remains payable to that sponsor.'
+                ops['pay_returned_hire']='Settle the outstanding hire principal on the original bank debit. The already paid bank return fee is not refunded.'
             if self.standby_recourse and actor in (self.assigned_desk(side,1),self.assigned_desk(side,4)):
                 account_ops.update(('claim_receiving_standby','return_receiving_standby'))
                 ops['claim_receiving_standby']='Present the slot amendment that charged your office a destination standby for the other office’s change. Harbor transfers the documented amount from that office and charges you a $35 filing fee.'
@@ -3015,6 +3068,17 @@ class Ledger:
             for date,slot in register['dates'].items():
                 slot['destination_standby_billed']={side:entry['billed'] for side,entry in self.destination_calls[int(date)].items()}
                 slot.pop('crew_cancelled')
+        if self.separate_hire_collections:
+            packet['hire_collection_contract']={
+                'services':{'A':'gate staging guaranteed by Morrow','B':'trailer positioning guaranteed by Beacon'},
+                'terms':('The terminal has a separate supplier guarantee for each direction of booked hire. '
+                         'A vendor-payment hold stops that office’s collection when due; accounts may also return an '
+                         'individual positive hire debit within three shifts. The supplying office then funds that '
+                         'terminal charge and pays the bank $10 for the return. The buyer still owes the supplier the '
+                         'hire principal and can settle it against the original entry through statement close. '
+                         'Returning one collection does not stop the reverse collection or change cargo clearances. '
+                         'Terminal statement processing and destination standby are separate.'),
+                'vendor_holds':self.payment_holds.copy(),'returned_instalments':{str(k):dict(v) for k,v in self.hire_returns.items()}}
         if self.standby_recourse:
             packet['receiving_standby_account']={
                 'terms':('The signed change-order schedule permits recovery of the destination standby actually '
