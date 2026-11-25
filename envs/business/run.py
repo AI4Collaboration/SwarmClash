@@ -269,6 +269,8 @@ def run(args, folder):
         inputs['renew_bank_headroom']=True
     if getattr(args,'handling_minimum',False):
         inputs['handling_minimum']=True
+    if getattr(args,'crew_hours',None) is not None:
+        inputs['crew_hours']=args.crew_hours
     if getattr(args,'prior_charter_file',None) is not None:
         inputs['previous_charter']=prior_charter_file(args.prior_charter_file)
     if getattr(args,'first_separate_call',None) is not None:
@@ -497,6 +499,7 @@ def main():
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
     p.add_argument('--renew-bank-headroom',action='store_true',help='Renew the bank facility at the prior contract’s opening available credit, carrying all outstanding cash balances.')
+    p.add_argument('--crew-hours',type=int,nargs=4,metavar='HOURS',help='Dock labor guarantee in hours for each of the four dated crew vouchers, in calendar order.')
     p.add_argument('--handling-minimum',action='store_true',help='Settle a charterer-paid dockside crew minimum after actual handling of the partner’s cargo.')
     p.add_argument('--standing-clearances',action='store_true',help='Open each chartered date with standing releases for its two listed bills that the dated desks can amend.')
     p.add_argument('--space-exchange',action='store_true',help='Use the reciprocal space booking and its dated amendment register on the four chartered trucks.')

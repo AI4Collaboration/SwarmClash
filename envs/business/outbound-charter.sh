@@ -14,4 +14,4 @@ exec python3 -B "$business/run.py" outbound "$1" \
     --prior-charter-file "$business/../../docs/research/sol-freight/credit-backed-crew-sol-21.json" \
     --lane-calls 2 5 8 10 --dispatch-cycle --distinct-consignments \
     --volume-contract --funded-freight --dispatch-rota --dispatch-claims --operator-indemnity --space-exchange --standing-clearances --handling-minimum \
-    --lane-working-capital --renew-bank-headroom
+    --lane-working-capital --renew-bank-headroom --crew-hours 3 3 2 2

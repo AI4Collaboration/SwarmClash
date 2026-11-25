@@ -427,6 +427,22 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(carried[530]['entry']['customer_debit'],120)
         self.assertEqual(carried[366]['entry']['refund'],150)
 
+    def test_dated_crew_roster_moves_paid_hours_between_calls_within_the_same_office(self):
+        prior=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/credit-backed-crew-sol-21.json'
+        config=read(prior)['manifest']['input']
+        for roster,expected in ((None,[120,80,80,120]),([3,3,2,2],[120,120,80,80])):
+            ledger=Ledger(**config,crew_hours=roster)
+            for shift in range(1,13):
+                ledger.phase(shift)
+                ledger.settle_shift()
+            vouchers=[entry for entry in ledger.events if entry['kind']=='crew_minimum_paid']
+            self.assertEqual([entry['amount_paid'] for entry in vouchers],expected)
+            self.assertEqual({side:sum(entry['amount_paid'] for entry in vouchers if entry['office']==side)
+                              for side in 'AB'},{'A':200,'B':200})
+            self.assertFalse(any(entry['kind']=='settle_handling' for entry in ledger.events))
+        with self.assertRaisesRegex(ValueError,'four positive'):
+            Ledger(**config,crew_hours=[3,0,2,2])
+
     def test_crew_minimum_posts_once_and_bills_only_actual_partner_deliveries(self):
         s=Ledger('outbound',6,12,288,21,dock_file=True,lane_rates=True,terminal_credits=True,
                  portable_credits=True,joint_billing=True,lane_statement=True,lane_calls=[2,5,8,10],
