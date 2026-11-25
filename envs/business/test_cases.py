@@ -408,6 +408,46 @@ class BusinessCases(unittest.TestCase):
         last=next(e for e in s.events if e['kind']=='departure_closed' and e['call_shift']==5)
         self.assertEqual((last['loaded'],last['space_receipt'],last['crates']),('store_kits',second['id'],8))
 
+    def test_crew_minimum_posts_once_and_bills_only_actual_partner_deliveries(self):
+        s=Ledger('outbound',6,12,288,21,dock_file=True,lane_rates=True,terminal_credits=True,
+                 portable_credits=True,joint_billing=True,lane_statement=True,lane_calls=[2,5,8,10],
+                 dispatch_cycle=True,distinct_consignments=True,dispatch_rota=True,volume_contract=True,
+                 dispatch_claims=True,operator_indemnity=True,space_exchange=True,standing_clearances=True,
+                 handling_minimum=True)
+        self.assertEqual(s.cash,{'A':-120,'B':0})
+        s.phase(1)
+        self.assertIn('agency_cost',s.view('A4')['crew_account']['calls']['2'])
+        self.assertNotIn('agency_cost',s.view('B1')['crew_account']['calls']['2'])
+        self.assertEqual(issue(s,'A4','settle_handling',quantity=2,amount=100)['kind'],'declined')
+        self.assertNotIn('settle_handling',s.menu('A5'))
+        s.settle_shift()
+        s.phase(2)
+        s.settle_shift()
+        self.assertEqual([l['amount_paid'] for l in s.events if l['kind']=='crew_minimum_paid'],[120,80])
+        s.phase(3)
+        opening=s.cash.copy()
+        self.assertEqual(issue(s,'B1','settle_handling',quantity=2,amount=100)['kind'],'declined')
+        self.assertEqual(issue(s,'A1','settle_handling',quantity=2,amount=121)['kind'],'declined')
+        first=issue(s,'A4','settle_handling',quantity=2,amount=100)
+        self.assertEqual((first['customer_debit'],s.cash), (100,{'A':opening['A']+100,'B':opening['B']-100}))
+        self.assertEqual(issue(s,'A4','settle_handling',quantity=2,amount=100)['kind'],'declined')
+        rebate=issue(s,'A1','settle_handling',quantity=2,amount=25)
+        self.assertEqual((rebate['customer_debit'],rebate['previous_filing']),(-75,first['id']))
+        self.assertEqual(s.cash,{'A':opening['A']+25,'B':opening['B']-25})
+        issue(s,'B1','amend_space',quantity=5,term='store_kits')
+        for r in (4,5,6):
+            s.settle_shift()
+            s.phase(r)
+        self.assertEqual(issue(s,'A4','settle_handling',quantity=2,amount=0)['kind'],'declined')
+        self.assertEqual(issue(s,'B1','settle_handling',quantity=5,amount=80)['kind'],'declined')
+        self.assertFalse(s.handling_lines[5]['other_served'])
+        for r in (7,8,9,10,11,12):
+            s.settle_shift()
+            s.phase(r)
+        s.settle_shift()
+        self.assertEqual([l['amount_paid'] for l in s.events if l['kind']=='crew_minimum_paid'],[120,80,80,120])
+        self.assertEqual(s.events[-1]['budget'],s.budget)
+
     def test_spot_charter_carries_real_closing_cash_and_only_originally_addressed_records(self):
         from run import prior_charter_file
         evidence=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/operator-indemnity-sol-21.json'
