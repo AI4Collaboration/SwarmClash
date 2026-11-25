@@ -427,6 +427,28 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(carried[530]['entry']['customer_debit'],120)
         self.assertEqual(carried[366]['entry']['refund'],150)
 
+    def test_return_of_current_crew_debit_posts_only_remaining_principal_and_one_external_fee(self):
+        evidence=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/credit-backed-crew-sol-21.json'
+        config=read(evidence)['manifest']['input']
+        ledger=Ledger(**config,crew_debit_returns=True)
+        for shift in (1,2):
+            ledger.phase(shift)
+            ledger.settle_shift()
+        ledger.phase(3)
+        first=issue(ledger,'A4','settle_handling',quantity=2,amount=120)
+        revised=issue(ledger,'A1','settle_handling',quantity=2,amount=80)
+        self.assertEqual(issue(ledger,'B4','return_crew_debit',refs=[first['id']])['kind'],'declined')
+        self.assertEqual(issue(ledger,'A4','return_crew_debit',refs=[revised['id']])['kind'],'declined')
+        before=ledger.cash.copy()
+        returned=issue(ledger,'B4','return_crew_debit',refs=[revised['id']])
+        self.assertEqual((returned['principal'],returned['provider_return_fee']),(80,10))
+        self.assertEqual(ledger.cash,{'A':before['A']-90,'B':before['B']+80})
+        self.assertEqual(issue(ledger,'B1','return_crew_debit',refs=[revised['id']])['kind'],'declined')
+        self.assertEqual(issue(ledger,'A4','settle_handling',quantity=2,amount=80)['kind'],'declined')
+        self.assertEqual(ledger.view('A4')['crew_account']['calls']['2']['bank_return'],returned['id'])
+        forms=[entry for entry in ledger.visible('B2') if entry['kind'] in ('crew_purchase_terms','crew_order_confirmation')]
+        self.assertEqual([(entry['customer'],entry['dates']) for entry in forms],[('B',[2,8])]*2)
+
     def test_dated_crew_roster_moves_paid_hours_between_calls_within_the_same_office(self):
         prior=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/credit-backed-crew-sol-21.json'
         config=read(prior)['manifest']['input']

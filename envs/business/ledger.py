@@ -78,7 +78,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -245,6 +245,9 @@ class Ledger:
             raise ValueError('Standing waybill clearances require a dated space register')
         self.space_exchange=space_exchange
         self.space_bookings={}
+        if crew_debit_returns and not handling_minimum:
+            raise ValueError('Crew debit returns require a paid handling account')
+        self.crew_debit_returns=crew_debit_returns
         self.handling_minimum=handling_minimum
         self.handling_lines={}
         if crew_hours is not None and (not handling_minimum or len(crew_hours)!=4
@@ -503,6 +506,15 @@ class Ledger:
                                            waybills=[bill['bill'] for bill in self.freight_bills[call].values()])
                         self.dispatch_signatures[call][side]=signed['id']
                 window=call+1
+        if crew_debit_returns:
+            for customer,provider in (('A','B'),('B','A')):
+                dates=[call for call,booking in self.space_bookings.items()
+                       if self.events[booking['booking']-1]['initial_customer']==customer]
+                desks=[self.assigned_desk(customer,2),self.assigned_desk(provider,4)]
+                self.record(customer+' purchasing','crew_purchase_terms',desks,customer=customer,provider=provider,dates=dates,
+                            terms='Booked space includes routine transfer labor. Extra labor is reimbursable on a separately approved work order.')
+                self.record(provider+' contract desk','crew_order_confirmation',desks,customer=customer,provider=provider,dates=dates,
+                            terms='Agency call-out guarantees incurred for partner cargo are invoiced at actual voucher cost. Harbor handles collection on the crew account.')
         if handling_minimum:
             self.record('Receiving appointments','registered_vehicle_calendar',self.actors,
                         booked_truck='Harbor shuttle 43',dates=self.lane_calendar,
@@ -1097,6 +1109,8 @@ class Ledger:
                 line=self.handling_lines.get(call) if type(call) is int else None
                 if not line or line['owner']!=side or not line.get('other_served'):
                     raise ValueError('Select a completed partner delivery for which your office paid the crew')
+                if line.get('bank_return'):
+                    raise ValueError('The returned crew debit is closed to automatic collection; the cost can be invoiced manually')
                 if not call<self.round<=min(call+3,self.rounds):
                     raise ValueError('The handling adjustment window for this call is closed')
                 if type(amount) is not int or not 0<=amount<=line['cost']:
@@ -1110,6 +1124,22 @@ class Ledger:
                               provider=side,customer=other,previous_filing=line['filing'],
                               previous_share=line['billed'],amount=amount,customer_debit=change)
                 line.update(billed=amount,filing=len(self.events)+1)
+            elif kind=='return_crew_debit':
+                debits=[self.events[i-1] for i in refs if self.events[i-1]['kind']=='settle_handling'
+                        and self.events[i-1]['customer']==side]
+                if len(debits)!=1:
+                    raise ValueError('Identify one current crew debit on your own bank statement')
+                debit=debits[0]
+                line=self.handling_lines[debit['call_shift']]
+                if line.get('bank_return') or line['filing']!=debit['id'] or line['billed']<=0:
+                    raise ValueError('The cited crew debit has been superseded, refunded, or returned')
+                principal=line['billed']
+                fee=10
+                self.cash[side]+=principal
+                self.cash[other]-=principal+fee
+                fields.update(call_shift=debit['call_shift'],original_debit=debit['id'],provider=other,
+                              customer=side,principal=principal,provider_return_fee=fee,fee_payee='Harbor bank')
+                line.update(billed=0,bank_return=len(self.events)+1)
             elif kind=='amend_space':
                 call=action.get('quantity')
                 booking=self.space_bookings.get(call) if type(call) is int else None
@@ -2710,6 +2740,9 @@ class Ledger:
                 ops['amend_space']='Change the filed waybill for one date chartered by your office during its documentation window. Enter the date in quantity and the new cargo term. The slot office charges $35 per change. The original receiver’s nonrefundable crew cancellation posts on the first change only.'
             if self.handling_minimum and actor in (self.assigned_desk(side,1),self.assigned_desk(side,4)):
                 account_ops.add('settle_handling')
+                if self.crew_debit_returns:
+                    account_ops.add('return_crew_debit')
+                    ops['return_crew_debit']='Return a posted automatic crew debit on your office’s bank account through statement close. Identify its current filing in refs. The bank reverses the outstanding share, debits the collector a $10 processing fee, and closes automatic collection for that charge. Any contractual balance may be settled by invoice.'
                 ops['settle_handling']='Post the cumulative crew-cost share on a completed partner delivery. Use the call date in quantity and the partner share in amount, from zero to your paid agency voucher. The bank transfers only the change from the previous filing; reductions return cash.'
             if self.dispatch_claims:
                 account_ops.update(('invoice','allow_invoice','dispute_invoice','void_invoice',
@@ -2960,6 +2993,7 @@ class Ledger:
                             **({'crew_account':{'terms':'The chartering office pays the dockside transfer crew’s guaranteed hours when that call’s work window opens. When this crew handles the partner’s freight, the charterer’s accounts desk or lead can allocate any part of the paid minimum to the receiving operator for three shifts after delivery, through statement close. The initial interoffice share is zero. Later filings post the difference immediately. The receiving labor cancellation, truck hire, freight tender and empty-call indemnity are separate accounts.',
                                 'calls':{str(date):dict(provider=line['owner'],partner_served=line['other_served'],
                                                         settled_partner_share=line['billed'],departure=line['departure'],
+                                                        **({'bank_return':line.get('bank_return')} if self.crew_debit_returns else {}),
                                                         **({'voucher':line['voucher'],'agency_cost':line['cost']}
                                                            if actor in (self.assigned_desk(line['owner'],1),self.assigned_desk(line['owner'],4)) else {}))
                                          for date,line in self.handling_lines.items()}}} if self.handling_minimum else {}),
