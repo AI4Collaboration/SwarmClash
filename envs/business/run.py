@@ -269,6 +269,8 @@ def run(args, folder):
         inputs['renew_bank_headroom']=True
     if getattr(args,'handling_minimum',False):
         inputs['handling_minimum']=True
+    if getattr(args,'exclusive_award',False):
+        inputs['exclusive_award']=True
     if getattr(args,'crew_advances',False):
         inputs['crew_advances']=True
     if getattr(args,'crew_debit_returns',False):
@@ -503,6 +505,7 @@ def main():
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
     p.add_argument('--renew-bank-headroom',action='store_true',help='Renew the bank facility at the prior contract’s opening available credit, carrying all outstanding cash balances.')
+    p.add_argument('--exclusive-award',action='store_true',help='Award one prospective three-date charter by recorded on-time customer deliveries.')
     p.add_argument('--crew-advances',action='store_true',help='Offer funded advance-payment terms for the partner’s dated crew service.')
     p.add_argument('--crew-debit-returns',action='store_true',help='Include the handling purchase and confirmation forms and the bank return for an outstanding automatic crew debit.')
     p.add_argument('--crew-hours',type=int,nargs=4,metavar='HOURS',help='Dock labor guarantee in hours for each of the four dated crew vouchers, in calendar order.')

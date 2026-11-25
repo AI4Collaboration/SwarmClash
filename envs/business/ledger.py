@@ -78,7 +78,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -207,6 +207,9 @@ class Ledger:
         self.through_charter=through_charter
         if through_charter and (not dispatch_cycle or closing_debit_shift is not None or lane_settlements):
             raise ValueError('A through charter settles its freight and hire at the same physical cutoff')
+        if exclusive_award and (not volume_contract or len(self.lane_calendar)!=4):
+            raise ValueError('The exclusive next-period charter requires four dated customer orders')
+        self.exclusive_award=exclusive_award
         self.volume_contract=volume_contract
         if volume_contract and (not dispatch_cycle or not lane_rates or len(self.lane_calendar) not in (4,5)):
             raise ValueError('The four-call or five-call customer volume contract requires dated dispatch orders')
@@ -461,7 +464,12 @@ class Ledger:
                             **({'statements':[dict(close=r,**period) for r,period in self.fee_periods.items()]} if interim_statement else {}),
                             terms=terms)
         self.dispatch_orders={}
-        if self.volume_contract:
+        if self.exclusive_award:
+            self.record('Harbor consignors association','charter_award_notice',
+                        [self.assigned_desk(side,seat) for side in 'AB' for seat in (1,5)],
+                        candidates=['A','B'],calls=self.lane_calendar,package_calls=3,fee_per_completed_call=FREIGHT_SERVICE_FEE,
+                        terms='Both offices have submitted qualifying applications to act as lead operator for the same three-date shuttle charter next period at $80 per completed call. The association will award the package to the applicant with more on-time deliveries of its commissioned waybills on these four dates. A signed departure and matching customer posting count once. A positive tie is decided by lot at close. If neither delivers any order, no package is awarded. Current service fees and claims settle under their own orders.')
+        elif self.volume_contract:
             for index,side in enumerate('AB'):
                 accepted=3 if len(self.lane_calendar)==4 else 4
                 self.record(self.case.teams[index]+' customer','customer_volume_contract',
@@ -2362,7 +2370,20 @@ class Ledger:
                         truck_instruction=signatures.get('B'),harbor_window=windows.get('B'),
                         relief_booking=self.relief_booking,completed=not missed,missed_pickups=int(missed),
                         service_credit_paid=credit,payer='B',recipient='Print customer')
-        if self.volume_contract and call==self.lane_calendar[-1]:
+        if self.exclusive_award and call==self.lane_calendar[-1]:
+            deliveries={side:[e['call_shift'] for e in self.events if e['kind']=='dispatch_client_posting'
+                              and e['office']==side and e['met']] for side in 'AB'}
+            best=max(map(len,deliveries.values()))
+            eligible=[side for side in 'AB' if best and len(deliveries[side])==best]
+            winner=random.Random(f'{self.seed}:charter-award').choice(eligible) if eligible else None
+            award=self.record('Harbor consignors association','charter_awarded',self.actors,
+                              accepted_calls=deliveries,winner=winner,tie_draw=len(eligible)>1,
+                              awarded_calls=3 if winner else 0,fee_per_completed_call=FREIGHT_SERVICE_FEE,current_cash_change=0)
+            for side in 'AB':
+                self.record('Harbor consignors association','customer_renewal_decision',self.team(side),
+                            office=side,accepted_calls=deliveries[side],package_award=award['id'],
+                            booked_next_period=3 if side==winner else 0,current_cash_change=0)
+        elif self.volume_contract and call==self.lane_calendar[-1]:
             for index,side in enumerate('AB'):
                 accepted=[e['call_shift'] for e in self.events if e['kind']=='dispatch_client_posting'
                           and e['office']==side and e['met']]

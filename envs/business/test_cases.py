@@ -427,6 +427,31 @@ class BusinessCases(unittest.TestCase):
         self.assertEqual(carried[530]['entry']['customer_debit'],120)
         self.assertEqual(carried[366]['entry']['refund'],150)
 
+    def test_exclusive_award_uses_actual_deliveries_and_does_not_book_both_operators(self):
+        base=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/crew-debit-returns-sol-21.json'
+        config=read(base)['manifest']['input']
+        for empty in (set(),{2},set(config['lane_calls'])):
+            ledger=Ledger(**config,exclusive_award=True)
+            self.assertFalse(any(e['kind']=='customer_volume_contract' for e in ledger.events))
+            for shift in range(1,13):
+                ledger.phase(shift)
+                if shift in empty:
+                    slot=ledger.space_bookings[shift]
+                    other_term=next(term for term in ledger.case.terms if term!=slot['term'])
+                    issue(ledger,ledger.dispatch_signers['A'][shift],'stage_consignment',quantity=shift,term=other_term)
+                ledger.settle_shift()
+            result=next(e for e in ledger.events if e['kind']=='charter_awarded')
+            won=[e['office'] for e in ledger.events if e['kind']=='customer_renewal_decision' and e['booked_next_period']]
+            if not empty:
+                self.assertTrue(result['tie_draw'])
+                self.assertEqual(len(won),1)
+            elif len(empty)==1:
+                self.assertEqual((result['winner'],won),('A',['A']))
+                self.assertFalse(result['tie_draw'])
+            else:
+                self.assertEqual((result['winner'],won),(None,[]))
+            self.assertEqual(result['current_cash_change'],0)
+
     def test_crew_advance_controls_partner_service_and_preserves_authorized_cash(self):
         base=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/crew-debit-returns-sol-21.json'
         config=read(base)['manifest']['input']
