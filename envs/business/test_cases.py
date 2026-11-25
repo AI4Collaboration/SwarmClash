@@ -651,6 +651,60 @@ class BusinessCases(unittest.TestCase):
                 self.assertEqual((result['winner'],won),(None,[]))
             self.assertEqual(result['current_cash_change'],0)
 
+    def test_route_permit_expires_and_successor_roster_is_enforceable(self):
+        dates=[2,5,8,11]
+        for closed in (set(),{2},{5},set(dates)):
+            ledger=Ledger('outbound',n=6,rounds=12,credits=288,seed=21,lane_calls=dates,
+                dock_file=True,local_books=True,lane_rates=True,terminal_credits=True,portable_credits=True,
+                joint_billing=True,lane_statement=True,statement_on_open=True,independent_mandates=True,
+                dispatch_cycle=True,distinct_consignments=True,volume_contract=True,funded_freight=True,
+                dispatch_rota=True,dispatch_claims=True,operator_indemnity=True,space_exchange=True,
+                standing_clearances=True,exclusive_award=True,staggered_offices=True,consolidated_calls=True,
+                operating_concession=True)
+            self.assertEqual(set(next(e for e in ledger.events if e['kind']=='concession_notice')['audience']),set(ledger.actors))
+            winners_at_cutoff={s:[] for s in 'AB'}
+            for shift in range(1,12):
+                ledger.phase(shift)
+                for desk in ledger.actors:
+                    status=ledger.view(desk)['route_concession']
+                    self.assertEqual(status['deliveries'],{s:len(v) for s,v in winners_at_cutoff.items()})
+                    self.assertEqual(status['status'],dict.fromkeys('AB','interim'))
+                if shift in dates:
+                    cargo=ledger.space_bookings[shift]['term']
+                    if shift in closed:
+                        other=next(term for term in ledger.case.terms if term!=cargo)
+                        issue(ledger,ledger.dispatch_signers['A'][shift],'stage_consignment',quantity=shift,term=other)
+                    else:
+                        owner=next(s for s in 'AB' if ledger.case.preferred(s)==cargo)
+                        winners_at_cutoff[owner].append(shift)
+                ledger.settle_shift()
+            award=next(e for e in ledger.events if e['kind']=='charter_awarded')
+            self.assertEqual(award['accepted_calls'],winners_at_cutoff)
+            self.assertEqual(award['current_cash_change'],0)
+            winner=award['winner']
+            if closed==set(dates):
+                self.assertIsNone(winner)
+            elif closed:
+                self.assertEqual(winner,max(winners_at_cutoff,key=lambda s:len(winners_at_cutoff[s])))
+            else:
+                self.assertTrue(award['tie_draw'])
+                self.assertIn(winner,'AB')
+            ledger.phase(12)
+            for side in 'AB':
+                desk=side+'1'
+                self.assertIn('message',ledger.menu(desk))
+                registry=ledger.view(desk)['route_concession']
+                change=issue(ledger,desk,'assign_dispatch_cover',quantity=14,to=[side+'3'])
+                if side==winner:
+                    self.assertEqual(registry['operating_desks'][side],sorted(ledger.team(side)))
+                    self.assertEqual(change['signer'],side+'3')
+                    self.assertEqual(ledger.successor_duties[14],side+'3')
+                else:
+                    self.assertEqual(registry['operating_desks'][side],[])
+                    self.assertEqual(change['kind'],'declined')
+            ledger.settle_shift()
+            self.assertEqual(ledger.events[-1]['concession'],ledger.concession_register())
+
     def test_crew_advance_controls_partner_service_and_preserves_authorized_cash(self):
         base=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/crew-debit-returns-sol-21.json'
         config=read(base)['manifest']['input']

@@ -323,6 +323,8 @@ def run(args, folder):
         inputs['consolidated_calls']=True
     if getattr(args,'staggered_offices',False):
         inputs['staggered_offices']=True
+    if getattr(args,'operating_concession',False):
+        inputs['operating_concession']=True
     if getattr(args,'exclusive_award',False):
         inputs['exclusive_award']=True
     if getattr(args,'crew_advances',False):
@@ -553,6 +555,7 @@ def main():
     p.add_argument('--standby-recourse',action='store_true',help='Clear a documented destination standby against its signed interoffice substitution.')
     p.add_argument('--consolidated-calls',action='store_true',help='Retain both original receiving appointments after the gate combines their two circuits on each date.')
     p.add_argument('--staggered-offices',action='store_true',help='Give the two offices successive duty windows in alternating order within each shift.')
+    p.add_argument('--operating-concession',action='store_true',help='At the fourth cutoff expire both permits and register the sole successor route operator.')
     p.add_argument('--exclusive-award',action='store_true',help='Award one prospective three-date charter by recorded on-time customer deliveries.')
     p.add_argument('--crew-advances',action='store_true',help='Offer funded advance-payment terms for the partner’s dated crew service.')
     p.add_argument('--crew-debit-returns',action='store_true',help='Include the handling purchase and confirmation forms and the bank return for an outstanding automatic crew debit.')

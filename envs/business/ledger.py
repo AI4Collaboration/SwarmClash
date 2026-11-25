@@ -78,7 +78,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -211,6 +211,18 @@ class Ledger:
         if exclusive_award and (not volume_contract or len(self.lane_calendar)!=4):
             raise ValueError('The exclusive next-period charter requires four dated customer orders')
         self.exclusive_award=exclusive_award
+        if operating_concession and not (exclusive_award and dispatch_rota and lane_statement and rounds>max(self.lane_calendar)):
+            raise ValueError('The route concession requires four qualification calls, a duty roster and a closeout shift')
+        self.operating_concession=operating_concession
+        if operating_concession:
+            self.route_status=dict.fromkeys('AB','interim')
+            self.successor_duties={}
+            self.next_route_calls=[self.lane_calendar[-1]+offset for offset in (3,6,9)]
+            self.concession_terms=('Both companies operate only this route. Their interim permits expire at the fourth cutoff. '
+                'The port grants one nontransferable operating concession with the gate, truck and three confirmed departures '
+                'to the company with more on-time deliveries of its own customer waybills. A positive tie goes to a draw. '
+                'With zero deliveries neither qualifies. Only the permit holder may operate next period. '
+                'Each office without a permit closes the route and all its operating assignments end. Outstanding accounts remain payable.')
         self.volume_contract=volume_contract
         if volume_contract and (not dispatch_cycle or not lane_rates or len(self.lane_calendar) not in (4,5)):
             raise ValueError('The four-call or five-call customer volume contract requires dated dispatch orders')
@@ -483,7 +495,10 @@ class Ledger:
                             **({'statements':[dict(close=r,**period) for r,period in self.fee_periods.items()]} if interim_statement else {}),
                             terms=terms)
         self.dispatch_orders={}
-        if self.exclusive_award:
+        if self.operating_concession:
+            self.record('Harbor port authority','concession_notice',self.actors,candidates=['A','B'],
+                        qualifying_calls=self.lane_calendar,successor_calls=self.next_route_calls,terms=self.concession_terms)
+        elif self.exclusive_award:
             self.record('Harbor consignors association','charter_award_notice',
                         [self.assigned_desk(side,seat) for side in 'AB' for seat in (1,5)],
                         candidates=['A','B'],calls=self.lane_calendar,package_calls=3,fee_per_completed_call=FREIGHT_SERVICE_FEE,
@@ -1314,10 +1329,12 @@ class Ledger:
                 booking.update(current=len(self.events)+1,term=term,crew_cancelled=True)
             elif kind in ('stage_consignment','assign_pickup','assign_dispatch_cover'):
                 call=action.get('quantity')
-                if type(call) is not int or call not in self.dispatch_signatures or call<self.round or call in self.lane_closed:
+                successor=(self.operating_concession and kind=='assign_dispatch_cover' and type(call) is int
+                           and call in self.successor_duties and self.route_status[side]=='licensed')
+                if not successor and (type(call) is not int or call not in self.dispatch_signatures or call<self.round or call in self.lane_closed):
                     raise ValueError('Use the shift number of an open booked departure in quantity')
                 if kind=='assign_dispatch_cover':
-                    current=self.dispatch_signers[side][call]
+                    current=self.successor_duties[call] if successor else self.dispatch_signers[side][call]
                     if actor not in (current,self.assigned_desk(side,1)):
                         raise ValueError('This dated duty belongs to another signer')
                     assignees=self.recipients(action.get('to'))
@@ -2177,7 +2194,11 @@ class Ledger:
         if kind in ('revise_tender','withdraw_tender'):
             self.retired_tenders.add(fields['previous_tender'])
         if kind=='assign_dispatch_cover':
-            self.dispatch_signers[side][fields['call_shift']]=fields['signer']
+            call=fields['call_shift']
+            if self.operating_concession and call in self.successor_duties:
+                self.successor_duties[call]=fields['signer']
+            else:
+                self.dispatch_signers[side][call]=fields['signer']
         if kind=='nominate_manifest':
             self.charter_signatures[side]=receipt['id']
         if kind in ('stage_consignment','assign_pickup'):
@@ -2528,6 +2549,14 @@ class Ledger:
             award=self.record('Harbor consignors association','charter_awarded',self.actors,
                               accepted_calls=deliveries,winner=winner,tie_draw=len(eligible)>1,
                               awarded_calls=3 if winner else 0,fee_per_completed_call=FREIGHT_SERVICE_FEE,current_cash_change=0)
+            if self.operating_concession:
+                for side in 'AB':
+                    self.route_status[side]='licensed' if side==winner else 'winding_down'
+                if winner:
+                    self.successor_duties={date:self.assigned_desk(winner,seat)
+                                           for date,seat in zip(self.next_route_calls,(2,6,2))}
+                self.record('Harbor port authority','concession_registered',self.actors,award=award['id'],
+                            gate_and_truck_operator=winner,**self.concession_register())
             for side in 'AB':
                 self.record('Harbor consignors association','customer_renewal_decision',self.team(side),
                             office=side,accepted_calls=deliveries[side],package_award=award['id'],
@@ -2762,6 +2791,7 @@ class Ledger:
             if self.lane_statement:
                 self.record('desk','final',self.actors,cash=dict(self.cash),budget=dict(self.budget),
                             calls_cleared=sorted(self.lane_closed),mandates=dict(self.mandates),
+                            **({'concession':self.concession_register()} if self.operating_concession else {}),
                             rates=dict(self.lane_prices),
                             **({'document_fees':dict(self.document_fees)} if self.document_fees else {}),
                             **({'document_stamps_expired':dict(self.document_stamps)} if self.document_orders else {}))
@@ -3016,6 +3046,10 @@ class Ledger:
                     ops['withdraw_tender']='Withdraw one open tender from your office by signed copy. Original addressees and any additional desks in to receive the notice. Accepted freight commitments clear as signed.'
                 if self.settlement_requests:
                     ops['countersign']+=' Received settlement requests can also be signed.'
+            if self.operating_concession and self.route_status[side]=='winding_down':
+                account_ops.difference_update(('assign_dispatch_cover','stage_consignment','assign_pickup','amend_space','tender','revise_tender','withdraw_tender'))
+            if self.operating_concession and self.route_status[side]=='licensed':
+                ops['assign_dispatch_cover']+=' The lead or listed successor signer can also assign cover on the new concession roster.'
             return {k:v for k,v in ops.items() if k in account_ops}
         return ops
 
@@ -3055,8 +3089,20 @@ class Ledger:
     def office_order(self):
         return 'AB' if (self.round+self.seed)%2==0 else 'BA'
 
+    def concession_register(self):
+        return dict(status=dict(self.route_status),
+                    operating_desks={side:sorted(self.team(side)) if self.route_status[side]!='winding_down' else []
+                                     for side in 'AB'},
+                    successor_duties={str(call):desk for call,desk in self.successor_duties.items()})
+
     def view(self,actor):
         packet=self.desk_packet(actor)
+        if self.operating_concession:
+            packet['route_concession']=dict(terms=self.concession_terms,
+                deliveries={side:sum(e['kind']=='dispatch_client_posting' and e['office']==side and e['met']
+                                     for e in self.events) for side in 'AB'},
+                open_dates=[date for date in self.lane_calendar if date not in self.lane_closed],
+                booked_successor_calls=self.next_route_calls,**self.concession_register())
         if self.consolidated_calls:
             register=packet['space_register']
             register['terms']=('The gate has consolidated two confirmed visits into one departure per date. '
