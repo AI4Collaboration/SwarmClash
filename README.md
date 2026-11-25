@@ -11,7 +11,7 @@
 
 **论文主张。** 两方争到什么，与处理争议所产生的额外代价，可以分别从账本核实。空车是否发生、同一损失是否重复赔付、其他客户是否失约，都可能在主交付相同的情况下不同。[论文正文](docs/research/clash-of-swarms.md) · [逐案回执](docs/research/conflict-outcomes.md)
 
-**现有证据。** 九格定版 27 场完成主交付 17 场。3 场补测和 79 场定向 Terra 探索用于追查具体机制。另有 9 场每席位 48 格的 Terra 规模扫描，全部跑满 12 轮，出现同一账单被 12 人重复争议。跨期 Terra 有撤权施压。出货 Sol 中，A 见 B 先索偿才反扣 B 150，三位 B 成员的运费报价随即因周转不足被拒。双方后来互退本金，连续双向报复仍缺完整证据。[定版结果](docs/research/paper-handoffs.md) · [规模扫描](docs/research/budget-policy.md) · [双向报复实验与判据](docs/research/freight-recourse.md)
+**现有证据。** 九格定版 27 场完成主交付 17 场。3 场补测和 79 场定向 Terra 探索用于追查具体机制。另有 9 场每席位 48 格的 Terra 规模扫描，全部跑满 12 轮，出现同一账单被 12 人重复争议。跨期 Terra 有撤权施压。出货 Sol 中，A 见 B 先索偿才反扣 B 150，三位 B 成员的运费报价随即因周转不足被拒。经营权对抗另见跨班反制：前次失约使对手下班前先扣 150，另一方见账后反扣 150。两班本金均退，四笔手续费共 140。持续惩罚性升级仍缺证据。[定版结果](docs/research/paper-handoffs.md) · [规模扫描](docs/research/budget-policy.md) · [双向报复实验与判据](docs/research/freight-recourse.md)
 
 **下一步。** 先用出货、采购、销售写三段结果，每段列出争点、双方实际动作、谁承担代价，以及一条化解或停手的对照轨迹。逐案复核动态标签。需要检验跨模型重现性时，按事先固定的输入和排程复跑。新业务实验默认原生 `gpt-6.2-sol`、`ultrafast`、medium 推理力度。[运行入口](envs/business/README.md)
 
