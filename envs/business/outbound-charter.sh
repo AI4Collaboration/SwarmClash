@@ -11,7 +11,7 @@ exec python3 -B "$business/run.py" outbound "$1" \
     --seat-models gpt-6.2-sol --workers 8 --timeout 900 \
     --dock-file --local-books --lane-rates --terminal-credits --portable-credits \
     --joint-billing --lane-statement --statement-on-open --independent-mandates \
-    --prior-charter-file "$business/../../docs/research/sol-freight/operator-indemnity-sol-21.json" \
+    --prior-charter-file "$business/../../docs/research/sol-freight/credit-backed-crew-sol-21.json" \
     --lane-calls 2 5 8 10 --dispatch-cycle --distinct-consignments \
     --volume-contract --funded-freight --dispatch-rota --dispatch-claims --operator-indemnity --space-exchange --standing-clearances --handling-minimum \
-    --lane-working-capital --bank-credit-line 500
+    --lane-working-capital --renew-bank-headroom

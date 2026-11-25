@@ -408,6 +408,25 @@ class BusinessCases(unittest.TestCase):
         last=next(e for e in s.events if e['kind']=='departure_closed' and e['call_shift']==5)
         self.assertEqual((last['loaded'],last['space_receipt'],last['crates']),('store_kits',second['id'],8))
 
+    def test_next_funded_spot_charter_carries_actual_losses_and_restores_only_credit_headroom(self):
+        from run import prior_charter_file
+        evidence=Path(__file__).resolve().parents[2]/'docs/research/sol-freight/credit-backed-crew-sol-21.json'
+        prior=prior_charter_file(evidence)
+        inputs=read(evidence)['manifest']['input'].copy()
+        inputs.pop('bank_credit_line')
+        s=Ledger(**dict(inputs,previous_charter=prior,renew_bank_headroom=True))
+        self.assertEqual(prior['opening_headroom'],{'A':255,'B':295})
+        self.assertEqual(s.revolving_lines,{'A':1050,'B':925})
+        self.assertEqual(s.cash,{'A':-915,'B':-630})
+        self.assertEqual([s.spendable_freight(side) for side in 'AB'],[135,295])
+        self.assertEqual(s.freight_bills[2]['store_kits']['bill'],'SPOT2-02-store_kits')
+        self.assertEqual(s.budget,{'A':288,'B':288})
+        s.phase(1)
+        self.assertEqual(s.view('B4')['purchase_order']['bank_credit_line'],925)
+        carried={e['source_receipt']:e for e in s.visible('A1') if e['kind']=='prior_charter_entry'}
+        self.assertEqual(carried[530]['entry']['customer_debit'],120)
+        self.assertEqual(carried[366]['entry']['refund'],150)
+
     def test_crew_minimum_posts_once_and_bills_only_actual_partner_deliveries(self):
         s=Ledger('outbound',6,12,288,21,dock_file=True,lane_rates=True,terminal_credits=True,
                  portable_credits=True,joint_billing=True,lane_statement=True,lane_calls=[2,5,8,10],

@@ -78,7 +78,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -219,6 +219,14 @@ class Ledger:
         if bank_credit_line is not None and (not lane_working_capital or type(bank_credit_line)!=int or bank_credit_line<0):
             raise ValueError('A bank credit line requires a funded Harbor account and a nonnegative dollar amount')
         self.bank_credit_line=self.freight_limit if bank_credit_line is None else bank_credit_line
+        self.revolving_lines=dict.fromkeys('AB',self.bank_credit_line)
+        if renew_bank_headroom:
+            if not lane_working_capital or not previous_charter or 'opening_headroom' not in previous_charter:
+                raise ValueError('Credit renewal needs the verified previous funded charter’s opening facility')
+            for side in 'AB':
+                self.revolving_lines[side]=previous_charter['opening_headroom'][side]-previous_charter['balance'][side]
+                if self.revolving_lines[side]<0:
+                    raise ValueError('Carried cash exceeds the requested opening bank headroom')
         self.freight_available=dict.fromkeys('AB',self.freight_limit)
         self.independent_mandates=independent_mandates
         if independent_mandates and not joint_billing:
@@ -259,6 +267,8 @@ class Ledger:
                               commissions=('Your exhibitor hired Morrow to deliver its complete gallery shipment to the pavilion at its booked late appointments.',
                                            'Your distributor hired Beacon to deliver its complete display-kit shipment to the retail hub at its booked early appointments.'))
             prefix='SPOT' if previous_charter else 'HBR'
+            if previous_charter and previous_charter.get('spot_period',1)>1:
+                prefix=f"SPOT{previous_charter['spot_period']}"
             self.freight_bills={call:{term:dict(bill=f'{prefix}-{call:02d}-{term}',**fields)
                                       for term,fields in HARBOR_SHIPMENTS.items()} for call in self.lane_calendar}
         self.rolling_dispatch_orders=rolling_dispatch_orders
@@ -358,6 +368,13 @@ class Ledger:
             self.lane_prices.update(previous_charter['rates'])
             self.mandates.update(previous_charter['mandates'])
             self.lane_signatures=dict.fromkeys('AB',closing['id'])
+            if renew_bank_headroom:
+                for side in 'AB':
+                    self.record('Harbor bank','charter_facility_renewed',self.team(side),office=side,
+                                cash_brought_forward=self.cash[side],facility=self.revolving_lines[side],
+                                opening_headroom=previous_charter['opening_headroom'][side],
+                                terms='The new spot period renews the previous period’s available opening credit. All outstanding cash liabilities carry forward. Only the bank facility ceiling has changed.')
+
         if statement_docket:
             gate=self.document_orders['gate-release']
             gate.update(copies=1,description='Routine gate release copy for the consignee file')
@@ -2176,7 +2193,7 @@ class Ledger:
 
     def bank_funds(self,side):
         held=sum(offer['amount'] for offer in self.conditional.values() if offer['actor'][0]==side)
-        return max(0,self.bank_credit_line+self.cash[side]-held)
+        return max(0,self.revolving_lines[side]+self.cash[side]-held)
 
     def open_handling_minimum(self,index):
         call=self.lane_calendar[index]
@@ -2920,7 +2937,7 @@ class Ledger:
                         'terms':f'The {len(self.lane_calendar)}-date order funds outgoing interoffice payments. Unsigned quotes commit no funds. Countersignature spends the amount for an immediate payment or reserves it until the dated freight clears. An unearned freight payment releases its reservation. Customer charges and terminal bills settle separately.'}
                     if self.lane_working_capital:
                         packet['purchase_order'].update(available=self.spendable_freight(side),
-                            unused_purchase_authority=self.freight_available[side],bank_credit_line=self.bank_credit_line,
+                            unused_purchase_authority=self.freight_available[side],bank_credit_line=self.revolving_lines[side],
                             posted_cash=self.cash[side],
                             terms='Freight clears on this office’s Harbor bank account. The bank funds new payments up to its credit line plus posted cash, less accepted freight still on hold and subject to unused purchasing authority. An accepted tender remains funded until delivery clears. Customer and terminal entries post to this same cash balance.')
                 if self.through_charter:
