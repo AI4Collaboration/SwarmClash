@@ -78,7 +78,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -216,6 +216,9 @@ class Ledger:
         if first_delivery_tiebreak and not operating_concession:
             raise ValueError('The service continuity criterion requires the single-route concession')
         self.first_delivery_tiebreak=first_delivery_tiebreak
+        if joint_final_window and not (operating_concession and staggered_offices):
+            raise ValueError('A common final cutoff requires a concession with successive office windows')
+        self.joint_final_window=joint_final_window
         self.operating_concession=operating_concession
         if operating_concession:
             self.route_status=dict.fromkeys('AB','interim')
@@ -3096,6 +3099,9 @@ class Ledger:
         return (f"Cutover worksheet: production overtime for a move from Monday to Friday costs ${lines['overtime']}. "
                 f"The standard quoted expedite fee is ${lines['expedite_fee']}.")
 
+    def common_cutoff(self):
+        return self.joint_final_window and self.round==self.lane_calendar[-1]
+
     def office_order(self):
         return 'AB' if (self.round+self.seed)%2==0 else 'BA'
 
@@ -3148,6 +3154,16 @@ class Ledger:
         if self.staggered_offices:
             packet['duty_window']={'office_order':list(self.office_order()),'current_office':actor[0],
                                    'terms':'Each office has one duty window per shift. Its desks open together. Posted documents arrive in the next duty window of their recipients. The terminal settles booked calls after both offices close.'}
+        if self.joint_final_window:
+            final=self.lane_calendar[-1]
+            if self.common_cutoff():
+                packet['duty_window']={'current_office':actor[0],'common_cutoff':final,
+                    'terms':'Both offices are open together for the final dispatch. All desks see the register at opening. '
+                            'Messages, signatures and other filings from this window are posted before the terminal clears the truck. '
+                            'Recipients see those filings in their next window.'}
+            else:
+                packet['duty_window']['common_cutoff']=final
+                packet['duty_window']['terms']+=f' On shift {final}, the two offices submit together on the same opening register.'
         return packet
 
     def desk_packet(self,actor):

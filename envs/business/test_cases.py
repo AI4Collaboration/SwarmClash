@@ -14,6 +14,41 @@ def issue(s,actor,kind,**values):
 
 
 class BusinessCases(unittest.TestCase):
+    def test_common_final_window_preserves_negotiation_and_hides_last_filings(self):
+        from run import duty_windows, execute_window
+        manifest=read(Path(__file__).resolve().parents[2]/'docs/research/sol-freight/first-delivery-sol-21.json')['manifest']
+        ledger=Ledger(**manifest['input'],joint_final_window=True)
+        for r in range(1,13):
+            ledger.phase(r)
+            windows=duty_windows(ledger)
+            self.assertEqual(len(windows),1 if r==11 else 2)
+            posted=[]
+            for desks in windows:
+                decisions={}
+                for actor in desks:
+                    packet=ledger.view(actor)
+                    self.assertEqual(packet['duty_window']['common_cutoff'],11)
+                    ids={e['id'] for e in packet['receipts']}
+                    if r==11:
+                        self.assertNotIn('office_order',packet['duty_window'])
+                        self.assertTrue(all(ref in ids for ref in preclose))
+                    if r==12:
+                        self.assertTrue(all(ref in ids for ref in final_orders))
+                    actions=[dict(action='message',to=sorted(ledger.actors),note='Gate count')] if r in (10,11) and actor in ('A1','B1') else []
+                    answer=json.dumps(dict(actions=actions))
+                    decisions[actor]=dict(actor=actor,packet=digest(packet),answer=answer,
+                                          native=digest(answer),thread=f'{r}-{actor}')
+                before=len(ledger.events)
+                execute_window(ledger,decisions)
+                posted.extend(e['id'] for e in ledger.events[before:] if e['kind']=='message')
+            if r==10:
+                preclose=posted
+                self.assertEqual(len(preclose),2)
+            if r==11:
+                final_orders=posted
+                self.assertEqual(len(final_orders),2)
+            ledger.settle_shift()
+
     def test_staggered_private_exposure_and_interrupted_second_window(self):
         from review import review
         from run import main

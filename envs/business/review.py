@@ -131,6 +131,9 @@ def verify_finding(path):
             bounds=[{n for actor,n in cutoffs.items() if actor.startswith(side)} for side in order]
             if any(len(group)>1 for group in bounds) or (all(bounds) and min(bounds[0])>min(bounds[1])):
                 raise ValueError('Duty-window receipts do not follow the published opening order')
+            if (config.get('joint_final_window') and shift['shift']==config['lane_calls'][-1]
+                    and len(set(cutoffs.values()))>1):
+                raise ValueError('Final common cutoff must use one register snapshot')
             start=end
     selected={}
     for e in data['receipts']:
