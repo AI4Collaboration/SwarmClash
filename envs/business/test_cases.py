@@ -423,6 +423,40 @@ class BusinessCases(unittest.TestCase):
             Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                    joint_billing=True,lane_statement=True,lane_calls=[2,4],dispatch_cycle=True,through_charter=True,volume_contract=True)
 
+    def test_combined_gate_honors_both_appointments_and_charges_each_receiver_once(self):
+        settings = dict(dock_file=True, lane_rates=True, terminal_credits=True, portable_credits=True,
+                        joint_billing=True, lane_statement=True, lane_calls=[2, 5, 8, 10],
+                        dispatch_cycle=True, distinct_consignments=True, dispatch_rota=True,
+                        volume_contract=True, dispatch_claims=True, operator_indemnity=True,
+                        space_exchange=True, standing_clearances=True, consolidated_calls=True)
+        state = Ledger('outbound', 6, 12, 288, 21, **settings)
+        state.phase(1)
+        confirmations = state.destination_calls[2]
+        self.assertIn(confirmations['B']['confirmation'], {e['id'] for e in state.visible('B5')})
+        self.assertNotIn(confirmations['B']['confirmation'], {e['id'] for e in state.visible('A5')})
+        self.assertEqual(issue(state, 'B4', 'amend_space', quantity=2, term='store_kits')['kind'], 'declined')
+        a = issue(state, 'A1', 'amend_space', quantity=2, term='gallery_cases')
+        b = issue(state, 'B1', 'amend_space', quantity=2, term='store_kits')
+        again = issue(state, 'A1', 'amend_space', quantity=2, term='gallery_cases')
+        self.assertEqual((a['agency_payer'], a['agency_cancel_fee'], b['agency_payer'], b['agency_cancel_fee']),
+                         ('B', 120, 'A', 80))
+        self.assertEqual((b['previous'], again['previous'], again['agency_cancel_fee']), (a['id'], b['id'], 0))
+        self.assertEqual(state.cash, {'A': -150, 'B': -155})
+        state.phase(2)
+        state.settle_shift()
+        self.assertFalse(any(e['kind']=='unserved_receiving_call' for e in state.events))
+        self.assertEqual(next(e['loaded'] for e in state.events if e['kind']=='departure_closed'), 'gallery_cases')
+        # The other receiver still owes its mobilization if the opening nomination was never amended.
+        for shift in range(3, 6):
+            state.phase(shift)
+            state.settle_shift()
+        missed = [e for e in state.events if e['kind']=='unserved_receiving_call']
+        self.assertEqual([(e['call_shift'], e['office'], e['amount_paid']) for e in missed], [(5, 'B', 120)])
+        self.assertEqual(missed[0]['confirmation'], state.destination_calls[5]['B']['confirmation'])
+        self.assertEqual(issue(state, 'B1', 'amend_space', quantity=2, term='store_kits')['kind'], 'declined')
+        earlier = state.events[confirmations['A']['confirmation']-1]
+        self.assertEqual((earlier['actor'], earlier['change_fee']), ('Destination staffing agency', 80))
+
     def test_space_recall_charges_once_and_still_requires_matching_shipping_instructions(self):
         opts=dict(dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                   joint_billing=True,lane_statement=True,lane_calls=[2,5,8,10],dispatch_cycle=True,

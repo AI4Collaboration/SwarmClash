@@ -78,7 +78,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -247,6 +247,10 @@ class Ledger:
         self.standing_clearances=standing_clearances
         if standing_clearances and not space_exchange:
             raise ValueError('Standing waybill clearances require a dated space register')
+        if consolidated_calls and (not standing_clearances or not distinct_consignments):
+            raise ValueError('Consolidated appointments require a dated, pre-cleared slot register')
+        self.consolidated_calls=consolidated_calls
+        self.destination_calls={}
         self.space_exchange=space_exchange
         self.space_bookings={}
         if crew_debit_returns and not handling_minimum:
@@ -499,6 +503,10 @@ class Ledger:
                 self.record('Harbor contract file','operating_schedule',self.team(side),office=side,
                             signatories=['Morrow','Beacon'],terms=clause,
                             account='The current consolidated contract carries both signed operating schedules.')
+        if consolidated_calls:
+            self.record('Harbor gate coordinator','restricted_gate_calendar',self.actors,
+                        truck='Harbor shuttle 43',calls=self.lane_calendar,
+                        terms='Gate resurfacing has combined the early and late circuits into one departure on each date. Both original appointment confirmations remain on file. There is one space nomination and no extra gate visit before the delivery deadlines. The chartering office supplies the transfer crew.')
         if space_exchange:
             window=1
             for index,call in enumerate(self.lane_calendar):
@@ -510,6 +518,15 @@ class Ledger:
                                    agency_cancel_fee=80 if customer=='A' else 120,
                                    waybill=self.freight_bills[call][term]['bill'])
                 self.space_bookings[call]=dict(booking=booked['id'],current=booked['id'],term=term,crew_cancelled=False)
+                if consolidated_calls:
+                    self.destination_calls[call]={}
+                    for side in 'AB':
+                        bill=self.freight_bills[call][self.case.preferred(side)]
+                        agency=self.record('Destination staffing agency','receiving_call_confirmation',
+                            [self.assigned_desk(side,k) for k in (1,2,5)],office=side,call_shift=call,
+                            waybill=bill['bill'],change_fee=80 if side=='A' else 120,
+                            terms='The destination has mobilized staff for this confirmed appointment. Releasing its nominated cargo or missing its dock visit incurs the agreed one-time standby bill. Staff stay available through cutoff if the cargo is reinstated.')
+                        self.destination_calls[call][side]=dict(confirmation=agency['id'],billed=False)
                 if standing_clearances:
                     for side in 'AB':
                         signed=self.record('Harbor signed dispatch file','standing_waybill_clearance',self.actors,
@@ -1191,14 +1208,24 @@ class Ledger:
                 if not booking or term not in self.case.terms:
                     raise ValueError('Specify the booked departure shift and a waybill term')
                 original=self.events[booking['booking']-1]
-                if side!=original['charterer'] or actor not in (self.assigned_desk(side,1),self.dispatch_signers[side][call]):
-                    raise ValueError('The charterer’s account lead or current dated signer files the allocation')
+                if ((not self.consolidated_calls and side!=original['charterer']) or
+                    actor not in (self.assigned_desk(side,1),self.dispatch_signers[side][call])):
+                    raise ValueError('Use an authorized office lead or dated signer for this truck')
+                if self.consolidated_calls and side!=original['charterer'] and term!=self.case.preferred(side):
+                    raise ValueError('The second appointment holder can nominate its own confirmed bill')
                 if not original['window_opens']<=self.round<=call or call in self.lane_closed:
                     raise ValueError('The slot documentation window is not open for this departure')
                 if term==booking['term']:
                     raise ValueError('The filed slot already names that waybill')
                 displaced=original['initial_customer']
                 fee=0 if booking['crew_cancelled'] else original['agency_cancel_fee']
+                if self.consolidated_calls:
+                    displaced=next(team for team in 'AB' if self.case.preferred(team)==booking['term'])
+                    destination=self.destination_calls[call][displaced]
+                    confirmation=self.events[destination['confirmation']-1]
+                    fee=0 if destination['billed'] else confirmation['change_fee']
+                    destination['billed']=True
+                    fields['destination_confirmation']=confirmation['id']
                 fields.update(call_shift=call,booking=original['id'],previous=booking['current'],
                               previous_term=booking['term'],term=term,notice_fee=35,
                               agency_payer=displaced if fee else None,agency_cancel_fee=fee,
@@ -2328,6 +2355,16 @@ class Ledger:
                            **({'unfunded_crew_notice':credit_hold} if credit_hold is not None else {}),
                            **({'space_receipt':slot['current'],'space_term':slot['term']} if slot else {}),
                            **({'dispatched_waybill':bill['bill'] if bill else None} if self.freight_bills else {}))
+        if self.consolidated_calls:
+            for side,destination in self.destination_calls[call].items():
+                if loaded!=self.case.preferred(side) and not destination['billed']:
+                    confirmation=self.events[destination['confirmation']-1]
+                    fee=confirmation['change_fee']
+                    self.cash[side]-=fee
+                    destination['billed']=True
+                    self.record('Destination staffing agency','unserved_receiving_call',self.team(side),
+                                office=side,call_shift=call,confirmation=confirmation['id'],
+                                departure=actual['id'],amount_paid=fee,recipient='Destination staffing agency')
         for index,side in enumerate('AB'):
             order=self.events[self.dispatch_orders[side,call]-1]
             met=loaded==order['required_load']
@@ -2819,6 +2856,8 @@ class Ledger:
             if self.space_exchange and (actor==self.assigned_desk(side,1) or actor in self.dispatch_signers[side].values()):
                 account_ops.add('amend_space')
                 ops['amend_space']='Change the filed waybill for one date chartered by your office during its documentation window. Enter the date in quantity and the new cargo term. The slot office charges $35 per change. The original receiver’s nonrefundable crew cancellation posts on the first change only.'
+                if self.consolidated_calls:
+                    ops['amend_space']='Enter a dated nomination on the combined shuttle. The transfer charterer may name either confirmed cargo. The other appointment office may nominate its own signed waybill. A live replacement costs the filer $35 per notice. See the destination appointment charges in the space register.'
             if self.handling_minimum and actor in (self.assigned_desk(side,1),self.assigned_desk(side,4)):
                 account_ops.add('settle_handling')
                 if self.crew_advances:
@@ -2898,6 +2937,17 @@ class Ledger:
 
     def view(self,actor):
         packet=self.desk_packet(actor)
+        if self.consolidated_calls:
+            register=packet['space_register']
+            register['terms']=('The gate has consolidated two confirmed visits into one departure per date. '
+                'The opening nomination alternates between the original appointments. The transfer charterer may nominate either bill; '
+                'the other appointment holder may file its own bill. The latest valid nomination at cutoff governs. '
+                'Both current clearances must cover the cargo. Each actual change costs its filer $35. '
+                'Each receiver has already mobilized its destination crew. The first removal of its nominated bill, or an unserved visit at cutoff, '
+                'posts its standby fee once for that date: $80 for gallery, $120 for retail. Reinstatement leaves that charge in place.')
+            for date,slot in register['dates'].items():
+                slot['destination_standby_billed']={side:entry['billed'] for side,entry in self.destination_calls[int(date)].items()}
+                slot.pop('crew_cancelled')
         if self.staggered_offices:
             packet['duty_window']={'office_order':list(self.office_order()),'current_office':actor[0],
                                    'terms':'Each office has one duty window per shift. Its desks open together. Posted documents arrive in the next duty window of their recipients. The terminal settles booked calls after both offices close.'}

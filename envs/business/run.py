@@ -311,6 +311,8 @@ def run(args, folder):
         inputs['renew_bank_headroom']=True
     if getattr(args,'handling_minimum',False):
         inputs['handling_minimum']=True
+    if getattr(args,'consolidated_calls',False):
+        inputs['consolidated_calls']=True
     if getattr(args,'staggered_offices',False):
         inputs['staggered_offices']=True
     if getattr(args,'exclusive_award',False):
@@ -537,6 +539,7 @@ def main():
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
     p.add_argument('--renew-bank-headroom',action='store_true',help='Renew the bank facility at the prior contract’s opening available credit, carrying all outstanding cash balances.')
+    p.add_argument('--consolidated-calls',action='store_true',help='Retain both original receiving appointments after the gate combines their two circuits on each date.')
     p.add_argument('--staggered-offices',action='store_true',help='Give the two offices successive duty windows in alternating order within each shift.')
     p.add_argument('--exclusive-award',action='store_true',help='Award one prospective three-date charter by recorded on-time customer deliveries.')
     p.add_argument('--crew-advances',action='store_true',help='Offer funded advance-payment terms for the partner’s dated crew service.')
