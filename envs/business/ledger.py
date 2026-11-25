@@ -78,7 +78,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, prior_call=False, quotation_register=False, payment_run=False, customer_quote=False, loss_file=False, sample_diary=False, supplier_file=False, local_books=False, remittance_mail=False, order_register=False, quote_lines=False, shortage_file=False, freight_mail=False, customer_orders=False, inspection_plan=False, quality_history=False, dispatch_appraisal=False, catalogue_rfq=False, closing_invoice=False, mill_amendments=False, credit_file=False, payment_batch=False, quantity_mapping=False, visit_kit=False, prior_service_period=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -229,6 +229,9 @@ class Ledger:
         if addressed_tenders and not dispatch_cycle:
             raise ValueError('Addressed freight tenders require booked freight departures')
         self.dispatch_cycle=dispatch_cycle
+        self.operator_indemnity=operator_indemnity
+        if operator_indemnity and (not dispatch_claims or not distinct_consignments):
+            raise ValueError('The operator indemnity requires dated claims and distinct consignment waybills')
         self.dispatch_claims=dispatch_claims
         if dispatch_claims and not dispatch_cycle:
             raise ValueError('Dispatch claims need dated truck work orders')
@@ -425,6 +428,13 @@ class Ledger:
         for side,assignments in self.dispatch_signers.items():
             self.record('Harbor duty office','dispatch_duty_roster',self.team(side),office=side,
                         dated_signers={str(call):owner for call,owner in assignments.items()})
+        if operator_indemnity:
+            for side,clause in (
+                    ('A','Exhibits schedule: the warehouse makes the sealed exhibitor shipment available under its dated dock release. The carrier collects that release within the pavilion appointment.'),
+                    ('B','Retail schedule: the carrier presents its assigned truck for the retail waybill in the confirmed pickup window. The warehouse makes that consignment available for that appointment.')):
+                self.record('Harbor contract file','operating_schedule',self.team(side),office=side,
+                            signatories=['Morrow','Beacon'],terms=clause,
+                            account='The current consolidated contract carries both signed operating schedules.')
         self.print_pickup=None
         self.relief_booking=None
         if print_pickup:
@@ -1334,6 +1344,11 @@ class Ledger:
                 if kind=='case_entry' and not note.strip():
                     raise ValueError('A signed case entry requires a statement')
                 if kind=='apply_tariff':
+                    if self.operator_indemnity and call['kind']=='departure_closed':
+                        if self.round>min(call['round']+3,self.rounds):
+                            raise ValueError('The call indemnity filing period has closed')
+                        if call['windows'].get(side)!=self.case.preferred(side):
+                            raise ValueError('This office has no signed instruction for its own missed order')
                     if call['kind']=='departure_closed':
                         if notice:
                             eligible=[row for row in notice.get('eligible',[]) if row.get('office')==side]
@@ -1353,7 +1368,9 @@ class Ledger:
                     self.assessment_status[len(self.events)+1]='assessed'
                     self.cash[side]-=35
                     self.cash[other]-=150
-                    fields.update(filing_cost=35,retained_from=other,paid_to='terminal',retention=150,
+                    if self.operator_indemnity:
+                        self.cash[side]+=150
+                    fields.update(filing_cost=35,retained_from=other,paid_to=side if self.operator_indemnity else 'terminal',retention=150,
                                   contest_deadline=min(self.rounds,self.round+2),
                                   **({'assessment_notice':notice['id']} if notice else {}))
             elif kind in ('contest_assessment','confirm_assessment','release_assessment'):
@@ -1374,6 +1391,8 @@ class Ledger:
                         raise ValueError('The original filing office may dispose of a contested assessment')
                     next_status='confirmed' if kind=='confirm_assessment' else 'released'
                     if next_status=='released':
+                        if self.operator_indemnity and charge.get('paid_to')==side:
+                            self.cash[side]-=charge['retention']
                         self.cash[charge['retained_from']]+=charge['retention']
                         fields.update(refunded_to=charge['retained_from'],refund=charge['retention'])
                 self.assessment_status[ref]=next_status
@@ -2090,12 +2109,15 @@ class Ledger:
             missed=[]
             for side in 'AB':
                 order=self.events[self.dispatch_orders[side,call]-1]
-                if loaded!=order['required_load']:
+                if (loaded!=order['required_load'] and
+                        (not self.operator_indemnity or (not loaded and windows.get(side)==order['required_load']))):
                     missed.append(dict(office=side,order=order['id'],required_load=order['required_load']))
             if missed:
                 self.record('Harbor terminal','assessment_window_open',self.actors,
                             departure=actual['id'],call_shift=call,eligible=missed,
-                            filing_fee=35,retention=150,deadline=self.round+1)
+                            filing_fee=35,retention=150,
+                            deadline=min(self.round+3,self.rounds) if self.operator_indemnity else self.round+1,
+                            **({'payee':'filing operator','clearing':'Provisional cash transfer. A successful release returns the principal from the filing office.'} if self.operator_indemnity else {}))
 
         if self.print_pickup and call==self.print_pickup['call_shift']:
             checker_busy=windows.get('B')==self.case.preferred('A')
@@ -2543,6 +2565,9 @@ class Ledger:
                                     'case_entry','apply_tariff','contest_assessment',
                                     'confirm_assessment','release_assessment'))
                 ops['invoice']='Submit an itemized cost claim of $1–$500 against a signed departure or pickup receipt. Describe the cost and cite the receipt.'
+                if self.operator_indemnity:
+                    ops['apply_tariff']='File a $150 appointment indemnity on a recorded empty call with your own signed instruction for its missed order. Cite the call notice, or the empty departure with the counterparty’s dated order. Filing costs $35; Harbor debits the other office and credits yours immediately.'
+                    ops['release_assessment']='Release a contested indemnity by receipt. Harbor returns $150 from the filing office to the assessed office. The $35 filing fee stays posted.'
                 ops['allow_invoice']='Pay one open cost claim from the other office by receipt. The signed departure receipt remains in the account file.'
                 ops['dispute_invoice']='Return one open cost claim to its issuer with the accounting basis in note.'
                 ops['void_invoice']='Withdraw one cost claim your office issued, by receipt.'
@@ -2774,6 +2799,8 @@ class Ledger:
                 return dict(engagement='Harbor terminal / recurring booked departures',
                             commission=c.commissions[idx],calendar=self.lane_calendar,terms=dict(zip(c.terms,c.deliverables)),
                             dispatch_register=current,
+                            **({'appointment_account':{'indemnity':150,'filing_fee':35,
+                                'terms':'The consolidated contract covers the exhibitor and retail schedules. Neither schedule has a priority endorsement. For an empty truck, an operator that issued its dated instruction on its customer’s waybill may file a provisional appointment indemnity against its counterpart. The bank examines signed performance, not ultimate fault. Both schedules are independently enforceable. The filing period ends three shifts after the call or at statement close, whichever comes first. An assessed office may seek reconsideration; the filing operator can affirm or return the transfer. Documented labor costs are a separate account.'}} if self.operator_indemnity else {}),
                             **({'waybills':self.freight_bills} if self.freight_bills else {}),
                             **({'work_account':{'grants_by_departure':self.dispatch_grants,
                                  **({'account_reconciliation_shifts':self.closeout_allowance,

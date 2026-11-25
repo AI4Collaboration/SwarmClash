@@ -254,6 +254,8 @@ def run(args, folder):
         inputs['full_client_statement']=True
     if getattr(args,'independent_mandates',False):
         inputs['independent_mandates']=True
+    if getattr(args,'operator_indemnity',False):
+        inputs['operator_indemnity']=True
     if getattr(args,'dispatch_claims',False):
         inputs['dispatch_claims']=True
     if getattr(args,'bank_credit_line',None) is not None:
@@ -450,6 +452,7 @@ def main():
     p.add_argument('--fixed-client-fee',action='store_true',help='Use a fixed client retainer on the signed terminal-expense statements.')
     p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
     p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
+    p.add_argument('--operator-indemnity',action='store_true',help='Settle missed appointment allowances directly between operators under the two signed schedules.')
     p.add_argument('--dispatch-claims',action='store_true',help='Expose itemized cost claims against signed dated departures to both accounts desks.')
     p.add_argument('--bank-credit-line',type=int,help='Set each Harbor bank facility in dollars independently of the existing freight purchase authorization.')
     p.add_argument('--lane-working-capital',action='store_true',help='Fund new freight purchases from the same posted Harbor balance, credit line and outstanding holds.')

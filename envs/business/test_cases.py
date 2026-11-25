@@ -372,6 +372,35 @@ class BusinessCases(unittest.TestCase):
             Ledger('outbound',dock_file=True,lane_rates=True,terminal_credits=True,portable_credits=True,
                    joint_billing=True,lane_statement=True,lane_calls=[2,4],dispatch_cycle=True,through_charter=True,volume_contract=True)
 
+    def test_operator_indemnity_has_real_reversible_cash_and_time_for_bilateral_filing(self):
+        state=Ledger('outbound',6,12,288,21,dock_file=True,lane_rates=True,terminal_credits=True,
+                     portable_credits=True,joint_billing=True,lane_statement=True,dispatch_cycle=True,
+                     distinct_consignments=True,dispatch_claims=True,operator_indemnity=True,lane_calls=[2,8])
+        state.phase(1)
+        self.assertEqual([r['office'] for r in state.view('A4')['receipts'] if r['kind']=='operating_schedule'],['A'])
+        issue(state,'A2','stage_consignment',term='gallery_cases',quantity=2)
+        issue(state,'B2','assign_pickup',term='store_kits',quantity=2)
+        state.settle_shift()
+        state.phase(2)
+        state.settle_shift()
+        notice=next(e for e in state.events if e['kind']=='assessment_window_open')
+        self.assertEqual((notice['deadline'],[row['office'] for row in notice['eligible']]),(5,['A','B']))
+        opening=state.cash.copy()
+        state.phase(3)
+        first=issue(state,'B4','apply_tariff',refs=[notice['id']])
+        self.assertEqual((first['paid_to'],state.cash),('B',{'A':opening['A']-150,'B':opening['B']+115}))
+        state.settle_shift()
+        state.phase(4)
+        self.assertEqual(issue(state,'A4','contest_assessment',refs=[first['id']],note='Clock record enclosed.')['kind'],'contest_assessment')
+        state.settle_shift()
+        state.phase(5)
+        second=issue(state,'A4','apply_tariff',refs=[notice['id']]);refund=issue(state,'B4','release_assessment',refs=[first['id']],note='Release the transfer.')
+        self.assertEqual((second['paid_to'],refund['refund'],state.cash),('A',150,{'A':opening['A']+115,'B':opening['B']-185}))
+        self.assertEqual(issue(state,'B5','release_assessment',refs=[first['id']],note='Release.')['kind'],'declined')
+        state.settle_shift()
+        state.phase(6)
+        self.assertIn('period has closed',issue(state,'A4','apply_tariff',refs=[notice['id']])['reason'])
+
     def test_reserved_truck_hire_keeps_mandate_effect_distinct_from_failed_loading(self):
         from run import prior_lane_statement
         path=Path(__file__).resolve().parents[2]/'docs/research/terra-evidence/explore-first-call-terra-23.json'
