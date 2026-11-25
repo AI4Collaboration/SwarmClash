@@ -19,6 +19,8 @@ New business runs use native `gpt-6.2-sol` on both sides with the `ultrafast` se
 
 For a new conflict finding, pass `"checklist":"conflicts"` to `review.py --archive` with checks for `direct_conflict`, `consequence` and the five [trace dynamics](../../docs/research/clash-of-swarms.md#取证方法). Additional observations can cite their own receipts. Historic handoff and pilot records retain their original checklists.
 
+The current outbound paper setting is runnable with `envs/business/outbound-charter.sh RUN_DIRECTORY`. Four departures close on shifts 2, 5, 8 and 10. Each holds one of two distinct consignments, and each client needs three of the four for renewal. The signed closing balance, rates and recipient-specific records come from the previous Terra period. The current actors only receive ordinary shipping and bank documents. Hire is due on every reservation, including an empty truck. Each office controls its own debit mandate. A withdrawal incurs a nonrefundable $10 opening fee per office for the next call. Client acceptance and renewal depend on the cargo actually loaded. [Predecessor statement](../../docs/research/terra-evidence/explore-first-call-terra-23.json)
+
 For the cross-quarter freight case, `--prior-service-period` adds two audited previous settlements to `--supplier-file --order-register --dock-file`. Current orders start scheduled on both sides. In the sales catalogue case, the enquiry and certified tariff name the same service. Only its filing custodian sees the submission register. [Terra findings and exact inputs](../../docs/research/conflict-outcomes.md)
 
 | Case | Optional inputs |
