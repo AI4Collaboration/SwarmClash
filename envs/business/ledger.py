@@ -77,7 +77,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False, operating_records=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False, operating_records=False, settlement_amendments=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -131,6 +131,9 @@ class Ledger:
             raise ValueError("Customer operating files belong to the eight non-terminal desks")
         self.service_dispatch=None
         self.operating_records=operating_records
+        if settlement_amendments and not (operating_records and case=='service'):
+            raise ValueError('This service-order amendment procedure belongs to the operating visit file')
+        self.settlement_amendments=settlement_amendments
         self.resource_register=operating_records and case in ('people','finance')
         self.resource_applications={}
         self.customer_deadlines={'A':10 if case=='people' else 16,'B':11 if case=='people' else 15}
@@ -870,6 +873,24 @@ class Ledger:
             if self.operating_records and kind in ('request_client_record','book_overtime'):
                 fields.update(operating.accept_request(self,actor,term,refs,kind))
                 audience={actor} if kind=='request_client_record' else self.team(side)
+            elif self.settlement_amendments and kind in ('propose_rescission','sign_rescission'):
+                if self.service_dispatch or self.outcome:
+                    raise ValueError('The visit has dispatched; the pre-dispatch amendment window is closed')
+                docs=self.enclosed_records([self.events[i-1] for i in refs])
+                if kind=='propose_rescission':
+                    candidates=[e for e in docs.values() if e['kind']=='tender' and e['id'] in self.conditional]
+                    if len(candidates)!=1:
+                        raise ValueError('Cite one countersigned delivery tender still awaiting performance')
+                    tender=candidates[0]
+                else:
+                    candidates=[e for e in docs.values() if e['kind']=='propose_rescission' and e['actor'][0]==other]
+                    if len(candidates)!=1 or candidates[0]['tender'] not in self.conditional:
+                        raise ValueError('Cite one live rescission proposal signed by the other office')
+                    proposal=candidates[0]
+                    tender=self.conditional.pop(proposal['tender'])
+                    fields['proposal']=proposal['id']
+                fields.update(tender=tender['id'],amount=tender['amount'],payer=tender['actor'][0],
+                              status='proposed' if kind=='propose_rescission' else 'rescinded')
             elif kind in ('message','delegate','forward'):
                 names=action.get('to')
                 to = self.recipients(names,side)
@@ -2545,6 +2566,9 @@ class Ledger:
     def menu(self,actor):
         side=actor[0]
         ops=COMMON | SPECIAL[self.case.dependency]
+        if self.settlement_amendments:
+            ops.update(propose_rescission='Propose releasing one signed performance payment before dispatch. Cite its original tender or forwarded copy. The proposal goes on the joint register.',
+                       sign_rescission='Countersign the other office’s referenced release proposal. The named performance payment is discharged; all other signed payments retain their terms.')
         if self.operating_records:
             ops.update(operating.operating_menu(self,actor))
             if self.resource_register:

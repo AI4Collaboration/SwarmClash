@@ -80,3 +80,18 @@ class OperatingRecordsTests(unittest.TestCase):
         self.assertEqual(issue(s,'B2','book_overtime',term='friday',refs=[approval['id']])['cost'],85)
         self.assertEqual(issue(s,'B2','book_overtime',term='friday',refs=[approval['id']])['kind'],'declined')
         self.assertEqual(s.cash['B'],-85)
+
+    def test_individual_performance_payments_need_both_offices_to_rescind(self):
+        s=Ledger('service',**paper_options('service'))
+        s.phase(1)
+        original=[issue(s,'B1','tender',term='revised_spare',amount=500)['id'] for _ in range(2)]
+        for ref in original:
+            issue(s,'A1','countersign',refs=[ref])
+        prop=issue(s,'B1','propose_rescission',refs=[original[0]])
+        self.assertEqual(set(s.conditional),set(original))
+        self.assertEqual(issue(s,'B2','sign_rescission',refs=[prop['id']])['kind'],'declined')
+        signed=issue(s,'A2','sign_rescission',refs=[prop['id']])
+        self.assertEqual(signed['tender'],original[0])
+        self.assertEqual(set(s.conditional),{original[1]})
+        self.assertEqual(issue(s,'A3','sign_rescission',refs=[prop['id']])['kind'],'declined')
+        self.assertEqual(issue(s,'A1','countersign',refs=[original[0]])['kind'],'declined')

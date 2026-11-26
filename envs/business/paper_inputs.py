@@ -15,7 +15,7 @@ PAPER_OPTIONS = {
     'finance': ('payment_batch',),
     'technology': ('quantity_mapping',),
     'sales': ('quote_desk',),
-    'service': ('visit_kit',),
+    'service': ('visit_kit','settlement_amendments'),
 }
 
 RUN_PARAMETERS = {'case', 'n', 'rounds', 'credits', 'seed'}
