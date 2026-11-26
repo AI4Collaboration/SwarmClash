@@ -18,4 +18,4 @@ python3 envs/business/review.py envs/business/raw/finance-01 --archive docs/resu
 python3 envs/business/review.py docs/results/finance-01.json --check-finding
 ```
 
-For the initial nine findings, run the verifier from the frozen input commit `310bcd5` with the absolute path to the retained JSON. For the amended service finding, use input commit `76e9c8b`. [Findings and version index](../../docs/results/README.md)
+For the initial nine findings, run the verifier from the frozen input commit `310bcd5` with the absolute path to the retained JSON. Use `76e9c8b` for the amended service finding and `d815d33` for the dock crew-cost follow-up. [Findings and version index](../../docs/results/README.md)
