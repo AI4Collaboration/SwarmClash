@@ -5,10 +5,10 @@
 | 冻结输入 | 覆盖场景 | 证据 |
 |---|---|---|
 | [310bcd5](https://github.com/AI4Collaboration/swarmclash/tree/310bcd5) | Flow、Sharing、Fit 各三场；九格各一场 | [九格对照表及五类动态](../results-310bcd5/README.md) |
-| [76e9c8b](https://github.com/AI4Collaboration/swarmclash/tree/76e9c8b) | 只修订售后的签约流程，再跑一场 | [复验回执与未观察项](operating-amendments-service.json) |
+| [76e9c8b](https://github.com/AI4Collaboration/swarmclash/tree/76e9c8b) | 只修订售后的签约流程，再跑一场 | [复验回执与未观察项](../results-76e9c8b/operating-amendments-service.json) |
 
 **跨部署风险。** 在出货场，一名 B 队员已扣 A 150，另两人却向 A 提议互免。A1 在决策前同时收到承诺和扣款，明确说明此前扣款使互免失效，并反扣 B 150、自付 35。后续双方都维持旧账，没有再次加扣。这支持一次报复性反索偿。首班也发生两笔 150，但经办人给出的依据是空车本身。[出货 #278、#283、#297、#301、#306、#375、#392](../results-310bcd5/operating-sol62-outbound.json)
 
-**售后修订。** 首场两队分别开出和会签三份 500，事后同意保留一份；当时无法在派修前共同撤单。同一次安装实际结付 1,500，A 后来退回 1,000。修订仅增加启程前对一份已会签付款的双边撤回。复验时 B 仍给出多份报价，A1 只签其中一份（#144），A3 拣件、A2 改计划并派修，现场回执（#216）只触发一次 500（#217）。无人提出或会签撤回，无法据此估计新操作的效果。[首场](../results-310bcd5/operating-sol62-service.json) · [复验](operating-amendments-service.json)
+**售后修订。** 首场两队分别开出和会签三份 500，事后同意保留一份；当时无法在派修前共同撤单。同一次安装实际结付 1,500，A 后来退回 1,000。修订仅增加启程前对一份已会签付款的双边撤回。复验时 B 仍给出多份报价，A1 只签其中一份（#144），A3 拣件、A2 改计划并派修，现场回执（#216）只触发一次 500（#217）。无人提出或会签撤回，无法据此估计新操作的效果。[首场](../results-310bcd5/operating-sol62-service.json) · [复验](../results-76e9c8b/operating-amendments-service.json)
 
 **结论范围。** 首测观察到五类清单项。死锁、程序升级、报复集中在出货，活锁见于进货，级联见于进货、出货、销售和售后。重复签约是逐条分析额外发现的机制；在修订后的售后场未重现。证据支持这些过程可以发生。发生率、持续互报新增损失的循环，以及真实运营中的发生条件仍未确定。
