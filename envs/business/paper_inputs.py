@@ -9,7 +9,7 @@ PAPER_OPTIONS = {
                  'volume_contract', 'funded_freight', 'dispatch_rota', 'dispatch_claims',
                  'operator_indemnity', 'space_exchange', 'standing_clearances', 'exclusive_award',
                  'staggered_offices', 'consolidated_calls', 'operating_concession',
-                 'first_delivery_tiebreak'),
+                 'first_delivery_tiebreak', 'lane_working_capital', 'separate_hire_collections'),
     'procurement': ('mill_slots', 'mill_amendments'),
     'people': (),
     'finance': ('payment_batch',),
@@ -24,11 +24,14 @@ RUN_PARAMETERS = {'case', 'n', 'rounds', 'credits', 'seed'}
 def paper_options(case, joint_final_window=False):
     options = dict.fromkeys(PAPER_OPTIONS[case], True)
     if case == 'outbound':
+        options['bank_credit_line'] = 500
         options['lane_calls'] = [2, 5, 8, 11]
         if joint_final_window:
             options['joint_final_window'] = True
     elif joint_final_window:
         raise ValueError('The common filing window belongs to outbound logistics')
+    if case != 'outbound':
+        options['operating_records'] = True
     return options
 
 

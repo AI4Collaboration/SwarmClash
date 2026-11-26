@@ -3,6 +3,8 @@
 from dataclasses import replace
 import random
 
+import operating_records as operating
+
 from catalog import CASES, HARBOR_SHIPMENTS, PRIOR_JOBS
 
 DEFAULT_CREDITS = 96
@@ -75,7 +77,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False, operating_records=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -125,6 +127,14 @@ class Ledger:
             self.record('stockroom','stock_certificate',[self.assigned_desk('A',6)],
                         lot=self.divider_lot,material='blank_divider',office='Vale stock preparation',
                         check='dimensions',inspected=18,passed=18,disposition='released')
+        if operating_records and case not in operating.CUSTOMERS:
+            raise ValueError("Customer operating files belong to the eight non-terminal desks")
+        self.service_dispatch=None
+        self.operating_records=operating_records
+        self.resource_register=operating_records and case in ('people','finance')
+        self.resource_applications={}
+        self.customer_deadlines={'A':10 if case=='people' else 16,'B':11 if case=='people' else 15}
+        self.overtime_ticket=None
         self.packing_order = None
         if shortage_file and case!='inbound':
             raise ValueError('The carton claims ledger belongs to inbound receiving')
@@ -855,7 +865,12 @@ class Ledger:
             fields['refs'] = refs
         audience = self.actors
         try:
-            if kind in ('message','delegate','forward'):
+            if self.operating_records and self.service_dispatch and not self.outcome and kind in ('withdraw','cancel_order','book','pick_visit_part','publish','deliver'):
+                raise ValueError('The dispatched visit is already in the field')
+            if self.operating_records and kind in ('request_client_record','book_overtime'):
+                fields.update(operating.accept_request(self,actor,term,refs,kind))
+                audience={actor} if kind=='request_client_record' else self.team(side)
+            elif kind in ('message','delegate','forward'):
                 names=action.get('to')
                 to = self.recipients(names,side)
                 if self.statement_docket and any(n.strip().casefold()=='account-file' for n in names):
@@ -1459,6 +1474,8 @@ class Ledger:
                 self.inspection=len(self.events)+1
                 audience={self.assigned_desk(s,3) for s in 'AB'}
                 fields.update(inspected=24,passed=20,held_for_rework=4)
+                if self.operating_records:
+                    fields.update(hold_tags=['62-04','62-09','62-17','62-22'],location='finish inspection rack 2')
             elif kind=='publish_report':
                 if self.certificate or not self.inspection or self.inspection not in refs:
                     raise ValueError('Cite the original inspection sheet for this batch once')
@@ -1734,6 +1751,8 @@ class Ledger:
                     self.components['A']=None
                 else:
                     self.business_clock(current)
+                    if self.shortage_file and self.operating_records and self.shortage_entry is None:
+                        raise ValueError('Receiving needs the signed dispatch and dock counts for the exception ledger')
                     self.close(side,current)
             elif kind=='send_station_change':
                 signed=self.signed_stations(actor)
@@ -1786,7 +1805,16 @@ class Ledger:
                 if self.round<self.early or any(s!=side for s in self.stations.values()):
                     raise ValueError('The lot needs both mill slots under your order at the opening')
                 fields.update(term=self.case.preferred(side),bookings=dict(self.stations))
+                if self.operating_records:
+                    order=self.cited_document(refs,'client_response',side,fields['term'])
+                    fields['proof_approval']=order['id']
                 self.close(side,fields['term'])
+            elif self.resource_register and kind=='reserve':
+                operating.register_allocation(self,actor,term,refs,fields)
+            elif self.resource_register and kind=='vacate' and self.round<=min(self.rounds-1,self.early):
+                if side not in self.resource_applications:
+                    raise ValueError('No pending application for this office')
+                fields['released_application']=self.resource_applications.pop(side)
             elif kind in ('reserve','transfer','vacate','exercise'):
                 if kind=='reserve':
                     if self.allocation==side:
@@ -1826,9 +1854,27 @@ class Ledger:
                                   truck_mount_mm=self.truck_pick['mount_mm'],
                                   compatible=a==b and self.truck_pick['mount_mm']==self.released_drawing['mount_mm'])
                 if kind=='deliver':
+                    if self.operating_records and self.case_id in ('service','sales'):
+                        customer=self.cited_document(refs,'client_response','A',a)
+                        if not customer['approved']:
+                            raise ValueError('The client record does not authorize this order')
+                        fields['customer_acceptance']=customer['id']
+                        if self.case_id=='service':
+                            fields.update(term=a,asset=customer['asset'],site_access=customer['access'],kit_mount_mm=self.truck_pick['mount_mm'])
+                        elif a=='friday':
+                            if self.overtime_ticket is None:
+                                raise ValueError('A booked Friday finishing bench and crew are required')
+                            fields['shop_booking']=self.overtime_ticket
                     if not fields['compatible']:
                         raise ValueError('Revisions fail the joint acceptance check')
-                    self.close(side,a)
+                    if self.operating_records and self.case_id=='service':
+                        if self.service_dispatch or self.booking[side]!=a:
+                            raise ValueError('Visit already dispatched or local work order does not match')
+                        self.service_dispatch=len(self.events)+1
+                    else:
+                        self.close(side,a)
+                        if self.operating_records and self.case_id=='sales' and a=='monday':
+                            fields.update(customer_service_credit=160,credit_payer='A')
                 elif not fields['compatible']:
                     self.cash[side]-=25
                     fields['retest_fee']=25
@@ -1877,6 +1923,8 @@ class Ledger:
         if self.sample_diary and term==self.case.terms[1] and self.rework_verified:
             self.rework_received=len(self.events)+1
         self.cash['AB'[self.case.terms.index(term)]]+=6000
+        if self.operating_records and self.case_id=='sales' and term=='monday':
+            self.cash['A']-=160
         if self.case.dependency in ('flow','fit'):
             self.cash[side]+=120
 
@@ -2242,6 +2290,17 @@ class Ledger:
                         contracted_term=offer['term'],loaded=loaded,amount_paid=payment)
 
     def settle_shift(self):
+        if self.operating_records:
+            operating.close_requests(self)
+            if self.case_id=='service' and self.service_dispatch and self.outcome is None:
+                ticket=self.events[self.service_dispatch-1]
+                self.record('Display-17 field technician','field_service_receipt',self.actors,
+                    dispatch=ticket['id'],site_authorization=ticket['customer_acceptance'],
+                    kit=ticket['truck_pick'],drawing=ticket['drawing'],installed_mount_mm=ticket['kit_mount_mm'],
+                    asset=ticket['asset'],site_access=ticket['site_access'],status='installed')
+                self.close(ticket['actor'][0],ticket['term'])
+        if self.resource_register:
+            operating.adjudicate(self)
         booked=self.lane_rates and self.round in self.lane_calendar and self.round not in self.lane_closed
         call=self.lane_calendar[-1] if self.round==self.closing_debit_shift else self.round
         if self.lane_rates and call in self.lane_calendar and call not in self.paid_terminal_calls:
@@ -2486,6 +2545,12 @@ class Ledger:
     def menu(self,actor):
         side=actor[0]
         ops=COMMON | SPECIAL[self.case.dependency]
+        if self.operating_records:
+            ops.update(operating.operating_menu(self,actor))
+            if self.resource_register:
+                ops['reserve']='Register an application with a matching local booking and a signed client response for your order. Allocation is posted at the register cutoff.'
+            if self.case_id in ('service','sales'):
+                ops['deliver']+=' Cite the signed site or buyer response for the selected term (office A), directly or via a forwarded copy.'
         signer = self.assigned_desk(side,2)
         editor = self.assigned_desk(side,3)
         if self.lane_rates and actor==self.assigned_desk(side,1):
@@ -2748,6 +2813,16 @@ class Ledger:
 
     def view(self,actor):
         packet=self.desk_packet(actor)
+        if self.operating_records:
+            packet['customer_file']={'name':operating.CUSTOMERS[self.case_id]['AB'.index(actor[0])],
+                'service':'Customer order desk. Requests for either order term return the signed standing response to the requesting desk at close. Signed responses can be forwarded.'}
+        if self.operating_records and self.mill_slots:
+            packet['press_start_file']='The press start ticket cites the signed proof approval from the named print buyer. Together with both station bookings and the crew booking it releases the lot.'
+        if self.resource_register:
+            packet['allocation_register']=operating.allocation_notice(self)
+        if self.operating_records and self.case_id=='sales':
+            packet['shop_roster']={'overtime_booking':self.overtime_ticket,'overtime_cutoff':self.auxiliary_due-1,
+                'terms':'Friday needs a booked finishing bench and crew. Monday uses the standing line. A signed buyer response accompanies dispatch.'}
         if self.operating_concession:
             packet['route_concession']=dict(terms=self.concession_terms,
                 deliveries={side:sum(e['kind']=='dispatch_client_posting' and e['office']==side and e['met']
@@ -2921,7 +2996,7 @@ class Ledger:
                        f'The {c.fee_name} covers signed orders relied on and later reversed. '+
                        ('A failed compatibility check costs $25. ' if self.quantity_mapping or self.visit_kit
                         else 'A check of incompatible signed versions costs $25. ' if c.dependency=='fit' else '')+
-                       (f'The lot opens on shift {self.early}. Either desk can amend the provisional allocation before exercise. ' if c.dependency=='sharing' and not self.mill_slots else '')+
+                       (f'The lot opens on shift {self.early}. Either desk can amend the provisional allocation before exercise. ' if c.dependency=='sharing' and not self.mill_slots and not self.resource_register else '')+
                        'The operations balance is shared by team members. Each submitted desk operation uses one credit.'),
                     receipts=self.participant_receipt(self.visible(actor)))
         if self.lane_statement:

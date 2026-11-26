@@ -52,7 +52,7 @@ def read(path):
 
 
 def revision():
-    files=[ROOT/name for name in ('run.py','catalog.py','ledger.py','paper_inputs.py')]+[ROOT.parent/'venue'/'run_live.py']
+    files=[ROOT/name for name in ('run.py','catalog.py','ledger.py','paper_inputs.py','operating_records.py')]+[ROOT.parent/'venue'/'run_live.py']
     return {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
 
