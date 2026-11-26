@@ -26,6 +26,8 @@
 | Sharing | [供应商产能约束](https://docs.oracle.com/en/cloud/saas/supply-chain-and-manufacturing/26b/fausp/supplier-capacity-constraints.html) · [项目人员预约](https://learn.microsoft.com/en-us/dynamics365/project-operations/resource-management/booking-allocation-methods) · [内部资金池](https://help.sap.com/docs/SAP_S4HANA_CLOUD/b8e68a90bfff4ff0906d5db5342bdece/c36a5054a870485bb5e2a08bffa4efd4.html) |
 | Fit | [GS1 包装层级和数量属性](https://ref.gs1.org/guidelines/gdm-implementation/1.13.0/) · [按产能核定承诺交期](https://learn.microsoft.com/en-us/dynamics365/supply-chain/master-planning/planning-optimization/calculate-delivery-dates-using-ctp) · [设备与维修工单](https://learn.microsoft.com/en-us/dynamics365/field-service/service-history) |
 
+设计核验以业务单据为单位。每格明确原始资料由谁持有、谁能签发或改签、履约如何验收、额外代价计入哪本账。客户回复和现场回执由固定规则生成；原生模型决定两队成员怎样沟通和操作。售后参照派修、完成与计费的不同阶段；双签撤单条款和金额是本研究设定。[Field Service 工单生命周期](https://learn.microsoft.com/en-us/dynamics365/field-service/work-order-status-booking-status)
+
 <a id="取证方法"></a>
 
 ## Post-hoc 逐条轨迹取证

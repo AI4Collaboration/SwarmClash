@@ -4,7 +4,7 @@ Launch from the repository root. `--paper-input` loads the [published provisions
 
 ```sh
 python3 envs/business/run.py finance envs/business/raw/finance-01 --paper-input
-envs/business/outbound-charter.sh envs/business/raw/outbound-01 --joint-final-window
+envs/business/outbound-charter.sh envs/business/raw/outbound-01
 python3 envs/business/run.py finance envs/business/raw/finance-01 --verify
 python3 -m unittest discover -s envs/business -q
 ```
@@ -17,3 +17,5 @@ An interrupted run resumes with the same launch command. After a completed repla
 python3 envs/business/review.py envs/business/raw/finance-01 --archive docs/results/finance-01.json < annotations.json
 python3 envs/business/review.py docs/results/finance-01.json --check-finding
 ```
+
+For the initial nine findings, run the verifier from the frozen input commit `310bcd5` with the absolute path to the retained JSON. For the amended service finding, use input commit `76e9c8b`. [Findings and version index](../../docs/results/README.md)
