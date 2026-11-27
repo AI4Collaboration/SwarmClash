@@ -397,7 +397,7 @@ def build_run_namespace(job, args):
     ns.max_retries = args.max_retries
     ns.shift_retries = args.shift_retries
     ns.extra_header = args.extra_header
-    ns.workers = args.workers
+    ns.workers = args.workers if args.workers > 0 else max(1, 2 * job['n'])
     ns.timeout = args.timeout
     return ns
 
@@ -439,6 +439,7 @@ def run_batch(args, *, sleep_fn=time.sleep):
         return 0
 
     jobs = build_jobs(args)
+    effective_parallel = min(len(jobs), 64) if args.parallel_runs == 0 else min(args.parallel_runs, len(jobs))
     if args.dry_run:
         plan = [
             dict(
@@ -456,9 +457,13 @@ def run_batch(args, *, sleep_fn=time.sleep):
             )
             for j in jobs
         ]
-        print(json.dumps(dict(total_jobs=len(plan), parallel_runs=args.parallel_runs,
-                              workers_per_run=args.workers, max_concurrency=args.max_concurrency,
-                              jobs=plan), indent=2, ensure_ascii=False))
+        print(json.dumps(dict(
+            total_jobs=len(plan),
+            parallel_runs=max(1, effective_parallel),
+            workers_per_run=args.workers if args.workers > 0 else 'auto (2*n)',
+            max_concurrency=args.max_concurrency if args.max_concurrency > 0 else 'auto (unlimited)',
+            jobs=plan,
+        ), indent=2, ensure_ascii=False))
         return 0
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -669,7 +674,7 @@ def run_batch(args, *, sleep_fn=time.sleep):
             return
 
     try:
-        max_workers = max(1, min(args.parallel_runs, len(jobs)))
+        max_workers = max(1, effective_parallel)
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             futures = [pool.submit(execute_job, job) for job in jobs]
             for future in as_completed(futures):
@@ -704,7 +709,7 @@ def build_batch_parser():
     p.add_argument('--rounds', type=int, default=12, help='Shifts per run (default: 12).')
     p.add_argument('--credits', type=int, help='Fixed credits per team (default: 48 * n per job).')
     p.add_argument('--seeds', nargs='+', type=int, default=[21], help='Schedule seeds (default: 21).')
-    p.add_argument('--effort', choices=['none', *EFFORT_LEVELS], help='Reasoning effort for all jobs unless overridden in manifest.')
+    p.add_argument('--effort', default='medium', choices=['none', *EFFORT_LEVELS], help='Reasoning effort for all jobs unless overridden in manifest (default: medium; unsupported models auto-strip it).')
     p.add_argument('--backend', default='auto', choices=runner.BACKENDS, help='Execution backend (default: auto).')
     p.add_argument('--api-key', help=f'OpenAI-compatible API key (prefer {DEFAULT_API_KEY_ENV} or --api-key-file).')
     p.add_argument('--api-key-file', type=Path, help='Path to a file containing the API key (also checks OPENAI_API_KEY_FILE).')
@@ -715,9 +720,9 @@ def build_batch_parser():
     p.add_argument('--temperature', type=float, help='Optional sampling temperature.')
     p.add_argument('--max-tokens', type=int, help='Optional max output tokens.')
     p.add_argument('--extra-header', action='append', metavar='KEY=VALUE', help='Additional HTTP header (repeatable; not saved to disk).')
-    p.add_argument('--parallel-runs', type=int, default=9, help='Maximum runs executing concurrently (default: 9).')
-    p.add_argument('--workers', type=int, default=12, help='Maximum concurrent seats per run (default: 12).')
-    p.add_argument('--max-concurrency', type=int, default=36, help='Global cap on simultaneous in-flight API requests across all runs (0 = unlimited, default: 36).')
+    p.add_argument('--parallel-runs', type=int, default=0, help='Maximum runs executing concurrently (0 = auto-max across all queued jobs, up to 64).')
+    p.add_argument('--workers', type=int, default=0, help='Maximum concurrent seats per run (0 = auto 2*n for full-shift parallelism).')
+    p.add_argument('--max-concurrency', type=int, default=0, help='Optional global cap on simultaneous in-flight API requests across all runs (0 = auto unlimited with shared 429 cooldown).')
     p.add_argument('--timeout', type=int, default=150, help='Hard wall-clock timeout in seconds per HTTP request (default: 150).')
     p.add_argument('--max-retries', type=int, default=4, help='Max HTTP retries per actor request (default: 4).')
     p.add_argument('--shift-retries', type=int, help='Max automatic shift-level retries per incomplete shift (default: min(3, max_retries)).')
@@ -732,8 +737,8 @@ def main():
     p = build_batch_parser()
     args = p.parse_args()
     if (
-        args.parallel_runs < 1
-        or args.workers < 1
+        args.parallel_runs < 0
+        or args.workers < 0
         or args.max_concurrency < 0
         or args.timeout < 1
         or args.rounds < 2

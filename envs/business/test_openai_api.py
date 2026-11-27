@@ -155,8 +155,14 @@ class OpenAICompatibleRunnerTests(unittest.TestCase):
             self.assertEqual(meta['backend'], 'openai')
             self.assertEqual(meta['model'], 'vendor/test-model')
             self.assertEqual(meta['seat_models'], ['vendor/test-model', 'vendor/test-model'])
-            self.assertIsNone(meta['effort'])
+            self.assertEqual(meta['effort'], 'medium')
             self.assertNotIn('service_tier', meta)
+
+            # Re-running run.main() on a completed folder makes 0 new HTTP requests and succeeds.
+            before_replay_calls = len(server.requests)
+            with patch.dict(os.environ, env, clear=False), patch('sys.argv', argv), redirect_stdout(StringIO()):
+                run.main()
+            self.assertEqual(len(server.requests), before_replay_calls)
 
             # Verify replay succeeds without API keys and preserves response_model.
             clean_env = {k: v for k, v in os.environ.items()

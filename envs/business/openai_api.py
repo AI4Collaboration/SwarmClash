@@ -30,11 +30,34 @@ class FatalAPIError(RuntimeError):
 
 _CAP_LOCK = threading.Lock()
 _CAPABILITIES = {}
+_COOLDOWN_LOCK = threading.Lock()
+_COOLDOWN_UNTIL = {}
 
 
 def clear_capability_cache():
     with _CAP_LOCK:
         _CAPABILITIES.clear()
+    with _COOLDOWN_LOCK:
+        _COOLDOWN_UNTIL.clear()
+
+
+def _wait_for_cooldown(endpoint, model, sleep_fn):
+    key = (endpoint, model)
+    with _COOLDOWN_LOCK:
+        until = _COOLDOWN_UNTIL.get(key, 0.0)
+    remaining = until - time.monotonic()
+    if remaining > 0:
+        sleep_fn(remaining)
+
+
+def _record_cooldown(endpoint, model, seconds):
+    if seconds <= 0:
+        return
+    key = (endpoint, model)
+    target = time.monotonic() + min(seconds, 60.0)
+    with _COOLDOWN_LOCK:
+        if target > _COOLDOWN_UNTIL.get(key, 0.0):
+            _COOLDOWN_UNTIL[key] = target
 
 
 def chat_completions_url(base_url=None):
@@ -359,6 +382,7 @@ def invoke_chat_completion(
     max_format_retries = min(2, max_retries)
 
     while True:
+        _wait_for_cooldown(endpoint, model, sleep_fn)
         caps = _get_caps(endpoint, model)
         payload, effective_format = _build_payload(
             model,
@@ -395,7 +419,10 @@ def invoke_chat_completion(
                     continue
             if exc.code in RETRIABLE_STATUSES and transient_attempt < max_retries:
                 retry_after = exc.headers.get('Retry-After') if exc.headers else None
-                sleep_fn(_retry_delay(transient_attempt, retry_after, timeout))
+                delay = _retry_delay(transient_attempt, retry_after, timeout)
+                if exc.code == 429:
+                    _record_cooldown(endpoint, model, delay)
+                sleep_fn(delay)
                 transient_attempt += 1
                 continue
             err_cls = FatalAPIError if exc.code in FATAL_STATUSES else RuntimeError

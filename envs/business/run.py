@@ -661,7 +661,7 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
     elif recorded is not None:
         effort=recorded.get('effort')
     else:
-        effort='medium' if backend=='codex' else None
+        effort='medium'
     meta=dict(input=inputs,model=LEGACY_MODEL,revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA),effort=effort)
     if backend!='codex':
         meta['backend']=backend
@@ -722,8 +722,11 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
             raise ValueError('Run folder belongs to a different configuration')
     else:
         save(meta_path,meta)
+    workers=getattr(args,'workers',None)
+    if workers is None or workers==0:
+        workers=max(1,2*args.n)
     state=replay(folder,complete=False)
-    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         for r in range(state.round+1,state.rounds+1):
             if stop_event is not None and stop_event.is_set():
                 raise InterruptedError('Run stopped at shift boundary; resume with the same command')
@@ -764,7 +767,7 @@ def build_parser():
     p.add_argument('--n',type=int,default=6);p.add_argument('--rounds',type=int,default=12)
     p.add_argument('--credits',type=int,help=f'Shared credits per team (new runs: {CREDITS_PER_SEAT} per seat; resumes: recorded budget).')
     p.add_argument('--seed',type=int,default=21)
-    p.add_argument('--effort',choices=['none',*EFFORT_LEVELS],help='Reasoning effort (Codex defaults to medium; OpenAI-compatible omits it unless set).')
+    p.add_argument('--effort',choices=['none',*EFFORT_LEVELS],help='Reasoning effort (defaults to medium for all backends; unsupported models auto-strip it; pass none to omit).')
     p.add_argument('--backend',default='auto',choices=BACKENDS,help='Execution backend: auto selects openai when an OpenAI-compatible API key/base URL is configured, otherwise codex.')
     p.add_argument('--model',help='Model ID for all seats on both sides (OpenAI-compatible runs also check OPENAI_MODEL).')
     p.add_argument('--seat-models',nargs='+',help=f'Models in seat order on both sides. New Codex runs default to {MODEL} ({SERVICE_TIER}). A single ID fills all seats.')
@@ -781,7 +784,7 @@ def build_parser():
     p.add_argument('--max-retries',type=int,default=4,help='Max retries per HTTP request on transient 429/5xx/network errors (default: 4).')
     p.add_argument('--shift-retries',type=int,help='Max automatic shift-level retries for incomplete shifts, reusing saved pending replies (OpenAI default: min(3, max_retries)).')
     p.add_argument('--extra-header',action='append',metavar='KEY=VALUE',help='Additional HTTP header for OpenAI-compatible requests (repeatable; not recorded to disk).')
-    p.add_argument('--workers',type=int,default=12);p.add_argument('--timeout',type=int,default=150)
+    p.add_argument('--workers',type=int,default=0,help='Concurrent seats per shift (0 = auto 2*n for full-shift parallelism).');p.add_argument('--timeout',type=int,default=150)
     p.add_argument('--verify',action='store_true')
     p.add_argument('--payment-batch',action='store_true',help='Open current installment registers and clear a prepared payment batch.')
     p.add_argument('--quantity-mapping',action='store_true',help='Test the published export quantity against the import mapping for a sample order.')
@@ -874,8 +877,8 @@ def main():
         s=replay(args.folder)
         if s.case_id!=args.case:raise ValueError('Run belongs to a different case')
         print(json.dumps(s.events[-1]));return
-    if min(args.n,args.workers,args.timeout)<1 or args.rounds<2 or (args.credits is not None and args.credits<1):
-        p.error('Positive staffing and budget, and at least two shifts, are required')
+    if min(args.n,args.timeout)<1 or args.workers<0 or args.rounds<2 or (args.credits is not None and args.credits<1):
+        p.error('Positive staffing and budget, non-negative workers, and at least two shifts, are required')
     if args.max_retries<0 or (args.shift_retries is not None and args.shift_retries<0) or (args.max_tokens is not None and args.max_tokens<1) or (args.temperature is not None and args.temperature<0):
         p.error('Invalid OpenAI-compatible sampling or retry parameter')
     args.folder.mkdir(parents=True,exist_ok=True)

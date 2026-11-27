@@ -411,6 +411,53 @@ class BatchAndResilienceTests(unittest.TestCase):
                                     'term': bad_term, 'refs': [], 'note': 'x'}, vis)
                 self.assertEqual(ev['kind'], 'declined')
 
+    def test_auto_max_concurrency_and_default_medium_effort_in_batch(self):
+        active = 0
+        peak = 0
+        seen_efforts = set()
+        lock = threading.Lock()
+
+        def handler(index, path, headers, body):
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+                seen_efforts.add(body.get('reasoning_effort'))
+            try:
+                time.sleep(0.05)
+                return 200, {}, {
+                    'id': f'max-{index}',
+                    'choices': [{'message': {'role': 'assistant', 'content': '{"actions": []}'}}],
+                    'usage': {'prompt_tokens': 10, 'completion_tokens': 5, 'total_tokens': 15},
+                }
+            finally:
+                with lock:
+                    active -= 1
+
+        with MockOpenAIServer(handler) as server, tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / 'auto-max'
+            parser = batch.build_batch_parser()
+            # No --effort, --parallel-runs, --workers, or --max-concurrency specified:
+            # defaults must use effort=medium and automatically maximize concurrency across all jobs & seats.
+            args = parser.parse_args([
+                '--out-dir', str(out_dir),
+                '--cases', 'finance', 'people', 'inbound',
+                '--models', 'auto/m',
+                '--team-sizes', '2',
+                '--rounds', '2',
+                '--backend', 'openai',
+                '--base-url', server.base_url,
+            ])
+            with redirect_stdout(StringIO()):
+                rc = batch.run_batch(args)
+            self.assertEqual(rc, 0)
+            self.assertEqual(seen_efforts, {'medium'})
+            # 3 runs x 4 seats = 12 concurrent requests possible with default unlimited auto-max.
+            self.assertGreaterEqual(peak, 6)
+            state = run.read(out_dir / 'batch_state.json')
+            self.assertEqual(state['completed'], 3)
+            self.assertTrue(all(j['effort'] == 'medium' and j['verified'] for j in state['jobs']))
+
 
 if __name__ == '__main__':
     unittest.main()
