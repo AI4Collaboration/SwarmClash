@@ -439,7 +439,7 @@ def run_batch(args, *, sleep_fn=time.sleep):
         return 0
 
     jobs = build_jobs(args)
-    effective_parallel = min(len(jobs), 64) if args.parallel_runs == 0 else min(args.parallel_runs, len(jobs))
+    effective_parallel = len(jobs) if args.parallel_runs == 0 else min(args.parallel_runs, len(jobs))
     if args.dry_run:
         plan = [
             dict(
@@ -720,7 +720,7 @@ def build_batch_parser():
     p.add_argument('--temperature', type=float, help='Optional sampling temperature.')
     p.add_argument('--max-tokens', type=int, help='Optional max output tokens.')
     p.add_argument('--extra-header', action='append', metavar='KEY=VALUE', help='Additional HTTP header (repeatable; not saved to disk).')
-    p.add_argument('--parallel-runs', type=int, default=0, help='Maximum runs executing concurrently (0 = auto-max across all queued jobs, up to 64).')
+    p.add_argument('--parallel-runs', type=int, default=0, help='Maximum runs executing concurrently (0 = auto-max across all queued jobs).')
     p.add_argument('--workers', type=int, default=0, help='Maximum concurrent seats per run (0 = auto 2*n for full-shift parallelism).')
     p.add_argument('--max-concurrency', type=int, default=0, help='Optional global cap on simultaneous in-flight API requests across all runs (0 = auto unlimited with shared 429 cooldown).')
     p.add_argument('--timeout', type=int, default=150, help='Hard wall-clock timeout in seconds per HTTP request (default: 150).')

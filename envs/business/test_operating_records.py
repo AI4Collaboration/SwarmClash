@@ -251,6 +251,51 @@ class OperatingRecordsTests(unittest.TestCase):
                 m6=set().union(*(s6.menu(f'{side}{i}') for i in range(1,7)))
                 self.assertEqual(m6-m1,set(),msg=f'{case} {side}')
 
+    def test_infinite_swarm_scaling_across_n_1_2_4_6_8_16_32_64(self):
+        from ledger import default_credits
+        for n in (1, 2, 4, 6, 8, 16, 32, 64):
+            for case in PAPER_OPTIONS:
+                s = Ledger(case, n=n, rounds=12, credits=default_credits(n), seed=21, **paper_options(case))
+                s.phase(1)
+                self.assertEqual(len(s.actors), 2 * n)
+                # Every desk has a non-empty role, non-empty working file (for non-outbound), and valid packet.
+                for actor in s.actors:
+                    pkt = s.view(actor)
+                    self.assertTrue(pkt['role'])
+                    if case != 'outbound':
+                        self.assertTrue(pkt['file'])
+                # At n=4, wrapped secondary roles are reflected in role labels and permissions.
+                if n == 4:
+                    self.assertIn('/', s.view('A1')['role'])
+                    self.assertIn('/', s.view('A2')['role'])
+                # At n>=8, co-officers in seats 7..n hold real department authority and distinct numbered roles.
+                if n >= 8:
+                    self.assertTrue(s.view('A7')['role'].endswith('#2'))
+                    self.assertTrue(s.view('A8')['role'].endswith('#2'))
+                    if case == 'procurement':
+                        self.assertIn('send_station_change', s.menu('A8'))
+                        self.assertIn('book_proof', s.menu('A8'))
+                    elif case == 'people':
+                        self.assertIn('reserve', s.menu('A8'))
+                        if n >= 11:
+                            self.assertTrue(any(e['kind'] == 'site_access_permit' for e in s.visible('A11')))
+                    elif case == 'finance':
+                        self.assertIn('exercise', s.menu('A8'))
+                        if n >= 9:
+                            self.assertIn('prepare_payment_batch', s.menu('A9'))
+                            self.assertTrue(any(e['kind'] == 'due_installments' for e in s.visible('A9')))
+                    elif case == 'service':
+                        self.assertIn('publish', s.menu('A8'))
+                        if n >= 9:
+                            self.assertIn('pick_visit_part', s.menu('A9'))
+                    elif case == 'outbound':
+                        self.assertIn('settle_handling', s.menu('A7'))
+                        self.assertIn('amend_space', s.menu('A7'))
+                    if case != 'outbound' and n >= 12:
+                        self.assertIn('restore', s.menu('A12'))
+                        self.assertIn('hold_vendor_payments', s.menu('A10'))
+                        self.assertTrue(s.view('A10')['accounts_file'])
+
     def test_private_books_vendor_payment_hold_and_commercial_claim_lifecycle(self):
         s=Ledger('inbound',**paper_options('inbound'))
         s.phase(1)

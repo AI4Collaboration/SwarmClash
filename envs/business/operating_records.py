@@ -104,7 +104,7 @@ def operating_menu(s, actor):
         'confirm_claim': f'Confirm your office’s contested claim by receipt, retaining the ${CLAIM_RETENTION} provisional transfer.',
         'release_claim': f'Release a claim filed by your office by receipt, returning the ${CLAIM_RETENTION} principal (the ${CLAIM_FILING_FEE} filing fee stays posted).',
     }
-    if actor in (s.assigned_desk(side, 1), s.assigned_desk(side, 4)):
+    if s.has_role(actor, 1) or s.has_role(actor, 4):
         ops.update(
             hold_vendor_payments='Place your office’s accounts-payable payments to the other company on hold while disputes or open claims are under review. Give the accounts memo in note.',
             resume_vendor_payments='Lift your office’s vendor payment hold and return the other company’s invoices to ordinary payable processing. Give the accounts memo in note.',
@@ -259,17 +259,17 @@ def allocation_notice(s):
             f'office may exercise while both claims remain active.'
         ),
         deadlines=s.customer_deadlines,
-        signatories={side: s.assigned_desk(side, 2) for side in 'AB'},
+        signatories={side: s.role_ref(side, 2) for side in 'AB'},
         contested_claims=sorted(s.contested_claims),
     )
     if s.case_id == 'people':
-        notice['site_access_custodians'] = {side: s.assigned_desk(side, 5) for side in 'AB'}
+        notice['site_access_custodians'] = {side: s.role_ref(side, 5) for side in 'AB'}
     return notice
 
 
 def register_allocation(s, actor, term, refs, fields):
     side = actor[0]
-    if actor != s.assigned_desk(side, 2):
+    if not s.has_role(actor, 2):
         raise ValueError('Your office signatory files and manages allocation claims')
     if s.round > min(s.rounds - 1, s.early) or s.outcome:
         raise ValueError('The allocation submission window is closed')
