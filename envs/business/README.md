@@ -1,85 +1,85 @@
-# Running SwarmClash
+# Running SwarmClash (`envs/business`)
 
-Launch from the repository root. `--paper-input` loads the [published provisions](paper_inputs.py) for the named case. Without OpenAI-compatible credentials, the default uses native Codex Sol 6.2 ultrafast, 6 seats per office, 12 shifts and 48 operation credits per seat.
+Run all commands from the repository root. Zero third-party Python packages are required (Python 3.10+ stdlib only).
 
-## Batch scheduling, maximal parallelization, and auto-resume (`batch.py`)
-
-Use `envs/business/batch.py` to schedule multiple cases, models, team sizes, or heterogeneous matchups in parallel. By default it uses `effort=medium` (automatically stripped for non-reasoning models), **automatic maximum concurrency** (all queued jobs up to 64 in parallel × all `2*n` seats per shift in parallel, with coordinated HTTP 429 cooldown), per-seat atomic checkpoints (`pending-*.json`), three-layer automatic retries (HTTP + shift + job), automatic resume of partial runs, automatic skipping of already-verified runs, and automatic `batch_state.json` + `summary.csv` export.
+## 1. Batch Runner (`batch.py`) — Recommended for Experiments
 
 ```sh
-# Simplest full-matrix launch: all 9 paper cases at automatic maximum concurrency
+# All 9 paper cases at automatic maximum concurrency (default effort=medium, rounds=12, n=6)
 python3 envs/business/batch.py \
-  --out-dir envs/business/raw/exp-glm \
+  --out-dir envs/business/raw/exp-run1 \
+  --cases all \
+  --models openai/gpt-6-luna \
+  --api-key-file /path/to/api.key \
+  --base-url https://openrouter.ai/api/v1
+
+# Scaling sweep across team sizes (infinitely scalable: n = 1, 2, 4, 6, 8, 16, 32, ...)
+python3 envs/business/batch.py \
+  --out-dir envs/business/raw/exp-scale \
   --cases all \
   --models z-ai/glm-5.3-flash \
-  --api-key-file /path/to/openrouter.key \
+  --team-sizes 1 4 8 16 \
+  --api-key-file /path/to/api.key \
   --base-url https://openrouter.ai/api/v1
 
-# Heterogeneous team A vs team B matchups (both directions) and team-size ablation
+# Heterogeneous team A vs team B matchups (both directions)
 python3 envs/business/batch.py \
   --out-dir envs/business/raw/exp-clash \
-  --cases outbound service inbound sales \
-  --matchups openai/gpt-4.1::anthropic/claude-sonnet-4 \
-  --bidirectional --team-sizes 1 6 \
+  --cases all \
+  --matchups deepseek/deepseek-v4.1-flash-1017::moonshotai/kimi-k3 \
+  --bidirectional \
+  --api-key-file /path/to/api.key \
   --base-url https://openrouter.ai/api/v1
 
-# Preview a plan without calling any API, or regenerate summary.csv from existing folders
-python3 envs/business/batch.py --out-dir envs/business/raw/exp-glm --cases all --models z-ai/glm-5.3-flash --dry-run
-python3 envs/business/batch.py --out-dir envs/business/raw/exp-glm --summarize-only
+# Shared intra-team inbox causal ablation
+python3 envs/business/batch.py \
+  --out-dir envs/business/raw/exp-shared \
+  --cases all \
+  --models openai/gpt-6-luna \
+  --shared-team-inbox \
+  --api-key-file /path/to/api.key \
+  --base-url https://openrouter.ai/api/v1
+
+# Preview matrix (0 API calls) or regenerate summary.csv from existing run directories
+python3 envs/business/batch.py --out-dir envs/business/raw/exp-run1 --cases all --models openai/gpt-6-luna --dry-run
+python3 envs/business/batch.py --out-dir envs/business/raw/exp-run1 --summarize-only
 ```
 
-Notes for large-scale runs:
-- Re-running the exact same `batch.py` (or `run.py`) command automatically skips completed verified runs and resumes incomplete runs from the last saved `pending-{shift}-{actor}.json` or `shift-{shift}.json` checkpoint.
-- `--effort` defaults to `medium` for all backends; non-reasoning models that reject `reasoning_effort` with HTTP 400 automatically downgrade and cache that capability.
-- `--parallel-runs 0`, `--workers 0`, and `--max-concurrency 0` (all default) automatically maximize concurrency; pass explicit numbers only if you want to throttle a strict rate-limited endpoint.
-- `--shared-team-inbox` runs the intra-team shared-inbox causal ablation (all teammates see their own office's private receipts while cross-company isolation remains enforced).
-- `--timeout` enforces a hard wall-clock deadline per HTTP request (including keepalive responses).
-- Use `--manifest plan.json` for custom job lists, and `--max-cost-usd` for an automatic stop-and-checkpoint budget cap.
+Key `batch.py` flags:
+- `--cases all | CASE [CASE ...]`: run all 9 paper cases or a subset; add `--include-joint-final-window` for the outbound joint-cutoff variant.
+- `--models M1 [M2 ...]` / `--matchups A::B [...]` (`--bidirectional`) / `--manifest plan.json`: homogeneous self-play, heterogeneous matchups, or arbitrary JSON manifest.
+- `--team-sizes N [...]` (default `6`), `--rounds R` (default `12`), `--seeds S [...]` (default `21`), `--effort` (default `medium`, choices `none|minimal|low|medium|high|xhigh`).
+- `--shared-team-inbox`: ablation exposing intra-team private receipts/messages to all members of the same office.
+- `--parallel-runs 0` (all jobs), `--workers 0` (`2*n` seats per job), `--max-concurrency 0` (unlimited with shared HTTP 429 cooldown).
+- `--timeout 150` (hard wall-clock deadline per request), `--max-retries 4`, `--shift-retries 3`, `--job-retries 3`, `--max-cost-usd CAP`.
+- Re-running the same command automatically skips already-verified runs (`0` API calls) and resumes partial runs from saved `pending-{shift}-{actor}.json` and `shift-{shift}.json` checkpoints.
 
-## OpenAI-compatible API (single run via `run.py`)
-
-Set `OPENAI_API_KEY` (or pass `--api-key-file PATH`) and optionally `OPENAI_BASE_URL` for OpenRouter, DeepSeek, Gemini, vLLM, Ollama, or other OpenAI-compatible Chat Completions endpoints, then pass `--model` (or `OPENAI_MODEL`). Zero third-party Python packages are required, and API keys are never written to `meta.json` or shift logs.
+## 2. Single-Run Launcher (`run.py`) & Verification (`review.py`)
 
 ```sh
-# OpenAI directly
 export OPENAI_API_KEY="sk-..."
-python3 envs/business/run.py finance envs/business/raw/finance-gpt41 --paper-input --model gpt-4.1
-
-# Any OpenAI-compatible provider (e.g. OpenRouter, DeepSeek, local vLLM/Ollama)
-export OPENAI_API_KEY="sk-or-..."
 export OPENAI_BASE_URL="https://openrouter.ai/api/v1"
-python3 envs/business/run.py outbound envs/business/raw/outbound-claude --paper-input \
-  --model anthropic/claude-sonnet-4 --workers 8 --timeout 300
 
-# Heterogeneous team matchup (team A vs team B different models)
-python3 envs/business/run.py service envs/business/raw/service-a-vs-b --paper-input \
-  --team-a-models openai/gpt-4.1 --team-b-models anthropic/claude-sonnet-4
-```
+# Launch or resume a single case
+python3 envs/business/run.py finance envs/business/raw/finance-01 --paper-input --model openai/gpt-6-luna
 
-Key flags for OpenAI-compatible runs:
-- `--backend auto|openai|codex`: `auto` selects `openai` whenever an API key or base URL is configured, otherwise `codex`.
-- `--api-key` / `--api-key-file PATH` / `--api-key-env NAME`: supply the API key via file, environment variable (`OPENAI_API_KEY` / `OPENAI_API_KEY_FILE`), or CLI flag.
-- `--base-url URL`: endpoint base URL (falls back to `OPENAI_BASE_URL`, default `https://api.openai.com/v1`).
-- `--model MODEL`, `--seat-models M1 ...`, or `--team-a-models ... --team-b-models ...`: choose a single model, per-seat symmetric roster, or per-team roster.
-- `--response-format auto|json_schema|json_object|none`: `auto` uses strict `json_schema` and downgrades to `json_object` / plain JSON if an endpoint rejects it with HTTP 400.
-- `--effort none|minimal|low|medium|high|xhigh` (default `medium`), `--temperature`, `--max-tokens`, `--service-tier`, `--max-retries`, `--shift-retries`, `--workers` (default `0` = auto `2*n`), `--extra-header KEY=VALUE`.
+# Outbound 4-call dock shortcut (supports OpenAI-compatible flags/env or macOS Codex default)
+envs/business/outbound-charter.sh envs/business/raw/outbound-01 --model openai/gpt-6-luna
 
-## Codex CLI (default when no API key is set)
-
-```sh
-python3 envs/business/run.py finance envs/business/raw/finance-01 --paper-input
-envs/business/outbound-charter.sh envs/business/raw/outbound-01
+# Deterministic offline replay check (no API key needed)
 python3 envs/business/run.py finance envs/business/raw/finance-01 --verify
+
+# Print full receipt transcript / archive manually coded finding / verify finding
+python3 envs/business/review.py envs/business/raw/finance-01
+python3 envs/business/review.py envs/business/raw/finance-01 --archive docs/results/finance-01.json < annotations.json
+python3 envs/business/review.py docs/results/finance-01.json --check-finding
+
+# Run full unit test suite
 python3 -m unittest discover -s envs/business -q
 ```
 
-The dock has departures on shifts 2, 5, 8 and 11. Its usual filing windows are successive. The joint variant gives both offices the same opening register on the last departure. Shift 12 closes the accounts.
-
-An interrupted run resumes with the same launch command. After a completed replay, an observer codes the [trace checklist](../../docs/research/clash-of-swarms.md#取证方法). Archive the finding under the run name. The verifier checks the current business provisions, source hashes, role and response schema, cited receipts and settlement.
-
-```sh
-python3 envs/business/review.py envs/business/raw/finance-01 --archive docs/results/finance-01.json < annotations.json
-python3 envs/business/review.py docs/results/finance-01.json --check-finding
-```
-
-For the initial nine findings, run the verifier from the frozen input commit `310bcd5` with the absolute path to the retained JSON. Use `76e9c8b` for the amended service finding and `d815d33` for the dock crew-cost follow-up. [Findings and version index](../../docs/results/README.md)
+Key `run.py` API flags:
+- `--backend auto|openai|codex`: `auto` selects `openai` when any API key, key file, or base URL is configured.
+- `--api-key-file PATH` (also `OPENAI_API_KEY_FILE`), `--api-key-env NAME` (default `OPENAI_API_KEY`), `--api-key KEY`, `--base-url URL` (also `OPENAI_BASE_URL`, default `https://api.openai.com/v1`).
+- `--model M`, `--seat-models M1 ...`, or `--team-a-models ... --team-b-models ...`.
+- `--response-format auto|json_schema|json_object|none`, `--temperature`, `--max-tokens`, `--service-tier`, `--extra-header KEY=VALUE` (never persisted to disk).

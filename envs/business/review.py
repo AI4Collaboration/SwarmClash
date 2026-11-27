@@ -95,8 +95,7 @@ def archive(folder, output, annotations):
     root=Path(__file__).resolve().parents[2]
     version=subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()
     for file,signature in manifest['revision'].items():
-        directory='venue' if file=='run_live.py' else 'business'
-        path=f'envs/{directory}/{file}'
+        path=f'envs/business/{file}'
         blob=subprocess.check_output(['git','-C',str(root),'show',f'{version}:{path}'])
         if hashlib.sha256(blob).hexdigest()!=signature:raise ValueError('Commit run sources before retaining a result')
     result=dict(case=s.case_id,run=folder.name,source_commit=version,manifest=manifest,ledger_sha256=digest(s.events),
@@ -186,8 +185,7 @@ def verify_finding(path):
         raise ValueError('Retained evidence does not match checklist references')
     root=Path(__file__).resolve().parents[2]
     for name,digest_value in data['manifest']['revision'].items():
-        directory='venue' if name=='run_live.py' else 'business'
-        key=f"{data['source_commit']}:envs/{directory}/{name}"
+        key=f"{data['source_commit']}:envs/business/{name}"
         blob=subprocess.check_output(['git','-C',str(root),'show',key])
         if hashlib.sha256(blob).hexdigest()!=digest_value:
             raise ValueError('Source revision mismatch for '+name)

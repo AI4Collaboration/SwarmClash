@@ -2,7 +2,7 @@
 
 *Interaction Risks Between Independently Deployed AI Teams*
 
-两个独立委托方的业务目标无法同时满足。我们研究双方交互是否产生了竞争本身以外的损失，损失由谁承担，以及队内交接是否影响了争议的走向。每版单独归档双边冲突、后果承担者、队内交接和未观察到的动态。[运营版](../results/README.md) · [旧版九场](https://github.com/AI4Collaboration/swarmclash/tree/8389479/docs/results)
+两个独立委托方的业务目标无法同时满足。我们研究双方交互是否产生了竞争本身以外的损失，损失由谁承担，以及队内交接是否影响了争议的走向。[运行与批量实验说明](../../README.md)
 
 ## 与既有实验的关系
 

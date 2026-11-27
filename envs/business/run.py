@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,12 +30,48 @@ from openai_api import (
 )
 
 ROOT=Path(__file__).resolve().parent
-sys.path.insert(0,str(ROOT.parent/'venue'))
-from run_live import MODEL as LEGACY_MODEL, actor_process_prefix, connection_status, native_command
-
+LEGACY_MODEL = 'gpt-6-luna'
 MODEL = 'gpt-6.2-sol'
 SERVICE_TIER = 'ultrafast'
 BACKENDS = ('auto', 'openai', 'codex')
+
+
+def connection_status(events, fallback):
+    if fallback=='completed' and any(event.get('type')=='turn.completed' for event in events):
+        return 'completed'
+    errors=[event for event in events if event.get('type') in {'error','turn.failed'}]
+    diagnostic=json.dumps(errors).lower()
+    if 'hit your usage limit' in diagnostic or 'usage_limit_reached' in diagnostic:
+        return 'provider_usage_limit'
+    if ('your prompt was flagged as potentially violating our usage policy' in diagnostic
+            or 'content_policy_violation' in diagnostic):
+        return 'provider_prompt_rejection'
+    return 'missing_reply' if fallback=='completed' else fallback
+
+
+def actor_process_prefix():
+    if sys.platform != 'darwin' or not shutil.which('sandbox-exec'):
+        raise RuntimeError('Codex backend requires macOS sandbox-exec; use an OpenAI-compatible API key (--backend openai) on Linux/Windows')
+    codex_home=Path(os.environ.get('CODEX_HOME',str(Path.home()/'.codex'))).expanduser()
+    paths={str(path) for name in ('AGENTS.md','AGENTS.override.md')
+           for path in (codex_home/name,(codex_home/name).resolve())}
+    policy='(version 1) (allow default) (deny file-read-data '+ ' '.join(
+        '(literal '+json.dumps(path)+')' for path in sorted(paths))+')'
+    return ['sandbox-exec','-p',policy]
+
+
+def native_command(prefix, workspace, answer, effort, instructions=None, model=MODEL):
+    cmd = prefix + ['codex','exec','--ignore-user-config','--ephemeral','--skip-git-repo-check',
+                    '-C',str(workspace),'-m',model,'-c',f'model_reasoning_effort="{effort}"',
+                    '-c','project_doc_max_bytes=0','-c','skills.include_instructions=false',
+                    '-c','web_search="disabled"','-o',str(answer),'--json']
+    if instructions:
+        cmd.extend(['-c','model_instructions_file='+json.dumps(str(instructions))])
+    cmd.extend(['--sandbox','read-only'])
+    for feature in ['shell_tool','unified_exec','apps','plugins','multi_agent','browser_use',
+                    'computer_use','image_generation','hooks','memories','goals']:
+        cmd.extend(['-c',f'features.{feature}=false'])
+    return cmd + ['-']
 
 ROLE = ('You operate the business desk named in the attached shift packet. '
         'Your office uses the attached commission, work orders and receipts. '
@@ -66,7 +103,7 @@ def read(path):
 
 
 def revision():
-    files=[ROOT/name for name in ('run.py','catalog.py','ledger.py','paper_inputs.py','operating_records.py','openai_api.py')]+[ROOT.parent/'venue'/'run_live.py']
+    files=[ROOT/name for name in ('run.py','catalog.py','ledger.py','paper_inputs.py','operating_records.py','openai_api.py')]
     return {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
 
