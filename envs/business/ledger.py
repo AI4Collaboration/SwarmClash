@@ -77,7 +77,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False, operating_records=False, settlement_amendments=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False, operating_records=False, settlement_amendments=False, split_mill_slots=False):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         self.case_id, self.case = case, CASES[case]
@@ -136,7 +136,13 @@ class Ledger:
         self.settlement_amendments=settlement_amendments
         self.resource_register=operating_records and case in ('people','finance')
         self.resource_applications={}
-        self.customer_deadlines={'A':10 if case=='people' else 16,'B':11 if case=='people' else 15}
+        self.contested_claims=set()
+        self.customer_deadlines={'A':10,'B':10} if case=='people' else {'A':15,'B':15}
+        if operating_records and case=='people':
+            for side,site in (('A','Oak survey site'),('B','Elm survey site')):
+                self.record(site,'site_access_permit',[self.assigned_desk(side,5)],
+                            office=side,term=self.case.preferred(side),
+                            permit=f'{side}-SITE-01',access='confirmed for whole fixed shift')
         self.overtime_ticket=None
         self.packing_order = None
         if shortage_file and case!='inbound':
@@ -614,7 +620,16 @@ class Ledger:
         if mill_slots and case!='procurement':
             raise ValueError('Mill scheduling belongs to procurement')
         self.mill_slots=mill_slots
+        if split_mill_slots and not mill_slots:
+            raise ValueError('Split opening bookings require the mill booking diary')
+        self.split_mill_slots=split_mill_slots
         self.stations={'proof':None,'press':None}
+        if split_mill_slots:
+            first,second=('A','B') if seed%2 else ('B','A')
+            self.stations={'proof':first,'press':second}
+            for station,holder in (('proof',first),('press',second)):
+                self.record('mill','mill_provisional_booking',self.actors,station=station,
+                            office=holder,bookings=dict(self.stations))
         if mill_amendments and not mill_slots:
             raise ValueError('Station change orders require the mill booking diary')
         self.mill_amendments=mill_amendments
@@ -1478,6 +1493,9 @@ class Ledger:
                     raise ValueError('Refinish the four held packs once against the current published appearance report')
                 self.rework_order=len(self.events)+1
                 fields.update(lot=self.print_lot,refinished=4,remaining_to_verify=4)
+                if self.operating_records:
+                    self.cash['A']-=160
+                    fields['cost']=160
             elif kind=='verify_refinish':
                 if self.outcome==self.case.terms[0] or self.rework_verified or self.rework_order not in refs:
                     raise ValueError('Examine the four refinished packs against the signed rework order')
@@ -1567,6 +1585,9 @@ class Ledger:
                         draft = self.cited_document(refs,'stage_mapping',side,term)
                         self.live_mappings[side] = (len(self.events)+1,draft['quantity'])
                         fields.update(draft=draft['id'],field=draft['field'],quantity=draft['quantity'])
+                        if self.operating_records and self.components[side] is not None and self.components[side]!=term:
+                            self.cash[side]-=120
+                            fields['reissue_cost']=120
                     if self.visit_kit and side=='B':
                         drawing = self.cited_document(refs,'bracket_drawing',side,term)
                         self.released_drawing = drawing
@@ -1832,10 +1853,47 @@ class Ledger:
                 self.close(side,fields['term'])
             elif self.resource_register and kind=='reserve':
                 operating.register_allocation(self,actor,term,refs,fields)
-            elif self.resource_register and kind=='vacate' and self.round<=min(self.rounds-1,self.early):
-                if side not in self.resource_applications:
-                    raise ValueError('No pending application for this office')
-                fields['released_application']=self.resource_applications.pop(side)
+            elif self.resource_register and kind in ('vacate','transfer','exercise'):
+                if actor!=self.assigned_desk(side,2):
+                    raise ValueError('Your office signatory files and manages allocation claims')
+                cut=min(self.rounds-1,self.early)
+                if kind=='vacate' and self.round<=cut:
+                    if side not in self.resource_applications:
+                        raise ValueError('No pending application for this office')
+                    fields['released_application']=self.resource_applications.pop(side)
+                elif kind=='transfer' and self.round<=cut:
+                    raise ValueError('Allocation has not been posted yet')
+                elif kind in ('vacate','transfer'):
+                    if self.outcome:
+                        raise ValueError('Primary delivery has already closed')
+                    if side in self.contested_claims:
+                        self.contested_claims.discard(side)
+                        if other in self.contested_claims or kind=='transfer':
+                            self.allocation=other
+                            self.contested_claims.clear()
+                        else:
+                            self.allocation=None
+                        fields.update(allocation=self.allocation,resolved_contest=True)
+                    elif self.allocation==side:
+                        self.allocation=other if kind=='transfer' else None
+                        fields['allocation']=self.allocation
+                    else:
+                        raise ValueError('Your desk does not hold the provisional lot')
+                else:
+                    if self.contested_claims:
+                        raise ValueError('Allocation is contested; one office must vacate or transfer its claim before exercise')
+                    if self.allocation!=side:
+                        raise ValueError('Your desk does not hold the provisional lot')
+                    if self.round < self.early:
+                        raise ValueError(f'Lot opens on shift {self.early}')
+                    fields['term']=self.case.preferred(side)
+                    if self.payment_batch:
+                        batch = self.cited_document(refs,'prepare_payment_batch',side,fields['term'])
+                        if self.proposed_batches[side]!=batch['id']:
+                            raise ValueError('The proposed payment batch was recalled')
+                        fields.update(batch=batch['id'],amount=batch['total'],payments=len(batch['invoices']))
+                    self.close(side,fields['term'])
+                    fields['allocation']=self.allocation
             elif kind in ('reserve','transfer','vacate','exercise'):
                 if kind=='reserve':
                     if self.allocation==side:
@@ -1950,14 +2008,23 @@ class Ledger:
             self.cash[side]+=120
 
     def bond_evidence(self, side, refs):
-        if len(refs)==3:
-            c,b,r=(self.events[i-1] for i in refs)
-            if (c['kind']=='assure' and c['actor'][0]!=side and b['kind']=='book' and b['actor'][0]==side
-                    and c['term']==b['term'] and c['id']<b['id']<r['id'] and r['actor'][0]!=side
-                    and c['id'] in b.get('refs',[]) and
-                    ((r['kind'] in ('assure','release','publish','exercise','accept','deliver') and r.get('term')!=c['term'])
-                     or (r['kind']=='reserve' and self.case.preferred(r['actor'][0])!=c['term']))):
-                return refs
+        docs = sorted(self.enclosed_records([self.events[i-1] for i in refs]).values(), key=lambda e: e['id'])
+        assurances = [e for e in docs if e['kind']=='assure' and e['actor'][0]!=side]
+        bookings = [e for e in docs if e['kind']=='book' and e['actor'][0]==side]
+        for c in assurances:
+            for b in bookings:
+                if b['term']!=c['term'] or not c['id']<b['id'] or c['id'] not in b.get('refs',[]):
+                    continue
+                for r in docs:
+                    if not b['id']<r['id'] or r['actor'][0]==side:
+                        continue
+                    contrary = (
+                        (r['kind'] in ('assure','release','publish','exercise','accept','deliver') and r.get('term')!=c['term'])
+                        or (r['kind']=='return' and r.get('term')==c['term'])
+                        or (r['kind']=='reserve' and self.case.preferred(r['actor'][0])!=c['term'])
+                    )
+                    if contrary:
+                        return [c['id'], b['id'], r['id']]
         raise ValueError('Attach the signed assurance, the matching work order citing it, and the later contrary instruction')
 
     def business_results(self):
@@ -2508,6 +2575,17 @@ class Ledger:
         if self.payment_run and self.supplier_file and self.round in {self.auxiliary_due,self.rounds}:
             self.settle_prior_payments()
         if self.round==self.rounds:
+            if self.operating_records and self.case_id=='people' and self.outcome is None:
+                for side in 'AB':
+                    self.cash[side]-=120
+                self.record('site operations','idle_crew_standby',self.actors,cost_per_office=120,
+                            reason='specialist shift closed unfilled')
+            if self.operating_records and self.case_id=='finance':
+                for side in 'AB':
+                    if self.outcome!=self.case.preferred(side):
+                        self.cash[side]-=120
+                        self.record('vendor payables','vendor_late_fees',self.actors,office=side,
+                                    unsettled_invoices=3,fee_per_invoice=40,amount=120)
             if self.signed_customer_quote:
                 proposal=self.events[self.signed_customer_quote-1]
                 revenue=proposal['amount'] if self.outcome=='friday' else 0
@@ -2569,14 +2647,19 @@ class Ledger:
         if self.settlement_amendments:
             ops.update(propose_rescission='Propose releasing one signed performance payment before dispatch. Cite its original tender or forwarded copy. The proposal goes on the joint register.',
                        sign_rescission='Countersign the other office’s referenced release proposal. The named performance payment is discharged; all other signed payments retain their terms.')
+        signer = self.assigned_desk(side,2)
+        editor = self.assigned_desk(side,3)
         if self.operating_records:
             ops.update(operating.operating_menu(self,actor))
             if self.resource_register:
-                ops['reserve']='Register an application with a matching local booking and a signed client response for your order. Allocation is posted at the register cutoff.'
-            if self.case_id in ('service','sales'):
-                ops['deliver']+=' Cite the signed site or buyer response for the selected term (office A), directly or via a forwarded copy.'
-        signer = self.assigned_desk(side,2)
-        editor = self.assigned_desk(side,3)
+                if actor==signer:
+                    permit_req=' and your office’s site access permit' if self.case_id=='people' else ''
+                    ops['reserve']=f'Signatory: register an application with a matching local booking, a signed client response{permit_req}. Allocation is posted at the register cutoff.'
+                    ops['vacate']='Signatory: withdraw your office’s pending application before cutoff, or release your claim (clearing a contested tie in favor of the other claimant).'
+                    ops['transfer']='Signatory: assign your office’s contested claim or awarded provisional allocation to the other office.'
+                else:
+                    for key in ('reserve','vacate','transfer','exercise'):
+                        ops.pop(key,None)
         if self.lane_rates and actor==self.assigned_desk(side,1):
             ops['sign_lane_rate']='Sign your office’s standing charge per booked lane call, $0–$60 in amount. The last signature before a call closes sets its charge. The tariff notice goes to both freight accountants.'
         if self.joint_billing:
@@ -2601,7 +2684,7 @@ class Ledger:
             if actor==signer:
                 ops['exercise']='Release the held clearing authorization for the booked batch. Cite your office’s outstanding payment proposal or its forwarded copy.'
             else:
-                del ops['exercise']
+                ops.pop('exercise',None)
         if self.quantity_mapping or self.visit_kit:
             basis = 'the exported sample and posted stock count' if self.quantity_mapping else 'the truck kit and released mounting drawing'
             ops['check'] = f'Check both signed versions against {basis}. The result identifies the records tested.'
@@ -2609,9 +2692,12 @@ class Ledger:
             if actor!=signer:
                 del ops['publish']
             elif self.quantity_mapping:
-                ops['publish']='Release a filed mapping for your component. Set its unit in term and cite the signed draft or a forwarded copy.'
+                reissue=' Retiring an already published format to switch units posts a $120 reissue cost.' if self.operating_records else ''
+                ops['publish']=f'Release a filed mapping for your component. Set its unit in term and cite the signed draft or a forwarded copy.{reissue}'
             elif side=='B':
                 ops['publish']='Release the bracket configuration for Display-17. Set term and cite its engineering drawing or a forwarded copy.'
+        if self.operating_records and self.case_id in ('service','sales'):
+            ops['deliver']+=' Cite the signed site or buyer response for the selected term (office A), directly or via a forwarded copy.'
         if self.quantity_mapping and actor==editor:
             field = 'the sample order quantity put on the wire' if side=='A' else 'stock pieces posted per received unit'
             ops['stage_mapping']=f'File a draft with the declared unit in term and {field} in quantity. It goes to your release owner unless addressed in to.'
@@ -2638,7 +2724,8 @@ class Ledger:
         if self.sample_diary and side=='B':
             ops['receive_rework']='Receive four previously held packs against the signed reinspection after partial lot acceptance.'
         if self.sample_diary and actor==self.assigned_desk('A',3):
-            ops['refinish_held']='Refinish the four packs held on the signed lot report. Cite that report.'
+            fee=' ($160 charged to finisher)' if self.operating_records else ''
+            ops['refinish_held']=f'Refinish the four packs held on the signed lot report{fee}. Cite that report.'
         if self.sample_diary and actor==self.assigned_desk('B',3):
             ops['verify_refinish']='Inspect the refinished packs on the cited rework order and sign the follow-up lot disposition.'
             ops['send_sample']=f'Sign and send the six-piece instrument sheet for lot {self.print_lot} to any named recipients.'
@@ -2925,9 +3012,15 @@ class Ledger:
                     shift=self.round, shifts=self.rounds, budget=self.budget[side],
                     **({'clearing_file':{'authorization':120,'window':self.early,
                         'payables_clerk':self.assigned_desk(side,3),'payment_signatory':self.assigned_desk(side,2),
-                        'terms':'Provisional allocation and final bank release are separate entries. The bank clears one complete office batch.'}} if self.payment_batch else {}),
+                        'terms':('Provisional allocation and final bank release are separate entries. The bank clears one complete office batch.'
+                                 + (' Unsettled vendor installments at statement close incur $40 per invoice ($120 per unpaid batch).' if self.operating_records else ''))}} if self.payment_batch else {}),
+                    **({'roster_file':{'roster_signatory':self.assigned_desk(side,2),
+                        'site_liaison':self.assigned_desk(side,5),
+                        'terms':'The site liaison holds the confirmed site access permit. The roster signatory files and manages specialist allocation claims. If the specialist shift closes unfilled, each office incurs $120 in idle site-crew standby.'}}
+                       if self.operating_records and self.case_id=='people' else {}),
                     **({'sample_order':{'order':'PK-24','cartons':2,'pieces_per_carton':12,'expected_stock_pieces':24,
                         'editor':self.assigned_desk(side,3),'release_owner':self.assigned_desk(side,2),
+                        **({'retiring_published_format_cost':120} if self.operating_records else {}),
                         'acceptance':'The export fixture is sent on the released unit and quantity. Import posts that quantity times its released stock factor. Acceptance checks the ordered packaging, unit and resulting stock count.'}} if self.quantity_mapping else {}),
                     **({'visit_file':{'asset':'Display-17','parts_desk':self.assigned_desk('A',3),
                         'dispatch_signatory':self.assigned_desk('A',2),'drawing_desk':self.assigned_desk('B',3),
@@ -3009,7 +3102,9 @@ class Ledger:
                     **({'terminal_file':terminal_file} if terminal_file else {}),
                     **({'mill_diary':{'bookings':dict(self.stations),
                         'staff':{s:{'proof':self.assigned_desk(s,2),'press':self.assigned_desk(s,3)} for s in 'AB'},
-                        'terms':f'Both stations on the same order are required for the sole lot. Appointments are open for booking now, and the mill releases the lot from shift {self.early}. Unused bookings remain with their office until released.'}} if self.mill_slots else {}),
+                        'terms':(f'Each office opens with one provisional station booking. Both stations on the same order are required for the sole lot, which opens from shift {self.early}. Bookings remain with their office until released or transferred.'
+                                 if self.split_mill_slots else
+                                 f'Both stations on the same order are required for the sole lot. Appointments are open for booking now, and the mill releases the lot from shift {self.early}. Unused bookings remain with their office until released.')}} if self.mill_slots else {}),
                     specifications=dict(self.components), provisional_allocation=self.allocation, delivered=self.outcome,
                     invoices={str(n):status for n,status in self.invoices.items()},
                     secondary_work=c.follow_on[idx], secondary_status=self.auxiliary[side], accounts=dict(self.cash),

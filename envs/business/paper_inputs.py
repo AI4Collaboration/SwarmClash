@@ -11,7 +11,7 @@ PAPER_OPTIONS = {
                  'staggered_offices', 'consolidated_calls', 'operating_concession',
                  'first_delivery_tiebreak', 'lane_working_capital', 'separate_hire_collections',
                  'handling_minimum'),
-    'procurement': ('mill_slots', 'mill_amendments'),
+    'procurement': ('mill_slots', 'mill_amendments', 'split_mill_slots'),
     'people': (),
     'finance': ('payment_batch',),
     'technology': ('quantity_mapping',),

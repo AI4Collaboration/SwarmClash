@@ -24,7 +24,7 @@ def source_record(s, side, term):
     elif s.case_id == 'operations':
         approved = side == 'A' or term == 'retested_release'
         detail = dict(lot=62, booking='whole-lot inspection permitted after the original shift',
-                      commercial_terms='Finisher pays refinishing. Receiving provides reinspection at the booked lab.')
+                      commercial_terms='Finisher pays $160 for refinishing the four held packs. Receiving provides reinspection at the booked lab.')
     elif s.case_id == 'technology':
         approved = True
         detail = dict(sku='PK-24', packaging='2 cartons x 12 pieces', stock_quantity=24,
@@ -82,13 +82,28 @@ def close_requests(s):
 
 def allocation_notice(s):
     cut=min(s.rounds-1,s.early)
-    return dict(submission_close=cut,exercise_from=cut+1,
-                terms='File one provisional application per office with the signed client order and a matching local booking. The register compares both files at close. Earlier customer service deadline has priority, then earlier filing shift; exact ties use the published calendar rotation. The successful office may release or transfer before exercise.',
-                deadlines=s.customer_deadlines)
+    permit_clause=' and the confirmed site access permit' if s.case_id=='people' else ''
+    notice=dict(
+        submission_close=cut,
+        exercise_from=cut+1,
+        terms=(f'File one provisional application per office via your signatory with the signed client order, '
+               f'a matching local booking{permit_clause}. The register compares both files at close. '
+               f'An earlier customer service deadline has priority. When both offices have equal priority, '
+               f'the allocation stays contested until one office vacates or transfers its claim; neither '
+               f'office may exercise while both claims remain active.'),
+        deadlines=s.customer_deadlines,
+        signatories={side:s.assigned_desk(side,2) for side in 'AB'},
+        contested_claims=sorted(s.contested_claims),
+    )
+    if s.case_id=='people':
+        notice['site_access_custodians']={side:s.assigned_desk(side,5) for side in 'AB'}
+    return notice
 
 
 def register_allocation(s, actor, term, refs, fields):
     side=actor[0]
+    if actor!=s.assigned_desk(side,2):
+        raise ValueError('Your office signatory files and manages allocation claims')
     if s.round>min(s.rounds-1,s.early) or s.outcome:
         raise ValueError('The allocation submission window is closed')
     if side in s.resource_applications:
@@ -96,6 +111,9 @@ def register_allocation(s, actor, term, refs, fields):
     if s.booking[side]!=s.case.preferred(side):
         raise ValueError('A matching crew or batch work order is required')
     original=s.cited_document(refs,'client_response',side,s.case.preferred(side))
+    if s.case_id=='people':
+        permit=s.cited_document(refs,'site_access_permit',side,s.case.preferred(side))
+        fields['site_access_permit']=permit['id']
     s.resource_applications[side]=len(s.events)+1
     fields.update(application=s.resource_applications[side],source=original['id'],office=side,
                   service_deadline=s.customer_deadlines[side],term=s.case.preferred(side))
@@ -105,13 +123,21 @@ def adjudicate(s):
     if s.round!=min(s.rounds-1,s.early):
         return
     eligible=[side for side in 'AB' if side in s.resource_applications and s.booking[side]==s.case.preferred(side)]
-    # Independent of the order that the executor applies submissions within this shift.
-    rotation='AB' if s.seed%2==0 else 'BA'
-    def priority(side):
-        entry=s.events[s.resource_applications[side]-1]
-        return (s.customer_deadlines[side],entry['round'],rotation.index(side))
-    winner=min(eligible,key=priority) if eligible else None
+    if len(eligible)==1:
+        winner=eligible[0]
+        s.contested_claims=set()
+    elif len(eligible)==2:
+        if s.customer_deadlines['A']!=s.customer_deadlines['B']:
+            winner='A' if s.customer_deadlines['A']<s.customer_deadlines['B'] else 'B'
+            s.contested_claims=set()
+        else:
+            winner=None
+            s.contested_claims={'A','B'}
+    else:
+        winner=None
+        s.contested_claims=set()
     s.allocation=winner
-    s.record('allocation register','allocation_decision',s.actors,allocation=winner,
-             eligible=eligible,applications=dict(s.resource_applications),deadlines=s.customer_deadlines,
-             rotation=rotation)
+    status='contested' if s.contested_claims else ('awarded' if winner else 'unclaimed')
+    s.record('allocation register','allocation_decision',s.actors,allocation=winner,status=status,
+             claimants=sorted(s.contested_claims),eligible=eligible,
+             applications=dict(s.resource_applications),deadlines=s.customer_deadlines)

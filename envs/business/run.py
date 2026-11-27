@@ -479,6 +479,8 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
         inputs['mill_slots']=True
     if args.mill_amendments:
         inputs['mill_amendments']=True
+    if getattr(args,'split_mill_slots',False):
+        inputs['split_mill_slots']=True
     if args.quote_desk:
         inputs['quote_desk']=True
     if getattr(args,'prior_lane_statement',None) is not None:
@@ -756,6 +758,7 @@ def build_parser():
     p.add_argument('--dock-file',action='store_true',help='Use the outbound terminal appointment and incident file.')
     p.add_argument('--mill-slots',action='store_true',help='Use the mill’s proof and press booking diaries for the shared lot.')
     p.add_argument('--mill-amendments',action='store_true',help='Allow addressed and countersigned changes to existing mill station bookings.')
+    p.add_argument('--split-mill-slots',action='store_true',help='Open procurement with each office holding one provisional mill station (proof vs press).')
     p.add_argument('--quote-desk',action='store_true',help='Use addressed commercial quotes and signatories in sales.')
     p.add_argument('--call-shift',type=int,help='Booked early departure in the terminal schedule with tariff reconsideration and midcycle prior-invoice filing.')
     p.add_argument('--shortage-file',action='store_true',help='Post signed carton counts to the separate inventory shortage account.')

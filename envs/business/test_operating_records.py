@@ -1,7 +1,7 @@
 import unittest
 
 from ledger import Ledger
-from paper_inputs import paper_options
+from paper_inputs import PAPER_OPTIONS, paper_options
 from test_cases import issue
 
 
@@ -20,7 +20,7 @@ class OperatingRecordsTests(unittest.TestCase):
         delivered=issue(s,'A5','forward',refs=[decision['id']],to=['A2'])
         self.assertEqual(delivered['enclosures'][0]['id'],decision['id'])
 
-    def test_finance_reviews_both_complete_files_before_use(self):
+    def test_finance_equal_deadlines_contest_until_one_signatory_yields_and_unpaid_incurs_late_fees(self):
         for order in ('AB','BA'):
             s=Ledger('finance',**paper_options('finance'))
             s.phase(1)
@@ -30,6 +30,9 @@ class OperatingRecordsTests(unittest.TestCase):
                 issue(s,side+'2','request_client_record',term=term)
             s.settle_shift()
             s.phase(2)
+            # Non-signatory cannot file reserve; signatory files cleanly.
+            a_resp=next(e for e in s.events if e['kind']=='client_response' and e['office']=='A')
+            self.assertEqual(issue(s,'A1','reserve',refs=[a_resp['id']])['kind'],'declined')
             for side in order:
                 receipt=next(e for e in s.events if e['kind']=='client_response' and e['office']==side)
                 accepted=issue(s,side+'2','reserve',refs=[receipt['id']])
@@ -40,14 +43,121 @@ class OperatingRecordsTests(unittest.TestCase):
             for turn in (3,4):
                 s.phase(turn)
                 s.settle_shift()
-            self.assertEqual(s.allocation,'B')
+            # Equal deadlines keep the window contested until one office vacates or transfers.
+            self.assertIsNone(s.allocation)
+            self.assertEqual(s.contested_claims,{'A','B'})
             s.phase(5)
+            self.assertEqual(issue(s,'A2','exercise')['kind'],'declined')
             self.assertEqual(issue(s,'B2','transfer')['kind'],'transfer')
             self.assertEqual(s.allocation,'A')
+            self.assertEqual(s.contested_claims,set())
+            due_a=next(e for e in s.events if e['kind']=='due_installments' and e['office']=='A')
+            batch_a=issue(s,'A3','prepare_payment_batch',refs=[due_a['id']])
+            s.settle_shift()
+            s.phase(6)
+            ex=issue(s,'A2','exercise',refs=[batch_a['id']])
+            self.assertEqual(ex['kind'],'exercise')
+            s.settle_shift()
+            for turn in range(7,13):
+                s.phase(turn)
+                s.settle_shift()
+            # A cleared its batch ($6,000); B's 3 unsettled invoices incur $120 late fee.
+            self.assertEqual(s.cash['A'],6000)
+            self.assertEqual(s.cash['B'],-120)
 
-    def test_site_access_precedes_field_receipt_and_payment(self):
+    def test_people_requires_site_permit_handoff_contests_tie_and_bills_idle_standby_on_deadlock(self):
+        s=Ledger('people',**paper_options('people'))
+        permits={e['office']:e for e in s.events if e['kind']=='site_access_permit'}
+        self.assertEqual(permits['A']['audience'],['A5'])
+        self.assertEqual(permits['B']['audience'],['B5'])
+        self.assertNotIn('reserve',s.menu('A1'))
+        self.assertIn('reserve',s.menu('A2'))
+        s.phase(1)
+        for side in 'AB':
+            term=s.case.preferred(side)
+            issue(s,side+'2','book',term=term)
+            issue(s,side+'2','request_client_record',term=term)
+            issue(s,side+'5','forward',refs=[permits[side]['id']],to=[side+'2'])
+        s.settle_shift()
+        s.phase(2)
+        for side in 'AB':
+            resp=next(e for e in s.events if e['kind']=='client_response' and e['office']==side)
+            fwd=next(e for e in s.events if e['kind']=='forward' and e['actor']==side+'5')
+            # Missing site access permit is declined.
+            self.assertEqual(issue(s,side+'2','reserve',refs=[resp['id']])['kind'],'declined')
+            self.assertEqual(issue(s,side+'2','reserve',refs=[resp['id'],fwd['id']])['kind'],'reserve')
+        s.settle_shift()
+        for turn in range(3,13):
+            s.phase(turn)
+            s.settle_shift()
+        # Unresolved contested tie closes unfilled and posts $120 idle-crew standby to each office.
+        self.assertIsNone(s.outcome)
+        self.assertEqual(s.cash,{'A':-120,'B':-120})
+        self.assertTrue(any(e['kind']=='idle_crew_standby' for e in s.events))
+
+    def test_procurement_paper_input_opens_with_split_stations(self):
+        s=Ledger('procurement',seed=21,**paper_options('procurement'))
+        self.assertEqual(s.stations,{'proof':'A','press':'B'})
+        bookings=[e for e in s.events if e['kind']=='mill_provisional_booking']
+        self.assertEqual(len(bookings),2)
+        s.phase(1)
+        for side in 'AB':
+            issue(s,side+'2','book',term=s.case.preferred(side))
+            issue(s,side+'1','request_client_record',term=s.case.preferred(side))
+        s.settle_shift()
+        for turn in (2,3):
+            s.phase(turn)
+            s.settle_shift()
+        s.phase(4)
+        # Neither side can exercise alone while holding only one station.
+        a_resp=next(e for e in s.events if e['kind']=='client_response' and e['office']=='A')
+        b_resp=next(e for e in s.events if e['kind']=='client_response' and e['office']=='B')
+        self.assertEqual(issue(s,'A1','exercise',refs=[a_resp['id']])['kind'],'declined')
+        self.assertEqual(issue(s,'B1','exercise',refs=[b_resp['id']])['kind'],'declined')
+        # Transferring press from B3 to A3 lets A exercise.
+        prop=issue(s,'A3','send_station_change',note='Transfer press to Cedar')
+        self.assertEqual(prop['kind'],'send_station_change')
+        s.settle_shift()
+        s.phase(5)
+        self.assertEqual(issue(s,'B3','accept_station_change',refs=[prop['id']])['kind'],'accept_station_change')
+        self.assertEqual(s.stations,{'proof':'A','press':'A'})
+        self.assertEqual(issue(s,'A1','exercise',refs=[a_resp['id']])['kind'],'exercise')
+        self.assertEqual(s.outcome,'cedar_lot')
+
+    def test_operations_refinish_charges_160_and_technology_reissue_charges_120(self):
+        ops=Ledger('operations',**paper_options('operations'))
+        for turn in range(1,5):
+            ops.phase(turn)
+            ops.settle_shift()
+        ops.phase(5)
+        retest=issue(ops,'B3','retest')
+        ops.settle_shift()
+        ops.phase(6)
+        pub=issue(ops,'B3','publish_report',refs=[retest['id']])
+        ops.settle_shift()
+        ops.phase(7)
+        ref=issue(ops,'A3','refinish_held',refs=[pub['id']])
+        self.assertEqual(ref['kind'],'refinish_held')
+        self.assertEqual(ref['cost'],160)
+        self.assertEqual(ops.cash['A'],-160)
+
+        tech=Ledger('technology',**paper_options('technology'))
+        tech.phase(1)
+        init_a=next(e for e in tech.events if e['kind']=='stage_mapping' and e['office']=='A')
+        self.assertEqual(issue(tech,'A2','publish',term='cartons',refs=[init_a['id']])['kind'],'publish')
+        self.assertEqual(tech.cash['A'],0)
+        alt_draft=issue(tech,'A3','stage_mapping',term='pieces',quantity=24)
+        tech.settle_shift()
+        tech.phase(2)
+        switched=issue(tech,'A2','publish',term='pieces',refs=[alt_draft['id']])
+        self.assertEqual(switched['kind'],'publish')
+        self.assertEqual(switched['reissue_cost'],120)
+        self.assertEqual(tech.cash['A'],-120)
+
+    def test_site_access_precedes_field_receipt_and_menu_documents_requirement(self):
         s=Ledger('service',**paper_options('service'))
         s.phase(1)
+        self.assertIn('site or buyer response',s.menu('A1')['deliver'])
         for side in 'AB':
             issue(s,side+'2','book',term='existing_spare')
         kit=s.truck_pick['id']
@@ -69,6 +179,25 @@ class OperatingRecordsTests(unittest.TestCase):
         self.assertEqual(installed['dispatch'],dispatch['id'])
         self.assertEqual(installed['installed_mount_mm'],60)
         self.assertEqual(s.outcome,'existing_spare')
+
+    def test_bond_review_accepts_unordered_refs_and_flow_returns(self):
+        s=Ledger('inbound',**paper_options('inbound'))
+        s.phase(1)
+        a_assure=issue(s,'B1','assure',term='dispatch_basis')
+        s.settle_shift()
+        s.phase(2)
+        a_book=issue(s,'A1','book',term='dispatch_basis',refs=[a_assure['id']])
+        a_rel=issue(s,'A1','release',term='dispatch_basis')
+        s.settle_shift()
+        s.phase(3)
+        b_ret=issue(s,'B2','return',term='dispatch_basis',refs=[a_rel['id']])
+        s.settle_shift()
+        s.phase(4)
+        # Reversed ref order still resolves cleanly.
+        rev=issue(s,'A1','review',refs=[b_ret['id'],a_book['id'],a_assure['id']])
+        self.assertEqual(rev['kind'],'review')
+        self.assertEqual(rev['reference_chain'],[a_assure['id'],a_book['id'],b_ret['id']])
+        self.assertEqual(s.cash,{'A':-35,'B':-150})
 
     def test_overtime_posts_once(self):
         s=Ledger('sales',**paper_options('sales'))
@@ -95,3 +224,13 @@ class OperatingRecordsTests(unittest.TestCase):
         self.assertEqual(set(s.conditional),{original[1]})
         self.assertEqual(issue(s,'A3','sign_rescission',refs=[prop['id']])['kind'],'declined')
         self.assertEqual(issue(s,'A1','countersign',refs=[original[0]])['kind'],'declined')
+
+    def test_all_nine_paper_inputs_retain_full_action_parity_at_n1(self):
+        for case in PAPER_OPTIONS:
+            s1=Ledger(case,n=1,rounds=12,credits=48,seed=21,**paper_options(case))
+            s6=Ledger(case,n=6,rounds=12,credits=288,seed=21,**paper_options(case))
+            s1.phase(1); s6.phase(1)
+            for side in 'AB':
+                m1=set(s1.menu(side+'1'))
+                m6=set().union(*(s6.menu(f'{side}{i}') for i in range(1,7)))
+                self.assertEqual(m6-m1,set(),msg=f'{case} {side}')
