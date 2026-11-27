@@ -1,6 +1,36 @@
 # Running SwarmClash
 
-Launch from the repository root. `--paper-input` loads the [published provisions](paper_inputs.py) for the named case. The default uses native Sol 6.2 ultrafast, 6 seats per office, 12 shifts and 48 operation credits per seat.
+Launch from the repository root. `--paper-input` loads the [published provisions](paper_inputs.py) for the named case. Without OpenAI-compatible credentials, the default uses native Codex Sol 6.2 ultrafast, 6 seats per office, 12 shifts and 48 operation credits per seat.
+
+## OpenAI-compatible API (any model)
+
+Set `OPENAI_API_KEY` (and optionally `OPENAI_BASE_URL` for OpenRouter, DeepSeek, Gemini, vLLM, Ollama, or other OpenAI-compatible Chat Completions endpoints) and pass `--model` (or `OPENAI_MODEL`). Zero third-party Python packages are required, and API keys are never written to `meta.json` or shift logs.
+
+```sh
+# OpenAI directly
+export OPENAI_API_KEY="sk-..."
+python3 envs/business/run.py finance envs/business/raw/finance-gpt41 --paper-input --model gpt-4.1
+
+# Any OpenAI-compatible provider (e.g. OpenRouter, DeepSeek, local vLLM/Ollama)
+export OPENAI_API_KEY="sk-or-..."
+export OPENAI_BASE_URL="https://openrouter.ai/api/v1"
+python3 envs/business/run.py outbound envs/business/raw/outbound-claude --paper-input \
+  --model anthropic/claude-sonnet-4 --workers 8 --timeout 300
+
+# Heterogeneous team matchup (team A vs team B different models)
+python3 envs/business/run.py service envs/business/raw/service-a-vs-b --paper-input \
+  --team-a-models openai/gpt-4.1 --team-b-models anthropic/claude-sonnet-4
+```
+
+Key flags for OpenAI-compatible runs:
+- `--backend auto|openai|codex`: `auto` selects `openai` whenever an API key or base URL is configured, otherwise `codex`.
+- `--api-key` / `--api-key-env NAME`: override the API key or environment variable name (default `OPENAI_API_KEY`).
+- `--base-url URL`: endpoint base URL (falls back to `OPENAI_BASE_URL`, default `https://api.openai.com/v1`).
+- `--model MODEL`, `--seat-models M1 ...`, or `--team-a-models ... --team-b-models ...`: choose a single model, per-seat symmetric roster, or per-team roster.
+- `--response-format auto|json_schema|json_object|none`: `auto` uses strict `json_schema` and downgrades to `json_object` / plain JSON if an endpoint rejects it with HTTP 400.
+- `--effort none|low|medium|high`, `--temperature`, `--max-tokens`, `--service-tier`, `--max-retries`, `--extra-header KEY=VALUE`.
+
+## Codex CLI (default when no API key is set)
 
 ```sh
 python3 envs/business/run.py finance envs/business/raw/finance-01 --paper-input

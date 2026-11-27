@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -109,7 +110,10 @@ class BusinessCases(unittest.TestCase):
             folder = Path(tmp)
             argv = ['run.py', 'inbound', tmp, '--n', '2', '--rounds', '2',
                     '--seed', '21', '--staggered-offices']
-            with patch('run.invoke', side_effect=desk), patch('sys.argv', argv), redirect_stdout(StringIO()):
+            clean_env = {k: v for k, v in os.environ.items()
+                         if k not in ('OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_MODEL')}
+            with patch.dict(os.environ, clean_env, clear=True), patch('run.invoke', side_effect=desk), \
+                    patch('sys.argv', argv), redirect_stdout(StringIO()):
                 with self.assertRaisesRegex(RuntimeError, 'interrupted test transport'):
                     main()
                 self.assertFalse((folder/'shift-01.json').exists())
@@ -2716,7 +2720,10 @@ class BusinessCases(unittest.TestCase):
         original_view=Ledger.view
         with tempfile.TemporaryDirectory() as temp:
             argv=['run.py','sales',temp,'--n','2','--rounds','2']
-            with patch('sys.argv',argv),patch('builtins.print'),patch.object(Ledger,'view',view), \
+            clean_env={k:v for k,v in os.environ.items()
+                       if k not in ('OPENAI_API_KEY','OPENAI_BASE_URL','OPENAI_MODEL')}
+            with patch.dict(os.environ,clean_env,clear=True),patch('sys.argv',argv), \
+                    patch('builtins.print'),patch.object(Ledger,'view',view), \
                     patch.object(run,'invoke',side_effect=desk_reply):
                 run.main()
             self.assertEqual(len(seen),16)  # Eight live openings and eight independent replay openings.

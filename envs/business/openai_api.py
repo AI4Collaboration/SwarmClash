@@ -1,0 +1,404 @@
+"""Zero-dependency OpenAI-compatible Chat Completions client for business desks."""
+
+import http.client
+import json
+import os
+import random
+import re
+import socket
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+
+DEFAULT_BASE_URL = 'https://api.openai.com/v1'
+DEFAULT_API_KEY_ENV = 'OPENAI_API_KEY'
+RESPONSE_FORMATS = ('auto', 'json_schema', 'json_object', 'none')
+RETRIABLE_STATUSES = {408, 409, 429, 500, 502, 503, 504}
+FENCE_RE = re.compile(r'^\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*$', re.DOTALL | re.IGNORECASE)
+
+_CAP_LOCK = threading.Lock()
+_CAPABILITIES = {}
+
+
+def clear_capability_cache():
+    with _CAP_LOCK:
+        _CAPABILITIES.clear()
+
+
+def chat_completions_url(base_url=None):
+    raw = (base_url or os.environ.get('OPENAI_BASE_URL') or DEFAULT_BASE_URL).strip()
+    parsed = urllib.parse.urlsplit(raw)
+    if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+        raise ValueError(f'Invalid OpenAI-compatible base URL: {raw!r}')
+    normalized = raw.rstrip('/')
+    if normalized.endswith('/chat/completions'):
+        return normalized
+    return normalized + '/chat/completions'
+
+
+def parse_extra_headers(items):
+    headers = {}
+    for item in items or ():
+        if '=' in item:
+            key, value = item.split('=', 1)
+        elif ':' in item:
+            key, value = item.split(':', 1)
+        else:
+            raise ValueError(f'Header must be KEY=VALUE or KEY: VALUE, got {item!r}')
+        key, value = key.strip(), value.strip()
+        if not key or '\r' in key or '\n' in key or '\r' in value or '\n' in value:
+            raise ValueError(f'Invalid HTTP header: {item!r}')
+        headers[key] = value
+    return headers
+
+
+def _sanitize(text, secret):
+    cleaned = str(text)
+    if secret:
+        cleaned = cleaned.replace(secret, '[REDACTED]')
+    return cleaned
+
+
+def extract_text(message):
+    content = message.get('content')
+    if isinstance(content, str):
+        text = content.strip()
+    elif isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, str):
+                parts.append(part)
+            elif isinstance(part, dict) and part.get('type') in (None, 'text', 'output_text'):
+                piece = part.get('text')
+                if isinstance(piece, str):
+                    parts.append(piece)
+        text = ''.join(parts).strip()
+    else:
+        text = ''
+    if not text:
+        refusal = message.get('refusal')
+        if refusal:
+            raise ValueError(f'provider_refusal: {str(refusal)[:300]}')
+        raise ValueError('empty completion content')
+    return text
+
+
+THINK_END_RE = re.compile(r'</think\s*>', re.IGNORECASE)
+
+
+def _extract_json_from_segment(segment):
+    stripped = segment.strip()
+    try:
+        data = json.loads(stripped)
+    except ValueError:
+        data = None
+    if isinstance(data, dict) and isinstance(data.get('actions'), list):
+        return stripped, data
+    match = FENCE_RE.match(stripped)
+    if match:
+        inner = match.group(1).strip()
+        try:
+            data = json.loads(inner)
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and isinstance(data.get('actions'), list):
+            return inner, data
+    decoder = json.JSONDecoder()
+    found = None
+    idx = stripped.find('{')
+    while idx != -1:
+        try:
+            data, end = decoder.raw_decode(stripped, idx)
+        except ValueError:
+            pass
+        else:
+            if isinstance(data, dict) and isinstance(data.get('actions'), list):
+                found = (stripped[idx:end], data)
+        idx = stripped.find('{', idx + 1)
+    return found
+
+
+def extract_json_reply(text):
+    matches = list(THINK_END_RE.finditer(text))
+    if matches:
+        after_think = _extract_json_from_segment(text[matches[-1].end():])
+        if after_think is not None:
+            return after_think
+    result = _extract_json_from_segment(text)
+    if result is not None:
+        return result
+    raise ValueError('incomplete transaction: response is not a JSON object with an actions list')
+
+
+def _get_caps(endpoint, model):
+    key = (endpoint, model)
+    with _CAP_LOCK:
+        return dict(_CAPABILITIES.get(key, {}))
+
+
+def _update_caps(endpoint, model, **updates):
+    key = (endpoint, model)
+    with _CAP_LOCK:
+        entry = _CAPABILITIES.setdefault(key, {})
+        entry.update(updates)
+
+
+def _is_fatal_model_or_auth_error(err_lower):
+    return any(token in err_lower for token in (
+        'model_not_found',
+        'model not found',
+        'does not exist',
+        'invalid model',
+        'invalid_api_key',
+        'incorrect api key',
+        'insufficient_quota',
+    ))
+
+
+def _negotiate_400(endpoint, model, payload, effective_format, requested_format, err_lower):
+    if _is_fatal_model_or_auth_error(err_lower):
+        return False
+    if 'reasoning_effort' in payload and (
+        'reasoning_effort' in err_lower
+        or ('reasoning' in err_lower and any(w in err_lower for w in (
+            'unsupported', 'unrecognized', 'unknown', 'not supported', 'invalid', 'extra', 'not allowed',
+        )))
+    ):
+        _update_caps(endpoint, model, no_reasoning_effort=True)
+        return True
+    if 'service_tier' in payload and 'service_tier' in err_lower:
+        _update_caps(endpoint, model, no_service_tier=True)
+        return True
+    if 'max_tokens' in payload and 'max_completion_tokens' in err_lower:
+        _update_caps(endpoint, model, use_max_completion_tokens=True)
+        return True
+    if requested_format == 'auto':
+        if effective_format == 'json_schema' and any(
+            token in err_lower for token in ('response_format', 'json_schema', 'structured', 'schema', 'strict', 'grammar')
+        ):
+            _update_caps(endpoint, model, response_format='json_object')
+            return True
+        if effective_format == 'json_object' and any(
+            token in err_lower for token in ('response_format', 'json_object')
+        ):
+            _update_caps(endpoint, model, response_format='none')
+            return True
+    return False
+
+
+def _retry_delay(attempt, retry_after, timeout):
+    if retry_after:
+        try:
+            seconds = float(retry_after)
+            if seconds >= 0:
+                return min(seconds, float(timeout), 60.0)
+        except ValueError:
+            pass
+    return min(30.0, (2 ** attempt) + random.uniform(0.0, 0.5))
+
+
+def _build_payload(model, role, schema, packet, *, effort, service_tier, response_format, temperature, max_tokens, caps):
+    if response_format == 'auto':
+        effective_format = caps.get('response_format', 'json_schema')
+    else:
+        effective_format = response_format
+
+    if effective_format == 'json_schema':
+        system_prompt = role
+    elif effective_format == 'json_object':
+        system_prompt = (
+            role
+            + '\nReturn only a JSON object matching this JSON Schema:\n'
+            + json.dumps(schema, separators=(',', ':'))
+        )
+    else:
+        system_prompt = (
+            role
+            + '\nReturn only a raw JSON object with no markdown fences or extra text, '
+            + 'matching this JSON Schema:\n'
+            + json.dumps(schema, separators=(',', ':'))
+        )
+
+    payload = {
+        'model': model,
+        'messages': [
+            {'role': 'system', 'content': system_prompt},
+            {'role': 'user', 'content': json.dumps(packet, ensure_ascii=False)},
+        ],
+    }
+    if effective_format == 'json_schema':
+        payload['response_format'] = {
+            'type': 'json_schema',
+            'json_schema': {
+                'name': 'business_desk_actions',
+                'strict': True,
+                'schema': schema,
+            },
+        }
+    elif effective_format == 'json_object':
+        payload['response_format'] = {'type': 'json_object'}
+
+    if effort in ('low', 'medium', 'high') and not caps.get('no_reasoning_effort'):
+        payload['reasoning_effort'] = effort
+    if service_tier is not None and not caps.get('no_service_tier'):
+        payload['service_tier'] = service_tier
+    if temperature is not None:
+        payload['temperature'] = temperature
+    if max_tokens is not None:
+        key = 'max_completion_tokens' if caps.get('use_max_completion_tokens') else 'max_tokens'
+        payload[key] = max_tokens
+    return payload, effective_format
+
+
+def invoke_chat_completion(
+    actor,
+    packet,
+    role,
+    schema,
+    *,
+    model,
+    digest_fn,
+    api_key=None,
+    base_url=None,
+    effort=None,
+    timeout=150,
+    service_tier=None,
+    response_format='auto',
+    temperature=None,
+    max_tokens=None,
+    max_retries=4,
+    extra_headers=None,
+    sleep_fn=time.sleep,
+):
+    if response_format not in RESPONSE_FORMATS:
+        raise ValueError(f'Unknown response_format: {response_format!r}')
+    endpoint = chat_completions_url(base_url)
+    host = urllib.parse.urlsplit(endpoint).hostname or ''
+    if not api_key and host == 'api.openai.com':
+        raise RuntimeError(f'{actor}: missing API key (set {DEFAULT_API_KEY_ENV} or pass --api-key)')
+
+    headers = {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'User-Agent': 'swarmclash-business/1.0',
+    }
+    if api_key:
+        headers['Authorization'] = f'Bearer {api_key}'
+    if extra_headers:
+        headers.update(extra_headers)
+
+    negotiation_attempts = 0
+    transient_attempt = 0
+    format_attempt = 0
+    max_format_retries = min(2, max_retries)
+
+    while True:
+        caps = _get_caps(endpoint, model)
+        payload, effective_format = _build_payload(
+            model,
+            role,
+            schema,
+            packet,
+            effort=effort,
+            service_tier=service_tier,
+            response_format=response_format,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            caps=caps,
+        )
+        body_bytes = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        request = urllib.request.Request(endpoint, data=body_bytes, headers=headers, method='POST')
+
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                raw_response = response.read().decode('utf-8', errors='replace')
+        except urllib.error.HTTPError as exc:
+            err_body = ''
+            try:
+                err_body = exc.read().decode('utf-8', errors='replace')
+            except OSError:
+                pass
+            err_clean = _sanitize(err_body, api_key)
+            err_lower = err_clean.lower()
+            if exc.code in (400, 422) and negotiation_attempts < 5:
+                if _negotiate_400(endpoint, model, payload, effective_format, response_format, err_lower):
+                    negotiation_attempts += 1
+                    continue
+            if exc.code in RETRIABLE_STATUSES and transient_attempt < max_retries:
+                retry_after = exc.headers.get('Retry-After') if exc.headers else None
+                sleep_fn(_retry_delay(transient_attempt, retry_after, timeout))
+                transient_attempt += 1
+                continue
+            raise RuntimeError(f'{actor}: HTTP {exc.code} {err_clean[-350:]}') from None
+        except (urllib.error.URLError, TimeoutError, socket.timeout, http.client.HTTPException, ConnectionError) as exc:
+            if transient_attempt < max_retries:
+                sleep_fn(_retry_delay(transient_attempt, None, timeout))
+                transient_attempt += 1
+                continue
+            raise RuntimeError(f'{actor}: request failed: {_sanitize(exc, api_key)}') from None
+
+        try:
+            data = json.loads(raw_response)
+        except ValueError:
+            if transient_attempt < max_retries:
+                sleep_fn(_retry_delay(transient_attempt, None, timeout))
+                transient_attempt += 1
+                continue
+            raise RuntimeError(f'{actor}: non-JSON HTTP response {_sanitize(raw_response, api_key)[-350:]}') from None
+
+        if isinstance(data, dict) and 'error' in data and not data.get('choices'):
+            err_obj = data['error']
+            err_str = _sanitize(json.dumps(err_obj, ensure_ascii=False), api_key)
+            code = err_obj.get('code') if isinstance(err_obj, dict) else None
+            retriable = (
+                code in RETRIABLE_STATUSES
+                or str(code) in {str(c) for c in RETRIABLE_STATUSES}
+                or any(tok in err_str.lower() for tok in ('rate limit', 'overloaded', 'temporarily unavailable'))
+            )
+            if retriable and transient_attempt < max_retries:
+                sleep_fn(_retry_delay(transient_attempt, None, timeout))
+                transient_attempt += 1
+                continue
+            raise RuntimeError(f'{actor}: provider error {err_str[-350:]}')
+
+        choices = data.get('choices') if isinstance(data, dict) else None
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            raise RuntimeError(f'{actor}: missing choices in completion response')
+
+        choice = choices[0]
+        message = choice.get('message')
+        if not isinstance(message, dict):
+            raise RuntimeError(f'{actor}: missing message in completion response')
+
+        try:
+            text = extract_text(message)
+            raw_answer, _ = extract_json_reply(text)
+        except ValueError as exc:
+            msg = str(exc)
+            if not msg.startswith('provider_refusal:') and format_attempt < max_format_retries:
+                format_attempt += 1
+                continue
+            finish = choice.get('finish_reason')
+            suffix = f' (finish_reason={finish})' if finish else ''
+            raise RuntimeError(f'{actor}: {msg}{suffix}') from None
+
+        resp_id = data.get('id')
+        unique = uuid.uuid4().hex
+        thread = f'{resp_id.strip()}:{unique[:12]}' if isinstance(resp_id, str) and resp_id.strip() else f'openai:{unique}'
+        usage = data.get('usage') if isinstance(data.get('usage'), dict) else {}
+        record = dict(
+            actor=actor,
+            model=model,
+            packet=digest_fn(packet),
+            answer=raw_answer,
+            native=digest_fn(raw_answer),
+            usage=usage,
+            thread=thread,
+        )
+        resp_model = data.get('model')
+        if isinstance(resp_model, str) and resp_model.strip():
+            record['response_model'] = resp_model.strip()
+        return record

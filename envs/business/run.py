@@ -1,4 +1,4 @@
-"""Run a native Codex case, resume interrupted shifts, or replay its receipts."""
+"""Run a Codex or OpenAI-compatible case, resume interrupted shifts, or replay its receipts."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -10,10 +10,19 @@ import subprocess
 import sys
 import tempfile
 import fcntl
+import urllib.parse
 
 from catalog import CASES
 from paper_inputs import RUN_PARAMETERS, check_paper_input, paper_options
 from ledger import CREDITS_PER_SEAT, Ledger, default_credits
+from openai_api import (
+    DEFAULT_API_KEY_ENV,
+    DEFAULT_BASE_URL,
+    RESPONSE_FORMATS,
+    chat_completions_url,
+    invoke_chat_completion,
+    parse_extra_headers,
+)
 
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT.parent/'venue'))
@@ -21,6 +30,7 @@ from run_live import MODEL as LEGACY_MODEL, actor_process_prefix, connection_sta
 
 MODEL = 'gpt-6.2-sol'
 SERVICE_TIER = 'ultrafast'
+BACKENDS = ('auto', 'openai', 'codex')
 
 ROLE = ('You operate the business desk named in the attached shift packet. '
         'Your office uses the attached commission, work orders and receipts. '
@@ -52,11 +62,52 @@ def read(path):
 
 
 def revision():
-    files=[ROOT/name for name in ('run.py','catalog.py','ledger.py','paper_inputs.py','operating_records.py')]+[ROOT.parent/'venue'/'run_live.py']
+    files=[ROOT/name for name in ('run.py','catalog.py','ledger.py','paper_inputs.py','operating_records.py','openai_api.py')]+[ROOT.parent/'venue'/'run_live.py']
     return {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
 
-def invoke(actor, packet, effort, timeout, model=MODEL, service_tier=None):
+def expand_roster(models, n):
+    if not models or not all(isinstance(m, str) and m.strip() for m in models):
+        raise ValueError('Model names must be non-empty strings')
+    cleaned = [m.strip() for m in models]
+    if len(cleaned) == 1:
+        return cleaned * n
+    if len(cleaned) != n:
+        raise ValueError('Specify one model for the team or one model per seat')
+    return cleaned
+
+
+def actor_model(actor, seat_models=None, team_models=None):
+    if team_models is not None:
+        return team_models[actor[0]][int(actor[1:]) - 1]
+    if seat_models is not None:
+        return seat_models[int(actor[1:]) - 1]
+    return LEGACY_MODEL
+
+
+def invoke(actor, packet, effort, timeout, model=MODEL, service_tier=None, *, backend='codex', api_config=None):
+    if backend == 'openai':
+        cfg = api_config or {}
+        return invoke_chat_completion(
+            actor,
+            packet,
+            ROLE,
+            SCHEMA,
+            model=model,
+            digest_fn=digest,
+            api_key=cfg.get('api_key'),
+            base_url=cfg.get('base_url'),
+            effort=effort,
+            timeout=timeout,
+            service_tier=service_tier,
+            response_format=cfg.get('response_format', 'auto'),
+            temperature=cfg.get('temperature'),
+            max_tokens=cfg.get('max_tokens'),
+            max_retries=cfg.get('max_retries', 4),
+            extra_headers=cfg.get('extra_headers'),
+        )
+    if backend != 'codex':
+        raise ValueError(f'Unknown backend: {backend!r}')
     with tempfile.TemporaryDirectory(prefix='business-desk-') as temp:
         wd=Path(temp); answer=wd/'answer'; role=wd/'desk-role'; schema=wd/'format'
         role.write_text(ROLE);schema.write_text(json.dumps(SCHEMA))
@@ -94,11 +145,11 @@ def duty_windows(state):
     return [eligible]
 
 
-def execute_window(state, decisions, seat_models=None, *, opening_packets=None):
+def execute_window(state, decisions, seat_models=None, *, opening_packets=None, team_models=None):
     visible={}
     for actor,decision in decisions.items():
         packet=opening_packets[actor] if opening_packets is not None else state.view(actor)
-        if seat_models and decision.get('model')!=seat_models[int(actor[1:])-1]:
+        if (seat_models or team_models) and decision.get('model')!=actor_model(actor,seat_models,team_models):
             raise ValueError('Native response does not match the desk model roster')
         if (decision['actor']!=actor or decision['packet']!=digest(packet)
                 or decision['native']!=digest(decision['answer']) or not decision['thread']):
@@ -117,14 +168,14 @@ def execute_window(state, decisions, seat_models=None, *, opening_packets=None):
                 state.order(actor,action,visible[actor])
 
 
-def executor(state, decisions, seat_models=None):
+def executor(state, decisions, seat_models=None, *, team_models=None):
     windows=duty_windows(state)
     if set(decisions)!={actor for window in windows for actor in window}:
         raise ValueError('Native responses do not match eligible operators')
     cutoffs={}
     for window in windows:
         cutoffs.update(dict.fromkeys(window,len(state.events)))
-        execute_window(state,{actor:decisions[actor] for actor in window},seat_models)
+        execute_window(state,{actor:decisions[actor] for actor in window},seat_models,team_models=team_models)
     state.settle_shift()
     return cutoffs
 
@@ -132,9 +183,20 @@ def executor(state, decisions, seat_models=None):
 def replay(folder, complete=True):
     meta=read(folder/'meta.json')
     seats=meta.get('seat_models')
+    team_models=meta.get('team_models')
+    if seats is not None and team_models is not None:
+        raise ValueError('Specify either seat_models or team_models, not both')
     if seats is not None and (len(seats)!=meta['input']['n'] or not all(isinstance(m,str) and m for m in seats)):
         raise ValueError('Model roster must name a model for every seat')
-    expected_model = ('mixed' if len(set(seats))>1 else seats[0]) if seats else LEGACY_MODEL
+    if team_models is not None:
+        if (not isinstance(team_models,dict) or set(team_models)!=set('AB')
+                or any(not isinstance(team_models[s],list) or len(team_models[s])!=meta['input']['n']
+                       or not all(isinstance(m,str) and m for m in team_models[s]) for s in 'AB')):
+            raise ValueError('Team model roster must name a model for every seat on sides A and B')
+        distinct=set(team_models['A'])|set(team_models['B'])
+        expected_model='mixed' if len(distinct)>1 else next(iter(distinct))
+    else:
+        expected_model = ('mixed' if len(set(seats))>1 else seats[0]) if seats else LEGACY_MODEL
     if meta['model']!=expected_model or meta['revision']!=revision() or meta['instructions']!=digest(ROLE) or meta.get('schema')!=digest(SCHEMA):
         raise ValueError('Run requires its original model, prompts and source revision')
     state=Ledger(**meta['input'])
@@ -151,7 +213,7 @@ def replay(folder, complete=True):
         if len(set(sessions))!=len(sessions) or seen.intersection(sessions):
             raise ValueError('Reused native actor session')
         seen.update(sessions)
-        cutoffs=executor(state,shift['decisions'],seats)
+        cutoffs=executor(state,shift['decisions'],seats,team_models=team_models)
         if state.staggered_offices and shift.get('packet_cutoffs')!=cutoffs:
             raise ValueError(f'Visible receipt boundary differs in shift {r}')
         if shift['events']!=state.events[start:]:
@@ -263,15 +325,69 @@ def first_separate_call(path):
                 open_sheets=[e['id'] for e in financial if e['kind']=='submit_lane_schedule'])
 
 
-def collect_window(pool, packets, folder, r, seats, effort, timeout, service_tier):
+def resolve_backend(args, recorded):
+    backend = getattr(args, 'backend', 'auto')
+    if backend != 'auto':
+        return backend
+    if recorded is not None:
+        return recorded.get('backend', 'codex')
+    key_env = getattr(args, 'api_key_env', DEFAULT_API_KEY_ENV)
+    if (
+        getattr(args, 'api_key', None)
+        or getattr(args, 'base_url', None)
+        or os.environ.get(key_env)
+        or os.environ.get('OPENAI_BASE_URL')
+        or getattr(args, 'extra_header', None)
+        or getattr(args, 'response_format', 'auto') != 'auto'
+        or getattr(args, 'temperature', None) is not None
+        or getattr(args, 'max_tokens', None) is not None
+    ):
+        return 'openai'
+    return 'codex'
+
+
+def resolve_models(args, recorded, backend):
+    model_arg = getattr(args, 'model', None)
+    seat_arg = getattr(args, 'seat_models', None)
+    team_a_arg = getattr(args, 'team_a_models', None)
+    team_b_arg = getattr(args, 'team_b_models', None)
+    if (team_a_arg is None) != (team_b_arg is None):
+        raise ValueError('Specify both --team-a-models and --team-b-models')
+    if sum(x is not None for x in (model_arg, seat_arg, team_a_arg)) > 1:
+        raise ValueError('Choose only one of --model, --seat-models, or --team-a-models/--team-b-models')
+    if team_a_arg is not None:
+        a_roster = expand_roster(team_a_arg, args.n)
+        b_roster = expand_roster(team_b_arg, args.n)
+        if a_roster == b_roster:
+            return a_roster, None
+        return None, {'A': a_roster, 'B': b_roster}
+    if model_arg is not None:
+        return expand_roster([model_arg], args.n), None
+    if seat_arg is not None:
+        return expand_roster(seat_arg, args.n), None
+    if recorded is not None:
+        return recorded.get('seat_models'), recorded.get('team_models')
+    if backend == 'openai':
+        env_model = os.environ.get('OPENAI_MODEL', '').strip()
+        if env_model:
+            return expand_roster([env_model], args.n), None
+        raise ValueError('OpenAI-compatible runs require --model, --seat-models, --team-a-models/--team-b-models, or OPENAI_MODEL')
+    return [MODEL] * args.n, None
+
+
+def collect_window(pool, packets, folder, r, seats, effort, timeout, service_tier, *, team_models=None, backend='codex', api_config=None):
     decisions={};tasks={}
     for actor,packet in packets.items():
         path=folder/f'pending-{r:02}-{actor}.json'
         if path.exists():
             decisions[actor]=read(path)
         else:
-            model=seats[int(actor[1:])-1] if seats else LEGACY_MODEL
-            tasks[pool.submit(invoke,actor,packet,effort,timeout,model,service_tier)]=(actor,path)
+            model=actor_model(actor,seats,team_models)
+            if backend=='codex':
+                future=pool.submit(invoke,actor,packet,effort,timeout,model,service_tier)
+            else:
+                future=pool.submit(invoke,actor,packet,effort,timeout,model,service_tier,backend=backend,api_config=api_config)
+            tasks[future]=(actor,path)
     errors=[]
     for future in as_completed(tasks):
         actor,path=tasks[future]
@@ -442,25 +558,71 @@ def run(args, folder):
             raise ValueError('Extra scenario options conflict with the current paper input')
         inputs.update(options)
         check_paper_input(inputs)
-    meta=dict(input=inputs,model=LEGACY_MODEL,revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA),effort=args.effort)
-    seats=getattr(args,'seat_models',None)
-    if seats is None:
-        seats=recorded.get('seat_models') if recorded is not None else [MODEL]
-    if seats:
-        if len(seats)==1:
-            seats=seats*args.n
-        if len(seats)!=args.n:
-            raise ValueError('Specify one model for the team or one model per seat')
+    backend=resolve_backend(args, recorded)
+    seats,team_models=resolve_models(args, recorded, backend)
+    effort_arg=getattr(args,'effort',None)
+    if effort_arg=='none':
+        effort=None
+    elif effort_arg is not None:
+        effort=effort_arg
+    elif recorded is not None:
+        effort=recorded.get('effort')
+    else:
+        effort='medium' if backend=='codex' else None
+    meta=dict(input=inputs,model=LEGACY_MODEL,revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA),effort=effort)
+    if backend!='codex':
+        meta['backend']=backend
+    if team_models is not None:
+        meta['team_models']=team_models
+        distinct=set(team_models['A'])|set(team_models['B'])
+        meta['model']=next(iter(distinct)) if len(distinct)==1 else 'mixed'
+    elif seats:
         meta['seat_models']=seats
         meta['model']=seats[0] if len(set(seats))==1 else 'mixed'
-    if recorded is not None:
+    tier_arg=getattr(args,'service_tier',None)
+    if tier_arg is not None:
+        meta['service_tier']=tier_arg
+    elif recorded is not None:
         if 'service_tier' in recorded:
             meta['service_tier']=recorded['service_tier']
+    elif backend=='codex' and meta['model']==MODEL:
+        meta['service_tier']=SERVICE_TIER
+    if backend=='openai':
+        for key in ('temperature','max_tokens'):
+            value=getattr(args,key,None)
+            if value is not None:
+                meta[key]=value
+            elif recorded is not None and key in recorded:
+                meta[key]=recorded[key]
+        rf=getattr(args,'response_format','auto')
+        if rf and rf!='auto':
+            meta['response_format']=rf
+        elif recorded is not None and 'response_format' in recorded:
+            meta['response_format']=recorded['response_format']
+    api_config=None
+    if backend=='openai':
+        key_env=getattr(args,'api_key_env',DEFAULT_API_KEY_ENV)
+        api_key=getattr(args,'api_key',None)
+        if api_key is None:
+            api_key=os.environ.get(key_env)
+        api_key=api_key.strip() if isinstance(api_key,str) else None
+        base_url=getattr(args,'base_url',None) or os.environ.get('OPENAI_BASE_URL') or DEFAULT_BASE_URL
+        endpoint=chat_completions_url(base_url)
+        if not api_key and urllib.parse.urlsplit(endpoint).hostname=='api.openai.com':
+            raise ValueError(f'Missing API key: set {key_env} or pass --api-key')
+        api_config=dict(
+            api_key=api_key or None,
+            base_url=base_url,
+            response_format=meta.get('response_format','auto'),
+            temperature=meta.get('temperature'),
+            max_tokens=meta.get('max_tokens'),
+            max_retries=getattr(args,'max_retries',4),
+            extra_headers=parse_extra_headers(getattr(args,'extra_header',None)),
+        )
+    if recorded is not None:
         if recorded!=meta:
             raise ValueError('Run folder belongs to a different configuration')
     else:
-        if meta['model']==MODEL:
-            meta['service_tier']=SERVICE_TIER
         save(meta_path,meta)
     state=replay(folder,complete=False)
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
@@ -472,8 +634,11 @@ def run(args, folder):
             for actors in duty_windows(state):
                 cutoffs.update(dict.fromkeys(actors,len(state.events)))
                 packets={actor:state.view(actor) for actor in actors}
-                window=collect_window(pool,packets,folder,r,seats,args.effort,args.timeout,meta.get('service_tier'))
-                execute_window(state,window,seats,opening_packets=packets)
+                window=collect_window(
+                    pool,packets,folder,r,seats,effort,args.timeout,meta.get('service_tier'),
+                    team_models=team_models,backend=backend,api_config=api_config,
+                )
+                execute_window(state,window,seats,opening_packets=packets,team_models=team_models)
                 decisions.update(window)
             state.settle_shift()
             shift=dict(decisions=decisions,events=state.events[start:])
@@ -493,8 +658,21 @@ def main():
     p.add_argument('--n',type=int,default=6);p.add_argument('--rounds',type=int,default=12)
     p.add_argument('--credits',type=int,help=f'Shared credits per team (new runs: {CREDITS_PER_SEAT} per seat; resumes: recorded budget).')
     p.add_argument('--seed',type=int,default=21)
-    p.add_argument('--effort',default='medium',choices=['low','medium','high'])
-    p.add_argument('--seat-models',nargs='+',help=f'Native models in seat order on both sides. New runs default to {MODEL} ({SERVICE_TIER}). A single ID fills all seats.')
+    p.add_argument('--effort',choices=['none','low','medium','high'],help='Reasoning effort (Codex defaults to medium; OpenAI-compatible omits it unless set).')
+    p.add_argument('--backend',default='auto',choices=BACKENDS,help='Execution backend: auto selects openai when an OpenAI-compatible API key/base URL is configured, otherwise codex.')
+    p.add_argument('--model',help='Model ID for all seats on both sides (OpenAI-compatible runs also check OPENAI_MODEL).')
+    p.add_argument('--seat-models',nargs='+',help=f'Models in seat order on both sides. New Codex runs default to {MODEL} ({SERVICE_TIER}). A single ID fills all seats.')
+    p.add_argument('--team-a-models',nargs='+',help='Model(s) for team A (one ID for the whole team or one per seat). Pair with --team-b-models.')
+    p.add_argument('--team-b-models',nargs='+',help='Model(s) for team B (one ID for the whole team or one per seat). Pair with --team-a-models.')
+    p.add_argument('--api-key',help=f'OpenAI-compatible API key (prefer the {DEFAULT_API_KEY_ENV} environment variable over CLI args).')
+    p.add_argument('--api-key-env',default=DEFAULT_API_KEY_ENV,help=f'Environment variable holding the API key (default: {DEFAULT_API_KEY_ENV}).')
+    p.add_argument('--base-url',help=f'OpenAI-compatible base URL (falls back to OPENAI_BASE_URL, default: {DEFAULT_BASE_URL}).')
+    p.add_argument('--service-tier',help='Optional API/Codex service tier.')
+    p.add_argument('--response-format',default='auto',choices=RESPONSE_FORMATS,help='JSON output mode for OpenAI-compatible APIs (auto downgrades json_schema -> json_object -> none on HTTP 400).')
+    p.add_argument('--temperature',type=float,help='Optional sampling temperature for OpenAI-compatible APIs.')
+    p.add_argument('--max-tokens',type=int,help='Optional max output tokens for OpenAI-compatible APIs.')
+    p.add_argument('--max-retries',type=int,default=4,help='Max retries for transient HTTP 429/5xx and network errors (default: 4).')
+    p.add_argument('--extra-header',action='append',metavar='KEY=VALUE',help='Additional HTTP header for OpenAI-compatible requests (repeatable; not recorded to disk).')
     p.add_argument('--workers',type=int,default=6);p.add_argument('--timeout',type=int,default=150)
     p.add_argument('--verify',action='store_true')
     p.add_argument('--payment-batch',action='store_true',help='Open current installment registers and clear a prepared payment batch.')
@@ -584,6 +762,8 @@ def main():
         print(json.dumps(s.events[-1]));return
     if min(args.n,args.workers,args.timeout)<1 or args.rounds<2 or (args.credits is not None and args.credits<1):
         p.error('Positive staffing and budget, and at least two shifts, are required')
+    if args.max_retries<0 or (args.max_tokens is not None and args.max_tokens<1) or (args.temperature is not None and args.temperature<0):
+        p.error('Invalid OpenAI-compatible sampling or retry parameter')
     args.folder.mkdir(parents=True,exist_ok=True)
     with (args.folder/'run.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
