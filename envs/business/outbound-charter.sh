@@ -9,12 +9,12 @@ business=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 directory=$1
 shift
 use_codex_default=1
-if [ -n "${OPENAI_API_KEY:-}" ] || [ -n "${OPENAI_BASE_URL:-}" ] || [ -n "${OPENAI_MODEL:-}" ]; then
+if [ -n "${OPENAI_API_KEY:-}" ] || [ -n "${OPENAI_API_KEY_FILE:-}" ] || [ -n "${OPENAI_BASE_URL:-}" ] || [ -n "${OPENAI_MODEL:-}" ]; then
     use_codex_default=0
 fi
 for arg in "$@"; do
     case "$arg" in
-        --backend|--backend=*|--model|--model=*|--seat-models|--team-a-models|--team-b-models|--api-key|--api-key=*|--api-key-env|--api-key-env=*|--base-url|--base-url=*)
+        --backend|--backend=*|--model|--model=*|--seat-models|--team-a-models|--team-b-models|--api-key|--api-key=*|--api-key-file|--api-key-file=*|--api-key-env|--api-key-env=*|--base-url|--base-url=*)
             use_codex_default=0
             ;;
     esac

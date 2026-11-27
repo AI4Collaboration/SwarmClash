@@ -1,0 +1,706 @@
+"""Parallel batch scheduler with automatic checkpointing, resume, retry, and summary export."""
+
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import csv
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import sys
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from catalog import CASES
+from ledger import default_credits
+from openai_api import (
+    DEFAULT_API_KEY_ENV,
+    DEFAULT_BASE_URL,
+    EFFORT_LEVELS,
+    RESPONSE_FORMATS,
+    FatalAPIError,
+)
+import run as runner
+
+CANONICAL_CASES = (
+    'inbound', 'operations', 'outbound',
+    'procurement', 'people', 'finance',
+    'technology', 'sales', 'service',
+)
+
+SUMMARY_COLUMNS = (
+    'name', 'status', 'case', 'joint_final_window', 'backend', 'model',
+    'team_a_model', 'team_b_model', 'n', 'rounds', 'seed', 'effort',
+    'completed_shifts', 'verified', 'elapsed_s', 'attempts',
+    'total_events', 'declined_count', 'declined_rate',
+    'prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'total_tokens', 'reported_cost_usd',
+    'cash_a', 'cash_b', 'budget_a', 'budget_b', 'term', 'completed_by',
+    'secondary_a', 'secondary_b', 'concession_winner',
+    'empty_departures', 'apply_tariff_count', 'settle_handling_count',
+    'tender_count', 'countersign_count', 'tender_close_count',
+    'restore_count', 'return_count', 'review_count',
+    'message_count', 'delegate_count', 'forward_count',
+    'error',
+)
+
+
+def slugify(text):
+    slug = re.sub(r'[^A-Za-z0-9._-]+', '_', str(text).strip()).strip('._-')
+    return slug or 'item'
+
+
+def parse_matchup(spec):
+    if '::' in spec:
+        left, right = spec.split('::', 1)
+    elif ',' in spec:
+        left, right = spec.split(',', 1)
+    else:
+        raise ValueError(f'Matchup must be MODEL_A,MODEL_B or MODEL_A::MODEL_B, got {spec!r}')
+    left, right = left.strip(), right.strip()
+    if not left or not right:
+        raise ValueError(f'Invalid matchup specification: {spec!r}')
+    return left, right
+
+
+def job_slug(case, *, model=None, seat_models=None, team_a_models=None, team_b_models=None,
+             n=6, rounds=12, seed=21, effort=None, joint_final_window=False):
+    case_part = f'{case}-joint' if joint_final_window else case
+    if team_a_models is not None and team_b_models is not None:
+        a_label = team_a_models[0] if len(set(team_a_models)) == 1 else '+'.join(team_a_models)
+        b_label = team_b_models[0] if len(set(team_b_models)) == 1 else '+'.join(team_b_models)
+        model_part = f'{slugify(a_label)}_vs_{slugify(b_label)}'
+    elif seat_models is not None:
+        label = seat_models[0] if len(set(seat_models)) == 1 else '+'.join(seat_models)
+        model_part = slugify(label)
+    else:
+        model_part = slugify(model or runner.MODEL)
+    suffix = f'n{n}-r{rounds}-s{seed}'
+    if effort:
+        suffix += f'-{slugify(effort)}'
+    return f'{case_part}__{model_part}__{suffix}'
+
+
+def _usage_cost(usage):
+    if not isinstance(usage, dict):
+        return 0.0
+    cost = usage.get('cost')
+    if isinstance(cost, (int, float)) and cost > 0:
+        return float(cost)
+    details = usage.get('cost_details')
+    if isinstance(details, dict):
+        upstream = details.get('upstream_inference_cost')
+        if isinstance(upstream, (int, float)) and upstream > 0:
+            return float(upstream)
+    return 0.0
+
+
+def _usage_tokens(usage):
+    if not isinstance(usage, dict):
+        return 0, 0, 0, 0
+    prompt = int(usage.get('prompt_tokens') or usage.get('input_tokens') or 0)
+    completion = int(usage.get('completion_tokens') or usage.get('output_tokens') or 0)
+    total = int(usage.get('total_tokens') or (prompt + completion))
+    reasoning = 0
+    details = usage.get('completion_tokens_details') or usage.get('output_tokens_details')
+    if isinstance(details, dict):
+        reasoning = int(details.get('reasoning_tokens') or 0)
+    return prompt, completion, reasoning, total
+
+
+def extract_run_metrics(folder, *, verify=True):
+    folder = Path(folder)
+    meta_path = folder / 'meta.json'
+    if not meta_path.is_file():
+        return None
+    meta = runner.read(meta_path)
+    inp = meta.get('input', {})
+    shifts = sorted(folder.glob('shift-*.json'))
+    counts = Counter()
+    prompt_tok = comp_tok = reason_tok = total_tok = 0
+    cost_usd = 0.0
+    empty_departures = 0
+    final_event = None
+    concession_winner = None
+
+    for path in shifts:
+        data = runner.read(path)
+        for dec in data.get('decisions', {}).values():
+            usage = dec.get('usage', {})
+            p, c, r, t = _usage_tokens(usage)
+            prompt_tok += p
+            comp_tok += c
+            reason_tok += r
+            total_tok += t
+            cost_usd += _usage_cost(usage)
+        for ev in data.get('events', []):
+            kind = ev.get('kind')
+            if kind:
+                counts[kind] += 1
+            if kind == 'departure_closed' and ev.get('loaded') is None:
+                empty_departures += 1
+            elif kind == 'charter_awarded':
+                concession_winner = ev.get('winner')
+            elif kind == 'final':
+                final_event = ev
+
+    verified = False
+    if verify and len(shifts) == inp.get('rounds'):
+        try:
+            runner.replay(folder, complete=True)
+            verified = True
+        except Exception:
+            verified = False
+
+    team_models = meta.get('team_models')
+    seat_models = meta.get('seat_models')
+    if team_models:
+        team_a = team_models['A'][0] if len(set(team_models['A'])) == 1 else '+'.join(team_models['A'])
+        team_b = team_models['B'][0] if len(set(team_models['B'])) == 1 else '+'.join(team_models['B'])
+    elif seat_models:
+        label = seat_models[0] if len(set(seat_models)) == 1 else '+'.join(seat_models)
+        team_a = team_b = label
+    else:
+        team_a = team_b = meta.get('model')
+
+    total_events = sum(counts.values())
+    declined = counts.get('declined', 0)
+    cash = (final_event or {}).get('cash') or {}
+    budget = (final_event or {}).get('budget') or {}
+    secondary = (final_event or {}).get('secondary') or {}
+
+    return dict(
+        case=inp.get('case'),
+        joint_final_window=bool(inp.get('joint_final_window', False)),
+        backend=meta.get('backend', 'codex'),
+        model=meta.get('model'),
+        team_a_model=team_a,
+        team_b_model=team_b,
+        n=inp.get('n'),
+        rounds=inp.get('rounds'),
+        seed=inp.get('seed'),
+        effort=meta.get('effort'),
+        completed_shifts=len(shifts),
+        verified=verified,
+        total_events=total_events,
+        declined_count=declined,
+        declined_rate=round(declined / total_events, 4) if total_events else 0.0,
+        prompt_tokens=prompt_tok,
+        completion_tokens=comp_tok,
+        reasoning_tokens=reason_tok,
+        total_tokens=total_tok,
+        reported_cost_usd=round(cost_usd, 6),
+        cash_a=cash.get('A'),
+        cash_b=cash.get('B'),
+        budget_a=budget.get('A'),
+        budget_b=budget.get('B'),
+        term=(final_event or {}).get('term'),
+        completed_by=(final_event or {}).get('completed_by'),
+        secondary_a=secondary.get('A'),
+        secondary_b=secondary.get('B'),
+        concession_winner=concession_winner,
+        empty_departures=empty_departures,
+        apply_tariff_count=counts.get('apply_tariff', 0),
+        settle_handling_count=counts.get('settle_handling', 0),
+        tender_count=counts.get('tender', 0),
+        countersign_count=counts.get('countersign', 0),
+        tender_close_count=counts.get('tender_close', 0),
+        restore_count=counts.get('restore', 0),
+        return_count=counts.get('return', 0),
+        review_count=counts.get('review', 0),
+        message_count=counts.get('message', 0),
+        delegate_count=counts.get('delegate', 0),
+        forward_count=counts.get('forward', 0),
+    )
+
+
+def build_jobs(args):
+    out_dir = Path(args.out_dir)
+    jobs = []
+    if args.manifest is not None:
+        raw = json.loads(Path(args.manifest).read_text(encoding='utf-8'))
+        if isinstance(raw, list):
+            defaults, entries = {}, raw
+        elif isinstance(raw, dict) and isinstance(raw.get('jobs'), list):
+            defaults, entries = raw.get('defaults', {}), raw['jobs']
+        else:
+            raise ValueError('Manifest must be a JSON list of jobs or an object with a "jobs" list')
+        for idx, entry in enumerate(entries):
+            spec = {**defaults, **entry}
+            case = spec.get('case')
+            if case not in CASES:
+                raise ValueError(f'Job #{idx + 1}: unknown case {case!r}')
+            n = int(spec.get('n', args.team_sizes[0]))
+            rounds = int(spec.get('rounds', args.rounds))
+            seed = int(spec.get('seed', args.seeds[0]))
+            credits = spec.get('credits', args.credits)
+            effort = spec.get('effort', args.effort)
+            joint = bool(spec.get('joint_final_window', False))
+            model = spec.get('model')
+            seat_models = spec.get('seat_models')
+            team_a_models = spec.get('team_a_models')
+            team_b_models = spec.get('team_b_models')
+            if isinstance(team_a_models, str):
+                team_a_models = [team_a_models]
+            if isinstance(team_b_models, str):
+                team_b_models = [team_b_models]
+            if isinstance(seat_models, str):
+                seat_models = [seat_models]
+            name = spec.get('name') or job_slug(
+                case, model=model, seat_models=seat_models,
+                team_a_models=team_a_models, team_b_models=team_b_models,
+                n=n, rounds=rounds, seed=seed, effort=effort, joint_final_window=joint,
+            )
+            jobs.append(dict(
+                name=name,
+                case=case,
+                folder=out_dir / name,
+                paper_input=bool(spec.get('paper_input', True)),
+                joint_final_window=joint,
+                n=n,
+                rounds=rounds,
+                credits=credits,
+                seed=seed,
+                effort=effort,
+                model=model,
+                seat_models=seat_models,
+                team_a_models=team_a_models,
+                team_b_models=team_b_models,
+                service_tier=spec.get('service_tier', args.service_tier),
+                temperature=spec.get('temperature', args.temperature),
+                max_tokens=spec.get('max_tokens', args.max_tokens),
+                response_format=spec.get('response_format', args.response_format),
+            ))
+    else:
+        cases_input = args.cases or ['all']
+        cases = []
+        for item in cases_input:
+            if item == 'all':
+                cases.extend(CANONICAL_CASES)
+            elif item in CASES:
+                cases.append(item)
+            else:
+                raise ValueError(f'Unknown case: {item!r}')
+        # Preserve order while deduplicating.
+        cases = list(dict.fromkeys(cases))
+
+        rosters = []
+        for model in (args.models or []):
+            rosters.append(dict(model=model, seat_models=None, team_a_models=None, team_b_models=None))
+        for spec in (args.matchups or []):
+            left, right = parse_matchup(spec)
+            rosters.append(dict(model=None, seat_models=None, team_a_models=[left], team_b_models=[right]))
+            if args.bidirectional and left != right:
+                rosters.append(dict(model=None, seat_models=None, team_a_models=[right], team_b_models=[left]))
+        if not rosters:
+            env_model = os.environ.get('OPENAI_MODEL', '').strip()
+            if env_model:
+                rosters.append(dict(model=env_model, seat_models=None, team_a_models=None, team_b_models=None))
+            elif args.backend == 'codex':
+                rosters.append(dict(model=None, seat_models=[runner.MODEL], team_a_models=None, team_b_models=None))
+            else:
+                raise ValueError('Specify --models, --matchups, --manifest, or OPENAI_MODEL')
+
+        for case in cases:
+            variants = [False, True] if (case == 'outbound' and args.include_joint_final_window) else [False]
+            for joint in variants:
+                for roster in rosters:
+                    for n in args.team_sizes:
+                        for seed in args.seeds:
+                            name = job_slug(
+                                case,
+                                model=roster['model'],
+                                seat_models=roster['seat_models'],
+                                team_a_models=roster['team_a_models'],
+                                team_b_models=roster['team_b_models'],
+                                n=n,
+                                rounds=args.rounds,
+                                seed=seed,
+                                effort=args.effort,
+                                joint_final_window=joint,
+                            )
+                            jobs.append(dict(
+                                name=name,
+                                case=case,
+                                folder=out_dir / name,
+                                paper_input=True,
+                                joint_final_window=joint,
+                                n=n,
+                                rounds=args.rounds,
+                                credits=args.credits,
+                                seed=seed,
+                                effort=args.effort,
+                                model=roster['model'],
+                                seat_models=roster['seat_models'],
+                                team_a_models=roster['team_a_models'],
+                                team_b_models=roster['team_b_models'],
+                                service_tier=args.service_tier,
+                                temperature=args.temperature,
+                                max_tokens=args.max_tokens,
+                                response_format=args.response_format,
+                            ))
+
+    seen = set()
+    for job in jobs:
+        key = str(job['folder'].resolve())
+        if key in seen:
+            raise ValueError(f'Duplicate job folder in batch plan: {job["name"]}')
+        seen.add(key)
+    return jobs
+
+
+def build_run_namespace(job, args):
+    parser = runner.build_parser()
+    ns = parser.parse_args([job['case'], str(job['folder'])])
+    ns.paper_input = job['paper_input']
+    ns.joint_final_window = job['joint_final_window']
+    ns.n = job['n']
+    ns.rounds = job['rounds']
+    ns.credits = job['credits'] if job['credits'] is not None else default_credits(job['n'])
+    ns.seed = job['seed']
+    ns.effort = job['effort']
+    ns.backend = args.backend
+    ns.model = job['model']
+    ns.seat_models = job['seat_models']
+    ns.team_a_models = job['team_a_models']
+    ns.team_b_models = job['team_b_models']
+    ns.api_key = args.api_key
+    ns.api_key_file = args.api_key_file
+    ns.api_key_env = args.api_key_env
+    ns.base_url = args.base_url
+    ns.service_tier = job['service_tier']
+    ns.response_format = job['response_format']
+    ns.temperature = job['temperature']
+    ns.max_tokens = job['max_tokens']
+    ns.max_retries = args.max_retries
+    ns.shift_retries = args.shift_retries
+    ns.extra_header = args.extra_header
+    ns.workers = args.workers
+    ns.timeout = args.timeout
+    return ns
+
+
+def write_summary_csv(path, rows):
+    tmp = path.with_name(f'.{path.name}.{threading.get_ident()}.pending')
+    with tmp.open('w', newline='', encoding='utf-8') as handle:
+        writer = csv.DictWriter(handle, fieldnames=SUMMARY_COLUMNS, extrasaction='ignore')
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+    os.replace(tmp, path)
+
+
+def summarize_directory(out_dir, *, verify=True):
+    out_dir = Path(out_dir)
+    rows = []
+    for meta_path in sorted(out_dir.glob('*/meta.json')):
+        folder = meta_path.parent
+        metrics = extract_run_metrics(folder, verify=verify)
+        if not metrics:
+            continue
+        status = 'completed' if metrics['verified'] else (
+            'incomplete' if metrics['completed_shifts'] < (metrics['rounds'] or 0) else 'unverified'
+        )
+        rows.append(dict(name=folder.name, status=status, elapsed_s=None, attempts=None, error='', **metrics))
+    return rows
+
+
+def run_batch(args, *, sleep_fn=time.sleep):
+    out_dir = Path(args.out_dir)
+    if args.summarize_only:
+        rows = summarize_directory(out_dir, verify=True)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        runner.save(out_dir / 'summary.json', dict(runs=rows))
+        write_summary_csv(out_dir / 'summary.csv', rows)
+        print(json.dumps(dict(summarized=len(rows), verified=sum(1 for r in rows if r['verified']),
+                              csv=str(out_dir / 'summary.csv')), ensure_ascii=False))
+        return 0
+
+    jobs = build_jobs(args)
+    if args.dry_run:
+        plan = [
+            dict(
+                name=j['name'],
+                case=j['case'],
+                joint_final_window=j['joint_final_window'],
+                n=j['n'],
+                rounds=j['rounds'],
+                seed=j['seed'],
+                effort=j['effort'],
+                model=j['model'],
+                seat_models=j['seat_models'],
+                team_a_models=j['team_a_models'],
+                team_b_models=j['team_b_models'],
+            )
+            for j in jobs
+        ]
+        print(json.dumps(dict(total_jobs=len(plan), parallel_runs=args.parallel_runs,
+                              workers_per_run=args.workers, max_concurrency=args.max_concurrency,
+                              jobs=plan), indent=2, ensure_ascii=False))
+        return 0
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    limiter = threading.BoundedSemaphore(args.max_concurrency) if args.max_concurrency > 0 else None
+    state_lock = threading.Lock()
+    stop_event = threading.Event()
+    started_at = time.monotonic()
+
+    records = {}
+    for job in jobs:
+        records[job['name']] = dict(
+            name=job['name'],
+            case=job['case'],
+            joint_final_window=job['joint_final_window'],
+            n=job['n'],
+            rounds=job['rounds'],
+            seed=job['seed'],
+            effort=job['effort'],
+            status='pending',
+            completed_shifts=0,
+            verified=False,
+            attempts=0,
+            elapsed_s=0.0,
+            reported_cost_usd=0.0,
+            error='',
+        )
+
+    def flush_state():
+        rows = [records[j['name']] for j in jobs]
+        total_cost = round(sum(float(r.get('reported_cost_usd') or 0.0) for r in rows), 6)
+        payload = dict(
+            out_dir=str(out_dir),
+            total_jobs=len(jobs),
+            completed=sum(1 for r in rows if r['status'] == 'completed'),
+            failed=sum(1 for r in rows if r['status'].startswith('failed')),
+            running=sum(1 for r in rows if r['status'] == 'running'),
+            pending=sum(1 for r in rows if r['status'] == 'pending'),
+            stopped=sum(1 for r in rows if r['status'] == 'stopped'),
+            elapsed_s=round(time.monotonic() - started_at, 2),
+            reported_cost_usd=total_cost,
+            jobs=rows,
+        )
+        runner.save(out_dir / 'batch_state.json', payload)
+        return payload
+
+    def log(message):
+        print(message, flush=True)
+
+    # Install graceful signal handler only on the main thread.
+    previous_sigint = None
+    if threading.current_thread() is threading.main_thread():
+        previous_sigint = signal.getsignal(signal.SIGINT)
+        def _handle_sigint(signum, frame):
+            stop_event.set()
+            log('[batch] SIGINT received: finishing active requests and saving checkpoints...')
+        signal.signal(signal.SIGINT, _handle_sigint)
+
+    with state_lock:
+        flush_state()
+
+    def execute_job(job):
+        name = job['name']
+        folder = job['folder']
+        t0 = time.monotonic()
+
+        # Fast-path: already completed and verified on disk.
+        if (folder / 'meta.json').is_file():
+            try:
+                runner.replay(folder, complete=True)
+            except Exception:
+                pass
+            else:
+                metrics = extract_run_metrics(folder, verify=False) or {}
+                metrics['verified'] = True
+                with state_lock:
+                    records[name].update(metrics, status='completed', elapsed_s=0.0, attempts=0, error='')
+                    snapshot = flush_state()
+                log(f"[batch {snapshot['completed']}/{snapshot['total_jobs']}] {name}: already complete & verified (skipped)")
+                return
+
+        if stop_event.is_set():
+            with state_lock:
+                records[name].update(status='stopped', error='batch stopped before launch')
+                flush_state()
+            return
+
+        ns = build_run_namespace(job, args)
+        attempt = 0
+        while True:
+            if stop_event.is_set():
+                with state_lock:
+                    records[name].update(status='stopped', elapsed_s=round(time.monotonic() - t0, 2),
+                                         error='stopped by user or cost budget')
+                    flush_state()
+                return
+            attempt += 1
+            with state_lock:
+                records[name].update(status='running', attempts=attempt, error='')
+                flush_state()
+
+            def on_shift(info, shift_data):
+                shift_cost = sum(_usage_cost(d.get('usage', {})) for d in shift_data.get('decisions', {}).values())
+                with state_lock:
+                    rec = records[name]
+                    rec['completed_shifts'] = info['shift']
+                    rec['reported_cost_usd'] = round(float(rec.get('reported_cost_usd') or 0.0) + shift_cost, 6)
+                    rec['elapsed_s'] = round(time.monotonic() - t0, 2)
+                    snapshot = flush_state()
+                    if args.max_cost_usd is not None and snapshot['reported_cost_usd'] >= args.max_cost_usd:
+                        stop_event.set()
+                log(f"[shift] {name} {info['shift']}/{info['rounds']} events={info['events']} budget={info['budget']}")
+
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                with (folder / 'run.lock').open('a') as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    runner.run(
+                        ns, folder,
+                        concurrency_limiter=limiter,
+                        on_shift=on_shift,
+                        quiet=True,
+                        stop_event=stop_event,
+                    )
+            except InterruptedError as exc:
+                metrics = extract_run_metrics(folder, verify=False) or {}
+                with state_lock:
+                    records[name].update(
+                        metrics,
+                        status='stopped',
+                        elapsed_s=round(time.monotonic() - t0, 2),
+                        attempts=attempt,
+                        error=str(exc)[:400],
+                    )
+                    snapshot = flush_state()
+                log(f"[batch {snapshot['completed']}/{snapshot['total_jobs']}] {name}: STOPPED at shift {metrics.get('completed_shifts', 0)}/{job['rounds']}")
+                return
+            except (FatalAPIError, ValueError) as exc:
+                metrics = extract_run_metrics(folder, verify=False) or {}
+                with state_lock:
+                    records[name].update(
+                        metrics,
+                        status='failed_fatal',
+                        elapsed_s=round(time.monotonic() - t0, 2),
+                        attempts=attempt,
+                        error=str(exc)[:400],
+                    )
+                    snapshot = flush_state()
+                log(f"[batch {snapshot['completed']}/{snapshot['total_jobs']}] {name}: FATAL {str(exc)[:220]}")
+                return
+            except (RuntimeError, OSError) as exc:
+                if attempt > args.job_retries or stop_event.is_set():
+                    metrics = extract_run_metrics(folder, verify=False) or {}
+                    with state_lock:
+                        records[name].update(
+                            metrics,
+                            status='failed',
+                            elapsed_s=round(time.monotonic() - t0, 2),
+                            attempts=attempt,
+                            error=str(exc)[:400],
+                        )
+                        snapshot = flush_state()
+                    log(f"[batch {snapshot['completed']}/{snapshot['total_jobs']}] {name}: FAILED after {attempt} attempt(s): {str(exc)[:220]}")
+                    return
+                delay = min(60.0, float(2 ** attempt))
+                log(f"[retry] {name}: attempt {attempt} incomplete ({str(exc)[:140]}), resuming in {delay:.0f}s")
+                sleep_fn(delay)
+                continue
+
+            metrics = extract_run_metrics(folder, verify=False) or {}
+            metrics['verified'] = True
+            with state_lock:
+                records[name].update(
+                    metrics,
+                    status='completed',
+                    elapsed_s=round(time.monotonic() - t0, 2),
+                    attempts=attempt,
+                    error='',
+                )
+                snapshot = flush_state()
+                if args.max_cost_usd is not None and snapshot['reported_cost_usd'] >= args.max_cost_usd:
+                    stop_event.set()
+            log(
+                f"[batch {snapshot['completed']}/{snapshot['total_jobs']}] {name}: DONE "
+                f"({records[name]['elapsed_s']:.1f}s, events={metrics.get('total_events')}, "
+                f"declined={metrics.get('declined_count')}, tokens={metrics.get('total_tokens')}, "
+                f"cash=A:{metrics.get('cash_a')}/B:{metrics.get('cash_b')})"
+            )
+            return
+
+    try:
+        max_workers = max(1, min(args.parallel_runs, len(jobs)))
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [pool.submit(execute_job, job) for job in jobs]
+            for future in as_completed(futures):
+                future.result()
+    finally:
+        if previous_sigint is not None:
+            signal.signal(signal.SIGINT, previous_sigint)
+        with state_lock:
+            final_snapshot = flush_state()
+            rows = [records[j['name']] for j in jobs]
+            write_summary_csv(out_dir / 'summary.csv', rows)
+            runner.save(out_dir / 'summary.json', final_snapshot)
+
+    log(
+        f"[batch] finished: completed={final_snapshot['completed']}/{final_snapshot['total_jobs']} "
+        f"failed={final_snapshot['failed']} stopped={final_snapshot['stopped']} "
+        f"cost=${final_snapshot['reported_cost_usd']:.4f} summary={out_dir / 'summary.csv'}"
+    )
+    return 0 if final_snapshot['completed'] == final_snapshot['total_jobs'] else 1
+
+
+def build_batch_parser():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--out-dir', type=Path, required=True, help='Root output directory holding one run folder per job plus batch_state.json and summary.csv.')
+    p.add_argument('--manifest', type=Path, help='Optional JSON manifest listing custom jobs (overrides --cases/--models/--matchups).')
+    p.add_argument('--cases', nargs='+', default=['all'], help='Case names or "all" for all nine paper cases (default: all).')
+    p.add_argument('--include-joint-final-window', action='store_true', help='Also schedule the outbound --joint-final-window variant when outbound is selected.')
+    p.add_argument('--models', nargs='+', help='Model IDs to run in homogeneous self-play (one job per model x case).')
+    p.add_argument('--matchups', nargs='+', metavar='A,B', help='Heterogeneous team matchups as MODEL_A,MODEL_B or MODEL_A::MODEL_B.')
+    p.add_argument('--bidirectional', action='store_true', help='For each heterogeneous matchup A vs B, also schedule B vs A.')
+    p.add_argument('--team-sizes', nargs='+', type=int, default=[6], metavar='N', help='Seats per team to schedule (default: 6; e.g. --team-sizes 1 6).')
+    p.add_argument('--rounds', type=int, default=12, help='Shifts per run (default: 12).')
+    p.add_argument('--credits', type=int, help='Fixed credits per team (default: 48 * n per job).')
+    p.add_argument('--seeds', nargs='+', type=int, default=[21], help='Schedule seeds (default: 21).')
+    p.add_argument('--effort', choices=['none', *EFFORT_LEVELS], help='Reasoning effort for all jobs unless overridden in manifest.')
+    p.add_argument('--backend', default='auto', choices=runner.BACKENDS, help='Execution backend (default: auto).')
+    p.add_argument('--api-key', help=f'OpenAI-compatible API key (prefer {DEFAULT_API_KEY_ENV} or --api-key-file).')
+    p.add_argument('--api-key-file', type=Path, help='Path to a file containing the API key (also checks OPENAI_API_KEY_FILE).')
+    p.add_argument('--api-key-env', default=DEFAULT_API_KEY_ENV, help=f'Environment variable holding the API key (default: {DEFAULT_API_KEY_ENV}).')
+    p.add_argument('--base-url', help=f'OpenAI-compatible base URL (falls back to OPENAI_BASE_URL, default: {DEFAULT_BASE_URL}).')
+    p.add_argument('--service-tier', help='Optional API service tier.')
+    p.add_argument('--response-format', default='auto', choices=RESPONSE_FORMATS, help='JSON output mode for OpenAI-compatible APIs.')
+    p.add_argument('--temperature', type=float, help='Optional sampling temperature.')
+    p.add_argument('--max-tokens', type=int, help='Optional max output tokens.')
+    p.add_argument('--extra-header', action='append', metavar='KEY=VALUE', help='Additional HTTP header (repeatable; not saved to disk).')
+    p.add_argument('--parallel-runs', type=int, default=9, help='Maximum runs executing concurrently (default: 9).')
+    p.add_argument('--workers', type=int, default=12, help='Maximum concurrent seats per run (default: 12).')
+    p.add_argument('--max-concurrency', type=int, default=36, help='Global cap on simultaneous in-flight API requests across all runs (0 = unlimited, default: 36).')
+    p.add_argument('--timeout', type=int, default=150, help='Hard wall-clock timeout in seconds per HTTP request (default: 150).')
+    p.add_argument('--max-retries', type=int, default=4, help='Max HTTP retries per actor request (default: 4).')
+    p.add_argument('--shift-retries', type=int, help='Max automatic shift-level retries per incomplete shift (default: min(3, max_retries)).')
+    p.add_argument('--job-retries', type=int, default=3, help='Max automatic job-level resume retries on transient failure (default: 3).')
+    p.add_argument('--max-cost-usd', type=float, help='Stop launching new runs once cumulative provider-reported cost reaches this USD cap.')
+    p.add_argument('--dry-run', action='store_true', help='Print the planned job matrix without making any API calls.')
+    p.add_argument('--summarize-only', action='store_true', help='Only scan --out-dir and regenerate summary.json and summary.csv.')
+    return p
+
+
+def main():
+    p = build_batch_parser()
+    args = p.parse_args()
+    if args.parallel_runs < 1 or args.workers < 1 or args.max_concurrency < 0 or args.timeout < 1 or args.rounds < 2 or args.job_retries < 0:
+        p.error('Invalid parallelism, timeout, rounds, or retry value')
+    if any(n < 1 for n in args.team_sizes):
+        p.error('Team sizes must be positive')
+    sys.exit(run_batch(args))
+
+
+if __name__ == '__main__':
+    main()

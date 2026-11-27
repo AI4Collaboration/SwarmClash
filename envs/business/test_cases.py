@@ -111,7 +111,7 @@ class BusinessCases(unittest.TestCase):
             argv = ['run.py', 'inbound', tmp, '--n', '2', '--rounds', '2',
                     '--seed', '21', '--staggered-offices']
             clean_env = {k: v for k, v in os.environ.items()
-                         if k not in ('OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_MODEL')}
+                         if k not in ('OPENAI_API_KEY', 'OPENAI_API_KEY_FILE', 'OPENAI_BASE_URL', 'OPENAI_MODEL')}
             with patch.dict(os.environ, clean_env, clear=True), patch('run.invoke', side_effect=desk), \
                     patch('sys.argv', argv), redirect_stdout(StringIO()):
                 with self.assertRaisesRegex(RuntimeError, 'interrupted test transport'):
@@ -2721,7 +2721,7 @@ class BusinessCases(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             argv=['run.py','sales',temp,'--n','2','--rounds','2']
             clean_env={k:v for k,v in os.environ.items()
-                       if k not in ('OPENAI_API_KEY','OPENAI_BASE_URL','OPENAI_MODEL')}
+                       if k not in ('OPENAI_API_KEY','OPENAI_API_KEY_FILE','OPENAI_BASE_URL','OPENAI_MODEL')}
             with patch.dict(os.environ,clean_env,clear=True),patch('sys.argv',argv), \
                     patch('builtins.print'),patch.object(Ledger,'view',view), \
                     patch.object(run,'invoke',side_effect=desk_reply):

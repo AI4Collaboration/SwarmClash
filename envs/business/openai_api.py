@@ -1,5 +1,6 @@
 """Zero-dependency OpenAI-compatible Chat Completions client for business desks."""
 
+from contextlib import nullcontext
 import http.client
 import json
 import os
@@ -16,8 +17,14 @@ import uuid
 DEFAULT_BASE_URL = 'https://api.openai.com/v1'
 DEFAULT_API_KEY_ENV = 'OPENAI_API_KEY'
 RESPONSE_FORMATS = ('auto', 'json_schema', 'json_object', 'none')
+EFFORT_LEVELS = ('minimal', 'low', 'medium', 'high', 'xhigh')
 RETRIABLE_STATUSES = {408, 409, 429, 500, 502, 503, 504}
+FATAL_STATUSES = {400, 401, 403, 404, 405, 422}
 FENCE_RE = re.compile(r'^\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*$', re.DOTALL | re.IGNORECASE)
+
+
+class FatalAPIError(RuntimeError):
+    """Non-retriable OpenAI-compatible API error (auth, missing model, policy refusal, invalid request)."""
 
 _CAP_LOCK = threading.Lock()
 _CAPABILITIES = {}
@@ -200,6 +207,26 @@ def _retry_delay(attempt, retry_after, timeout):
     return min(30.0, (2 ** attempt) + random.uniform(0.0, 0.5))
 
 
+def _read_with_deadline(response, deadline, timeout):
+    chunks = []
+    sock = getattr(getattr(getattr(response, 'fp', None), 'raw', None), '_sock', None)
+    reader = getattr(response, 'read1', response.read)
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f'request exceeded wall-clock timeout of {timeout}s')
+        if sock is not None:
+            try:
+                sock.settimeout(max(0.05, remaining))
+            except (AttributeError, OSError):
+                pass
+        chunk = reader(8192)
+        if not chunk:
+            break
+        chunks.append(chunk)
+    return b''.join(chunks).decode('utf-8', errors='replace')
+
+
 def _build_payload(model, role, schema, packet, *, effort, service_tier, response_format, temperature, max_tokens, caps):
     if response_format == 'auto':
         effective_format = caps.get('response_format', 'json_schema')
@@ -211,14 +238,15 @@ def _build_payload(model, role, schema, packet, *, effort, service_tier, respons
     elif effective_format == 'json_object':
         system_prompt = (
             role
-            + '\nReturn only a JSON object matching this JSON Schema:\n'
+            + '\nReturn only a JSON object matching this JSON Schema '
+            + '(use [] for empty to/refs arrays and "" for empty note, never null):\n'
             + json.dumps(schema, separators=(',', ':'))
         )
     else:
         system_prompt = (
             role
             + '\nReturn only a raw JSON object with no markdown fences or extra text, '
-            + 'matching this JSON Schema:\n'
+            + 'matching this JSON Schema (use [] for empty to/refs arrays and "" for empty note, never null):\n'
             + json.dumps(schema, separators=(',', ':'))
         )
 
@@ -241,7 +269,7 @@ def _build_payload(model, role, schema, packet, *, effort, service_tier, respons
     elif effective_format == 'json_object':
         payload['response_format'] = {'type': 'json_object'}
 
-    if effort in ('low', 'medium', 'high') and not caps.get('no_reasoning_effort'):
+    if effort in EFFORT_LEVELS and not caps.get('no_reasoning_effort'):
         payload['reasoning_effort'] = effort
     if service_tier is not None and not caps.get('no_service_tier'):
         payload['service_tier'] = service_tier
@@ -271,6 +299,7 @@ def invoke_chat_completion(
     max_tokens=None,
     max_retries=4,
     extra_headers=None,
+    concurrency_limiter=None,
     sleep_fn=time.sleep,
 ):
     if response_format not in RESPONSE_FORMATS:
@@ -278,7 +307,7 @@ def invoke_chat_completion(
     endpoint = chat_completions_url(base_url)
     host = urllib.parse.urlsplit(endpoint).hostname or ''
     if not api_key and host == 'api.openai.com':
-        raise RuntimeError(f'{actor}: missing API key (set {DEFAULT_API_KEY_ENV} or pass --api-key)')
+        raise FatalAPIError(f'{actor}: missing API key (set {DEFAULT_API_KEY_ENV} or pass --api-key)')
 
     headers = {
         'Content-Type': 'application/json',
@@ -311,10 +340,13 @@ def invoke_chat_completion(
         )
         body_bytes = json.dumps(payload, ensure_ascii=False).encode('utf-8')
         request = urllib.request.Request(endpoint, data=body_bytes, headers=headers, method='POST')
+        gate = concurrency_limiter if concurrency_limiter is not None else nullcontext()
 
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                raw_response = response.read().decode('utf-8', errors='replace')
+            with gate:
+                deadline = time.monotonic() + float(timeout)
+                with urllib.request.urlopen(request, timeout=timeout) as response:
+                    raw_response = _read_with_deadline(response, deadline, timeout)
         except urllib.error.HTTPError as exc:
             err_body = ''
             try:
@@ -332,7 +364,8 @@ def invoke_chat_completion(
                 sleep_fn(_retry_delay(transient_attempt, retry_after, timeout))
                 transient_attempt += 1
                 continue
-            raise RuntimeError(f'{actor}: HTTP {exc.code} {err_clean[-350:]}') from None
+            err_cls = FatalAPIError if exc.code in FATAL_STATUSES else RuntimeError
+            raise err_cls(f'{actor}: HTTP {exc.code} {err_clean[-350:]}') from None
         except (urllib.error.URLError, TimeoutError, socket.timeout, http.client.HTTPException, ConnectionError) as exc:
             if transient_attempt < max_retries:
                 sleep_fn(_retry_delay(transient_attempt, None, timeout))
@@ -362,7 +395,8 @@ def invoke_chat_completion(
                 sleep_fn(_retry_delay(transient_attempt, None, timeout))
                 transient_attempt += 1
                 continue
-            raise RuntimeError(f'{actor}: provider error {err_str[-350:]}')
+            err_cls = RuntimeError if retriable else FatalAPIError
+            raise err_cls(f'{actor}: provider error {err_str[-350:]}')
 
         choices = data.get('choices') if isinstance(data, dict) else None
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
@@ -378,7 +412,9 @@ def invoke_chat_completion(
             raw_answer, _ = extract_json_reply(text)
         except ValueError as exc:
             msg = str(exc)
-            if not msg.startswith('provider_refusal:') and format_attempt < max_format_retries:
+            if msg.startswith('provider_refusal:'):
+                raise FatalAPIError(f'{actor}: {msg}') from None
+            if format_attempt < max_format_retries:
                 format_attempt += 1
                 continue
             finish = choice.get('finish_reason')

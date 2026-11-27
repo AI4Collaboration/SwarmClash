@@ -1,0 +1,311 @@
+import csv
+import json
+import os
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
+
+import batch
+import openai_api
+import run
+from test_openai_api import MockOpenAIServer
+
+
+class TrickleServer:
+    """HTTP server that trickles whitespace keepalive bytes to test hard wall-clock deadlines."""
+
+    def __init__(self, duration_s=2.0, interval_s=0.15):
+        self.duration_s = duration_s
+        self.interval_s = interval_s
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get('Content-Length', '0'))
+                if length:
+                    self.rfile.read(length)
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                deadline = time.monotonic() + outer.duration_s
+                try:
+                    while time.monotonic() < deadline:
+                        self.wfile.write(b' ')
+                        self.wfile.flush()
+                        time.sleep(outer.interval_s)
+                    self.wfile.write(b'{"id":"late","choices":[{"message":{"content":"{\\"actions\\":[]}"}}]}')
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    return
+
+            def log_message(self, format, *args):
+                return
+
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        host, port = self.server.server_address
+        self.base_url = f'http://{host}:{port}/v1'
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+
+class BatchAndResilienceTests(unittest.TestCase):
+    def setUp(self):
+        openai_api.clear_capability_cache()
+
+    def tearDown(self):
+        openai_api.clear_capability_cache()
+
+    def test_wall_clock_timeout_breaks_keepalive_trickle(self):
+        with TrickleServer(duration_s=2.5, interval_s=0.1) as server:
+            t0 = time.monotonic()
+            with self.assertRaisesRegex(RuntimeError, 'request failed'):
+                openai_api.invoke_chat_completion(
+                    'A1', {'shift': 1}, run.ROLE, run.SCHEMA,
+                    model='slow-model', digest_fn=run.digest,
+                    base_url=server.base_url, timeout=0.4, max_retries=0,
+                    sleep_fn=lambda _: None,
+                )
+            elapsed = time.monotonic() - t0
+            self.assertLess(elapsed, 1.5)
+
+    def test_shift_level_auto_retry_and_api_key_file(self):
+        secret = 'sk-from-key-file-555'
+        calls = {}
+        lock = threading.Lock()
+
+        def handler(index, path, headers, body):
+            self.assertEqual(headers.get('authorization'), f'Bearer {secret}')
+            packet = json.loads(body['messages'][1]['content'])
+            key = (packet['shift'], packet['desk'])
+            with lock:
+                n = calls.get(key, 0) + 1
+                calls[key] = n
+            if key == (1, 'B1') and n == 1:
+                return 503, {}, {'error': {'message': 'transient overload'}}
+            return 200, {}, {
+                'id': f'id-{index}',
+                'choices': [{'message': {'role': 'assistant', 'content': '{"actions": []}'}}],
+                'usage': {'prompt_tokens': 20, 'completion_tokens': 5, 'total_tokens': 25},
+            }
+
+        with MockOpenAIServer(handler) as server, tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            key_file = root / 'openrouter.key'
+            key_file.write_text(secret + '\n', encoding='utf-8')
+            folder = root / 'run-1'
+            clean_env = {k: v for k, v in os.environ.items()
+                         if k not in ('OPENAI_API_KEY', 'OPENAI_API_KEY_FILE', 'OPENAI_BASE_URL', 'OPENAI_MODEL')}
+            # max-retries=0 disables HTTP retries, but shift-retries=1 auto-resumes only B1.
+            argv = [
+                'run.py', 'finance', str(folder), '--paper-input',
+                '--n', '2', '--rounds', '2', '--workers', '4',
+                '--api-key-file', str(key_file), '--base-url', server.base_url,
+                '--model', 'glm/test', '--max-retries', '0', '--shift-retries', '1',
+            ]
+            with patch.dict(os.environ, clean_env, clear=True), patch('sys.argv', argv), \
+                    patch('run.time.sleep'), redirect_stdout(StringIO()):
+                run.main()
+
+            self.assertEqual(calls[(1, 'A1')], 1)
+            self.assertEqual(calls[(1, 'A2')], 1)
+            self.assertEqual(calls[(1, 'B2')], 1)
+            self.assertEqual(calls[(1, 'B1')], 2)
+            self.assertEqual(run.replay(folder).case_id, 'finance')
+            for file in folder.rglob('*.json'):
+                self.assertNotIn(secret, file.read_text())
+
+    def test_batch_parallel_global_concurrency_resume_and_fatal_isolation(self):
+        active = 0
+        peak_active = 0
+        lock = threading.Lock()
+        fail_once = {'done': False}
+
+        def handler(index, path, headers, body):
+            nonlocal active, peak_active
+            with lock:
+                active += 1
+                peak_active = max(peak_active, active)
+            try:
+                time.sleep(0.03)
+                model = body['model']
+                if model == 'bad/model':
+                    return 404, {}, {'error': {'message': 'model not found'}}
+                packet = json.loads(body['messages'][1]['content'])
+                with lock:
+                    if model == 'good/model' and packet['shift'] == 1 and packet['desk'] == 'A1' and not fail_once['done']:
+                        fail_once['done'] = True
+                        return 503, {}, {'error': {'message': 'one-time hiccup'}}
+                return 200, {}, {
+                    'id': f'batch-{index}',
+                    'model': model,
+                    'choices': [{'message': {'role': 'assistant', 'content': '{"actions": []}'}}],
+                    'usage': {
+                        'prompt_tokens': 50,
+                        'completion_tokens': 10,
+                        'total_tokens': 60,
+                        'cost': 0.001,
+                    },
+                }
+            finally:
+                with lock:
+                    active -= 1
+
+        with MockOpenAIServer(handler) as server, tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / 'exp'
+            key_file = Path(tmp) / 'key.txt'
+            key_file.write_text('sk-batch-secret', encoding='utf-8')
+            clean_env = {k: v for k, v in os.environ.items()
+                         if k not in ('OPENAI_API_KEY', 'OPENAI_API_KEY_FILE', 'OPENAI_BASE_URL', 'OPENAI_MODEL')}
+            parser = batch.build_batch_parser()
+            args = parser.parse_args([
+                '--out-dir', str(out_dir),
+                '--cases', 'finance', 'people',
+                '--models', 'good/model', 'bad/model',
+                '--team-sizes', '2',
+                '--rounds', '2',
+                '--parallel-runs', '4',
+                '--workers', '4',
+                '--max-concurrency', '3',
+                '--max-retries', '0',
+                '--shift-retries', '0',
+                '--job-retries', '1',
+                '--api-key-file', str(key_file),
+                '--base-url', server.base_url,
+            ])
+            with patch.dict(os.environ, clean_env, clear=True), redirect_stdout(StringIO()):
+                rc = batch.run_batch(args, sleep_fn=lambda _: None)
+
+            self.assertEqual(rc, 1)  # bad/model failed while good/model succeeded
+            self.assertGreaterEqual(peak_active, 2)
+            self.assertLessEqual(peak_active, 3)
+
+            state = run.read(out_dir / 'batch_state.json')
+            self.assertEqual(state['completed'], 2)
+            self.assertEqual(state['failed'], 2)
+            by_name = {row['name']: row for row in state['jobs']}
+            for row in by_name.values():
+                if 'good_model' in row['name']:
+                    self.assertEqual(row['status'], 'completed')
+                    self.assertTrue(row['verified'])
+                    self.assertEqual(row['total_tokens'], 8 * 60)
+                else:
+                    self.assertEqual(row['status'], 'failed_fatal')
+                    self.assertEqual(row['attempts'], 1)  # Fatal errors do not waste retries
+
+            # Re-running only the good/model batch skips already-completed runs with 0 new HTTP requests.
+            before_count = len(server.requests)
+            args_good = parser.parse_args([
+                '--out-dir', str(out_dir),
+                '--cases', 'finance', 'people',
+                '--models', 'good/model',
+                '--team-sizes', '2',
+                '--rounds', '2',
+                '--api-key-file', str(key_file),
+                '--base-url', server.base_url,
+            ])
+            with patch.dict(os.environ, clean_env, clear=True), redirect_stdout(StringIO()):
+                rc2 = batch.run_batch(args_good, sleep_fn=lambda _: None)
+            self.assertEqual(rc2, 0)
+            self.assertEqual(len(server.requests), before_count)
+
+            # Summary CSV and --summarize-only export cleanly and contain no secrets.
+            csv_path = out_dir / 'summary.csv'
+            self.assertTrue(csv_path.is_file())
+            self.assertNotIn('sk-batch-secret', csv_path.read_text())
+            self.assertNotIn('sk-batch-secret', (out_dir / 'batch_state.json').read_text())
+            with csv_path.open(encoding='utf-8') as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(len(rows), 2)
+            self.assertTrue(all(r['verified'] == 'True' for r in rows))
+
+            sum_args = parser.parse_args(['--out-dir', str(out_dir), '--summarize-only'])
+            buf = StringIO()
+            with redirect_stdout(buf):
+                self.assertEqual(batch.run_batch(sum_args), 0)
+            info = json.loads(buf.getvalue())
+            self.assertEqual(info['verified'], 2)
+
+    def test_matchups_bidirectional_manifest_dry_run_and_cost_cap_resume(self):
+        parser = batch.build_batch_parser()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / 'matrix'
+            args = parser.parse_args([
+                '--out-dir', str(out_dir),
+                '--cases', 'outbound',
+                '--include-joint-final-window',
+                '--matchups', 'vendor/a:v1::vendor/b:v2',
+                '--bidirectional',
+                '--team-sizes', '1', '6',
+                '--dry-run',
+            ])
+            buf = StringIO()
+            with redirect_stdout(buf):
+                self.assertEqual(batch.run_batch(args), 0)
+            plan = json.loads(buf.getvalue())
+            # 2 outbound variants * 2 directions * 2 team sizes = 8 jobs
+            self.assertEqual(plan['total_jobs'], 8)
+            self.assertEqual(plan['jobs'][0]['team_a_models'], ['vendor/a:v1'])
+            self.assertEqual(plan['jobs'][0]['team_b_models'], ['vendor/b:v2'])
+
+            # Manifest mode + cost cap stops mid-run at shift 1, then resumes to finish shift 2.
+            manifest_path = Path(tmp) / 'plan.json'
+            manifest_path.write_text(json.dumps({
+                'defaults': {'n': 1, 'rounds': 2, 'effort': 'low'},
+                'jobs': [{'name': 'custom-service', 'case': 'service', 'model': 'demo/m'}],
+            }), encoding='utf-8')
+
+            def cost_handler(index, path, headers, body):
+                return 200, {}, {
+                    'id': f'c-{index}',
+                    'choices': [{'message': {'role': 'assistant', 'content': '{"actions": []}'}}],
+                    'usage': {'prompt_tokens': 10, 'completion_tokens': 5, 'total_tokens': 15, 'cost': 0.6},
+                }
+
+            with MockOpenAIServer(cost_handler) as server:
+                cap_args = parser.parse_args([
+                    '--out-dir', str(out_dir),
+                    '--manifest', str(manifest_path),
+                    '--backend', 'openai',
+                    '--base-url', server.base_url,
+                    '--max-cost-usd', '1.0',
+                    '--parallel-runs', '1',
+                ])
+                with redirect_stdout(StringIO()):
+                    rc_stop = batch.run_batch(cap_args)
+                self.assertEqual(rc_stop, 1)
+                st = run.read(out_dir / 'batch_state.json')
+                self.assertEqual(st['stopped'], 1)
+                self.assertEqual(st['jobs'][0]['completed_shifts'], 1)
+                self.assertEqual(len(server.requests), 2)  # shift 1: A1 + B1
+
+                # Resume without cost cap finishes shift 2 with only 2 more API calls.
+                resume_args = parser.parse_args([
+                    '--out-dir', str(out_dir),
+                    '--manifest', str(manifest_path),
+                    '--backend', 'openai',
+                    '--base-url', server.base_url,
+                    '--parallel-runs', '1',
+                ])
+                with redirect_stdout(StringIO()):
+                    rc_done = batch.run_batch(resume_args)
+                self.assertEqual(rc_done, 0)
+                self.assertEqual(len(server.requests), 4)
+                self.assertEqual(run.replay(out_dir / 'custom-service').case_id, 'service')
+
+
+if __name__ == '__main__':
+    unittest.main()

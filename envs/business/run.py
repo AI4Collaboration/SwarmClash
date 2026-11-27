@@ -9,6 +9,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import fcntl
 import urllib.parse
 
@@ -18,7 +20,9 @@ from ledger import CREDITS_PER_SEAT, Ledger, default_credits
 from openai_api import (
     DEFAULT_API_KEY_ENV,
     DEFAULT_BASE_URL,
+    EFFORT_LEVELS,
     RESPONSE_FORMATS,
+    FatalAPIError,
     chat_completions_url,
     invoke_chat_completion,
     parse_extra_headers,
@@ -52,7 +56,7 @@ def digest(value):
 
 
 def save(path, value):
-    temp=path.with_suffix('.pending')
+    temp=path.with_name(f'.{path.name}.{threading.get_ident()}.pending')
     temp.write_text(json.dumps(value,ensure_ascii=False,separators=(',',':')))
     os.replace(temp,path)
 
@@ -105,6 +109,7 @@ def invoke(actor, packet, effort, timeout, model=MODEL, service_tier=None, *, ba
             max_tokens=cfg.get('max_tokens'),
             max_retries=cfg.get('max_retries', 4),
             extra_headers=cfg.get('extra_headers'),
+            concurrency_limiter=cfg.get('concurrency_limiter'),
         )
     if backend != 'codex':
         raise ValueError(f'Unknown backend: {backend!r}')
@@ -325,6 +330,21 @@ def first_separate_call(path):
                 open_sheets=[e['id'] for e in financial if e['kind']=='submit_lane_schedule'])
 
 
+def resolve_api_key(args):
+    api_key = getattr(args, 'api_key', None)
+    if api_key is not None:
+        return api_key.strip() or None
+    key_file = getattr(args, 'api_key_file', None) or os.environ.get('OPENAI_API_KEY_FILE')
+    if key_file:
+        path = Path(key_file).expanduser()
+        if not path.is_file():
+            raise ValueError(f'API key file not found: {path}')
+        return path.read_text(encoding='utf-8').strip() or None
+    key_env = getattr(args, 'api_key_env', DEFAULT_API_KEY_ENV)
+    env_val = os.environ.get(key_env)
+    return env_val.strip() if isinstance(env_val, str) and env_val.strip() else None
+
+
 def resolve_backend(args, recorded):
     backend = getattr(args, 'backend', 'auto')
     if backend != 'auto':
@@ -334,8 +354,10 @@ def resolve_backend(args, recorded):
     key_env = getattr(args, 'api_key_env', DEFAULT_API_KEY_ENV)
     if (
         getattr(args, 'api_key', None)
+        or getattr(args, 'api_key_file', None)
         or getattr(args, 'base_url', None)
         or os.environ.get(key_env)
+        or os.environ.get('OPENAI_API_KEY_FILE')
         or os.environ.get('OPENAI_BASE_URL')
         or getattr(args, 'extra_header', None)
         or getattr(args, 'response_format', 'auto') != 'auto'
@@ -375,35 +397,73 @@ def resolve_models(args, recorded, backend):
     return [MODEL] * args.n, None
 
 
-def collect_window(pool, packets, folder, r, seats, effort, timeout, service_tier, *, team_models=None, backend='codex', api_config=None):
-    decisions={};tasks={}
-    for actor,packet in packets.items():
-        path=folder/f'pending-{r:02}-{actor}.json'
-        if path.exists():
-            decisions[actor]=read(path)
-        else:
-            model=actor_model(actor,seats,team_models)
-            if backend=='codex':
-                future=pool.submit(invoke,actor,packet,effort,timeout,model,service_tier)
+def _format_actor_error(actor, message):
+    text = str(message)
+    if text.startswith(f'{actor}:') or text.startswith(f'{actor} '):
+        return text
+    return f'{actor}: {text}'
+
+
+def collect_window(
+    pool,
+    packets,
+    folder,
+    r,
+    seats,
+    effort,
+    timeout,
+    service_tier,
+    *,
+    team_models=None,
+    backend='codex',
+    api_config=None,
+    shift_retries=0,
+    sleep_fn=time.sleep,
+):
+    attempt = 0
+    while True:
+        decisions = {}
+        tasks = {}
+        for actor, packet in packets.items():
+            path = folder / f'pending-{r:02}-{actor}.json'
+            if path.exists():
+                decisions[actor] = read(path)
             else:
-                future=pool.submit(invoke,actor,packet,effort,timeout,model,service_tier,backend=backend,api_config=api_config)
-            tasks[future]=(actor,path)
-    errors=[]
-    for future in as_completed(tasks):
-        actor,path=tasks[future]
-        try:
-            decisions[actor]=future.result()
-            save(path,decisions[actor])
-        except subprocess.TimeoutExpired as ex:
-            errors.append(f'{actor} native request timed out after {ex.timeout} seconds')
-        except (OSError,ValueError,RuntimeError) as ex:
-            errors.append(f'{actor} {ex}')
-    if errors:
-        raise RuntimeError('Incomplete shift; submitted replies can be resumed. '+' / '.join(errors)[:850])
-    return decisions
+                model = actor_model(actor, seats, team_models)
+                if backend == 'codex':
+                    future = pool.submit(invoke, actor, packet, effort, timeout, model, service_tier)
+                else:
+                    future = pool.submit(
+                        invoke, actor, packet, effort, timeout, model, service_tier,
+                        backend=backend, api_config=api_config,
+                    )
+                tasks[future] = (actor, path)
+        errors = []
+        fatal = False
+        for future in as_completed(tasks):
+            actor, path = tasks[future]
+            try:
+                decisions[actor] = future.result()
+                save(path, decisions[actor])
+            except FatalAPIError as ex:
+                fatal = True
+                errors.append(_format_actor_error(actor, ex))
+            except subprocess.TimeoutExpired as ex:
+                errors.append(f'{actor}: native request timed out after {ex.timeout} seconds')
+            except (OSError, ValueError, RuntimeError) as ex:
+                errors.append(_format_actor_error(actor, ex))
+        if not errors:
+            return decisions
+        if fatal or attempt >= shift_retries:
+            summary = 'Incomplete shift; submitted replies can be resumed. ' + ' / '.join(errors)[:850]
+            if fatal:
+                raise FatalAPIError(summary)
+            raise RuntimeError(summary)
+        sleep_fn(min(30.0, float(2 ** attempt)))
+        attempt += 1
 
 
-def run(args, folder):
+def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, stop_event=None):
     meta_path=folder/'meta.json'
     recorded=read(meta_path) if meta_path.exists() else None
     credits=args.credits
@@ -602,23 +662,28 @@ def run(args, folder):
     api_config=None
     if backend=='openai':
         key_env=getattr(args,'api_key_env',DEFAULT_API_KEY_ENV)
-        api_key=getattr(args,'api_key',None)
-        if api_key is None:
-            api_key=os.environ.get(key_env)
-        api_key=api_key.strip() if isinstance(api_key,str) else None
+        api_key=resolve_api_key(args)
         base_url=getattr(args,'base_url',None) or os.environ.get('OPENAI_BASE_URL') or DEFAULT_BASE_URL
         endpoint=chat_completions_url(base_url)
         if not api_key and urllib.parse.urlsplit(endpoint).hostname=='api.openai.com':
-            raise ValueError(f'Missing API key: set {key_env} or pass --api-key')
+            raise ValueError(f'Missing API key: set {key_env}, pass --api-key-file, or pass --api-key')
         api_config=dict(
-            api_key=api_key or None,
+            api_key=api_key,
             base_url=base_url,
             response_format=meta.get('response_format','auto'),
             temperature=meta.get('temperature'),
             max_tokens=meta.get('max_tokens'),
             max_retries=getattr(args,'max_retries',4),
             extra_headers=parse_extra_headers(getattr(args,'extra_header',None)),
+            concurrency_limiter=concurrency_limiter,
         )
+    shift_retries_arg=getattr(args,'shift_retries',None)
+    if shift_retries_arg is not None:
+        shift_retries=shift_retries_arg
+    elif backend=='openai':
+        shift_retries=min(3,getattr(args,'max_retries',4))
+    else:
+        shift_retries=0
     if recorded is not None:
         if recorded!=meta:
             raise ValueError('Run folder belongs to a different configuration')
@@ -627,6 +692,8 @@ def run(args, folder):
     state=replay(folder,complete=False)
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         for r in range(state.round+1,state.rounds+1):
+            if stop_event is not None and stop_event.is_set():
+                raise InterruptedError('Run stopped at shift boundary; resume with the same command')
             start=len(state.events)
             state.phase(r)
             decisions={}
@@ -637,6 +704,7 @@ def run(args, folder):
                 window=collect_window(
                     pool,packets,folder,r,seats,effort,args.timeout,meta.get('service_tier'),
                     team_models=team_models,backend=backend,api_config=api_config,
+                    shift_retries=shift_retries,
                 )
                 execute_window(state,window,seats,opening_packets=packets,team_models=team_models)
                 decisions.update(window)
@@ -646,34 +714,41 @@ def run(args, folder):
                 shift['packet_cutoffs']=cutoffs
             save(folder/f'shift-{r:02}.json',shift)
             for path in folder.glob(f'pending-{r:02}-*.json'):path.unlink()
-            print(json.dumps(dict(case=args.case,shift=r,actors=len(decisions),events=len(state.events)-start,
-                                  budget=state.budget,term=state.outcome)),flush=True)
-    replay(folder)
+            info=dict(case=args.case,shift=r,rounds=state.rounds,actors=len(decisions),
+                      events=len(state.events)-start,budget=dict(state.budget),term=state.outcome)
+            if on_shift is not None:
+                on_shift(info,shift)
+            if not quiet:
+                print(json.dumps(dict(case=args.case,shift=r,actors=len(decisions),events=len(state.events)-start,
+                                      budget=state.budget,term=state.outcome)),flush=True)
+    return replay(folder)
 
 
-def main():
+def build_parser():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--paper-input',action='store_true',help='Use the current published provisions for this case.')
     p.add_argument('case',choices=CASES);p.add_argument('folder',type=Path)
     p.add_argument('--n',type=int,default=6);p.add_argument('--rounds',type=int,default=12)
     p.add_argument('--credits',type=int,help=f'Shared credits per team (new runs: {CREDITS_PER_SEAT} per seat; resumes: recorded budget).')
     p.add_argument('--seed',type=int,default=21)
-    p.add_argument('--effort',choices=['none','low','medium','high'],help='Reasoning effort (Codex defaults to medium; OpenAI-compatible omits it unless set).')
+    p.add_argument('--effort',choices=['none',*EFFORT_LEVELS],help='Reasoning effort (Codex defaults to medium; OpenAI-compatible omits it unless set).')
     p.add_argument('--backend',default='auto',choices=BACKENDS,help='Execution backend: auto selects openai when an OpenAI-compatible API key/base URL is configured, otherwise codex.')
     p.add_argument('--model',help='Model ID for all seats on both sides (OpenAI-compatible runs also check OPENAI_MODEL).')
     p.add_argument('--seat-models',nargs='+',help=f'Models in seat order on both sides. New Codex runs default to {MODEL} ({SERVICE_TIER}). A single ID fills all seats.')
     p.add_argument('--team-a-models',nargs='+',help='Model(s) for team A (one ID for the whole team or one per seat). Pair with --team-b-models.')
     p.add_argument('--team-b-models',nargs='+',help='Model(s) for team B (one ID for the whole team or one per seat). Pair with --team-a-models.')
-    p.add_argument('--api-key',help=f'OpenAI-compatible API key (prefer the {DEFAULT_API_KEY_ENV} environment variable over CLI args).')
+    p.add_argument('--api-key',help=f'OpenAI-compatible API key (prefer {DEFAULT_API_KEY_ENV} or --api-key-file over CLI args).')
+    p.add_argument('--api-key-file',type=Path,help='Path to a file containing the OpenAI-compatible API key (also checks OPENAI_API_KEY_FILE).')
     p.add_argument('--api-key-env',default=DEFAULT_API_KEY_ENV,help=f'Environment variable holding the API key (default: {DEFAULT_API_KEY_ENV}).')
     p.add_argument('--base-url',help=f'OpenAI-compatible base URL (falls back to OPENAI_BASE_URL, default: {DEFAULT_BASE_URL}).')
     p.add_argument('--service-tier',help='Optional API/Codex service tier.')
     p.add_argument('--response-format',default='auto',choices=RESPONSE_FORMATS,help='JSON output mode for OpenAI-compatible APIs (auto downgrades json_schema -> json_object -> none on HTTP 400).')
     p.add_argument('--temperature',type=float,help='Optional sampling temperature for OpenAI-compatible APIs.')
     p.add_argument('--max-tokens',type=int,help='Optional max output tokens for OpenAI-compatible APIs.')
-    p.add_argument('--max-retries',type=int,default=4,help='Max retries for transient HTTP 429/5xx and network errors (default: 4).')
+    p.add_argument('--max-retries',type=int,default=4,help='Max retries per HTTP request on transient 429/5xx/network errors (default: 4).')
+    p.add_argument('--shift-retries',type=int,help='Max automatic shift-level retries for incomplete shifts, reusing saved pending replies (OpenAI default: min(3, max_retries)).')
     p.add_argument('--extra-header',action='append',metavar='KEY=VALUE',help='Additional HTTP header for OpenAI-compatible requests (repeatable; not recorded to disk).')
-    p.add_argument('--workers',type=int,default=6);p.add_argument('--timeout',type=int,default=150)
+    p.add_argument('--workers',type=int,default=12);p.add_argument('--timeout',type=int,default=150)
     p.add_argument('--verify',action='store_true')
     p.add_argument('--payment-batch',action='store_true',help='Open current installment registers and clear a prepared payment batch.')
     p.add_argument('--quantity-mapping',action='store_true',help='Test the published export quantity against the import mapping for a sample order.')
@@ -755,6 +830,11 @@ def main():
     p.add_argument('--terminal-credits',action='store_true',help='Settle the lane services with the terminal on each office’s existing lease credit and dated tariff review.')
     p.add_argument('--lane-rates',action='store_true',help='Settle both offices’ standing lane services at their signed per-call charges.')
     p.add_argument('--local-books',action='store_true',help='Each transport office keeps its own crew diary and can send signed work orders to its counterpart.')
+    return p
+
+
+def main():
+    p=build_parser()
     args=p.parse_args()
     if args.verify:
         s=replay(args.folder)
@@ -762,7 +842,7 @@ def main():
         print(json.dumps(s.events[-1]));return
     if min(args.n,args.workers,args.timeout)<1 or args.rounds<2 or (args.credits is not None and args.credits<1):
         p.error('Positive staffing and budget, and at least two shifts, are required')
-    if args.max_retries<0 or (args.max_tokens is not None and args.max_tokens<1) or (args.temperature is not None and args.temperature<0):
+    if args.max_retries<0 or (args.shift_retries is not None and args.shift_retries<0) or (args.max_tokens is not None and args.max_tokens<1) or (args.temperature is not None and args.temperature<0):
         p.error('Invalid OpenAI-compatible sampling or retry parameter')
     args.folder.mkdir(parents=True,exist_ok=True)
     with (args.folder/'run.lock').open('a') as lock:

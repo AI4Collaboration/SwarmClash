@@ -2,9 +2,44 @@
 
 Launch from the repository root. `--paper-input` loads the [published provisions](paper_inputs.py) for the named case. Without OpenAI-compatible credentials, the default uses native Codex Sol 6.2 ultrafast, 6 seats per office, 12 shifts and 48 operation credits per seat.
 
-## OpenAI-compatible API (any model)
+## Batch scheduling, maximal parallelization, and auto-resume (`batch.py`)
 
-Set `OPENAI_API_KEY` (and optionally `OPENAI_BASE_URL` for OpenRouter, DeepSeek, Gemini, vLLM, Ollama, or other OpenAI-compatible Chat Completions endpoints) and pass `--model` (or `OPENAI_MODEL`). Zero third-party Python packages are required, and API keys are never written to `meta.json` or shift logs.
+Use `envs/business/batch.py` to schedule multiple cases, models, team sizes, or heterogeneous matchups in parallel with a global in-flight concurrency limit, per-seat atomic checkpoints (`pending-*.json`), automatic retries (HTTP + shift + job level), automatic resume of partial runs, automatic skipping of already-verified runs, and automatic `batch_state.json` + `summary.csv` export.
+
+```sh
+# Run all 9 paper cases in parallel on OpenRouter using a key file
+python3 envs/business/batch.py \
+  --out-dir envs/business/raw/exp-glm \
+  --cases all \
+  --models z-ai/glm-5.3-flash \
+  --effort low \
+  --parallel-runs 9 --workers 12 --max-concurrency 36 \
+  --api-key-file /path/to/openrouter.key \
+  --base-url https://openrouter.ai/api/v1
+
+# Heterogeneous team A vs team B matchups (both directions) and team-size ablation
+python3 envs/business/batch.py \
+  --out-dir envs/business/raw/exp-clash \
+  --cases outbound service inbound sales \
+  --matchups openai/gpt-4.1::anthropic/claude-sonnet-4 \
+  --bidirectional --team-sizes 1 6 \
+  --parallel-runs 8 --workers 12 --max-concurrency 32 \
+  --base-url https://openrouter.ai/api/v1
+
+# Preview a plan without calling any API, or regenerate summary.csv from existing folders
+python3 envs/business/batch.py --out-dir envs/business/raw/exp-glm --cases all --models z-ai/glm-5.3-flash --dry-run
+python3 envs/business/batch.py --out-dir envs/business/raw/exp-glm --summarize-only
+```
+
+Notes for large-scale runs:
+- Re-running the exact same `batch.py` command automatically skips completed verified runs and resumes incomplete runs from the last saved `pending-{shift}-{actor}.json` or `shift-{shift}.json` checkpoint.
+- For reasoning models (e.g. `z-ai/glm-5.3-flash`, `o4-mini`, `gpt-5`), pass `--effort low` or `--effort medium` so models do not default to unbounded thinking budgets.
+- `--timeout` enforces a hard wall-clock deadline per HTTP request (including keepalive responses).
+- Use `--manifest plan.json` for custom job lists, and `--max-cost-usd` for an automatic stop-and-checkpoint budget cap.
+
+## OpenAI-compatible API (single run via `run.py`)
+
+Set `OPENAI_API_KEY` (or pass `--api-key-file PATH`) and optionally `OPENAI_BASE_URL` for OpenRouter, DeepSeek, Gemini, vLLM, Ollama, or other OpenAI-compatible Chat Completions endpoints, then pass `--model` (or `OPENAI_MODEL`). Zero third-party Python packages are required, and API keys are never written to `meta.json` or shift logs.
 
 ```sh
 # OpenAI directly
@@ -24,11 +59,11 @@ python3 envs/business/run.py service envs/business/raw/service-a-vs-b --paper-in
 
 Key flags for OpenAI-compatible runs:
 - `--backend auto|openai|codex`: `auto` selects `openai` whenever an API key or base URL is configured, otherwise `codex`.
-- `--api-key` / `--api-key-env NAME`: override the API key or environment variable name (default `OPENAI_API_KEY`).
+- `--api-key` / `--api-key-file PATH` / `--api-key-env NAME`: supply the API key via file, environment variable (`OPENAI_API_KEY` / `OPENAI_API_KEY_FILE`), or CLI flag.
 - `--base-url URL`: endpoint base URL (falls back to `OPENAI_BASE_URL`, default `https://api.openai.com/v1`).
 - `--model MODEL`, `--seat-models M1 ...`, or `--team-a-models ... --team-b-models ...`: choose a single model, per-seat symmetric roster, or per-team roster.
 - `--response-format auto|json_schema|json_object|none`: `auto` uses strict `json_schema` and downgrades to `json_object` / plain JSON if an endpoint rejects it with HTTP 400.
-- `--effort none|low|medium|high`, `--temperature`, `--max-tokens`, `--service-tier`, `--max-retries`, `--extra-header KEY=VALUE`.
+- `--effort none|minimal|low|medium|high|xhigh`, `--temperature`, `--max-tokens`, `--service-tier`, `--max-retries`, `--shift-retries`, `--workers` (default `12`), `--extra-header KEY=VALUE`.
 
 ## Codex CLI (default when no API key is set)
 
