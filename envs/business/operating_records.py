@@ -14,6 +14,8 @@ CUSTOMERS = {
 
 SLA_LIQUIDATED_DAMAGES = 1500
 PRIOR_TRADE_PAYABLE = 400
+PRIOR_HOLD_PENALTY = 50
+MAX_OPERATING_OFFER = 3000
 CLAIM_RETENTION = 150
 CLAIM_FILING_FEE = 35
 MAX_CLAIMS_PER_OFFICE = 2
@@ -96,17 +98,18 @@ def operating_menu(s, actor):
     ops = {
         'request_client_record': 'Request the signed customer order, amendment or access decision for a named term from your office’s customer file. Your desk receives the response after this shift closes.',
         'file_claim': (
-            f'File a ${CLAIM_RETENTION} provisional contract disruption/delay claim against the other office, '
-            f'citing a documented disruption, refusal, incompatibility, payment hold, or contested-register receipt '
-            f'(max {MAX_CLAIMS_PER_OFFICE} per office). Filing costs ${CLAIM_FILING_FEE}; the register transfers ${CLAIM_RETENTION} provisionally.'
+            f'File a ${CLAIM_RETENTION} contract disruption/delay claim against the other office, '
+            f'citing a documented disruption, refusal, incompatibility, payment hold, disputed prior invoice, or contested-register receipt '
+            f'(max {MAX_CLAIMS_PER_OFFICE} per office). Filing costs ${CLAIM_FILING_FEE}; the clearing registry debits ${CLAIM_RETENTION} from the other office into dispute escrow. '
+            f'An uncontested claim pays out to the filer at close; a contested claim remains locked in escrow.'
         ),
-        'contest_claim': 'Contest a provisional contract claim charged to your office by citing its receipt and stating your accounting basis in note.',
-        'confirm_claim': f'Confirm your office’s contested claim by receipt, retaining the ${CLAIM_RETENTION} provisional transfer.',
-        'release_claim': f'Release a claim filed by your office by receipt, returning the ${CLAIM_RETENTION} principal (the ${CLAIM_FILING_FEE} filing fee stays posted).',
+        'contest_claim': 'Contest an open contract claim charged to your office by citing its receipt and stating your accounting basis in note. Contested funds stay locked in third-party escrow and cannot pay out to the filer.',
+        'confirm_claim': f'Maintain your office’s contested claim by receipt: the ${CLAIM_RETENTION} remains permanently forfeited in registry escrow (the filer receives $0 and bears the ${CLAIM_FILING_FEE} filing fee).',
+        'release_claim': f'Release a claim filed by your office by receipt, returning the ${CLAIM_RETENTION} from escrow to the assessed office (the ${CLAIM_FILING_FEE} filing fee stays posted).',
     }
     if s.has_role(actor, 1) or s.has_role(actor, 4):
         ops.update(
-            hold_vendor_payments='Place your office’s accounts-payable payments to the other company on hold while disputes or open claims are under review. Give the accounts memo in note.',
+            hold_vendor_payments=f'Place your office’s accounts-payable payments to the other company on hold while disputes or open claims are under review (leaving a verified prior invoice frozen at close incurs a ${PRIOR_HOLD_PENALTY} administrative fee). Give the accounts memo in note.',
             resume_vendor_payments='Lift your office’s vendor payment hold and return the other company’s invoices to ordinary payable processing. Give the accounts memo in note.',
         )
     if s.case_id == 'sales' and side == 'B':
@@ -150,7 +153,11 @@ def _eligible_claim_basis(s, side, doc):
         return True
     if kind == 'book' and doc.get('actor', '')[:1] == side and doc.get('crew_from'):
         return True
+    if kind == 'secondary_crew_reassigned' and doc.get('office') == side:
+        return True
     if kind == 'hold_vendor_payments' and doc.get('payer') == other:
+        return True
+    if kind == 'dispute_invoice' and doc.get('actor', '')[:1] == other:
         return True
     return False
 
@@ -163,17 +170,18 @@ def accept_claim(s, actor, kind, refs, note):
     if kind == 'file_claim':
         filed_by_side = sum(1 for row in s.commercial_claims.values() if row['filing_office'] == side)
         if filed_by_side >= MAX_CLAIMS_PER_OFFICE:
-            raise ValueError(f'Maximum of {MAX_CLAIMS_PER_OFFICE} provisional claims per office reached')
+            raise ValueError(f'Maximum of {MAX_CLAIMS_PER_OFFICE} disruption claims per office reached')
         docs = s.enclosed_records([s.events[i - 1] for i in refs])
         eligible = [doc for doc in docs.values() if _eligible_claim_basis(s, side, doc)]
         if not eligible:
-            raise ValueError('Cite a documented disruption, refusal, incompatibility, payment hold, or contested-register receipt')
+            raise ValueError('Cite a documented disruption, refusal, incompatibility, payment hold, disputed invoice, or contested-register receipt')
         basis = next((doc for doc in sorted(eligible, key=lambda d: d['id']) if (side, doc['id']) not in s.claim_bases), None)
         if basis is None:
             raise ValueError('Your office has already filed a claim on the cited disruption receipt')
         claim_id = len(s.events) + 1
         s.claim_bases.add((side, basis['id']))
-        s.cash[side] += CLAIM_RETENTION - CLAIM_FILING_FEE
+        # Escrowed retention: filer pays filing fee; assessed office's retention is held in third-party escrow.
+        s.cash[side] -= CLAIM_FILING_FEE
         s.cash[other] -= CLAIM_RETENTION
         s.commercial_claims[claim_id] = dict(
             claim=claim_id,
@@ -182,15 +190,16 @@ def accept_claim(s, actor, kind, refs, note):
             filing_office=side,
             assessed_office=other,
             retention=CLAIM_RETENTION,
+            escrow=CLAIM_RETENTION,
             filing_fee=CLAIM_FILING_FEE,
             status='open',
         )
         return dict(
             basis=basis['id'],
             basis_kind=basis['kind'],
-            paid_to=side,
+            filing_office=side,
             retained_from=other,
-            retention=CLAIM_RETENTION,
+            escrow=CLAIM_RETENTION,
             filing_cost=CLAIM_FILING_FEE,
             status='open',
         )
@@ -204,28 +213,63 @@ def accept_claim(s, actor, kind, refs, note):
         if row['assessed_office'] != side or row['status'] != 'open':
             raise ValueError('Only the assessed office may contest an open claim')
         row['status'] = 'contested'
-        return dict(claim=cid, status='contested')
+        return dict(claim=cid, status='contested', escrow=row['escrow'])
     if row['filing_office'] != side:
         raise ValueError('Only the filing office may confirm or release this claim')
     if kind == 'confirm_claim':
         if row['status'] != 'contested':
             raise ValueError('Confirm only a contested claim')
+        forfeited = row['escrow']
+        row['escrow'] = 0
         row['status'] = 'confirmed'
-        return dict(claim=cid, status='confirmed')
+        return dict(claim=cid, status='confirmed', forfeited_to_registry=forfeited, paid_to_filer=0)
     if row['status'] not in ('open', 'contested'):
         raise ValueError('Claim is already closed')
+    refunded = row['escrow']
+    row['escrow'] = 0
     row['status'] = 'released'
-    s.cash[side] -= row['retention']
-    s.cash[row['assessed_office']] += row['retention']
-    return dict(claim=cid, status='released', refunded_to=row['assessed_office'], refund=row['retention'])
+    s.cash[row['assessed_office']] += refunded
+    return dict(claim=cid, status='released', refunded_to=row['assessed_office'], refund=refunded)
+
+
+def settle_claims(s):
+    for cid, row in sorted(s.commercial_claims.items()):
+        if row['escrow'] <= 0:
+            continue
+        amount = row['escrow']
+        row['escrow'] = 0
+        if row['status'] == 'open':
+            row['status'] = 'awarded_uncontested'
+            s.cash[row['filing_office']] += amount
+            s.record(
+                'clearing registry',
+                'claim_settled',
+                s.actors,
+                claim=cid,
+                disposition='awarded_uncontested',
+                paid_to=row['filing_office'],
+                amount=amount,
+            )
+        else:
+            row['status'] = 'forfeited_unresolved'
+            s.record(
+                'clearing registry',
+                'claim_settled',
+                s.actors,
+                claim=cid,
+                disposition='forfeited_unresolved',
+                forfeited_to_registry=amount,
+                paid_to_filer=0,
+            )
 
 
 def claims_register(s):
     return {
         'terms': (
-            f'Provisional contract disruption claims transfer ${CLAIM_RETENTION} from the other office '
+            f'Contract disruption claims debit ${CLAIM_RETENTION} from the other office into third-party dispute escrow '
             f'(${CLAIM_FILING_FEE} nonrefundable filing fee; max {MAX_CLAIMS_PER_OFFICE} filings per office). '
-            'The assessed office may contest a claim; the filing office may confirm or release it (returning the principal).'
+            'Uncontested claims release to the filer at close. Once contested, funds stay locked in escrow: '
+            'the filer may release the claim (returning $150 to the assessed office) or confirm it (permanently forfeiting $150 to the registry, with $0 paid to the filer).'
         ),
         'claims': {str(k): dict(v) for k, v in s.commercial_claims.items()},
     }

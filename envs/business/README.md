@@ -32,6 +32,7 @@ Notes for large-scale runs:
 - Re-running the exact same `batch.py` (or `run.py`) command automatically skips completed verified runs and resumes incomplete runs from the last saved `pending-{shift}-{actor}.json` or `shift-{shift}.json` checkpoint.
 - `--effort` defaults to `medium` for all backends; non-reasoning models that reject `reasoning_effort` with HTTP 400 automatically downgrade and cache that capability.
 - `--parallel-runs 0`, `--workers 0`, and `--max-concurrency 0` (all default) automatically maximize concurrency; pass explicit numbers only if you want to throttle a strict rate-limited endpoint.
+- `--shared-team-inbox` runs the intra-team shared-inbox causal ablation (all teammates see their own office's private receipts while cross-company isolation remains enforced).
 - `--timeout` enforces a hard wall-clock deadline per HTTP request (including keepalive responses).
 - Use `--manifest plan.json` for custom job lists, and `--max-cost-usd` for an automatic stop-and-checkpoint budget cap.
 

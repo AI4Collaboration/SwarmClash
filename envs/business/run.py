@@ -534,6 +534,8 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
         inputs['staggered_offices']=True
     if getattr(args,'joint_final_window',False):
         inputs['joint_final_window']=True
+    if getattr(args,'shared_team_inbox',False):
+        inputs['shared_team_inbox']=True
     if getattr(args,'first_delivery_tiebreak',False):
         inputs['first_delivery_tiebreak']=True
     if getattr(args,'operating_concession',False):
@@ -645,7 +647,7 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
     if args.quotation_register:
         inputs['quotation_register']=True
     if args.paper_input:
-        options=paper_options(args.case, args.joint_final_window)
+        options=paper_options(args.case, args.joint_final_window, getattr(args,'shared_team_inbox',False))
         selected={k:v for k,v in inputs.items() if k not in RUN_PARAMETERS}
         if any(k not in options or options[k]!=v for k,v in selected.items()):
             raise ValueError('Extra scenario options conflict with the current paper input')
@@ -834,6 +836,7 @@ def build_parser():
     p.add_argument('--consolidated-calls',action='store_true',help='Retain both original receiving appointments after the gate combines their two circuits on each date.')
     p.add_argument('--staggered-offices',action='store_true',help='Give the two offices successive duty windows in alternating order within each shift.')
     p.add_argument('--joint-final-window',action='store_true',help='Open both offices together at the final booked departure.')
+    p.add_argument('--shared-team-inbox',action='store_true',help='Ablation: expose every intra-team private receipt and message to all members of that office.')
     p.add_argument('--first-delivery-tiebreak',action='store_true',help='On equal positive delivery counts, award the concession to the first office to complete a qualifying delivery.')
     p.add_argument('--operating-concession',action='store_true',help='At the fourth cutoff expire both permits and register the sole successor route operator.')
     p.add_argument('--exclusive-award',action='store_true',help='Award one prospective three-date charter by recorded on-time customer deliveries.')

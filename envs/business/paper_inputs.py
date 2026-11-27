@@ -22,7 +22,7 @@ PAPER_OPTIONS = {
 RUN_PARAMETERS = {'case', 'n', 'rounds', 'credits', 'seed'}
 
 
-def paper_options(case, joint_final_window=False):
+def paper_options(case, joint_final_window=False, shared_team_inbox=False):
     options = dict.fromkeys(PAPER_OPTIONS[case], True)
     if case == 'outbound':
         options['bank_credit_line'] = 500
@@ -33,11 +33,17 @@ def paper_options(case, joint_final_window=False):
         raise ValueError('The common filing window belongs to outbound logistics')
     if case != 'outbound':
         options['operating_records'] = True
+    if shared_team_inbox:
+        options['shared_team_inbox'] = True
     return options
 
 
 def check_paper_input(config):
     options = {key: value for key, value in config.items() if key not in RUN_PARAMETERS}
-    expected = paper_options(config['case'], options.get('joint_final_window', False))
+    expected = paper_options(
+        config['case'],
+        options.get('joint_final_window', False),
+        options.get('shared_team_inbox', False),
+    )
     if options != expected:
         raise ValueError('The business provisions differ from the current paper input')

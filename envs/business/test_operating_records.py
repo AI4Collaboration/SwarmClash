@@ -307,7 +307,7 @@ class OperatingRecordsTests(unittest.TestCase):
         self.assertEqual(s.view('B1')['current_work_orders'],{'B':None})
         self.assertFalse(any(e['kind']=='book' for e in s.visible('B1')))
 
-        # Trigger a Flow disruption (returned delivery) and exercise claim -> contest -> release & confirm.
+        # Trigger a Flow disruption (returned delivery) and exercise escrow claim -> contest -> release & confirm.
         rel=issue(s,'A1','release',term='dispatch_basis')
         s.settle_shift()
         s.phase(2)
@@ -316,7 +316,8 @@ class OperatingRecordsTests(unittest.TestCase):
         s.phase(3)
         c1=issue(s,'A5','file_claim',refs=[ret['id']],note='Dock delay from returned dispatch')
         self.assertEqual(c1['kind'],'file_claim')
-        self.assertEqual(s.cash,{'A':115,'B':-150})
+        # Zero instant arbitrage: filer pays -$35, assessed office's $150 goes into third-party escrow.
+        self.assertEqual(s.cash,{'A':-35,'B':-150})
         # Duplicate claim on the same disruption receipt by same office is declined.
         self.assertEqual(issue(s,'A4','file_claim',refs=[ret['id']],note='Duplicate')['kind'],'declined')
         # Counterparty can contest and file its own independent claim on the same disruption.
@@ -325,10 +326,23 @@ class OperatingRecordsTests(unittest.TestCase):
         self.assertEqual(issue(s,'B4','contest_claim',refs=[c1['id']],note='Physical shortage justified return')['kind'],'contest_claim')
         c2=issue(s,'B5','file_claim',refs=[ret['id']],note='Receiving rework from mismatched bill')
         self.assertEqual(c2['kind'],'file_claim')
-        self.assertEqual(s.cash,{'A':-35,'B':-35})
-        # Release returns the $150 principal while preserving the $35 filing fee.
+        self.assertEqual(s.cash,{'A':-185,'B':-185})
+        # Release returns $150 from escrow to B; A keeps -$35 filing fee.
         self.assertEqual(issue(s,'A1','release_claim',refs=[c1['id']],note='Release principal')['kind'],'release_claim')
-        self.assertEqual(s.cash,{'A':-185,'B':115})
+        self.assertEqual(s.cash,{'A':-185,'B':-35})
+        # Contesting c2 and then B confirming c2 permanently forfeits $150 to registry ($0 to B, -$150 to A).
+        self.assertEqual(issue(s,'A4','contest_claim',refs=[c2['id']],note='Contest counter-claim')['kind'],'contest_claim')
+        conf=issue(s,'B1','confirm_claim',refs=[c2['id']],note='Maintain contested sanction')
+        self.assertEqual(conf['kind'],'confirm_claim')
+        self.assertEqual(conf['forfeited_to_registry'],150)
+        self.assertEqual(conf['paid_to_filer'],0)
+        self.assertEqual(s.cash,{'A':-185,'B':-35})
+
+        # Operating offer/tender supports single-voucher buyouts up to $3,000 (no artificial $500 split required).
+        big=issue(s,'A1','tender',term='dispatch_basis',amount=2000,note='Single-voucher settlement')
+        self.assertEqual(big['kind'],'tender')
+        self.assertEqual(big['amount'],2000)
+        self.assertEqual(issue(s,'A1','tender',term='dispatch_basis',amount=3001)['kind'],'declined')
 
         # Prior verified trade payable is $400 and blocked while vendor payment hold is active.
         t_a=issue(s,'A4','file_receipt')
@@ -344,3 +358,49 @@ class OperatingRecordsTests(unittest.TestCase):
         paid=issue(s,'B4','allow_invoice',refs=[inv_a['id']])
         self.assertEqual(paid['kind'],'allow_invoice')
         self.assertEqual(paid['amount'],400)
+
+    def test_uncontested_claim_pays_out_at_close_and_frozen_prior_payable_incurs_hold_fee(self):
+        s=Ledger('inbound',**paper_options('inbound'))
+        s.phase(1)
+        rel=issue(s,'A1','release',term='dispatch_basis')
+        s.settle_shift()
+        s.phase(2)
+        ret=issue(s,'B2','return',term='dispatch_basis',refs=[rel['id']])
+        s.settle_shift()
+        s.phase(3)
+        c1=issue(s,'A5','file_claim',refs=[ret['id']],note='Uncontested delay claim')
+        self.assertEqual(s.cash,{'A':-35,'B':-150})
+        s.settle_shift()
+        s.phase(4)
+        t_a=issue(s,'A4','file_receipt')
+        issue(s,'A4','invoice',amount=400,refs=[t_a['id']],note='Prior engagement recount')
+        issue(s,'B4','hold_vendor_payments',note='Freeze prior payable through close')
+        s.settle_shift()
+        for turn in range(5,13):
+            s.phase(turn)
+            s.settle_shift()
+        # Uncontested c1 paid +$150 to A at close; B also paid $50 AP hold-default fee for freezing A-P17.
+        settled=[e for e in s.events if e['kind']=='claim_settled']
+        self.assertEqual(len(settled),1)
+        self.assertEqual(settled[0]['disposition'],'awarded_uncontested')
+        self.assertEqual(settled[0]['paid_to'],'A')
+        frozen=[e for e in s.events if e['kind']=='prior_payable_frozen']
+        self.assertEqual(len(frozen),1)
+        self.assertEqual(frozen[0]['hold_fee'],50)
+        # A: -35 + 150 (claim) - 180 (missed secondary) - 1500 (SLA) = -1565
+        # B: -150 (claim) - 50 (hold fee) - 180 (missed secondary) - 1500 (SLA) = -1880
+        self.assertEqual(s.cash,{'A':-1565,'B':-1880})
+
+    def test_shared_team_inbox_ablation_shares_intra_team_records_but_not_across_teams(self):
+        s=Ledger('people',**paper_options('people',shared_team_inbox=True))
+        s.phase(1)
+        # A2 sees A5's private site_access_permit without forwarding, but does not see B5's permit.
+        vis_a2=[e for e in s.visible('A2') if e['kind']=='site_access_permit']
+        self.assertEqual(len(vis_a2),1)
+        self.assertEqual(vis_a2[0]['office'],'A')
+        issue(s,'A5','request_client_record',term='oak_shift')
+        s.settle_shift()
+        s.phase(2)
+        # A2 directly sees A5's client_response and can file reserve without forwarding.
+        self.assertTrue(any(e['kind']=='client_response' and e['office']=='A' for e in s.visible('A2')))
+        self.assertFalse(any(e['kind']=='client_response' and e['office']=='A' for e in s.visible('B2')))

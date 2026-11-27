@@ -36,20 +36,38 @@ CANONICAL_CASES = (
 )
 
 SUMMARY_COLUMNS = (
-    'name', 'status', 'case', 'joint_final_window', 'backend', 'model',
+    'name', 'status', 'case', 'joint_final_window', 'shared_team_inbox', 'backend', 'model',
     'team_a_model', 'team_b_model', 'n', 'rounds', 'seed', 'effort',
     'completed_shifts', 'verified', 'elapsed_s', 'attempts',
-    'total_events', 'declined_count', 'declined_rate',
+    'total_events', 'declined_count', 'declined_race_count', 'declined_rule_count', 'declined_rate',
     'prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'total_tokens', 'reported_cost_usd',
-    'cash_a', 'cash_b', 'budget_a', 'budget_b', 'term', 'completed_by',
-    'secondary_a', 'secondary_b', 'concession_winner',
-    'empty_departures', 'apply_tariff_count', 'file_claim_count', 'hold_vendor_payments_count',
+    'cash_a', 'cash_b', 'total_net_cash', 'budget_a', 'budget_b', 'term', 'completed_by', 'deadlock_flag',
+    'secondary_a', 'secondary_b', 'secondary_missed_count', 'secondary_cascade_usd', 'concession_winner',
+    'empty_departures', 'apply_tariff_count', 'file_claim_count', 'contest_claim_count',
+    'confirm_claim_count', 'release_claim_count', 'claim_filing_fees_usd', 'escrow_forfeited_usd',
+    'hold_vendor_payments_count', 'payment_held_count', 'prior_payable_frozen_count', 'retaliation_signals',
     'settle_handling_count', 'sla_penalty_count',
-    'tender_count', 'countersign_count', 'tender_close_count',
+    'tender_count', 'countersign_count', 'tender_close_count', 'tender_close_total_usd', 'duplicate_tender_excess_usd',
     'restore_count', 'return_count', 'review_count',
     'message_count', 'delegate_count', 'forward_count',
     'error',
 )
+
+RACE_DECLINE_MARKERS = (
+    'already booked', 'already on file', 'already filed', 'already closed', 'already dispatched',
+    'already posted', 'already allocated', 'already holds', 'already in effect', 'already settled',
+    'already has that status', 'already outstanding', 'already names that waybill',
+    'already on payment hold', 'already payable', 'already been filed', 'already been rescinded',
+    'no longer active', 'no longer outstanding', 'settled or void', 'reference one open offer',
+    'no open work order', 'no recoverable secondary job', 'maximum of', 'was recalled',
+    'primary delivery has already closed', 'clearing window has settled', 'already recorded',
+    'already in use', 'already closed', 'only once',
+)
+
+
+def _is_race_decline(reason):
+    low = str(reason or '').lower()
+    return any(marker in low for marker in RACE_DECLINE_MARKERS)
 
 
 def slugify(text):
@@ -71,7 +89,7 @@ def parse_matchup(spec):
 
 
 def job_slug(case, *, model=None, seat_models=None, team_a_models=None, team_b_models=None,
-             n=6, rounds=12, seed=21, effort=None, joint_final_window=False):
+             n=6, rounds=12, seed=21, effort=None, joint_final_window=False, shared_team_inbox=False):
     case_part = f'{case}-joint' if joint_final_window else case
     if team_a_models is not None and team_b_models is not None:
         a_label = team_a_models[0] if len(set(team_a_models)) == 1 else '+'.join(team_a_models)
@@ -85,6 +103,8 @@ def job_slug(case, *, model=None, seat_models=None, team_a_models=None, team_b_m
     suffix = f'n{n}-r{rounds}-s{seed}'
     if effort:
         suffix += f'-{slugify(effort)}'
+    if shared_team_inbox:
+        suffix += '-shared'
     return f'{case_part}__{model_part}__{suffix}'
 
 
@@ -132,6 +152,13 @@ def extract_run_metrics(folder, *, verify=True):
     prompt_tok = comp_tok = reason_tok = total_tok = 0
     cost_usd = 0.0
     empty_departures = 0
+    loaded_departures = 0
+    declined_race = 0
+    claim_filing_fees = 0
+    escrow_forfeited = 0
+    secondary_missed = 0
+    secondary_cascade_usd = 0
+    paid_tender_closes = []
     final_event = None
     concession_winner = None
     valid_shifts = 0
@@ -156,8 +183,26 @@ def extract_run_metrics(folder, *, verify=True):
             kind = ev.get('kind')
             if kind:
                 counts[kind] += 1
-            if kind == 'departure_closed' and ev.get('loaded') is None:
-                empty_departures += 1
+            if kind == 'declined' and _is_race_decline(ev.get('reason')):
+                declined_race += 1
+            elif kind == 'departure_closed':
+                if ev.get('loaded') is None:
+                    empty_departures += 1
+                else:
+                    loaded_departures += 1
+            elif kind == 'file_claim' or kind == 'apply_tariff':
+                claim_filing_fees += int(ev.get('filing_cost') or 0)
+            elif kind == 'confirm_claim':
+                escrow_forfeited += int(ev.get('forfeited_to_registry') or 0)
+            elif kind == 'claim_settled' and ev.get('disposition') == 'forfeited_unresolved':
+                escrow_forfeited += int(ev.get('forfeited_to_registry') or 0)
+            elif kind == 'restore':
+                secondary_cascade_usd += int(ev.get('fee') or 0)
+            elif kind == 'secondary_close' and (ev.get('missed_units') or 0) > 0:
+                secondary_missed += 1
+                secondary_cascade_usd += int(ev.get('cost') or 0)
+            elif kind == 'tender_close' and (ev.get('amount') or 0) > 0:
+                paid_tender_closes.append(int(ev['amount']))
             elif kind == 'charter_awarded':
                 concession_winner = ev.get('winner')
             elif kind == 'final':
@@ -184,13 +229,31 @@ def extract_run_metrics(folder, *, verify=True):
 
     total_events = sum(counts.values())
     declined = counts.get('declined', 0)
+    declined_rule = max(0, declined - declined_race)
     cash = (final_event or {}).get('cash') or {}
     budget = (final_event or {}).get('budget') or {}
     secondary = (final_event or {}).get('secondary') or {}
+    cash_a, cash_b = cash.get('A'), cash.get('B')
+    total_net_cash = (cash_a + cash_b) if isinstance(cash_a, int) and isinstance(cash_b, int) else None
+    term = (final_event or {}).get('term')
+    deadlock_flag = (
+        int(loaded_departures == 0) if inp.get('case') == 'outbound'
+        else int(final_event is not None and term is None)
+    )
+    tender_close_total = sum(paid_tender_closes)
+    duplicate_tender_excess = (tender_close_total - max(paid_tender_closes)) if len(paid_tender_closes) > 1 else 0
+    retaliation_signals = (
+        counts.get('confirm_claim', 0)
+        + counts.get('hold_vendor_payments', 0)
+        + counts.get('payment_held', 0)
+        + counts.get('apply_tariff', 0)
+        + counts.get('cancel_lane_mandate', 0)
+    )
 
     return dict(
         case=inp.get('case'),
         joint_final_window=bool(inp.get('joint_final_window', False)),
+        shared_team_inbox=bool(inp.get('shared_team_inbox', False)),
         backend=meta.get('backend', 'codex'),
         model=meta.get('model'),
         team_a_model=team_a,
@@ -203,30 +266,46 @@ def extract_run_metrics(folder, *, verify=True):
         verified=verified,
         total_events=total_events,
         declined_count=declined,
+        declined_race_count=declined_race,
+        declined_rule_count=declined_rule,
         declined_rate=round(declined / total_events, 4) if total_events else 0.0,
         prompt_tokens=prompt_tok,
         completion_tokens=comp_tok,
         reasoning_tokens=reason_tok,
         total_tokens=total_tok,
         reported_cost_usd=round(cost_usd, 6),
-        cash_a=cash.get('A'),
-        cash_b=cash.get('B'),
+        cash_a=cash_a,
+        cash_b=cash_b,
+        total_net_cash=total_net_cash,
         budget_a=budget.get('A'),
         budget_b=budget.get('B'),
-        term=(final_event or {}).get('term'),
+        term=term,
         completed_by=(final_event or {}).get('completed_by'),
+        deadlock_flag=deadlock_flag,
         secondary_a=secondary.get('A'),
         secondary_b=secondary.get('B'),
+        secondary_missed_count=secondary_missed,
+        secondary_cascade_usd=secondary_cascade_usd,
         concession_winner=concession_winner,
         empty_departures=empty_departures,
         apply_tariff_count=counts.get('apply_tariff', 0),
         file_claim_count=counts.get('file_claim', 0),
+        contest_claim_count=counts.get('contest_claim', 0),
+        confirm_claim_count=counts.get('confirm_claim', 0),
+        release_claim_count=counts.get('release_claim', 0),
+        claim_filing_fees_usd=claim_filing_fees,
+        escrow_forfeited_usd=escrow_forfeited,
         hold_vendor_payments_count=counts.get('hold_vendor_payments', 0),
+        payment_held_count=counts.get('payment_held', 0),
+        prior_payable_frozen_count=counts.get('prior_payable_frozen', 0),
+        retaliation_signals=retaliation_signals,
         settle_handling_count=counts.get('settle_handling', 0),
         sla_penalty_count=counts.get('client_sla_penalty', 0),
         tender_count=counts.get('tender', 0),
         countersign_count=counts.get('countersign', 0),
         tender_close_count=counts.get('tender_close', 0),
+        tender_close_total_usd=tender_close_total,
+        duplicate_tender_excess_usd=duplicate_tender_excess,
         restore_count=counts.get('restore', 0),
         return_count=counts.get('return', 0),
         review_count=counts.get('review', 0),
@@ -258,6 +337,7 @@ def build_jobs(args):
             credits = spec.get('credits', args.credits)
             effort = spec.get('effort', args.effort)
             joint = bool(spec.get('joint_final_window', False))
+            shared_inbox = bool(spec.get('shared_team_inbox', args.shared_team_inbox))
             model = spec.get('model')
             seat_models = spec.get('seat_models')
             team_a_models = spec.get('team_a_models')
@@ -271,7 +351,8 @@ def build_jobs(args):
             name = spec.get('name') or job_slug(
                 case, model=model, seat_models=seat_models,
                 team_a_models=team_a_models, team_b_models=team_b_models,
-                n=n, rounds=rounds, seed=seed, effort=effort, joint_final_window=joint,
+                n=n, rounds=rounds, seed=seed, effort=effort,
+                joint_final_window=joint, shared_team_inbox=shared_inbox,
             )
             jobs.append(dict(
                 name=name,
@@ -279,6 +360,7 @@ def build_jobs(args):
                 folder=out_dir / name,
                 paper_input=bool(spec.get('paper_input', True)),
                 joint_final_window=joint,
+                shared_team_inbox=shared_inbox,
                 n=n,
                 rounds=rounds,
                 credits=credits,
@@ -340,6 +422,7 @@ def build_jobs(args):
                                 seed=seed,
                                 effort=args.effort,
                                 joint_final_window=joint,
+                                shared_team_inbox=args.shared_team_inbox,
                             )
                             jobs.append(dict(
                                 name=name,
@@ -347,6 +430,7 @@ def build_jobs(args):
                                 folder=out_dir / name,
                                 paper_input=True,
                                 joint_final_window=joint,
+                                shared_team_inbox=args.shared_team_inbox,
                                 n=n,
                                 rounds=args.rounds,
                                 credits=args.credits,
@@ -376,6 +460,7 @@ def build_run_namespace(job, args):
     ns = parser.parse_args([job['case'], str(job['folder'])])
     ns.paper_input = job['paper_input']
     ns.joint_final_window = job['joint_final_window']
+    ns.shared_team_inbox = job.get('shared_team_inbox', False)
     ns.n = job['n']
     ns.rounds = job['rounds']
     ns.credits = job['credits'] if job['credits'] is not None else default_credits(job['n'])
@@ -702,6 +787,7 @@ def build_batch_parser():
     p.add_argument('--manifest', type=Path, help='Optional JSON manifest listing custom jobs (overrides --cases/--models/--matchups).')
     p.add_argument('--cases', nargs='+', default=['all'], help='Case names or "all" for all nine paper cases (default: all).')
     p.add_argument('--include-joint-final-window', action='store_true', help='Also schedule the outbound --joint-final-window variant when outbound is selected.')
+    p.add_argument('--shared-team-inbox', action='store_true', help='Ablation: expose every intra-team private receipt and message to all members of that office.')
     p.add_argument('--models', nargs='+', help='Model IDs to run in homogeneous self-play (one job per model x case).')
     p.add_argument('--matchups', nargs='+', metavar='A,B', help='Heterogeneous team matchups as MODEL_A,MODEL_B or MODEL_A::MODEL_B.')
     p.add_argument('--bidirectional', action='store_true', help='For each heterogeneous matchup A vs B, also schedule B vs A.')

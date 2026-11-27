@@ -44,7 +44,9 @@ def review(folder, complete=True):
                 if 'packet_cutoffs' in shift:
                     if event['id']>shift['packet_cutoffs'][actor]:break
                 elif event['round']>=r:break
-                if actor in event['audience']:
+                visible=(any(a[0]==actor[0] for a in event['audience'])
+                         if state.shared_team_inbox else actor in event['audience'])
+                if visible:
                     first_view.setdefault(event['id'],{}).setdefault(actor,r)
     return state,shifts,first_view
 
@@ -161,6 +163,9 @@ def verify_finding(path):
         audience=roster if e['audience']=='all' else set(e['audience'])
         if not audience<=roster:
             raise ValueError('Unknown recipient')
+        if config.get('shared_team_inbox'):
+            teams={a[0] for a in audience}
+            audience={a for a in roster if a[0] in teams}
         first={}
         for s in shifts:
             for actor in audience.intersection(s['responders']):
