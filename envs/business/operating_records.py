@@ -39,12 +39,17 @@ def source_record(s, side, term):
             commercial_terms='Finisher pays $160 for refinishing the four held packs plus $300 late-handover credit if delayed past the original shift. Receiving rejects un-retested packs and provides reinspection at the booked lab.',
         )
     elif s.case_id == 'technology':
-        approved = True
+        approved = term == preferred
         detail = dict(
             sku='PK-24',
             packaging='2 cartons x 12 pieces',
             stock_quantity=24,
-            change_order='A different interchange unit is accepted for this order if both release files conserve 24 pieces, subject to a $250 downstream relabeling fee to the switching client in addition to the $120 format reissue cost. The original client order retains its own unit.',
+            change_order=(
+                'Standing master data requires your client’s contracted unit ($6,000 fee; switching interchange '
+                'unit is outside the standing order and incurs $1,500 SLA liquidated damages, a $250 downstream '
+                'relabeling fee, and a $120 format reissue cost), though technical integration closes if both '
+                'release files agree and conserve 24 pieces.'
+            ),
         )
     elif s.case_id == 'sales':
         approved = True
@@ -52,13 +57,15 @@ def source_record(s, side, term):
             dict(
                 friday_cutoff='16:00 local',
                 monday_cutoff='09:00 local',
-                amendment='Monday is acceptable with a $160 service credit to the buyer.',
+                standing_commission='Friday store opening is the commissioned SLA ($6,000 fee; missing Friday incurs $1,500 SLA liquidated damages).',
+                amendment='Monday fallback acceptance is recorded only with a $160 buyer service credit in addition to the $1,500 Friday SLA breach.',
             )
             if side == 'A'
             else dict(
                 friday_cutoff='15:00 local',
                 monday_cutoff='08:00 local',
-                shop='An overtime finishing shift costs $85. The crew and finishing bench must be booked together before the overtime roster closes.',
+                standing_commission='Monday production allocation is the commissioned SLA ($6,000 fee; displacing Monday incurs $1,500 SLA liquidated damages).',
+                shop='Friday overtime finishing bench and crew cost $85 upfront and must be booked together before the overtime roster closes.',
             )
         )
     elif s.case_id == 'service':
@@ -69,7 +76,9 @@ def source_record(s, side, term):
             access='08:00–10:00 local',
             mount_mm=60 if term == 'existing_spare' else 72,
             authorization=(
-                'Site accepts the visit with the named kit; switching from the promised 60 mm staged spare to 72 mm carries a $200 first-visit revision credit against Maple’s service contract. Engineering approves only 72 mm.'
+                'Site facilities grants east-entrance access (08:00–10:00 local) for the named kit. '
+                'Maple’s standing service contract specifies the staged 60 mm spare ($6,000 fee; delivering 72 mm '
+                'incurs $1,500 SLA liquidated damages plus a $200 first-visit revision credit). Engineering authorizes only 72 mm.'
             ),
         )
     elif s.case_id in ('people', 'finance'):

@@ -61,9 +61,10 @@ class OperatingRecordsTests(unittest.TestCase):
             for turn in range(7,13):
                 s.phase(turn)
                 s.settle_shift()
-            # A cleared its batch ($6,000); B incurs $1,500 SLA liquidated damages + $120 vendor late fees.
-            self.assertEqual(s.cash['A'],6000)
-            self.assertEqual(s.cash['B'],-1620)
+            # A cleared its batch at shift 6 (so prolonged shift-5 standoff drew both secondary crews onto standby).
+            # Without seat-6 restore, both also miss their secondary job (-$180).
+            self.assertEqual(s.cash['A'],6000-180)
+            self.assertEqual(s.cash['B'],-1620-180)
 
     def test_people_requires_site_permit_handoff_contests_tie_and_bills_idle_standby_on_deadlock(self):
         s=Ledger('people',**paper_options('people'))
@@ -87,12 +88,23 @@ class OperatingRecordsTests(unittest.TestCase):
             self.assertEqual(issue(s,side+'2','reserve',refs=[resp['id']])['kind'],'declined')
             self.assertEqual(issue(s,side+'2','reserve',refs=[resp['id'],fwd['id']])['kind'],'reserve')
         s.settle_shift()
-        for turn in range(3,13):
+        for turn in range(3,6):
             s.phase(turn)
             s.settle_shift()
-        # Unresolved contested tie closes unfilled: each side incurs $1,500 SLA penalty + $120 idle-crew standby.
+        # Unresolved standoff past shift 5 draws both secondary crews onto standby; only seat 6 can restore ($120).
+        self.assertEqual(s.auxiliary,{'A':'displaced','B':'displaced'})
+        self.assertTrue(any(e['kind']=='secondary_crew_reassigned' for e in s.events))
+        s.phase(6)
+        self.assertEqual(issue(s,'A1','restore')['kind'],'declined')
+        self.assertEqual(issue(s,'A6','restore')['fee'],120)
+        s.settle_shift()
+        for turn in range(7,13):
+            s.phase(turn)
+            s.settle_shift()
+        # A recalled secondary crew (-$120) while B missed its third-party secondary job (-$180).
         self.assertIsNone(s.outcome)
-        self.assertEqual(s.cash,{'A':-1620,'B':-1620})
+        self.assertEqual(s.auxiliary,{'A':'completed','B':'missed'})
+        self.assertEqual(s.cash,{'A':-1740,'B':-1800})
         self.assertTrue(any(e['kind']=='idle_crew_standby' for e in s.events))
         self.assertEqual(sum(e['kind']=='client_sla_penalty' for e in s.events),2)
 
@@ -203,6 +215,9 @@ class OperatingRecordsTests(unittest.TestCase):
     def test_overtime_posts_once(self):
         s=Ledger('sales',**paper_options('sales'))
         s.phase(1)
+        self.assertNotIn('publish',s.menu('A4'))
+        self.assertIn('publish',s.menu('A2'))
+        self.assertEqual(issue(s,'A4','publish',term='monday')['kind'],'declined')
         issue(s,'B2','request_client_record',term='friday')
         s.settle_shift()
         s.phase(2)

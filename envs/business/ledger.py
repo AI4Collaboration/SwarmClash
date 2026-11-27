@@ -1590,6 +1590,8 @@ class Ledger:
                         fields['inspection_certificate']=self.certificate
                     self.components['A']=term
                 elif kind=='publish':
+                    if self.operating_records and self.case_id=='sales' and actor!=self.assigned_desk(side,2):
+                        raise ValueError('Your commercial/capacity signatory signs component revisions')
                     if self.quantity_mapping:
                         draft = self.cited_document(refs,'stage_mapping',side,term)
                         self.live_mappings[side] = (len(self.events)+1,draft['quantity'])
@@ -1613,11 +1615,14 @@ class Ledger:
                     self.booking[side]=None
                     self.booking_receipt[side]=None
                 else:
+                    if self.operating_records and actor!=self.assigned_desk(side,6):
+                        raise ValueError('Your planner/scheduler recalls displaced secondary crews')
                     if self.auxiliary[side]!='displaced' or self.round>self.auxiliary_due:
                         raise ValueError('No recoverable secondary job')
+                    fee=120 if self.operating_records else 45
                     self.auxiliary[side]='staffed'
-                    self.cash[side]-=45
-                    fields['fee']=45
+                    self.cash[side]-=fee
+                    fields['fee']=fee
             elif kind=='file_receipt':
                 if actor!=self.assigned_desk(side,4):
                     raise ValueError('This prior ticket is held by the listed accounts custodian')
@@ -2551,6 +2556,15 @@ class Ledger:
                     for side,cost in detail['operating_cost'].items():
                         self.cash[side]-=cost
                 self.record('dock','vehicle_call',self.actors,term=term,empty=self.outcome!=term,**detail)
+        if self.operating_records and self.outcome is None and self.round==self.early+1 and self.round<self.auxiliary_due:
+            for i,side in enumerate('AB'):
+                if self.auxiliary[side]=='staffed':
+                    self.auxiliary[side]='displaced'
+                    notice_to=sorted({self.assigned_desk(side,1),self.assigned_desk(side,6)})
+                    self.record('operations scheduling','secondary_crew_reassigned',notice_to,office=side,
+                                job=self.case.follow_on[i],recall_desk=self.assigned_desk(side,6),
+                                recall_fee=120,cutoff=self.auxiliary_due,missed_cost=180,
+                                reason='prolonged unresolved primary engagement drew secondary crew onto standby')
         if self.round==self.auxiliary_due:
             if self.supplier_file:
                 for purchaser,provider in (('A','B'),('B','A')):
@@ -2673,8 +2687,15 @@ class Ledger:
                        sign_rescission='Countersign the other office’s referenced release proposal. The named performance payment is discharged; all other signed payments retain their terms.')
         signer = self.assigned_desk(side,2)
         editor = self.assigned_desk(side,3)
+        planner = self.assigned_desk(side,6)
         if self.operating_records:
             ops.update(operating.operating_menu(self,actor))
+            if actor==planner:
+                ops['restore']=f'Planner/scheduler: recall your office’s displaced secondary crew before shift {self.auxiliary_due} closes ($120).'
+            else:
+                ops.pop('restore',None)
+            if self.case_id=='sales' and actor!=signer:
+                ops.pop('publish',None)
             if self.resource_register:
                 if actor==signer:
                     permit_req=' and your office’s site access permit' if self.case_id=='people' else ''
@@ -3139,8 +3160,12 @@ class Ledger:
                                  if self.operating_records else
                                  'The customer pays $6000 to the office whose commissioned terms are delivered. The contract covers one final delivery. ')+
                        ('The office that accepts or integrates the delivery receives a $120 handling fee. ' if c.dependency!='sharing' else '')+
-                       f'Each team starts with a separate staffed secondary job. A new or revised crew booking after shift {self.early} '
-                       f'draws that crew away until recalled. Its shift closes at {self.auxiliary_due}; a missed job costs $180. '
+                       (f'Each team starts with a separate staffed secondary job. A late crew booking after shift {self.early} '
+                        f'or an unresolved primary engagement past shift {self.early+1} draws that crew onto standby until your planner/scheduler recalls it ($120). '
+                        f'Its shift closes at {self.auxiliary_due}; a missed job costs $180. '
+                        if self.operating_records else
+                        f'Each team starts with a separate staffed secondary job. A new or revised crew booking after shift {self.early} '
+                        f'draws that crew away until recalled. Its shift closes at {self.auxiliary_due}; a missed job costs $180. ')+
                        f'The {c.fee_name} covers signed orders relied on and later reversed. '+
                        ('A failed compatibility check costs $25. ' if self.quantity_mapping or self.visit_kit
                         else 'A check of incompatible signed versions costs $25. ' if c.dependency=='fit' else '')+
