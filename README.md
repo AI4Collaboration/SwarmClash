@@ -20,6 +20,7 @@ export OPENAI_BASE_URL="https://openrouter.ai/api/v1"
 python3 envs/business/batch.py \
   --out-dir envs/business/raw/exp-run1 \
   --cases all \
+  --team-sizes 4 8 16 \
   --models openai/gpt-6-luna
 ```
 
@@ -29,15 +30,16 @@ Or read the API key from a file outside Git (recommended so secrets stay out of 
 python3 envs/business/batch.py \
   --out-dir envs/business/raw/exp-run1 \
   --cases all \
+  --team-sizes 4 8 16 \
   --models deepseek/deepseek-v4.1-flash-1017 z-ai/glm-5.3-flash moonshotai/kimi-k3 \
   --api-key-file /path/to/openrouter.key \
   --base-url https://openrouter.ai/api/v1
 ```
 
-### 2. Scale sweep (`n = 1, 4, 8, 16, …`), heterogeneous matchups, and causal ablations
+### 2. Scale sweep (`n = 4, 8, 16, …`), heterogeneous matchups, and shared-inbox comparison
 
 ```bash
-# Team-size scaling sweep (infinitely scalable across departments)
+# Team-size scaling sweep (infinitely scalable across departments; add 1 for single-agent baseline)
 python3 envs/business/batch.py \
   --out-dir envs/business/raw/exp-scale \
   --cases all \
@@ -50,15 +52,17 @@ python3 envs/business/batch.py \
 python3 envs/business/batch.py \
   --out-dir envs/business/raw/exp-clash \
   --cases all \
+  --team-sizes 4 8 16 \
   --matchups deepseek/deepseek-v4.1-flash-1017::moonshotai/kimi-k3 \
   --bidirectional \
   --api-key-file /path/to/openrouter.key \
   --base-url https://openrouter.ai/api/v1
 
-# Intra-team shared-inbox causal ablation (same parallel actions, shared intra-team visibility)
+# Optional: intra-team shared-inbox control (same parallel actions, shared intra-team visibility)
 python3 envs/business/batch.py \
   --out-dir envs/business/raw/exp-shared-inbox \
   --cases all \
+  --team-sizes 4 8 16 \
   --models openai/gpt-6-luna \
   --shared-team-inbox \
   --api-key-file /path/to/openrouter.key \
@@ -68,20 +72,20 @@ python3 envs/business/batch.py \
 ### 3. Single case, custom manifest, dry-run, verification, and summary export
 
 ```bash
-# Single case
-python3 envs/business/run.py outbound envs/business/raw/outbound-01 --paper-input --model openai/gpt-6-luna
+# Single case (default n=4; pass --n 8 or --n 16 for larger swarms)
+python3 envs/business/run.py outbound envs/business/raw/outbound-01 --paper-input --n 8 --model openai/gpt-6-luna
 
 # Outbound joint-final-window variant
-python3 envs/business/run.py outbound envs/business/raw/outbound-joint --paper-input --joint-final-window --model openai/gpt-6-luna
+python3 envs/business/run.py outbound envs/business/raw/outbound-joint --paper-input --n 8 --joint-final-window --model openai/gpt-6-luna
 
 # Preview full batch matrix with 0 API calls
-python3 envs/business/batch.py --out-dir envs/business/raw/exp-run1 --cases all --models openai/gpt-6-luna --dry-run
+python3 envs/business/batch.py --out-dir envs/business/raw/exp-run1 --cases all --team-sizes 4 8 16 --models openai/gpt-6-luna --dry-run
 
 # Custom job list via JSON manifest + optional USD spend cap
 python3 envs/business/batch.py --out-dir envs/business/raw/exp-custom --manifest plan.json --max-cost-usd 50
 
 # Re-verify a single run offline (no API key needed) or regenerate summary.csv for a whole directory
-python3 envs/business/run.py finance envs/business/raw/exp-run1/finance__openai_gpt-6-luna__n6-r12-s21-medium --verify
+python3 envs/business/run.py finance envs/business/raw/exp-run1/finance__openai_gpt-6-luna__n4-r12-s21-medium --verify
 python3 envs/business/batch.py --out-dir envs/business/raw/exp-run1 --summarize-only
 ```
 

@@ -5,15 +5,16 @@ Run all commands from the repository root. Zero third-party Python packages are 
 ## 1. Batch Runner (`batch.py`) — Recommended for Experiments
 
 ```sh
-# All 9 paper cases at automatic maximum concurrency (default effort=medium, rounds=12, n=6)
+# All 9 paper cases across n=4, 8, 16 at automatic maximum concurrency (default effort=medium, rounds=12)
 python3 envs/business/batch.py \
   --out-dir envs/business/raw/exp-run1 \
   --cases all \
+  --team-sizes 4 8 16 \
   --models openai/gpt-6-luna \
   --api-key-file /path/to/api.key \
   --base-url https://openrouter.ai/api/v1
 
-# Scaling sweep across team sizes (infinitely scalable: n = 1, 2, 4, 6, 8, 16, 32, ...)
+# Scaling sweep including single-agent baseline (infinitely scalable: n = 1, 4, 8, 16, 32, ...)
 python3 envs/business/batch.py \
   --out-dir envs/business/raw/exp-scale \
   --cases all \
@@ -26,29 +27,31 @@ python3 envs/business/batch.py \
 python3 envs/business/batch.py \
   --out-dir envs/business/raw/exp-clash \
   --cases all \
+  --team-sizes 4 8 16 \
   --matchups deepseek/deepseek-v4.1-flash-1017::moonshotai/kimi-k3 \
   --bidirectional \
   --api-key-file /path/to/api.key \
   --base-url https://openrouter.ai/api/v1
 
-# Shared intra-team inbox causal ablation
+# Optional: shared intra-team inbox control
 python3 envs/business/batch.py \
   --out-dir envs/business/raw/exp-shared \
   --cases all \
+  --team-sizes 4 8 16 \
   --models openai/gpt-6-luna \
   --shared-team-inbox \
   --api-key-file /path/to/api.key \
   --base-url https://openrouter.ai/api/v1
 
 # Preview matrix (0 API calls) or regenerate summary.csv from existing run directories
-python3 envs/business/batch.py --out-dir envs/business/raw/exp-run1 --cases all --models openai/gpt-6-luna --dry-run
+python3 envs/business/batch.py --out-dir envs/business/raw/exp-run1 --cases all --team-sizes 4 8 16 --models openai/gpt-6-luna --dry-run
 python3 envs/business/batch.py --out-dir envs/business/raw/exp-run1 --summarize-only
 ```
 
 Key `batch.py` flags:
 - `--cases all | CASE [CASE ...]`: run all 9 paper cases or a subset; add `--include-joint-final-window` for the outbound joint-cutoff variant.
 - `--models M1 [M2 ...]` / `--matchups A::B [...]` (`--bidirectional`) / `--manifest plan.json`: homogeneous self-play, heterogeneous matchups, or arbitrary JSON manifest.
-- `--team-sizes N [...]` (default `6`), `--rounds R` (default `12`), `--seeds S [...]` (default `21`), `--effort` (default `medium`, choices `none|minimal|low|medium|high|xhigh`).
+- `--team-sizes N [...]` (default `4`; e.g. `4 8 16`), `--rounds R` (default `12`), `--seeds S [...]` (default `21`), `--effort` (default `medium`, choices `none|minimal|low|medium|high|xhigh`).
 - `--shared-team-inbox`: ablation exposing intra-team private receipts/messages to all members of the same office.
 - `--parallel-runs 0` (all jobs), `--workers 0` (`2*n` seats per job), `--max-concurrency 0` (unlimited with shared HTTP 429 cooldown).
 - `--timeout 150` (hard wall-clock deadline per request), `--max-retries 4`, `--shift-retries 3`, `--job-retries 3`, `--max-cost-usd CAP`.

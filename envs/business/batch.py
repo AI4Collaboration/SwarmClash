@@ -791,7 +791,7 @@ def build_batch_parser():
     p.add_argument('--models', nargs='+', help='Model IDs to run in homogeneous self-play (one job per model x case).')
     p.add_argument('--matchups', nargs='+', metavar='A,B', help='Heterogeneous team matchups as MODEL_A,MODEL_B or MODEL_A::MODEL_B.')
     p.add_argument('--bidirectional', action='store_true', help='For each heterogeneous matchup A vs B, also schedule B vs A.')
-    p.add_argument('--team-sizes', nargs='+', type=int, default=[6], metavar='N', help='Seats per team to schedule (default: 6; e.g. --team-sizes 1 6).')
+    p.add_argument('--team-sizes', nargs='+', type=int, default=[4], metavar='N', help='Seats per team to schedule (default: 4; e.g. --team-sizes 4 8 16).')
     p.add_argument('--rounds', type=int, default=12, help='Shifts per run (default: 12).')
     p.add_argument('--credits', type=int, help='Fixed credits per team (default: 48 * n per job).')
     p.add_argument('--seeds', nargs='+', type=int, default=[21], help='Schedule seeds (default: 21).')

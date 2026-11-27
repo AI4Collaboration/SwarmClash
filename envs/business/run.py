@@ -803,7 +803,7 @@ def build_parser():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--paper-input',action='store_true',help='Use the current published provisions for this case.')
     p.add_argument('case',choices=CASES);p.add_argument('folder',type=Path)
-    p.add_argument('--n',type=int,default=6);p.add_argument('--rounds',type=int,default=12)
+    p.add_argument('--n',type=int,default=4);p.add_argument('--rounds',type=int,default=12)
     p.add_argument('--credits',type=int,help=f'Shared credits per team (new runs: {CREDITS_PER_SEAT} per seat; resumes: recorded budget).')
     p.add_argument('--seed',type=int,default=21)
     p.add_argument('--effort',choices=['none',*EFFORT_LEVELS],help='Reasoning effort (defaults to medium for all backends; unsupported models auto-strip it; pass none to omit).')
