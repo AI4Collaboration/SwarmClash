@@ -404,6 +404,30 @@ def _format_actor_error(actor, message):
     return f'{actor}: {text}'
 
 
+def _load_valid_pending(path, actor, packet, model):
+    if not path.exists():
+        return None
+    try:
+        dec = read(path)
+        if (
+            not isinstance(dec, dict)
+            or dec.get('actor') != actor
+            or dec.get('packet') != digest(packet)
+            or (model is not None and dec.get('model') != model)
+            or not isinstance(dec.get('answer'), str)
+            or dec.get('native') != digest(dec['answer'])
+            or not dec.get('thread')
+        ):
+            raise ValueError('stale pending reply')
+        parsed = json.loads(dec['answer'])
+        if not isinstance(parsed, dict) or not isinstance(parsed.get('actions'), list):
+            raise ValueError('incomplete pending reply')
+        return dec
+    except (OSError, ValueError, TypeError):
+        path.unlink(missing_ok=True)
+        return None
+
+
 def collect_window(
     pool,
     packets,
@@ -418,6 +442,7 @@ def collect_window(
     backend='codex',
     api_config=None,
     shift_retries=0,
+    stop_event=None,
     sleep_fn=time.sleep,
 ):
     attempt = 0
@@ -426,10 +451,11 @@ def collect_window(
         tasks = {}
         for actor, packet in packets.items():
             path = folder / f'pending-{r:02}-{actor}.json'
-            if path.exists():
-                decisions[actor] = read(path)
+            model = actor_model(actor, seats, team_models)
+            cached = _load_valid_pending(path, actor, packet, model if (seats or team_models) else None)
+            if cached is not None:
+                decisions[actor] = cached
             else:
-                model = actor_model(actor, seats, team_models)
                 if backend == 'codex':
                     future = pool.submit(invoke, actor, packet, effort, timeout, model, service_tier)
                 else:
@@ -454,12 +480,17 @@ def collect_window(
                 errors.append(_format_actor_error(actor, ex))
         if not errors:
             return decisions
-        if fatal or attempt >= shift_retries:
+        if fatal or attempt >= shift_retries or (stop_event is not None and stop_event.is_set()):
             summary = 'Incomplete shift; submitted replies can be resumed. ' + ' / '.join(errors)[:850]
             if fatal:
                 raise FatalAPIError(summary)
             raise RuntimeError(summary)
-        sleep_fn(min(30.0, float(2 ** attempt)))
+        delay = min(30.0, float(2 ** attempt))
+        if stop_event is not None and sleep_fn is time.sleep:
+            if stop_event.wait(delay):
+                raise InterruptedError('Run stopped during retry backoff; resume with the same command')
+        else:
+            sleep_fn(delay)
         attempt += 1
 
 
@@ -706,7 +737,7 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
                 window=collect_window(
                     pool,packets,folder,r,seats,effort,args.timeout,meta.get('service_tier'),
                     team_models=team_models,backend=backend,api_config=api_config,
-                    shift_retries=shift_retries,
+                    shift_retries=shift_retries,stop_event=stop_event,
                 )
                 execute_window(state,window,seats,opening_packets=packets,team_models=team_models)
                 decisions.update(window)

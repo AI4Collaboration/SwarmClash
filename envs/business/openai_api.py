@@ -1,6 +1,8 @@
 """Zero-dependency OpenAI-compatible Chat Completions client for business desks."""
 
 from contextlib import nullcontext
+from datetime import datetime, timezone
+import email.utils
 import http.client
 import json
 import os
@@ -19,7 +21,7 @@ DEFAULT_API_KEY_ENV = 'OPENAI_API_KEY'
 RESPONSE_FORMATS = ('auto', 'json_schema', 'json_object', 'none')
 EFFORT_LEVELS = ('minimal', 'low', 'medium', 'high', 'xhigh')
 RETRIABLE_STATUSES = {408, 409, 429, 500, 502, 503, 504}
-FATAL_STATUSES = {400, 401, 403, 404, 405, 422}
+FATAL_STATUSES = {400, 401, 402, 403, 404, 405, 422}
 FENCE_RE = re.compile(r'^\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*$', re.DOTALL | re.IGNORECASE)
 
 
@@ -96,36 +98,49 @@ def extract_text(message):
 THINK_END_RE = re.compile(r'</think\s*>', re.IGNORECASE)
 
 
+def _parse_actions_json(candidate):
+    try:
+        data = json.loads(candidate)
+    except ValueError:
+        try:
+            data = json.loads(candidate, strict=False)
+        except ValueError:
+            return None
+        if isinstance(data, dict) and isinstance(data.get('actions'), list):
+            return json.dumps(data, ensure_ascii=False, separators=(',', ':')), data
+        return None
+    if isinstance(data, dict) and isinstance(data.get('actions'), list):
+        return candidate, data
+    return None
+
+
 def _extract_json_from_segment(segment):
     stripped = segment.strip()
-    try:
-        data = json.loads(stripped)
-    except ValueError:
-        data = None
-    if isinstance(data, dict) and isinstance(data.get('actions'), list):
-        return stripped, data
+    direct = _parse_actions_json(stripped)
+    if direct is not None:
+        return direct
     match = FENCE_RE.match(stripped)
     if match:
-        inner = match.group(1).strip()
-        try:
-            data = json.loads(inner)
-        except ValueError:
-            data = None
-        if isinstance(data, dict) and isinstance(data.get('actions'), list):
-            return inner, data
-    decoder = json.JSONDecoder()
-    found = None
-    idx = stripped.find('{')
-    while idx != -1:
-        try:
-            data, end = decoder.raw_decode(stripped, idx)
-        except ValueError:
-            pass
-        else:
-            if isinstance(data, dict) and isinstance(data.get('actions'), list):
-                found = (stripped[idx:end], data)
-        idx = stripped.find('{', idx + 1)
-    return found
+        inner = _parse_actions_json(match.group(1).strip())
+        if inner is not None:
+            return inner
+    for strict in (True, False):
+        decoder = json.JSONDecoder(strict=strict)
+        found = None
+        idx = stripped.find('{')
+        while idx != -1:
+            try:
+                data, end = decoder.raw_decode(stripped, idx)
+            except ValueError:
+                pass
+            else:
+                if isinstance(data, dict) and isinstance(data.get('actions'), list):
+                    raw = stripped[idx:end] if strict else json.dumps(data, ensure_ascii=False, separators=(',', ':'))
+                    found = (raw, data)
+            idx = stripped.find('{', idx + 1)
+        if found is not None:
+            return found
+    return None
 
 
 def extract_json_reply(text):
@@ -162,6 +177,14 @@ def _is_fatal_model_or_auth_error(err_lower):
         'invalid_api_key',
         'incorrect api key',
         'insufficient_quota',
+        'insufficient_credits',
+        'insufficient credits',
+        'payment required',
+        'credit balance',
+        'context_length',
+        'maximum context',
+        'too many tokens',
+        'token limit',
     ))
 
 
@@ -178,6 +201,9 @@ def _negotiate_400(endpoint, model, payload, effective_format, requested_format,
         return True
     if 'service_tier' in payload and 'service_tier' in err_lower:
         _update_caps(endpoint, model, no_service_tier=True)
+        return True
+    if 'temperature' in payload and 'temperature' in err_lower:
+        _update_caps(endpoint, model, no_temperature=True)
         return True
     if 'max_tokens' in payload and 'max_completion_tokens' in err_lower:
         _update_caps(endpoint, model, use_max_completion_tokens=True)
@@ -203,7 +229,15 @@ def _retry_delay(attempt, retry_after, timeout):
             if seconds >= 0:
                 return min(seconds, float(timeout), 60.0)
         except ValueError:
-            pass
+            try:
+                dt = email.utils.parsedate_to_datetime(retry_after)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                seconds = (dt - datetime.now(timezone.utc)).total_seconds()
+                if seconds >= 0:
+                    return min(seconds, float(timeout), 60.0)
+            except (TypeError, ValueError):
+                pass
     return min(30.0, (2 ** attempt) + random.uniform(0.0, 0.5))
 
 
@@ -273,7 +307,7 @@ def _build_payload(model, role, schema, packet, *, effort, service_tier, respons
         payload['reasoning_effort'] = effort
     if service_tier is not None and not caps.get('no_service_tier'):
         payload['service_tier'] = service_tier
-    if temperature is not None:
+    if temperature is not None and not caps.get('no_temperature'):
         payload['temperature'] = temperature
     if max_tokens is not None:
         key = 'max_completion_tokens' if caps.get('use_max_completion_tokens') else 'max_tokens'
@@ -400,11 +434,19 @@ def invoke_chat_completion(
 
         choices = data.get('choices') if isinstance(data, dict) else None
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            if transient_attempt < max_retries:
+                sleep_fn(_retry_delay(transient_attempt, None, timeout))
+                transient_attempt += 1
+                continue
             raise RuntimeError(f'{actor}: missing choices in completion response')
 
         choice = choices[0]
         message = choice.get('message')
         if not isinstance(message, dict):
+            if transient_attempt < max_retries:
+                sleep_fn(_retry_delay(transient_attempt, None, timeout))
+                transient_attempt += 1
+                continue
             raise RuntimeError(f'{actor}: missing message in completion response')
 
         try:
@@ -418,7 +460,12 @@ def invoke_chat_completion(
                 format_attempt += 1
                 continue
             finish = choice.get('finish_reason')
-            suffix = f' (finish_reason={finish})' if finish else ''
+            if finish == 'length':
+                suffix = ' (finish_reason=length; reasoning or output may have hit max_tokens)'
+            elif finish:
+                suffix = f' (finish_reason={finish})'
+            else:
+                suffix = ''
             raise RuntimeError(f'{actor}: {msg}{suffix}') from None
 
         resp_id = data.get('id')

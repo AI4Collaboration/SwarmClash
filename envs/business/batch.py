@@ -120,7 +120,12 @@ def extract_run_metrics(folder, *, verify=True):
     meta_path = folder / 'meta.json'
     if not meta_path.is_file():
         return None
-    meta = runner.read(meta_path)
+    try:
+        meta = runner.read(meta_path)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(meta, dict):
+        return None
     inp = meta.get('input', {})
     shifts = sorted(folder.glob('shift-*.json'))
     counts = Counter()
@@ -129,9 +134,16 @@ def extract_run_metrics(folder, *, verify=True):
     empty_departures = 0
     final_event = None
     concession_winner = None
+    valid_shifts = 0
 
     for path in shifts:
-        data = runner.read(path)
+        try:
+            data = runner.read(path)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        valid_shifts += 1
         for dec in data.get('decisions', {}).values():
             usage = dec.get('usage', {})
             p, c, r, t = _usage_tokens(usage)
@@ -152,7 +164,7 @@ def extract_run_metrics(folder, *, verify=True):
                 final_event = ev
 
     verified = False
-    if verify and len(shifts) == inp.get('rounds'):
+    if verify and valid_shifts == inp.get('rounds') and valid_shifts == len(shifts):
         try:
             runner.replay(folder, complete=True)
             verified = True
@@ -187,7 +199,7 @@ def extract_run_metrics(folder, *, verify=True):
         rounds=inp.get('rounds'),
         seed=inp.get('seed'),
         effort=meta.get('effort'),
-        completed_shifts=len(shifts),
+        completed_shifts=valid_shifts,
         verified=verified,
         total_events=total_events,
         declined_count=declined,
@@ -495,14 +507,19 @@ def run_batch(args, *, sleep_fn=time.sleep):
     def log(message):
         print(message, flush=True)
 
-    # Install graceful signal handler only on the main thread.
-    previous_sigint = None
+    # Install graceful SIGINT/SIGTERM handlers only on the main thread.
+    previous_handlers = {}
     if threading.current_thread() is threading.main_thread():
-        previous_sigint = signal.getsignal(signal.SIGINT)
-        def _handle_sigint(signum, frame):
+        def _handle_stop(signum, frame):
             stop_event.set()
-            log('[batch] SIGINT received: finishing active requests and saving checkpoints...')
-        signal.signal(signal.SIGINT, _handle_sigint)
+            sig_name = signal.Signals(signum).name
+            log(f'[batch] {sig_name} received: finishing active requests and saving checkpoints...')
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                previous_handlers[sig] = signal.getsignal(sig)
+                signal.signal(sig, _handle_stop)
+            except (OSError, ValueError):
+                pass
 
     with state_lock:
         flush_state()
@@ -532,6 +549,18 @@ def run_batch(args, *, sleep_fn=time.sleep):
                 records[name].update(status='stopped', error='batch stopped before launch')
                 flush_state()
             return
+
+        # Seed resumed progress and prior shift cost so live state and --max-cost-usd stay accurate.
+        prior_metrics = extract_run_metrics(folder, verify=False)
+        if prior_metrics:
+            with state_lock:
+                records[name].update(
+                    completed_shifts=prior_metrics.get('completed_shifts', 0),
+                    reported_cost_usd=prior_metrics.get('reported_cost_usd', 0.0),
+                )
+                snapshot = flush_state()
+                if args.max_cost_usd is not None and snapshot['reported_cost_usd'] >= args.max_cost_usd:
+                    stop_event.set()
 
         ns = build_run_namespace(job, args)
         attempt = 0
@@ -612,7 +641,10 @@ def run_batch(args, *, sleep_fn=time.sleep):
                     return
                 delay = min(60.0, float(2 ** attempt))
                 log(f"[retry] {name}: attempt {attempt} incomplete ({str(exc)[:140]}), resuming in {delay:.0f}s")
-                sleep_fn(delay)
+                if sleep_fn is time.sleep:
+                    stop_event.wait(delay)
+                else:
+                    sleep_fn(delay)
                 continue
 
             metrics = extract_run_metrics(folder, verify=False) or {}
@@ -643,8 +675,8 @@ def run_batch(args, *, sleep_fn=time.sleep):
             for future in as_completed(futures):
                 future.result()
     finally:
-        if previous_sigint is not None:
-            signal.signal(signal.SIGINT, previous_sigint)
+        for sig, prev in previous_handlers.items():
+            signal.signal(sig, prev)
         with state_lock:
             final_snapshot = flush_state()
             rows = [records[j['name']] for j in jobs]
@@ -699,8 +731,18 @@ def build_batch_parser():
 def main():
     p = build_batch_parser()
     args = p.parse_args()
-    if args.parallel_runs < 1 or args.workers < 1 or args.max_concurrency < 0 or args.timeout < 1 or args.rounds < 2 or args.job_retries < 0:
-        p.error('Invalid parallelism, timeout, rounds, or retry value')
+    if (
+        args.parallel_runs < 1
+        or args.workers < 1
+        or args.max_concurrency < 0
+        or args.timeout < 1
+        or args.rounds < 2
+        or args.job_retries < 0
+        or args.max_retries < 0
+        or (args.shift_retries is not None and args.shift_retries < 0)
+        or (args.max_cost_usd is not None and args.max_cost_usd < 0)
+    ):
+        p.error('Invalid parallelism, timeout, rounds, cost cap, or retry value')
     if any(n < 1 for n in args.team_sizes):
         p.error('Team sizes must be positive')
     sys.exit(run_batch(args))

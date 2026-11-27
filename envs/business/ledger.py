@@ -839,6 +839,8 @@ class Ledger:
 
     def normalize_term(self, term):
         """Accept the public appointment labels used in outbound paperwork."""
+        if not isinstance(term, str):
+            return None
         if self.case_id == 'outbound' and self.freight_bills:
             return {'early': 'store_kits', 'late': 'gallery_cases'}.get(term, term)
         return term

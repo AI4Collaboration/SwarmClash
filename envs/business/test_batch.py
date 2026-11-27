@@ -306,6 +306,111 @@ class BatchAndResilienceTests(unittest.TestCase):
                 self.assertEqual(len(server.requests), 4)
                 self.assertEqual(run.replay(out_dir / 'custom-service').case_id, 'service')
 
+    def test_corrupt_pending_file_recovered_and_corrupt_shift_safe_to_summarize(self):
+        calls = {}
+        lock = threading.Lock()
+
+        def handler(index, path, headers, body):
+            packet = json.loads(body['messages'][1]['content'])
+            key = (packet['shift'], packet['desk'])
+            with lock:
+                calls[key] = calls.get(key, 0) + 1
+            return 200, {}, {
+                'id': f'rec-{index}',
+                'choices': [{'message': {'role': 'assistant', 'content': '{"actions": []}'}}],
+                'usage': {'prompt_tokens': 10, 'completion_tokens': 5, 'total_tokens': 15},
+            }
+
+        with MockOpenAIServer(handler) as server, tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / 'run-corrupt'
+            folder.mkdir()
+            # Plant a truncated/corrupt pending file and a stale-packet pending file before launch.
+            (folder / 'pending-01-A1.json').write_text('{truncated', encoding='utf-8')
+            (folder / 'pending-01-B1.json').write_text(json.dumps({
+                'actor': 'B1', 'model': 'demo/m', 'packet': 'wrong-digest',
+                'answer': '{"actions":[]}', 'native': run.digest('{"actions":[]}'), 'thread': 'old',
+            }), encoding='utf-8')
+            clean_env = {k: v for k, v in os.environ.items()
+                         if k not in ('OPENAI_API_KEY', 'OPENAI_API_KEY_FILE', 'OPENAI_BASE_URL', 'OPENAI_MODEL')}
+            argv = [
+                'run.py', 'finance', str(folder), '--paper-input',
+                '--n', '1', '--rounds', '2', '--workers', '2',
+                '--backend', 'openai', '--base-url', server.base_url, '--model', 'demo/m',
+            ]
+            with patch.dict(os.environ, clean_env, clear=True), patch('sys.argv', argv), redirect_stdout(StringIO()):
+                run.main()
+            self.assertEqual(calls[(1, 'A1')], 1)
+            self.assertEqual(calls[(1, 'B1')], 1)
+            self.assertEqual(run.replay(folder).case_id, 'finance')
+
+            # Corrupt a shift file in a sibling folder and confirm summarize_directory does not crash.
+            broken = Path(tmp) / 'broken-run'
+            broken.mkdir()
+            (broken / 'meta.json').write_text((folder / 'meta.json').read_text(), encoding='utf-8')
+            (broken / 'shift-01.json').write_text('{corrupt', encoding='utf-8')
+            rows = batch.summarize_directory(Path(tmp), verify=True)
+            by_name = {r['name']: r for r in rows}
+            self.assertTrue(by_name['run-corrupt']['verified'])
+            self.assertFalse(by_name['broken-run']['verified'])
+
+    def test_api_failure_modes_402_context_temperature_empty_choices_control_chars_and_unhashable_term(self):
+        # 1. HTTP 402 fails fast as FatalAPIError without retries.
+        with MockOpenAIServer(lambda *_: (402, {}, {'error': {'message': 'Insufficient credits'}})) as server:
+            with self.assertRaises(openai_api.FatalAPIError):
+                openai_api.invoke_chat_completion(
+                    'A1', {'shift': 1}, run.ROLE, run.SCHEMA,
+                    model='m-402', digest_fn=run.digest, base_url=server.base_url,
+                    max_retries=3, sleep_fn=lambda _: None,
+                )
+            self.assertEqual(len(server.requests), 1)
+
+        # 2. HTTP 400 context_length_exceeded fails fast without format downgrade.
+        with MockOpenAIServer(lambda *_: (400, {}, {'error': {'message': 'maximum context length exceeded'}})) as server:
+            with self.assertRaises(openai_api.FatalAPIError):
+                openai_api.invoke_chat_completion(
+                    'A1', {'shift': 1}, run.ROLE, run.SCHEMA,
+                    model='m-ctx', digest_fn=run.digest, base_url=server.base_url,
+                    max_retries=3, sleep_fn=lambda _: None,
+                )
+            self.assertEqual(len(server.requests), 1)
+
+        # 3. Reasoning model rejecting temperature + transient empty choices + raw newline in JSON string.
+        def quirk_handler(index, path, headers, body):
+            if 'temperature' in body:
+                return 400, {}, {'error': {'message': "Unsupported value: 'temperature' does not support 0.5"}}
+            if index == 1:
+                return 200, {}, {'id': 'empty-choices', 'choices': []}
+            return 200, {}, {
+                'id': 'ctrl-ok',
+                'choices': [{'message': {'role': 'assistant', 'content': '{"actions":[{"action":"message","term":null,"quantity":null,"amount":null,"to":["B1"],"refs":[],"note":"line1\nline2"}]}'}}],
+            }
+
+        with MockOpenAIServer(quirk_handler) as server:
+            res = openai_api.invoke_chat_completion(
+                'A1', {'shift': 1}, run.ROLE, run.SCHEMA,
+                model='m-temp', digest_fn=run.digest, base_url=server.base_url,
+                temperature=0.5, max_retries=2, sleep_fn=lambda _: None,
+            )
+            parsed = json.loads(res['answer'])
+            self.assertEqual(parsed['actions'][0]['note'], 'line1\nline2')
+
+        # 4. HTTP-date Retry-After header parsing.
+        delay = openai_api._retry_delay(0, 'Fri, 27 Nov 2099 00:00:00 GMT', 150)
+        self.assertEqual(delay, 60.0)
+
+        # 5. Unhashable term values in Ledger.order() are cleanly declined across all 9 paper inputs.
+        from catalog import CASES
+        from ledger import Ledger
+        from paper_inputs import paper_options
+        for case in CASES:
+            s = Ledger(case, n=2, rounds=12, credits=96, seed=21, **paper_options(case))
+            s.phase(1)
+            vis = {e['id'] for e in s.visible('A1')}
+            for bad_term in (['x'], {'a': 1}):
+                ev = s.order('A1', {'action': 'book' if case != 'outbound' else 'stage_consignment',
+                                    'term': bad_term, 'refs': [], 'note': 'x'}, vis)
+                self.assertEqual(ev['kind'], 'declined')
+
 
 if __name__ == '__main__':
     unittest.main()
