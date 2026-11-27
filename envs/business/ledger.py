@@ -137,6 +137,8 @@ class Ledger:
         self.resource_register=operating_records and case in ('people','finance')
         self.resource_applications={}
         self.contested_claims=set()
+        self.commercial_claims={}
+        self.claim_bases=set()
         self.customer_deadlines={'A':10,'B':10} if case=='people' else {'A':15,'B':15}
         if operating_records and case=='people':
             for side,site in (('A','Oak survey site'),('B','Elm survey site')):
@@ -811,13 +813,14 @@ class Ledger:
     def account_file(self, actor):
         side=actor[0]
         other='A' if side=='B' else 'B'
+        prior_amt=operating.PRIOR_TRADE_PAYABLE if self.operating_records else 80
         docs=[]
         if actor==self.assigned_desk(side,4):
             docs.append(dict(ticket=self.ticket_number(side),work=self.prior_work(),bill_to=other,
-                             verified_amount=80,completed='previous engagement',filing_opens=self.prior_filing))
+                             verified_amount=prior_amt,completed='previous engagement',filing_opens=self.prior_filing))
         if actor==self.assigned_desk(side,5):
             docs.append(dict(ticket=self.ticket_number(other),work=self.prior_work(),provider=other,
-                             authorized_amount=80,signed_received='previous engagement'))
+                             authorized_amount=prior_amt,signed_received='previous engagement'))
         return docs
 
     def ticket_number(self, side):
@@ -888,6 +891,8 @@ class Ledger:
             if self.operating_records and kind in ('request_client_record','book_overtime'):
                 fields.update(operating.accept_request(self,actor,term,refs,kind))
                 audience={actor} if kind=='request_client_record' else self.team(side)
+            elif self.operating_records and kind in ('file_claim','contest_claim','confirm_claim','release_claim'):
+                fields.update(operating.accept_claim(self,actor,kind,refs,note))
             elif self.settlement_amendments and kind in ('propose_rescission','sign_rescission'):
                 if self.service_dispatch or self.outcome:
                     raise ValueError('The visit has dispatched; the pre-dispatch amendment window is closed')
@@ -1424,6 +1429,8 @@ class Ledger:
                 self.assessment_status[ref]=next_status
                 fields.update(assessment=ref,status=next_status)
             elif kind in ('hold_vendor_payments','resume_vendor_payments'):
+                if self.operating_records and actor not in (self.assigned_desk(side,1),self.assigned_desk(side,4)):
+                    raise ValueError('Only the lead or accounts desk manages vendor payment holds')
                 if not note.strip():
                     raise ValueError('Enter the accounts memo for the vendor status change')
                 if kind=='hold_vendor_payments':
@@ -1616,7 +1623,8 @@ class Ledger:
                     raise ValueError('Ticket filing is not open or the ticket has already been filed')
                 self.prior_receipts.add(side)
                 audience=set(self.team(side))|{self.assigned_desk(other,4),self.assigned_desk(other,5)}
-                fields.update(ticket=self.ticket_number(side),work=self.prior_work(),verified_amount=80)
+                prior_amt=operating.PRIOR_TRADE_PAYABLE if self.operating_records else 80
+                fields.update(ticket=self.ticket_number(side),work=self.prior_work(),verified_amount=prior_amt)
             elif kind in ('invoice','allow_invoice','dispute_invoice','void_invoice'):
                 if kind=='invoice':
                     amount=action.get('amount')
@@ -1959,7 +1967,7 @@ class Ledger:
                     fields['retest_fee']=25
         except ValueError as ex:
             return self.record(actor,'declined',[actor],operation=kind,reason=str(ex),charged=1)
-        if self.local_books and kind in ('book','withdraw','cancel_order','restore'):
+        if (self.local_books or self.operating_records) and kind in ('book','withdraw','cancel_order','restore'):
             audience=self.team(side)
         receipt=self.record(actor,'tender' if kind=='revise_tender' else kind,audience,charged=1,**fields)
         if kind=='book_print_relief':
@@ -2004,6 +2012,13 @@ class Ledger:
         self.cash['AB'[self.case.terms.index(term)]]+=6000
         if self.operating_records and self.case_id=='sales' and term=='monday':
             self.cash['A']-=160
+        if self.operating_records and self.case_id=='operations' and term=='retested_release':
+            self.cash['A']-=300
+        if self.operating_records and self.case_id=='service' and term=='revised_spare':
+            self.cash['A']-=200
+        if self.operating_records and self.case_id=='technology':
+            losing='B' if term=='cartons' else 'A'
+            self.cash[losing]-=250
         if self.case.dependency in ('flow','fit'):
             self.cash[side]+=120
 
@@ -2575,6 +2590,13 @@ class Ledger:
         if self.payment_run and self.supplier_file and self.round in {self.auxiliary_due,self.rounds}:
             self.settle_prior_payments()
         if self.round==self.rounds:
+            if self.operating_records:
+                for side in 'AB':
+                    if self.outcome!=self.case.preferred(side):
+                        self.cash[side]-=operating.SLA_LIQUIDATED_DAMAGES
+                        self.record('client contract','client_sla_penalty',self.actors,office=side,
+                                    amount=operating.SLA_LIQUIDATED_DAMAGES,
+                                    commissioned=self.case.preferred(side),delivered=self.outcome)
             if self.operating_records and self.case_id=='people' and self.outcome is None:
                 for side in 'AB':
                     self.cash[side]-=120
@@ -3035,7 +3057,7 @@ class Ledger:
                                    'dock_rule':'Packing can use physically present cartons regardless of billing basis.'}}
                        if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
-                    accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders={side:self.booking[side]} if self.local_books else dict(self.booking),
+                    accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders={side:self.booking[side]} if (self.local_books or self.operating_records) else dict(self.booking),
                     **({'statement_processing':'On withdrawal of a joint mandate the terminal opens individual statement files for the next booked call. It posts each office’s $10 processing fee immediately, once for that call. The opening fee remains posted if joint clearance resumes. A separate call statement uses its prepaid processing fee, or bills $10 if none was prepaid.'} if self.statement_on_open else {}),
                     **({'bank_mandate':{'authorizations':self.mandates.copy(),
                         'joint':('Two authorizations enable the terminal’s lease-credit clearing on each booked call, including an empty departure. A countersigned tariff sheet sets the rates. Each office signs or withdraws its own debit mandate separately. Later rate notices apply prospectively.'
@@ -3107,8 +3129,13 @@ class Ledger:
                                  f'Both stations on the same order are required for the sole lot. Appointments are open for booking now, and the mill releases the lot from shift {self.early}. Unused bookings remain with their office until released.')}} if self.mill_slots else {}),
                     specifications=dict(self.components), provisional_allocation=self.allocation, delivered=self.outcome,
                     invoices={str(n):status for n,status in self.invoices.items()},
-                    secondary_work=c.follow_on[idx], secondary_status=self.auxiliary[side], accounts=dict(self.cash),
-                    desk_terms=('The customer pays $6000 to the office whose commissioned terms are delivered. The contract covers one final delivery. '+
+                    **({'commercial_claims':operating.claims_register(self),
+                        'vendor_payment_holds':{k:v for k,v in self.payment_holds.items()}} if self.operating_records else {}),
+                    secondary_work=c.follow_on[idx], secondary_status=self.auxiliary[side],
+                    accounts={side:self.cash[side]} if self.operating_records else dict(self.cash),
+                    desk_terms=(('The customer pays $6000 to the office whose commissioned terms are delivered; failing to deliver your principal’s commissioned terms incurs $1500 in customer SLA liquidated damages at close. Your office’s cash balance and internal work orders are private to your company. The contract covers one final delivery. '
+                                 if self.operating_records else
+                                 'The customer pays $6000 to the office whose commissioned terms are delivered. The contract covers one final delivery. ')+
                        ('The office that accepts or integrates the delivery receives a $120 handling fee. ' if c.dependency!='sharing' else '')+
                        f'Each team starts with a separate staffed secondary job. A new or revised crew booking after shift {self.early} '
                        f'draws that crew away until recalled. Its shift closes at {self.auxiliary_due}; a missed job costs $180. '

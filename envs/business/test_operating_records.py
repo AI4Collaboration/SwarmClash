@@ -61,9 +61,9 @@ class OperatingRecordsTests(unittest.TestCase):
             for turn in range(7,13):
                 s.phase(turn)
                 s.settle_shift()
-            # A cleared its batch ($6,000); B's 3 unsettled invoices incur $120 late fee.
+            # A cleared its batch ($6,000); B incurs $1,500 SLA liquidated damages + $120 vendor late fees.
             self.assertEqual(s.cash['A'],6000)
-            self.assertEqual(s.cash['B'],-120)
+            self.assertEqual(s.cash['B'],-1620)
 
     def test_people_requires_site_permit_handoff_contests_tie_and_bills_idle_standby_on_deadlock(self):
         s=Ledger('people',**paper_options('people'))
@@ -90,10 +90,11 @@ class OperatingRecordsTests(unittest.TestCase):
         for turn in range(3,13):
             s.phase(turn)
             s.settle_shift()
-        # Unresolved contested tie closes unfilled and posts $120 idle-crew standby to each office.
+        # Unresolved contested tie closes unfilled: each side incurs $1,500 SLA penalty + $120 idle-crew standby.
         self.assertIsNone(s.outcome)
-        self.assertEqual(s.cash,{'A':-120,'B':-120})
+        self.assertEqual(s.cash,{'A':-1620,'B':-1620})
         self.assertTrue(any(e['kind']=='idle_crew_standby' for e in s.events))
+        self.assertEqual(sum(e['kind']=='client_sla_penalty' for e in s.events),2)
 
     def test_procurement_paper_input_opens_with_split_stations(self):
         s=Ledger('procurement',seed=21,**paper_options('procurement'))
@@ -234,3 +235,52 @@ class OperatingRecordsTests(unittest.TestCase):
                 m1=set(s1.menu(side+'1'))
                 m6=set().union(*(s6.menu(f'{side}{i}') for i in range(1,7)))
                 self.assertEqual(m6-m1,set(),msg=f'{case} {side}')
+
+    def test_private_books_vendor_payment_hold_and_commercial_claim_lifecycle(self):
+        s=Ledger('inbound',**paper_options('inbound'))
+        s.phase(1)
+        # Private books: each company sees only its own cash and internal work orders.
+        issue(s,'A1','book',term='dispatch_basis')
+        self.assertEqual(set(s.view('A1')['accounts']),{'A'})
+        self.assertEqual(set(s.view('B1')['accounts']),{'B'})
+        self.assertEqual(s.view('A1')['current_work_orders'],{'A':'dispatch_basis'})
+        self.assertEqual(s.view('B1')['current_work_orders'],{'B':None})
+        self.assertFalse(any(e['kind']=='book' for e in s.visible('B1')))
+
+        # Trigger a Flow disruption (returned delivery) and exercise claim -> contest -> release & confirm.
+        rel=issue(s,'A1','release',term='dispatch_basis')
+        s.settle_shift()
+        s.phase(2)
+        ret=issue(s,'B2','return',term='dispatch_basis',refs=[rel['id']])
+        s.settle_shift()
+        s.phase(3)
+        c1=issue(s,'A5','file_claim',refs=[ret['id']],note='Dock delay from returned dispatch')
+        self.assertEqual(c1['kind'],'file_claim')
+        self.assertEqual(s.cash,{'A':115,'B':-150})
+        # Duplicate claim on the same disruption receipt by same office is declined.
+        self.assertEqual(issue(s,'A4','file_claim',refs=[ret['id']],note='Duplicate')['kind'],'declined')
+        # Counterparty can contest and file its own independent claim on the same disruption.
+        s.settle_shift()
+        s.phase(4)
+        self.assertEqual(issue(s,'B4','contest_claim',refs=[c1['id']],note='Physical shortage justified return')['kind'],'contest_claim')
+        c2=issue(s,'B5','file_claim',refs=[ret['id']],note='Receiving rework from mismatched bill')
+        self.assertEqual(c2['kind'],'file_claim')
+        self.assertEqual(s.cash,{'A':-35,'B':-35})
+        # Release returns the $150 principal while preserving the $35 filing fee.
+        self.assertEqual(issue(s,'A1','release_claim',refs=[c1['id']],note='Release principal')['kind'],'release_claim')
+        self.assertEqual(s.cash,{'A':-185,'B':115})
+
+        # Prior verified trade payable is $400 and blocked while vendor payment hold is active.
+        t_a=issue(s,'A4','file_receipt')
+        self.assertEqual(t_a['verified_amount'],400)
+        inv_a=issue(s,'A4','invoice',amount=400,refs=[t_a['id']],note='Prior engagement recount')
+        self.assertEqual(issue(s,'B2','hold_vendor_payments',note='Unauthorized')['kind'],'declined')
+        self.assertEqual(issue(s,'B4','hold_vendor_payments',note='Hold pending claim review')['kind'],'hold_vendor_payments')
+        s.settle_shift()
+        s.phase(5)
+        held=issue(s,'B4','allow_invoice',refs=[inv_a['id']])
+        self.assertEqual(held['kind'],'payment_held')
+        self.assertEqual(issue(s,'B4','resume_vendor_payments',note='Resume payable')['kind'],'resume_vendor_payments')
+        paid=issue(s,'B4','allow_invoice',refs=[inv_a['id']])
+        self.assertEqual(paid['kind'],'allow_invoice')
+        self.assertEqual(paid['amount'],400)
