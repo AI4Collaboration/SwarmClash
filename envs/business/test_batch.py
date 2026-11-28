@@ -558,6 +558,15 @@ class BatchAndResilienceTests(unittest.TestCase):
             self.assertEqual(calls[(1, 'B2')], 2)
             self.assertEqual(run.replay(folder).case_id, 'outbound')
 
+    def test_auto_max_concurrency_respects_fd_rlimit(self):
+        if batch.resource is not None:
+            with patch.object(batch.resource, 'getrlimit', return_value=(128, 128)):
+                self.assertEqual(batch.auto_max_concurrency(), 32)
+            with patch.object(batch.resource, 'getrlimit', return_value=(256, 256)):
+                self.assertEqual(batch.auto_max_concurrency(), 96)
+            with patch.object(batch.resource, 'getrlimit', return_value=(65536, 65536)):
+                self.assertEqual(batch.auto_max_concurrency(), batch.DEFAULT_AUTO_MAX_CONCURRENCY)
+
 
 if __name__ == '__main__':
     unittest.main()

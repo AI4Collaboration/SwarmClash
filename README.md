@@ -149,7 +149,7 @@ Running `batch.py --out-dir <DIR>` produces:
 
 | Capability | Behavior |
 |---|---|
-| **Automatic Maximum Concurrency** | Defaults to `--parallel-runs 0` (all queued jobs in parallel), `--workers 0` (all `2*n` seats per shift in parallel), and `--max-concurrency 0` (unlimited). Pass explicit numbers only if you want a hard cap. |
+| **Automatic Maximum Concurrency** | Defaults to `--parallel-runs 0` (all queued jobs up to the concurrency limit), `--workers 0` (all `2*n` seats per shift in parallel), and `--max-concurrency 0` (FD-safe auto-max up to `96` in-flight requests, automatically bounded by `RLIMIT_NOFILE` to avoid `EMFILE` on macOS and thundering-herd upstream stalls). Pass explicit numbers to tune higher or lower. |
 | **3-Layer Automatic Retry + 429 Cooldown** | (1) **HTTP layer** (`--max-retries 4`): exponential backoff + `Retry-After` (seconds or HTTP-date) on HTTP 408/409/429/5xx, empty `choices`, malformed JSON, and network resets, with shared per-`(endpoint, model)` 429 cooldown across concurrent threads. (2) **Shift layer** (`--shift-retries`, default 3): retries only missing seats while preserving all saved seats. (3) **Job layer** (`--job-retries 3`): resumes transiently interrupted jobs automatically. |
 | **Fast-Fail Fatal Error Isolation** | Auth errors (HTTP 401/403), out-of-credits (HTTP 402), missing/guardrail-blocked models (HTTP 404), context overflow, and policy refusals raise `FatalAPIError` immediately without wasting retries or blocking healthy jobs in the batch. |
 | **Hard Wall-Clock Request Timeout** | `--timeout` (default `150s`) enforces a true wall-clock deadline across headers and chunked reads (`read1`), preventing hangs on providers that trickle keepalive whitespace while reasoning models think. |
@@ -201,9 +201,7 @@ envs/business/
   paper_inputs.py                  # Frozen --paper-input configurations for all 9 cases
   catalog.py                       # Case definitions, roles, commissions, and records
   review.py                        # Transcript viewer, trace archiver (--archive), verifier (--check-finding)
-  outbound-charter.sh              # Shell shortcut for the 4-call outbound dock case
-  README.md                        # CLI flag reference
-  test_*.py                        # Unit test suite (146 tests)
+  test_*.py                        # Unit test suite (149 tests)
 ```
 
 ## Verification Tests

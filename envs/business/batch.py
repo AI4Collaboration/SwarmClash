@@ -13,6 +13,25 @@ import sys
 import threading
 import time
 
+try:
+    import resource
+except ImportError:  # Windows
+    resource = None
+
+DEFAULT_AUTO_MAX_CONCURRENCY = 96
+
+
+def auto_max_concurrency():
+    cap = DEFAULT_AUTO_MAX_CONCURRENCY
+    if resource is not None:
+        try:
+            soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+            if soft and soft > 0:
+                cap = min(cap, max(8, (soft - 64) // 2))
+        except (OSError, ValueError):
+            pass
+    return cap
+
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -523,7 +542,8 @@ def run_batch(args, *, sleep_fn=time.sleep):
         return 0
 
     jobs = build_jobs(args)
-    effective_parallel = len(jobs) if args.parallel_runs == 0 else min(args.parallel_runs, len(jobs))
+    effective_concurrency = auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency
+    effective_parallel = min(len(jobs), effective_concurrency) if args.parallel_runs == 0 else min(args.parallel_runs, len(jobs))
     if args.dry_run:
         plan = [
             dict(
@@ -545,13 +565,13 @@ def run_batch(args, *, sleep_fn=time.sleep):
             total_jobs=len(plan),
             parallel_runs=max(1, effective_parallel),
             workers_per_run=args.workers if args.workers > 0 else 'auto (2*n)',
-            max_concurrency=args.max_concurrency if args.max_concurrency > 0 else 'auto (unlimited)',
+            max_concurrency=f'auto ({effective_concurrency})' if args.max_concurrency == 0 else args.max_concurrency,
             jobs=plan,
         ), indent=2, ensure_ascii=False))
         return 0
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    limiter = threading.BoundedSemaphore(args.max_concurrency) if args.max_concurrency > 0 else None
+    limiter = threading.BoundedSemaphore(effective_concurrency) if effective_concurrency > 0 else None
     state_lock = threading.Lock()
     stop_event = threading.Event()
     started_at = time.monotonic()
@@ -806,7 +826,7 @@ def build_batch_parser():
     p.add_argument('--extra-header', action='append', metavar='KEY=VALUE', help='Additional HTTP header (repeatable; not saved to disk).')
     p.add_argument('--parallel-runs', type=int, default=0, help='Maximum runs executing concurrently (0 = auto-max across all queued jobs).')
     p.add_argument('--workers', type=int, default=0, help='Maximum concurrent seats per run (0 = auto 2*n for full-shift parallelism).')
-    p.add_argument('--max-concurrency', type=int, default=0, help='Optional global cap on simultaneous in-flight API requests across all runs (0 = auto unlimited with shared 429 cooldown).')
+    p.add_argument('--max-concurrency', type=int, default=0, help='Global cap on simultaneous in-flight API requests across all runs (0 = FD-safe auto up to 96 with shared 429 cooldown).')
     p.add_argument('--timeout', type=int, default=150, help='Hard wall-clock timeout in seconds per HTTP request (default: 150).')
     p.add_argument('--max-retries', type=int, default=4, help='Max HTTP retries per actor request (default: 4).')
     p.add_argument('--shift-retries', type=int, help='Max automatic shift-level retries per incomplete shift (default: min(3, max_retries)).')

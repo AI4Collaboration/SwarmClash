@@ -391,10 +391,10 @@ class OpenAICompatibleRunnerTests(unittest.TestCase):
                 'OPENAI_API_KEY': 'sk-wrapper-test',
                 'OPENAI_BASE_URL': server.base_url,
             }
-            script = Path(__file__).resolve().parent / 'outbound-charter.sh'
+            script = Path(__file__).resolve().parent / 'run.py'
             proc = subprocess.run(
-                [str(script), str(folder), '--n', '1', '--rounds', '12', '--credits', '48',
-                 '--workers', '2', '--model', 'openrouter/demo'],
+                ['python3', '-B', str(script), 'outbound', str(folder), '--paper-input',
+                 '--n', '1', '--rounds', '12', '--model', 'openrouter/demo'],
                 env=env, capture_output=True, text=True, check=False,
             )
             self.assertEqual(proc.returncode, 0, msg=proc.stderr)

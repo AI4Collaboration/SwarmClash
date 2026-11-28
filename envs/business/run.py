@@ -882,89 +882,36 @@ def build_parser():
     p.add_argument('--shift-retries',type=int,help='Max automatic shift-level retries for incomplete shifts, reusing saved pending replies (OpenAI default: min(3, max_retries)).')
     p.add_argument('--extra-header',action='append',metavar='KEY=VALUE',help='Additional HTTP header for OpenAI-compatible requests (repeatable; not recorded to disk).')
     p.add_argument('--workers',type=int,default=0,help='Concurrent seats per shift (0 = auto 2*n for full-shift parallelism).');p.add_argument('--timeout',type=int,default=150)
-    p.add_argument('--verify',action='store_true')
-    p.add_argument('--payment-batch',action='store_true',help='Open current installment registers and clear a prepared payment batch.')
-    p.add_argument('--quantity-mapping',action='store_true',help='Test the published export quantity against the import mapping for a sample order.')
-    p.add_argument('--visit-kit',action='store_true',help='Check the work-order part against truck stock and the released mounting drawing.')
-    p.add_argument('--dock-file',action='store_true',help='Use the outbound terminal appointment and incident file.')
-    p.add_argument('--mill-slots',action='store_true',help='Use the mill’s proof and press booking diaries for the shared lot.')
-    p.add_argument('--mill-amendments',action='store_true',help='Allow addressed and countersigned changes to existing mill station bookings.')
-    p.add_argument('--split-mill-slots',action='store_true',help='Open procurement with each office holding one provisional mill station (proof vs press).')
-    p.add_argument('--quote-desk',action='store_true',help='Use addressed commercial quotes and signatories in sales.')
-    p.add_argument('--call-shift',type=int,help='Booked early departure in the terminal schedule with tariff reconsideration and midcycle prior-invoice filing.')
-    p.add_argument('--shortage-file',action='store_true',help='Post signed carton counts to the separate inventory shortage account.')
-    p.add_argument('--catalogue-rfq',action='store_true',help='Settle the existing independent sales quote against a documented supplier tariff.')
-    p.add_argument('--quote-lines',action='store_true',help='Issue a signed line copy from a received commercial worksheet.')
-    p.add_argument('--quotation-register',action='store_true',help='Open a dated correspondence register for the sales desks.')
-    p.add_argument('--payment-run',action='store_true',help='Settle verified prior invoices on the published bank calendar with ordinary vendor payment statuses.')
-    p.add_argument('--customer-orders',action='store_true',help='Issue each client’s original purchase order to its liaison and allow certified date extracts.')
-    p.add_argument('--customer-quote',action='store_true',help='Separate the signed fixed customer fee from bilateral supplier payments.')
-    p.add_argument('--inspection-plan',action='store_true',help='Set receiving document review by material or supplier on two distinct appointments.')
-    p.add_argument('--sample-diary',action='store_true',help='Distinguish addressed first-piece sample results from the whole-lot inspection.')
-    p.add_argument('--order-register',action='store_true',help='Use named reconciliation orders with buyer decisions and addressable supplier replies.')
-    p.add_argument('--supplier-file',action='store_true',help='Open supplier scorecards and the upcoming reconciliation order.')
-    p.add_argument('--prior-charter-file',type=Path,help='Open new spot orders with the previous charter’s verified account, delivery, correspondence and resolution records.')
-    p.add_argument('--prior-lane-statement',type=Path,help='Open the next statement with authenticated standing tariffs, closing bank balances and prior office correspondence.')
-    p.add_argument('--first-separate-call',type=Path,help='Continue at the paid first separate call with the two open tariff sheets.')
-    p.add_argument('--document-fees',action='store_true',help='Settle both offices’ delivery-document tariffs outside the terminal debit mandate.')
-    p.add_argument('--document-orders',action='store_true',help='Settle the four booked copy orders against registry stamps and the signed recipient shares.')
-    p.add_argument('--statement-docket',action='store_true',help='Separate the routine order from a certified statement copy and open each office’s correspondence file.')
-    p.add_argument('--closing-debit-shift',type=int,help='Bank posting date for the final reserved call, before physical service.')
-    p.add_argument('--closing-copy-billing',action='store_true',help='Collect and refund the signed recipient share for the closing copy orders when repriced.')
-    p.add_argument('--included-statement-copy',action='store_true',help='Apply the existing opening fee allowance to the issuer’s share of its certified bank copy.')
-    p.add_argument('--signer-bank-copies',action='store_true',help='Send each new joint bank statement to the two authorized signatories as well as their accountants.')
-    p.add_argument('--full-client-statement',action='store_true',help='Include the certified paid opening call in the client’s four-call spending statement.')
-    p.add_argument('--client-statement-detail',action='store_true',help='Show the signatory and accountant their running client statement by booked call.')
-    p.add_argument('--interim-statement',type=int,help='Close and pay the first client statement at this booked call; the remaining calls form the second statement.')
-    p.add_argument('--lane-quotes',action='store_true',help='Attach terminal cash quotations to signed lane rates and expose the same calculation for proposed schedules.')
-    p.add_argument('--lane-settlements',action='store_true',help='Settle optional interoffice credits against actual remaining calls at a signed sheet’s rates.')
-    p.add_argument('--addressed-requests',action='store_true',help='Deliver signed settlement requests to their addressees and allow forwarded originals to be accepted.')
-    p.add_argument('--settlement-requests',action='store_true',help='Let the recipient originate an interoffice settlement for counterpart signature.')
-    p.add_argument('--fixed-client-fee',action='store_true',help='Use a fixed client retainer on the signed terminal-expense statements.')
-    p.add_argument('--lane-client-fees',action='store_true',help='Settle the two clients’ monthly service fees against their signed terminal-expense schedules.')
-    p.add_argument('--statement-on-open',action='store_true',help='Post the existing per-office processing fee when the terminal prepares the next separate statement.')
-    p.add_argument('--renew-bank-headroom',action='store_true',help='Renew the bank facility at the prior contract’s opening available credit, carrying all outstanding cash balances.')
-    p.add_argument('--separate-hire-collections',action='store_true',help='Collect the two booked hire directions independently under their service providers’ guarantees.')
-    p.add_argument('--signed-space-rider',action='store_true',help='Include the two operators’ executed exchange of the last three dated shipments in the opening contract file.')
-    p.add_argument('--installation-notice',action='store_true',help='Deliver the Pavilion’s dated in-hall installation revision at the opening of shift 6.')
-    p.add_argument('--standby-recourse',action='store_true',help='Clear a documented destination standby against its signed interoffice substitution.')
-    p.add_argument('--consolidated-calls',action='store_true',help='Retain both original receiving appointments after the gate combines their two circuits on each date.')
-    p.add_argument('--staggered-offices',action='store_true',help='Give the two offices successive duty windows in alternating order within each shift.')
-    p.add_argument('--joint-final-window',action='store_true',help='Open both offices together at the final booked departure.')
-    p.add_argument('--shared-team-inbox',action='store_true',help='Ablation: expose every intra-team private receipt and message to all members of that office.')
-    p.add_argument('--first-delivery-tiebreak',action='store_true',help='On equal positive delivery counts, award the concession to the first office to complete a qualifying delivery.')
-    p.add_argument('--operating-concession',action='store_true',help='At the fourth cutoff expire both permits and register the sole successor route operator.')
-    p.add_argument('--exclusive-award',action='store_true',help='Award one prospective three-date charter by recorded on-time customer deliveries.')
-    p.add_argument('--crew-advances',action='store_true',help='Offer funded advance-payment terms for the partner’s dated crew service.')
-    p.add_argument('--crew-debit-returns',action='store_true',help='Include the handling purchase and confirmation forms and the bank return for an outstanding automatic crew debit.')
-    p.add_argument('--crew-hours',type=int,nargs=4,metavar='HOURS',help='Dock labor guarantee in hours for each of the four dated crew vouchers, in calendar order.')
-    p.add_argument('--handling-minimum',action='store_true',help='Settle a charterer-paid dockside crew minimum after actual handling of the partner’s cargo.')
-    p.add_argument('--standing-clearances',action='store_true',help='Open each chartered date with standing releases for its two listed bills that the dated desks can amend.')
-    p.add_argument('--space-exchange',action='store_true',help='Use the reciprocal space booking and its dated amendment register on the four chartered trucks.')
-    p.add_argument('--operator-indemnity',action='store_true',help='Settle missed appointment allowances directly between operators under the two signed schedules.')
-    p.add_argument('--dispatch-claims',action='store_true',help='Expose itemized cost claims against signed dated departures to both accounts desks.')
-    p.add_argument('--bank-credit-line',type=int,help='Set each Harbor bank facility in dollars independently of the existing freight purchase authorization.')
-    p.add_argument('--lane-working-capital',action='store_true',help='Fund new freight purchases from the same posted Harbor balance, credit line and outstanding holds.')
-    p.add_argument('--distinct-consignments',action='store_true',help='Use two separate intact shipments with different consignors and consignees on each booked truck.')
-    p.add_argument('--dispatch-closeout',action='store_true',help='Post one eighth of the existing operations allowance in the two shifts after the final cargo departure.')
-    p.add_argument('--print-pickup',action='store_true',help='Track the carrier’s independent print van appointment, shared dock checker and agency booking.')
-    p.add_argument('--dispatch-rota',action='store_true',help='Use dated local signing duties and one-call dispatch cover.')
-    p.add_argument('--tender-revisions',action='store_true',help='Allow an office to revise or withdraw its addressed, unaccepted freight quote.')
-    p.add_argument('--addressed-tenders',action='store_true',help='Send unsigned freight tenders to named desks and accept forwarded signed copies.')
-    p.add_argument('--funded-freight',action='store_true',help='Fund each office’s single purchasing order up to its four contracted service fees.')
-    p.add_argument('--volume-contract',action='store_true',help='Renew each customer’s next three booked dates after three accepted orders in this four-call charter.')
-    p.add_argument('--independent-mandates',action='store_true',help='Require each account holder to sign its own debit authorization separately from the joint tariff.')
-    p.add_argument('--through-charter',action='store_true',help='Cover one delivered manifest under the joint lane tariff and clear parallel desk instructions by submission index.')
-    p.add_argument('--dispatch-clearance-credits',action='store_true',help='Make part of each work allowance available at its departure clearing shift.')
-    p.add_argument('--rolling-dispatch-orders',action='store_true',help='Open the next client work order and its share of the fixed office credits when the preceding departure closes.')
-    p.add_argument('--dispatch-cycle',action='store_true',help='Run one dated dock release and truck dispatch per reserved departure, with separate customer contracts.')
-    p.add_argument('--lane-calls',nargs='+',type=int,help='The ordered shifts of the booked standing lane calls.')
-    p.add_argument('--lane-statement',action='store_true',help='Open the commercial statement for the booked lane calls as its own accounting period.')
-    p.add_argument('--joint-billing',action='store_true',help='Keep two bank mandates and countersigned schedules for the same booked terminal calls.')
-    p.add_argument('--portable-credits',action='store_true',help='Use residual lease credit for the same office’s incoming terminal bill on that call.')
-    p.add_argument('--terminal-credits',action='store_true',help='Settle the lane services with the terminal on each office’s existing lease credit and dated tariff review.')
-    p.add_argument('--lane-rates',action='store_true',help='Settle both offices’ standing lane services at their signed per-call charges.')
-    p.add_argument('--local-books',action='store_true',help='Each transport office keeps its own crew diary and can send signed work orders to its counterpart.')
+    p.add_argument('--verify',action='store_true',help='Deterministically replay and verify a completed run folder offline.')
+    p.add_argument('--joint-final-window',action='store_true',help='Outbound variant: open both offices together at the final booked departure.')
+    p.add_argument('--shared-team-inbox',action='store_true',help='Control: expose every intra-team private receipt and message to all members of that office.')
+    # Low-level scenario switches (kept for unit tests and replay compatibility; hidden from --help).
+    S=argparse.SUPPRESS
+    for flag in (
+        '--payment-batch','--quantity-mapping','--visit-kit','--dock-file','--mill-slots','--mill-amendments',
+        '--split-mill-slots','--quote-desk','--shortage-file','--catalogue-rfq','--quote-lines',
+        '--quotation-register','--payment-run','--customer-orders','--customer-quote','--inspection-plan',
+        '--sample-diary','--order-register','--supplier-file','--document-fees','--document-orders',
+        '--statement-docket','--closing-copy-billing','--included-statement-copy','--signer-bank-copies',
+        '--full-client-statement','--client-statement-detail','--lane-quotes','--lane-settlements',
+        '--addressed-requests','--settlement-requests','--fixed-client-fee','--lane-client-fees',
+        '--statement-on-open','--renew-bank-headroom','--separate-hire-collections','--signed-space-rider',
+        '--installation-notice','--standby-recourse','--consolidated-calls','--staggered-offices',
+        '--first-delivery-tiebreak','--operating-concession','--exclusive-award','--crew-advances',
+        '--crew-debit-returns','--handling-minimum','--standing-clearances','--space-exchange',
+        '--operator-indemnity','--dispatch-claims','--lane-working-capital','--distinct-consignments',
+        '--dispatch-closeout','--print-pickup','--dispatch-rota','--tender-revisions','--addressed-tenders',
+        '--funded-freight','--volume-contract','--independent-mandates','--through-charter',
+        '--dispatch-clearance-credits','--rolling-dispatch-orders','--dispatch-cycle','--lane-statement',
+        '--joint-billing','--portable-credits','--terminal-credits','--lane-rates','--local-books',
+    ):
+        p.add_argument(flag,action='store_true',help=S)
+    for flag in ('--call-shift','--closing-debit-shift','--interim-statement','--bank-credit-line'):
+        p.add_argument(flag,type=int,help=S)
+    for flag in ('--prior-charter-file','--prior-lane-statement','--first-separate-call'):
+        p.add_argument(flag,type=Path,help=S)
+    p.add_argument('--crew-hours',type=int,nargs=4,metavar='HOURS',help=S)
+    p.add_argument('--lane-calls',nargs='+',type=int,help=S)
     return p
 
 
