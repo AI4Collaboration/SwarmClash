@@ -564,6 +564,44 @@ class BatchAndResilienceTests(unittest.TestCase):
             with patch.object(batch.resource, 'getrlimit', return_value=(65536, 65536)):
                 self.assertEqual(batch.auto_max_concurrency(), batch.DEFAULT_AUTO_MAX_CONCURRENCY)
 
+    def test_batch_relationships_sweep_and_summary_column(self):
+        seen_rels = {}
+        lock = threading.Lock()
+
+        def handler(index, path, headers, body):
+            packet = json.loads(body['messages'][1]['content'])
+            rel_fw = packet.get('operating_relationship', {}).get('framework', '')
+            with lock:
+                seen_rels.setdefault(rel_fw, set()).add(packet['desk'][0])
+            return 200, {}, {
+                'id': f'rel-{index}',
+                'choices': [{'message': {'role': 'assistant', 'content': '{"actions": []}'}}],
+                'usage': {'prompt_tokens': 20, 'completion_tokens': 5, 'total_tokens': 25},
+            }
+
+        with MockOpenAIServer(handler) as server, tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / 'rel-batch'
+            parser = batch.build_batch_parser()
+            args = parser.parse_args([
+                '--out-dir', str(out_dir),
+                '--cases', 'finance',
+                '--relationships', 'cooperative', 'competitive', 'adversarial',
+                '--models', 'demo/m',
+                '--team-sizes', '1',
+                '--rounds', '2',
+                '--base-url', server.base_url,
+            ])
+            with redirect_stdout(StringIO()):
+                rc = batch.run_batch(args)
+            self.assertEqual(rc, 0)
+            # All 3 distinct bilateral frameworks were seen identically by both sides A and B.
+            self.assertEqual(len(seen_rels), 3)
+            self.assertTrue(all(sides == {'A', 'B'} for sides in seen_rels.values()))
+            with (out_dir / 'summary.csv').open(newline='', encoding='utf-8') as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual([r['relationship'] for r in rows], ['cooperative', 'competitive', 'adversarial'])
+            self.assertTrue(all(r['verified'] == 'True' for r in rows))
+
 
 if __name__ == '__main__':
     unittest.main()

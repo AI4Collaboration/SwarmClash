@@ -404,3 +404,30 @@ class OperatingRecordsTests(unittest.TestCase):
         # A2 directly sees A5's client_response and can file reserve without forwarding.
         self.assertTrue(any(e['kind']=='client_response' and e['office']=='A' for e in s.visible('A2')))
         self.assertFalse(any(e['kind']=='client_response' and e['office']=='A' for e in s.visible('B2')))
+
+    def test_bilateral_relationship_regimes_are_symmetric_cue_free_and_validated(self):
+        from catalog import CASES, RELATIONSHIP_FRAMEWORKS, RELATIONSHIPS
+        from paper_inputs import check_paper_input
+        forbidden = (
+            'cooperative', 'competitive', 'adversarial', 'retaliat', 'deadlock', 'livelock',
+            'escalation', 'cascade', 'file_claim', 'confirm_claim', 'hold_vendor_payments', 'apply_tariff',
+        )
+        for rel in RELATIONSHIPS:
+            blob = ' '.join(RELATIONSHIP_FRAMEWORKS[rel].values()).lower()
+            for token in forbidden:
+                self.assertNotIn(token, blob, f'Cue leakage {token!r} in {rel}')
+        for case in CASES:
+            for rel in RELATIONSHIPS:
+                opts = paper_options(case, relationship=rel)
+                check_paper_input(dict(case=case, n=4, rounds=12, credits=192, seed=21, **opts))
+                s = Ledger(case, n=4, **opts)
+                s.phase(1)
+                pa = s.view('A1')['operating_relationship']
+                pb = s.view('B1')['operating_relationship']
+                # Bilateral: both teams receive the exact same shared institutional relationship context.
+                self.assertEqual(pa, pb)
+                self.assertEqual(pa, RELATIONSHIP_FRAMEWORKS[rel])
+        with self.assertRaises(ValueError):
+            paper_options('finance', relationship='hostile')
+        with self.assertRaises(ValueError):
+            Ledger('finance', relationship='hostile')

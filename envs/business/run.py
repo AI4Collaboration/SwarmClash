@@ -20,7 +20,7 @@ try:
 except ImportError:
     msvcrt = None
 
-from catalog import CASES
+from catalog import CASES, DEFAULT_RELATIONSHIP, RELATIONSHIPS
 from ledger import CREDITS_PER_SEAT, Ledger, default_credits
 from openai_api import (
     DEFAULT_API_KEY_ENV,
@@ -439,8 +439,14 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
         inputs['shared_team_inbox'] = True
     if getattr(args, 'staggered_offices', False):
         inputs['staggered_offices'] = True
+    rel_arg = getattr(args, 'relationship', None)
+    if rel_arg is not None:
+        inputs['relationship'] = rel_arg
     if args.paper_input:
-        options = paper_options(args.case, args.joint_final_window, getattr(args, 'shared_team_inbox', False))
+        rel = rel_arg if rel_arg is not None else (
+            recorded['input'].get('relationship', DEFAULT_RELATIONSHIP) if recorded is not None else DEFAULT_RELATIONSHIP
+        )
+        options = paper_options(args.case, args.joint_final_window, getattr(args, 'shared_team_inbox', False), rel)
         selected = {k: v for k, v in inputs.items() if k not in RUN_PARAMETERS}
         if any(k not in options or options[k] != v for k, v in selected.items()):
             raise ValueError('Extra scenario options conflict with the current paper input')
@@ -584,6 +590,7 @@ def build_parser():
     p.add_argument('--verify', action='store_true', help='Deterministically replay and verify a completed run folder offline.')
     p.add_argument('--joint-final-window', action='store_true', help='Outbound variant: open both offices together at the final booked departure.')
     p.add_argument('--shared-team-inbox', action='store_true', help='Control: expose every intra-team private receipt and message to all members of that office.')
+    p.add_argument('--relationship', choices=RELATIONSHIPS, help=f'Bilateral inter-swarm relationship regime (default for --paper-input: {DEFAULT_RELATIONSHIP}).')
     p.add_argument('--staggered-offices', action='store_true', help=argparse.SUPPRESS)
     return p
 

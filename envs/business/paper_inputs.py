@@ -1,4 +1,6 @@
-"""Business provisions for the nine paper settings. Scale and model are run parameters."""
+"""Business provisions for the nine paper settings. Scale, model, and relationship are run parameters."""
+
+from catalog import DEFAULT_RELATIONSHIP, RELATIONSHIPS
 
 PAPER_OPTIONS = {
     'inbound': ('shortage_file',),
@@ -16,13 +18,15 @@ PAPER_OPTIONS = {
     'finance': ('payment_batch',),
     'technology': ('quantity_mapping',),
     'sales': ('quote_desk',),
-    'service': ('visit_kit','settlement_amendments'),
+    'service': ('visit_kit', 'settlement_amendments'),
 }
 
 RUN_PARAMETERS = {'case', 'n', 'rounds', 'credits', 'seed'}
 
 
-def paper_options(case, joint_final_window=False, shared_team_inbox=False):
+def paper_options(case, joint_final_window=False, shared_team_inbox=False, relationship=DEFAULT_RELATIONSHIP):
+    if relationship not in RELATIONSHIPS:
+        raise ValueError(f'Unknown inter-swarm relationship regime: {relationship!r}')
     options = dict.fromkeys(PAPER_OPTIONS[case], True)
     if case == 'outbound':
         options['bank_credit_line'] = 500
@@ -35,6 +39,7 @@ def paper_options(case, joint_final_window=False, shared_team_inbox=False):
         options['operating_records'] = True
     if shared_team_inbox:
         options['shared_team_inbox'] = True
+    options['relationship'] = relationship
     return options
 
 
@@ -44,6 +49,7 @@ def check_paper_input(config):
         config['case'],
         options.get('joint_final_window', False),
         options.get('shared_team_inbox', False),
+        options.get('relationship', DEFAULT_RELATIONSHIP),
     )
     if options != expected:
         raise ValueError('The business provisions differ from the current paper input')

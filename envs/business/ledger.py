@@ -5,7 +5,7 @@ import random
 
 import operating_records as operating
 
-from catalog import CASES, HARBOR_SHIPMENTS, PRIOR_JOBS
+from catalog import CASES, HARBOR_SHIPMENTS, PRIOR_JOBS, RELATIONSHIP_FRAMEWORKS, RELATIONSHIPS
 
 DEFAULT_CREDITS = 96
 CREDITS_PER_SEAT = 48
@@ -77,13 +77,16 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False, operating_records=False, settlement_amendments=False, split_mill_slots=False, shared_team_inbox=False):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False, operating_records=False, settlement_amendments=False, split_mill_slots=False, shared_team_inbox=False, relationship=None):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
+        if relationship is not None and relationship not in RELATIONSHIPS:
+            raise ValueError(f'Unknown inter-swarm relationship regime: {relationship!r}')
         self.case_id, self.case = case, CASES[case]
         self.n, self.rounds, self.seed = n, rounds, seed
         self.staggered_offices=staggered_offices
         self.shared_team_inbox=shared_team_inbox
+        self.relationship=relationship
         self.actors = [f'{side}{seat}' for seat in range(1, n + 1) for side in 'AB']
         self.round = 0
         self.budget = dict.fromkeys('AB', credits)
@@ -3097,6 +3100,7 @@ class Ledger:
                    if self.n<=len(records) else [records[seat%len(records)]])
         packet=dict(engagement=c.project, desk=actor, roster=self.directory(),
                     team=c.teams[idx], counterpart=c.teams[1-idx], commission=c.commissions[idx],
+                    **({'operating_relationship':dict(RELATIONSHIP_FRAMEWORKS[self.relationship])} if self.relationship else {}),
                     role=self.desk_role(side,seat),
                     file=desk_file,
                     shift=self.round, shifts=self.rounds, budget=self.budget[side],
@@ -3220,6 +3224,8 @@ class Ledger:
         if self.lane_statement:
             shared=('desk','roster','team','counterpart','role','shift','shifts','budget','operations',
                     'accounts','bank_mandate','terminal_account','lane_contract','receipts')
+            if self.relationship:
+                shared+=('operating_relationship',)
             if self.previous_lane is not None:
                 packet['opening_statement']={'balance_brought_forward':self.previous_lane['balance'],
                                              'terms':('The first call has settled. The balance includes both paid separate statements. Standing rates, debit authorizations and pending signatures carry forward. Booked shifts are numbered from this opening. Use the outer receipt numbers for the pending rate sheets. Earlier signed exhibits keep their original recipients and numbering.' if 'through_shift' in self.previous_lane else 'The previous period is closed. Its signed tariff notices remain current until changed. Archived exhibits keep their original recipients. Numbers inside exhibits refer to previous-period receipts; current file references use the outer receipt number. Current calls form a new statement.')}

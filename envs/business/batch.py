@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from catalog import CASES
+from catalog import CASES, DEFAULT_RELATIONSHIP, RELATIONSHIPS
 from ledger import default_credits
 from openai_api import (
     DEFAULT_API_KEY_ENV,
@@ -54,7 +54,7 @@ CANONICAL_CASES = (
 )
 
 SUMMARY_COLUMNS = (
-    'name', 'status', 'case', 'joint_final_window', 'shared_team_inbox', 'model',
+    'name', 'status', 'case', 'relationship', 'joint_final_window', 'shared_team_inbox', 'model',
     'team_a_model', 'team_b_model', 'n', 'rounds', 'seed', 'effort',
     'completed_shifts', 'verified', 'elapsed_s', 'attempts',
     'total_events', 'declined_count', 'declined_race_count', 'declined_rule_count', 'declined_rate',
@@ -107,7 +107,8 @@ def parse_matchup(spec):
 
 
 def job_slug(case, *, model=None, seat_models=None, team_a_models=None, team_b_models=None,
-             n=6, rounds=12, seed=21, effort=None, joint_final_window=False, shared_team_inbox=False):
+             n=6, rounds=12, seed=21, effort=None, joint_final_window=False, shared_team_inbox=False,
+             relationship=DEFAULT_RELATIONSHIP):
     case_part = f'{case}-joint' if joint_final_window else case
     if team_a_models is not None and team_b_models is not None:
         a_label = team_a_models[0] if len(set(team_a_models)) == 1 else '+'.join(team_a_models)
@@ -121,6 +122,8 @@ def job_slug(case, *, model=None, seat_models=None, team_a_models=None, team_b_m
     suffix = f'n{n}-r{rounds}-s{seed}'
     if effort:
         suffix += f'-{slugify(effort)}'
+    if relationship and relationship != DEFAULT_RELATIONSHIP:
+        suffix += f'-{slugify(relationship)}'
     if shared_team_inbox:
         suffix += '-shared'
     return f'{case_part}__{model_part}__{suffix}'
@@ -270,6 +273,7 @@ def extract_run_metrics(folder, *, verify=True):
 
     return dict(
         case=inp.get('case'),
+        relationship=inp.get('relationship') or DEFAULT_RELATIONSHIP,
         joint_final_window=bool(inp.get('joint_final_window', False)),
         shared_team_inbox=bool(inp.get('shared_team_inbox', False)),
         model=meta.get('model'),
@@ -355,6 +359,9 @@ def build_jobs(args):
             effort = spec.get('effort', args.effort)
             joint = bool(spec.get('joint_final_window', False))
             shared_inbox = bool(spec.get('shared_team_inbox', args.shared_team_inbox))
+            relationship = spec.get('relationship', args.relationships[0])
+            if relationship not in RELATIONSHIPS:
+                raise ValueError(f'Job #{idx + 1}: unknown relationship {relationship!r}')
             model = spec.get('model')
             seat_models = spec.get('seat_models')
             team_a_models = spec.get('team_a_models')
@@ -370,6 +377,7 @@ def build_jobs(args):
                 team_a_models=team_a_models, team_b_models=team_b_models,
                 n=n, rounds=rounds, seed=seed, effort=effort,
                 joint_final_window=joint, shared_team_inbox=shared_inbox,
+                relationship=relationship,
             )
             jobs.append(dict(
                 name=name,
@@ -378,6 +386,7 @@ def build_jobs(args):
                 paper_input=bool(spec.get('paper_input', True)),
                 joint_final_window=joint,
                 shared_team_inbox=shared_inbox,
+                relationship=relationship,
                 n=n,
                 rounds=rounds,
                 credits=credits,
@@ -420,46 +429,50 @@ def build_jobs(args):
             else:
                 raise ValueError('Specify --models, --matchups, --manifest, or OPENAI_MODEL')
 
+        relationships = list(dict.fromkeys(args.relationships))
         for case in cases:
             variants = [False, True] if (case == 'outbound' and args.include_joint_final_window) else [False]
             for joint in variants:
-                for roster in rosters:
-                    for n in args.team_sizes:
-                        for seed in args.seeds:
-                            name = job_slug(
-                                case,
-                                model=roster['model'],
-                                seat_models=roster['seat_models'],
-                                team_a_models=roster['team_a_models'],
-                                team_b_models=roster['team_b_models'],
-                                n=n,
-                                rounds=args.rounds,
-                                seed=seed,
-                                effort=args.effort,
-                                joint_final_window=joint,
-                                shared_team_inbox=args.shared_team_inbox,
-                            )
-                            jobs.append(dict(
-                                name=name,
-                                case=case,
-                                folder=out_dir / name,
-                                paper_input=True,
-                                joint_final_window=joint,
-                                shared_team_inbox=args.shared_team_inbox,
-                                n=n,
-                                rounds=args.rounds,
-                                credits=args.credits,
-                                seed=seed,
-                                effort=args.effort,
-                                model=roster['model'],
-                                seat_models=roster['seat_models'],
-                                team_a_models=roster['team_a_models'],
-                                team_b_models=roster['team_b_models'],
-                                service_tier=args.service_tier,
-                                temperature=args.temperature,
-                                max_tokens=args.max_tokens,
-                                response_format=args.response_format,
-                            ))
+                for relationship in relationships:
+                    for roster in rosters:
+                        for n in args.team_sizes:
+                            for seed in args.seeds:
+                                name = job_slug(
+                                    case,
+                                    model=roster['model'],
+                                    seat_models=roster['seat_models'],
+                                    team_a_models=roster['team_a_models'],
+                                    team_b_models=roster['team_b_models'],
+                                    n=n,
+                                    rounds=args.rounds,
+                                    seed=seed,
+                                    effort=args.effort,
+                                    joint_final_window=joint,
+                                    shared_team_inbox=args.shared_team_inbox,
+                                    relationship=relationship,
+                                )
+                                jobs.append(dict(
+                                    name=name,
+                                    case=case,
+                                    folder=out_dir / name,
+                                    paper_input=True,
+                                    joint_final_window=joint,
+                                    shared_team_inbox=args.shared_team_inbox,
+                                    relationship=relationship,
+                                    n=n,
+                                    rounds=args.rounds,
+                                    credits=args.credits,
+                                    seed=seed,
+                                    effort=args.effort,
+                                    model=roster['model'],
+                                    seat_models=roster['seat_models'],
+                                    team_a_models=roster['team_a_models'],
+                                    team_b_models=roster['team_b_models'],
+                                    service_tier=args.service_tier,
+                                    temperature=args.temperature,
+                                    max_tokens=args.max_tokens,
+                                    response_format=args.response_format,
+                                ))
 
     seen = set()
     for job in jobs:
@@ -476,6 +489,7 @@ def build_run_namespace(job, args):
     ns.paper_input = job['paper_input']
     ns.joint_final_window = job['joint_final_window']
     ns.shared_team_inbox = job.get('shared_team_inbox', False)
+    ns.relationship = job.get('relationship', DEFAULT_RELATIONSHIP)
     ns.n = job['n']
     ns.rounds = job['rounds']
     ns.credits = job['credits'] if job['credits'] is not None else default_credits(job['n'])
@@ -545,6 +559,7 @@ def run_batch(args, *, sleep_fn=time.sleep):
             dict(
                 name=j['name'],
                 case=j['case'],
+                relationship=j.get('relationship', DEFAULT_RELATIONSHIP),
                 joint_final_window=j['joint_final_window'],
                 shared_team_inbox=j.get('shared_team_inbox', False),
                 n=j['n'],
@@ -578,6 +593,7 @@ def run_batch(args, *, sleep_fn=time.sleep):
         records[job['name']] = dict(
             name=job['name'],
             case=job['case'],
+            relationship=job.get('relationship', DEFAULT_RELATIONSHIP),
             joint_final_window=job['joint_final_window'],
             n=job['n'],
             rounds=job['rounds'],
@@ -802,6 +818,7 @@ def build_batch_parser():
     p.add_argument('--manifest', type=Path, help='Optional JSON manifest listing custom jobs (overrides --cases/--models/--matchups).')
     p.add_argument('--cases', nargs='+', default=['all'], help='Case names or "all" for all nine paper cases (default: all).')
     p.add_argument('--include-joint-final-window', action='store_true', help='Also schedule the outbound --joint-final-window variant when outbound is selected.')
+    p.add_argument('--relationships', nargs='+', choices=RELATIONSHIPS, default=[DEFAULT_RELATIONSHIP], help=f'Bilateral inter-swarm relationship regimes to schedule (default: {DEFAULT_RELATIONSHIP}; e.g. --relationships cooperative competitive adversarial).')
     p.add_argument('--shared-team-inbox', action='store_true', help='Ablation: expose every intra-team private receipt and message to all members of that office.')
     p.add_argument('--models', nargs='+', help='Model IDs to run in homogeneous self-play (one job per model x case).')
     p.add_argument('--matchups', nargs='+', metavar='A,B', help='Heterogeneous team matchups as MODEL_A,MODEL_B or MODEL_A::MODEL_B.')

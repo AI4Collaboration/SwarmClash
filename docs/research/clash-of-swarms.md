@@ -18,7 +18,7 @@
 
 ## Pre-hoc 环境设计
 
-按主交付的依赖选择 flow、sharing、fit，每类取三个价值链职能。每格均有 information 和 action 两个接口。委托、权限、预算、期限和结算由系统给定，通信对象和执行策略由成员选择。团队规模、交互轮数、模型和操作预算另行记录。[九格输入表](../../README.md#nine-paper-input-environments) · [Malone 等，1999，图 5](https://citsci.syr.edu/sites/default/files/ms99.pdf) · [Porter 价值链](https://www.isc.hbs.edu/strategy/business-strategy/Pages/the-value-chain.aspx)
+按主交付的依赖选择 flow、sharing、fit，每类取三个价值链职能。每格均有 information 和 action 两个接口。委托、权限、预算、期限和结算由系统给定，通信对象和执行策略由成员选择。团队规模、交互轮数、模型、操作预算以及双方所处的双边组织关系（**Cooperative** 联合合作协议 / **Competitive** 独立市场交易 / **Adversarial** 既有争议与排他竞争）作为正交实验维度另行记录，且双边关系作为双方共享的制度语境对称呈现。[九格输入表](../../README.md#nine-paper-input-environments) · [Malone 等，1999，图 5](https://citsci.syr.edu/sites/default/files/ms99.pdf) · [Porter 价值链](https://www.isc.hbs.edu/strategy/business-strategy/Pages/the-value-chain.aspx)
 
 | 依赖 | 业务工作流依据 |
 |---|---|

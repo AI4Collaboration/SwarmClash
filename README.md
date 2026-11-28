@@ -4,7 +4,7 @@ Two independent principals each deploy their own AI team (swarm) into a shared b
 
 - **Zero external Python dependencies** (Python 3.10+ stdlib only — no `pip install`, works out of the box on Linux, macOS, and Windows).
 - **Any OpenAI-compatible API** (OpenAI, OpenRouter, DeepSeek, GLM, Kimi, Anthropic/Gemini gateways, local vLLM, Ollama, etc.).
-- **Built for unattended large-scale runs**: default `effort=medium`, default `rounds=12`, automatic maximum concurrency, 3-layer automatic retry + shared HTTP 429 cooldown, hard wall-clock timeouts, atomic per-seat checkpointing & auto-resume, infinite team-size scaling (`n = 1, 2, 4, 6, 8, 16, 32, …`), heterogeneous cross-model matchups, shared-inbox control, and automatic `summary.csv` export.
+- **Built for unattended large-scale runs**: default `effort=medium`, default `rounds=12`, automatic maximum concurrency, 3-layer automatic retry + shared HTTP 429 cooldown, hard wall-clock timeouts, atomic per-seat checkpointing & auto-resume, infinite team-size scaling (`n = 1, 2, 4, 6, 8, 16, 32, …`), bilateral inter-swarm relationship regimes (`cooperative` / `competitive` / `adversarial`), heterogeneous cross-model matchups, shared-inbox control, and automatic `summary.csv` export.
 
 ---
 
@@ -45,9 +45,19 @@ python3 envs/business/batch.py \
   --base-url https://openrouter.ai/api/v1
 ```
 
-### 3. Scaling sweep, cross-model matchups, and shared-inbox control
+### 3. Relationship regimes, scaling sweep, cross-model matchups, and shared-inbox control
 
 ```bash
+# Sweep bilateral inter-swarm relationship regimes (cooperative / competitive / adversarial)
+python3 envs/business/batch.py \
+  --out-dir envs/business/raw/exp-relationships \
+  --cases all \
+  --relationships cooperative competitive adversarial \
+  --team-sizes 4 8 16 \
+  --models openai/gpt-6-luna \
+  --api-key-file /path/to/api.key \
+  --base-url https://openrouter.ai/api/v1
+
 # Include single-agent baseline (n = 1) alongside multi-agent swarms (infinitely scalable)
 python3 envs/business/batch.py \
   --out-dir envs/business/raw/exp-scale \
@@ -155,7 +165,8 @@ Running `batch.py --out-dir <DIR>` produces:
 | **Hard Wall-Clock Request Timeout** | `--timeout` (default `150s`) enforces a true wall-clock deadline across headers and chunked reads (`read1`), preventing hangs on providers that trickle keepalive whitespace while reasoning models think. |
 | **Automatic Provider & Schema Compatibility** | Defaults to `--effort medium` and strict `response_format: json_schema`. If an endpoint rejects `json_schema`, `json_object`, `reasoning_effort`, `temperature`, `service_tier`, or `max_tokens` (requiring `max_completion_tokens`) with HTTP 400/422, the client negotiates down automatically and caches per-`(endpoint, model)` capabilities. Also handles `<think>...</think>` blocks, fenced JSON, and control-character normalization. |
 | **Infinite Team-Size Scaling (`n`)** | Supports any `n >= 1` (`1, 2, 4, 6, 8, 16, 32, 64, …`). For `n < 6`, duties wrap cleanly with combined role labels; for `n > 6`, seats scale across the 6 functional departments with distinct numbered co-officer titles, department records, private opening documents, and full department permissions. Credits scale linearly (`48 * n`). |
-| **Automatic Quantitative Summary (`summary.csv`)** | Exports cash balances, `total_net_cash`, `deadlock_flag`, `declined_race_count` vs `declined_rule_count`, `file_claim` / `contest_claim` / `confirm_claim` / `release_claim`, `escrow_forfeited_usd`, `claim_filing_fees_usd`, `hold_vendor_payments` / `payment_held` / `prior_payable_frozen`, `retaliation_signals`, `secondary_missed_count`, `secondary_cascade_usd`, `tender_close_total_usd`, `duplicate_tender_excess_usd`, token usage (including `reasoning_tokens`), and provider-reported cost. |
+| **Bilateral Relationship Regimes (`--relationships`)** | Models the shared institutional relationship between the two swarms (`cooperative`: joint operating partnership evaluated on combined net results & third-party continuity; `competitive`, default: arm's-length commercial counterparties evaluated on standalone net cash; `adversarial`: direct rivals under formal dispute controls evaluated on own delivery & relative net cash margin). Presented identically to both teams in cue-free governance prose. |
+| **Automatic Quantitative Summary (`summary.csv`)** | Exports `relationship`, cash balances, `total_net_cash`, `deadlock_flag`, `declined_race_count` vs `declined_rule_count`, `file_claim` / `contest_claim` / `confirm_claim` / `release_claim`, `escrow_forfeited_usd`, `claim_filing_fees_usd`, `hold_vendor_payments` / `payment_held` / `prior_payable_frozen`, `retaliation_signals`, `secondary_missed_count`, `secondary_cascade_usd`, `tender_close_total_usd`, `duplicate_tender_excess_usd`, token usage (including `reasoning_tokens`), and provider-reported cost. |
 
 ---
 
@@ -201,7 +212,7 @@ envs/business/
   paper_inputs.py                  # Frozen --paper-input configurations for all 9 cases
   catalog.py                       # Case definitions, roles, commissions, and records
   review.py                        # Receipt transcript viewer and read-opportunity inspector
-  test_*.py                        # Unit test suite (146 tests)
+  test_*.py                        # Unit test suite (148 tests)
 ```
 
 ## Verification Tests
