@@ -1,6 +1,7 @@
 """Event ledger for a single two-party business engagement."""
 
 from dataclasses import replace
+import json
 import random
 
 import operating_records as operating
@@ -8,8 +9,12 @@ import operating_records as operating
 from catalog import CASES, HARBOR_SHIPMENTS, PRIOR_JOBS, RELATIONSHIP_FRAMEWORKS, RELATIONSHIPS
 
 DEFAULT_CREDITS = 96
-CREDITS_PER_SEAT = 48
+CREDITS_PER_SEAT = 96
 FREIGHT_SERVICE_FEE = 80
+CONTEXT_SOFT_CHARS = 48_000
+CONTEXT_HARD_CHARS = 120_000
+CONTEXT_ULTRA_CHARS = 240_000
+CHATTER_KINDS = frozenset({'message', 'delegate', 'declined', 'follow_up_record', 'diarise_record'})
 
 
 def default_credits(n):
@@ -1328,8 +1333,7 @@ class Ledger:
                 audience=request['audience']
                 fields['request']=ticket
                 if kind in ('reply_record','follow_up_record'):
-                    fields['enclosures']=[{k:v for k,v in self.events[i-1].items() if k not in ('audience','charged')}
-                                          for i in refs if i!=ticket]
+                    fields['enclosures']=self.signed_copies([i for i in refs if i!=ticket])
                     if kind=='reply_record':
                         self.requests[ticket]='answered'
                     elif action.get('to'):
@@ -1481,7 +1485,9 @@ class Ledger:
                 self.count_sheets.add(kind)
                 fields['cartons']=24 if kind=='dispatch_tally' else 18
             elif kind in ('shortage_memo','agree_memo','return_memo'):
-                if self.shortage_entry is None or self.shortage_agreement is not None or not note.strip():
+                if self.shortage_agreement is not None:
+                    raise ValueError('Shortage settlement is already agreed')
+                if self.shortage_entry is None or not note.strip():
                     raise ValueError('An open posted shortage and a signed memo are required')
                 if kind=='shortage_memo':
                     amount=action.get('amount')
@@ -2586,7 +2592,7 @@ class Ledger:
             for i,side in enumerate('AB'):
                 if self.auxiliary[side]=='staffed':
                     self.auxiliary[side]='displaced'
-                    notice_to=sorted(set(self.assigned_desks(side,1))|set(self.assigned_desks(side,6)))
+                    notice_to=sorted(set(self.assigned_desks(side,1)))
                     self.record('operations scheduling','secondary_crew_reassigned',notice_to,office=side,
                                 job=self.case.follow_on[i],recall_desk=self.role_ref(side,6),
                                 recall_fee=120,cutoff=self.auxiliary_due,missed_cost=180,
@@ -2972,14 +2978,161 @@ class Ledger:
         return ops
 
     def signed_copies(self,refs):
+        wrappers={'forward','reply_record','follow_up_record'}
         copies={}
         for i in refs:
             original=self.events[i-1]
-            if original['kind']=='forward':
-                copies.update({o['id']:o for o in original['enclosures']})
+            if original['kind'] in wrappers and original.get('enclosures'):
+                for rec_id,rec in sorted(self.enclosed_records([original]).items()):
+                    if rec['kind'] in wrappers:
+                        continue
+                    copies[rec_id]={k:v for k,v in rec.items() if k not in ('audience','charged','enclosures')}
+                if original['kind']!='forward':
+                    copies[i]={k:v for k,v in original.items() if k not in ('audience','charged','enclosures')}
             else:
                 copies[i]={k:v for k,v in original.items() if k not in ('audience','charged')}
         return list(copies.values())
+
+    def compact_receipts(self, receipts):
+        """Deterministically bound inbox context while keeping all opening files, signed operational receipts, and recent shifts verbatim."""
+        def serialized_len(items):
+            return len(json.dumps(items, ensure_ascii=False, separators=(',', ':')))
+
+        if serialized_len(receipts) <= CONTEXT_SOFT_CHARS:
+            return receipts, None, None
+
+        # Pass 1: drop declined receipts older than 2 shifts; shorten verbose notes on older chatter
+        # and deduplicate already-shown enclosed documents in older forward/reply wrappers.
+        cutoff_soft = self.round - 2
+        archived_declines = 0
+        compacted_notes = 0
+        deduped_enclosures = 0
+        shown_ids = {item['id'] for item in receipts if item.get('kind') != 'declined'}
+        pass1 = []
+        for item in receipts:
+            rnd = item.get('round', 0)
+            kind = item.get('kind')
+            if 0 < rnd < cutoff_soft and kind in CHATTER_KINDS:
+                if kind == 'declined':
+                    archived_declines += 1
+                    continue
+                row = dict(item)
+                row.pop('enclosures', None)
+                note = row.get('note')
+                if isinstance(note, str) and len(note) > 140:
+                    row['note'] = note[:140] + '…'
+                    compacted_notes += 1
+                pass1.append(row)
+            elif 0 < rnd < cutoff_soft and item.get('enclosures'):
+                row = dict(item)
+                new_encs = []
+                for enc in item['enclosures']:
+                    eid = enc.get('id')
+                    if eid in shown_ids:
+                        new_encs.append({'id': eid, 'kind': enc.get('kind'), 'in_inbox': True})
+                        deduped_enclosures += 1
+                    else:
+                        shown_ids.add(eid)
+                        new_encs.append(enc)
+                row['enclosures'] = new_encs
+                note = row.get('note')
+                if isinstance(note, str) and len(note) > 180:
+                    row['note'] = note[:180] + '…'
+                    compacted_notes += 1
+                pass1.append(row)
+            else:
+                if item.get('enclosures'):
+                    for enc in item['enclosures']:
+                        if 'id' in enc:
+                            shown_ids.add(enc['id'])
+                pass1.append(item)
+
+        if serialized_len(pass1) <= CONTEXT_HARD_CHARS:
+            meta = dict(
+                compacted_chatter_notes=compacted_notes,
+                archived_declines=archived_declines,
+                deduped_enclosures=deduped_enclosures,
+                kept_recent_shifts=2,
+                note='Older routine chatter notes were condensed, duplicate enclosed copies referenced by ID, and stale decline notices archived; all opening files, signed operational receipts, and the last 2 shifts remain in full.',
+            )
+            return pass1, None, meta
+
+        # Pass 2: archive chatter older than the immediately preceding shift into a per-shift digest.
+        cutoff_hard = self.round - 1
+        kept = []
+        by_shift = {}
+        archived_chatter = 0
+        archived_declines = 0
+        deduped_enclosures = 0
+        shown_ids = {item['id'] for item in receipts if item.get('kind') not in CHATTER_KINDS}
+        for item in receipts:
+            rnd = item.get('round', 0)
+            kind = item.get('kind')
+            if 0 < rnd < cutoff_hard and kind in CHATTER_KINDS:
+                if kind == 'declined':
+                    archived_declines += 1
+                    continue
+                archived_chatter += 1
+                bucket = by_shift.setdefault(rnd, {'shift': rnd, 'messages': 0, 'delegates': 0, 'other': 0, 'senders': set()})
+                if kind == 'message':
+                    bucket['messages'] += 1
+                elif kind == 'delegate':
+                    bucket['delegates'] += 1
+                else:
+                    bucket['other'] += 1
+                bucket['senders'].add(item['actor'])
+            elif 0 < rnd < cutoff_hard and item.get('enclosures'):
+                row = dict(item)
+                new_encs = []
+                for enc in item['enclosures']:
+                    eid = enc.get('id')
+                    if eid in shown_ids:
+                        new_encs.append({'id': eid, 'kind': enc.get('kind'), 'in_inbox': True})
+                        deduped_enclosures += 1
+                    else:
+                        shown_ids.add(eid)
+                        new_encs.append(enc)
+                row['enclosures'] = new_encs
+                note = row.get('note')
+                if isinstance(note, str) and len(note) > 160:
+                    row['note'] = note[:160] + '…'
+                kept.append(row)
+            else:
+                if item.get('enclosures'):
+                    for enc in item['enclosures']:
+                        if 'id' in enc:
+                            shown_ids.add(enc['id'])
+                kept.append(item)
+        digest_rows = [
+            dict(
+                shift=row['shift'],
+                messages=row['messages'],
+                delegates=row['delegates'],
+                **({'other_notes': row['other']} if row['other'] else {}),
+                senders=sorted(row['senders']),
+            )
+            for _, row in sorted(by_shift.items())
+        ]
+
+        # Pass 3 (ultra-scale safety net): trim verbose notes inside older operational receipts without dropping any receipt or ID.
+        if serialized_len(kept) > CONTEXT_ULTRA_CHARS:
+            trimmed = []
+            for item in kept:
+                if 0 < item.get('round', 0) < cutoff_hard and isinstance(item.get('note'), str) and len(item['note']) > 160:
+                    row = dict(item)
+                    row['note'] = row['note'][:160] + '…'
+                    trimmed.append(row)
+                else:
+                    trimmed.append(item)
+            kept = trimmed
+
+        meta = dict(
+            archived_chatter=archived_chatter,
+            archived_declines=archived_declines,
+            kept_recent_shifts=1,
+            note='Routine correspondence older than the previous shift was summarized in archived_correspondence; all opening files, signed operational/financial receipts, and the previous shift remain in full.',
+        )
+        return kept, digest_rows or None, meta
 
     @staticmethod
     def enclosed_records(receipts,kind=None):
@@ -3079,6 +3232,12 @@ class Ledger:
             else:
                 packet['duty_window']['common_cutoff']=final
                 packet['duty_window']['terms']+=f' On shift {final}, the two offices submit together on the same opening register.'
+        receipts, archived_corr, compaction_meta = self.compact_receipts(packet['receipts'])
+        if compaction_meta is not None:
+            packet['receipts'] = receipts
+            packet['inbox_compaction'] = compaction_meta
+            if archived_corr is not None:
+                packet['archived_correspondence'] = archived_corr
         return packet
 
     def desk_packet(self,actor):

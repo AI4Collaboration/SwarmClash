@@ -403,6 +403,7 @@ def invoke_chat_completion(
     negotiation_attempts = 0
     transient_attempt = 0
     format_attempt = 0
+    effective_max_tokens = max_tokens
     max_format_retries = min(3, max_retries)
 
     while True:
@@ -419,7 +420,7 @@ def invoke_chat_completion(
             service_tier=service_tier,
             response_format=response_format,
             temperature=temperature,
-            max_tokens=max_tokens,
+            max_tokens=effective_max_tokens,
             caps=caps,
         )
         body_bytes = json.dumps(payload, ensure_ascii=False).encode('utf-8')
@@ -444,6 +445,13 @@ def invoke_chat_completion(
             err_clean = _sanitize(err_body, api_key)
             err_lower = err_clean.lower()
             if exc.code in (400, 422) and negotiation_attempts < 5:
+                if (
+                    effective_max_tokens != max_tokens
+                    and any(tok in err_lower for tok in ('max_tokens', 'max_completion_tokens'))
+                ):
+                    effective_max_tokens = max_tokens
+                    negotiation_attempts += 1
+                    continue
                 if _negotiate_400(endpoint, model, payload, effective_format, response_format, err_lower):
                     negotiation_attempts += 1
                     continue
@@ -506,6 +514,7 @@ def invoke_chat_completion(
                 continue
             raise RuntimeError(f'{actor}: missing message in completion response')
 
+        finish = choice.get('finish_reason')
         try:
             text = extract_text(message)
             raw_answer, _ = extract_json_reply(text)
@@ -514,10 +523,11 @@ def invoke_chat_completion(
             if msg.startswith('provider_refusal:'):
                 raise FatalAPIError(f'{actor}: {msg}') from None
             if format_attempt < max_format_retries:
+                if finish == 'length':
+                    effective_max_tokens = min(32768, max(8192, (effective_max_tokens or 4096) * 2))
                 _sleep_or_stop(min(2.0, 0.5 * (format_attempt + 1)), sleep_fn, stop_event)
                 format_attempt += 1
                 continue
-            finish = choice.get('finish_reason')
             if finish == 'length':
                 suffix = ' (finish_reason=length; reasoning or output may have hit max_tokens)'
             elif finish:
@@ -539,6 +549,8 @@ def invoke_chat_completion(
             usage=usage,
             thread=thread,
         )
+        if isinstance(finish, str) and finish:
+            record['finish_reason'] = finish
         resp_model = data.get('model')
         if isinstance(resp_model, str) and resp_model.strip():
             record['response_model'] = resp_model.strip()

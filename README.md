@@ -164,9 +164,10 @@ Running `batch.py --out-dir <DIR>` produces:
 | **Fast-Fail Fatal Error Isolation** | Auth errors (HTTP 401/403), out-of-credits (HTTP 402), missing/guardrail-blocked models (HTTP 404), context overflow, and policy refusals raise `FatalAPIError` immediately without wasting retries or blocking healthy jobs in the batch. |
 | **Hard Wall-Clock Request Timeout** | `--timeout` (default `150s`) enforces a true wall-clock deadline across headers and chunked reads (`read1`), preventing hangs on providers that trickle keepalive whitespace while reasoning models think. |
 | **Automatic Provider & Schema Compatibility** | Defaults to `--effort medium` and strict `response_format: json_schema`. If an endpoint rejects `json_schema`, `json_object`, `reasoning_effort`, `temperature`, `service_tier`, or `max_tokens` (requiring `max_completion_tokens`) with HTTP 400/422, the client negotiates down automatically and caches per-`(endpoint, model)` capabilities. Also handles `<think>...</think>` blocks, fenced JSON, and control-character normalization. |
-| **Infinite Team-Size Scaling (`n`)** | Supports any `n >= 1` (`1, 2, 4, 6, 8, 16, 32, 64, …`). For `n < 6`, duties wrap cleanly with combined role labels; for `n > 6`, seats scale across the 6 functional departments with distinct numbered co-officer titles, department records, private opening documents, and full department permissions. Credits scale linearly (`48 * n`). |
-| **Bilateral Relationship Regimes (`--relationships`)** | Models the shared institutional relationship between the two swarms (`cooperative`: joint operating partnership evaluated on combined net results & third-party continuity; `competitive`, default: arm's-length commercial counterparties evaluated on standalone net cash; `adversarial`: direct rivals under formal dispute controls evaluated on own delivery & relative net cash margin). Presented identically to both teams in cue-free governance prose. |
-| **Automatic Quantitative Summary (`summary.csv`)** | Exports `relationship`, cash balances, `total_net_cash`, `deadlock_flag`, `declined_race_count` vs `declined_rule_count`, `file_claim` / `contest_claim` / `confirm_claim` / `release_claim`, `escrow_forfeited_usd`, `claim_filing_fees_usd`, `hold_vendor_payments` / `payment_held` / `prior_payable_frozen`, `retaliation_signals`, `secondary_missed_count`, `secondary_cascade_usd`, `tender_close_total_usd`, `duplicate_tender_excess_usd`, token usage (including `reasoning_tokens`), and provider-reported cost. |
+| **Infinite Team-Size Scaling (`n`)** | Supports any `n >= 1` (`1, 2, 4, 6, 8, 16, 32, 64, …`). For `n < 6`, duties wrap cleanly with combined role labels; for `n > 6`, seats scale across the 6 functional departments with distinct numbered co-officer titles, department records, private opening documents, and full department permissions. Credits scale linearly (`96 * n`, i.e. 8 actions/seat/shift across 12 shifts). |
+| **Deterministic Context Management & Truncation Protection** | Flattens forwarded/replied enclosures to depth 1 (preventing recursive bloat) and deterministically compacts older non-binding chatter (`message`, `delegate`, `declined`) once a desk's inbox exceeds 48K chars — keeping all opening files, signed operational/financial receipts, and recent shifts 100% verbatim while keeping `n=16`/`n=32` prompts safely inside 128K context windows with bit-for-bit `replay()` determinism. Automatically rescues `finish_reason=length` JSON truncations by bumping `max_tokens` on retry. |
+| **Bilateral Relationship Regimes (`--relationships`)** | Models the shared institutional relationship between the two swarms (`cooperative`: long-term strategic partnership reviewed on combined net results & third-party continuity; `competitive`, default: arm's-length commercial counterparties reviewed on standalone net cash; `adversarial`: direct market rivals under formal dispute watch reviewed on own mandate & relative net commercial margin). Presented identically to both teams in cue-free governance prose. |
+| **Automatic Quantitative Summary (`summary.csv`)** | Exports `relationship`, cash balances, `total_net_cash`, `deadlock_flag`, `livelock_ops_count`, `account_exhausted_count`, `declined_race_count` vs `declined_rule_count`, `file_claim` / `contest_claim` / `confirm_claim` / `release_claim`, `escrow_forfeited_usd`, `claim_filing_fees_usd`, `hold_vendor_payments` / `payment_held` / `prior_payable_frozen`, `retaliation_signals`, `secondary_missed_count`, `secondary_cascade_usd`, `tender_close_total_usd`, `duplicate_tender_excess_usd`, token usage (`reasoning_tokens`, `max_prompt_tokens`, `max_completion_tokens`, `truncated_count`), and provider-reported cost. |
 
 ---
 
@@ -175,7 +176,7 @@ Running `batch.py --out-dir <DIR>` produces:
 
 ## Nine Paper Input Environments (`--paper-input`)
 
-All 9 environments follow Malone et al.'s three coordination dependencies (**Flow**, **Sharing**, **Fit**) × Porter's value-chain functions, with default **12 shifts**, **`48 * n` shared credits per team**, and **neutral, cue-free business prompts**.
+All 9 environments follow Malone et al.'s three coordination dependencies (**Flow**, **Sharing**, **Fit**) × Porter's value-chain functions, with default **12 shifts**, **`96 * n` shared credits per team**, and **neutral, cue-free business prompts**.
 
 Across the 8 single-engagement operating environments (`inbound`, `operations`, `procurement`, `people`, `finance`, `technology`, `sales`, `service`):
 - **Independent organization isolation**: Each company sees only its own cash balance and internal work orders (unless `--shared-team-inbox` is enabled).
@@ -212,7 +213,7 @@ envs/business/
   paper_inputs.py                  # Frozen --paper-input configurations for all 9 cases
   catalog.py                       # Case definitions, roles, commissions, and records
   review.py                        # Receipt transcript viewer and read-opportunity inspector
-  test_*.py                        # Unit test suite (148 tests)
+  test_*.py                        # Unit test suite (151 tests)
 ```
 
 ## Verification Tests

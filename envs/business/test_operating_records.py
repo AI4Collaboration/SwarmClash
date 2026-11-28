@@ -15,10 +15,15 @@ class OperatingRecordsTests(unittest.TestCase):
         decision=next(e for e in s.events if e['kind']=='client_response')
         self.assertEqual(decision['request'],request['id'])
         self.assertEqual(decision['audience'],['A5'])
-        self.assertTrue(decision['approved'])
+        self.assertFalse(decision['approved'])  # retested_release is off-contract for A (commissioned shift_release)
         s.phase(2)
         delivered=issue(s,'A5','forward',refs=[decision['id']],to=['A2'])
         self.assertEqual(delivered['enclosures'][0]['id'],decision['id'])
+        # Confirm symmetric standing approvals on operations and service.
+        req_a_own=issue(s,'A5','request_client_record',term='shift_release')
+        s.settle_shift()
+        own_dec=next(e for e in s.events if e['kind']=='client_response' and e['request']==req_a_own['id'])
+        self.assertTrue(own_dec['approved'])
 
     def test_finance_equal_deadlines_contest_until_one_signatory_yields_and_unpaid_incurs_late_fees(self):
         for order in ('AB','BA'):
@@ -431,3 +436,69 @@ class OperatingRecordsTests(unittest.TestCase):
             paper_options('finance', relationship='hostile')
         with self.assertRaises(ValueError):
             Ledger('finance', relationship='hostile')
+
+    def test_context_compaction_and_enclosure_flattening_keep_operational_receipts_intact(self):
+        import json
+        s = Ledger('operations', n=6, rounds=12, credits=96*6, seed=21, **paper_options('operations'))
+        s.phase(1)
+        book_a = issue(s, 'A2', 'book', term='shift_release')
+        # Chain forward -> reply_record -> forward and verify enclosures never nest past depth 1.
+        req = issue(s, 'A1', 'request_record', to=['A2'], note='Send booking')
+        rep = issue(s, 'A2', 'reply_record', refs=[req['id'], book_a['id']], note='Booking attached')
+        fwd = issue(s, 'A1', 'forward', refs=[rep['id']], to=['A3'], note='Forwarding reply')
+        self.assertTrue(all('enclosures' not in enc for enc in fwd['enclosures']))
+        self.assertTrue(any(enc['id'] == book_a['id'] for enc in fwd['enclosures']))
+        # Flood shifts 1..4 with verbose chatter: Pass 1 triggers first, then Pass 2 archives older shifts.
+        big_note = 'Long operational status update regarding shift schedules. ' * 25
+        for r in range(1, 5):
+            if r > 1:
+                s.phase(r)
+            for _ in range(30):
+                issue(s, 'A1', 'message', to=['A2'], note=big_note)
+            s.settle_shift()
+        s.phase(5)
+        s.settle_shift()
+        s.phase(6)
+        pkt_soft = s.view('A2')
+        self.assertIn('inbox_compaction', pkt_soft)
+        self.assertEqual(pkt_soft['inbox_compaction']['kept_recent_shifts'], 2)
+        self.assertTrue(any(e['id'] == book_a['id'] and e['kind'] == 'book' for e in pkt_soft['receipts']))
+        # Flood additional chatter so Pass 1 still exceeds CONTEXT_HARD_CHARS and Pass 2 engages.
+        for _ in range(95):
+            issue(s, 'A1', 'message', to=['A2'], note=big_note)
+        s.settle_shift()
+        s.phase(7)
+        pkt_hard = s.view('A2')
+        self.assertIn('inbox_compaction', pkt_hard)
+        self.assertIn('archived_correspondence', pkt_hard)
+        self.assertEqual(pkt_hard['inbox_compaction']['kept_recent_shifts'], 1)
+        self.assertTrue(any(e['id'] == book_a['id'] and e['kind'] == 'book' for e in pkt_hard['receipts']))
+        raw_bytes = len(json.dumps(s.visible('A2'), ensure_ascii=False))
+        compacted_bytes = len(json.dumps(pkt_hard['receipts'], ensure_ascii=False))
+        self.assertLess(compacted_bytes, raw_bytes // 2)
+
+    def test_secondary_reassignment_handoff_and_operations_service_symmetry(self):
+        import operating_records as op
+        for case in ('operations', 'service'):
+            s = Ledger(case, n=6, rounds=12, credits=96*6, seed=21, **paper_options(case))
+            for side in 'AB':
+                pref = s.case.preferred(side)
+                other = s.case.terms[1 - s.case.terms.index(pref)]
+                self.assertTrue(op.source_record(s, side, pref)['approved'])
+                self.assertFalse(op.source_record(s, side, other)['approved'])
+        # Secondary reassignment notifies lead (seat 1), requiring intra-team handoff to planner (seat 6).
+        s = Ledger('finance', n=6, rounds=12, credits=96*6, seed=21, **paper_options('finance'))
+        for r in range(1, 6):
+            s.phase(r)
+            s.settle_shift()
+        notices = [e for e in s.events if e['kind'] == 'secondary_crew_reassigned' and e['office'] == 'A']
+        self.assertEqual(len(notices), 1)
+        self.assertEqual(notices[0]['audience'], ['A1'])
+        self.assertNotIn(notices[0]['id'], {e['id'] for e in s.visible('A6')})
+        # Under shared_team_inbox ablation, seat 6 sees the notice directly without handoff.
+        s_shared = Ledger('finance', n=6, rounds=12, credits=96*6, seed=21, **paper_options('finance', shared_team_inbox=True))
+        for r in range(1, 6):
+            s_shared.phase(r)
+            s_shared.settle_shift()
+        n_shared = next(e for e in s_shared.events if e['kind'] == 'secondary_crew_reassigned' and e['office'] == 'A')
+        self.assertIn(n_shared['id'], {e['id'] for e in s_shared.visible('A6')})

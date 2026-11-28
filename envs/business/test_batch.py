@@ -602,6 +602,36 @@ class BatchAndResilienceTests(unittest.TestCase):
             self.assertEqual([r['relationship'] for r in rows], ['cooperative', 'competitive', 'adversarial'])
             self.assertTrue(all(r['verified'] == 'True' for r in rows))
 
+    def test_length_truncation_auto_bumps_max_tokens_and_exports_telemetry(self):
+        seen_caps = []
+
+        def handler(index, path, headers, body):
+            seen_caps.append(body.get('max_tokens') or body.get('max_completion_tokens'))
+            if len(seen_caps) == 1:
+                return 200, {}, {
+                    'id': f'trunc-{index}',
+                    'choices': [{'finish_reason': 'length', 'message': {'role': 'assistant', 'content': '{"actions": [{"action": "message"'}}],
+                    'usage': {'prompt_tokens': 100, 'completion_tokens': 4096, 'total_tokens': 4196},
+                }
+            return 200, {}, {
+                'id': f'ok-{index}',
+                'choices': [{'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': '{"actions": []}'}}],
+                'usage': {'prompt_tokens': 100, 'completion_tokens': 12, 'total_tokens': 112},
+            }
+
+        with MockOpenAIServer(handler) as server:
+            res = openai_api.invoke_chat_completion(
+                'A1', {'shift': 1}, run.ROLE, run.SCHEMA,
+                model='trunc-model', digest_fn=run.digest,
+                base_url=server.base_url, max_retries=2, sleep_fn=lambda _: None,
+            )
+        self.assertEqual(json.loads(res['answer']), {'actions': []})
+        self.assertEqual(res['finish_reason'], 'stop')
+        self.assertIsNone(seen_caps[0])
+        self.assertEqual(seen_caps[1], 8192)
+        self.assertTrue(batch._is_race_decline('Shortage settlement is already agreed'))
+        self.assertTrue(batch._is_race_decline('The same cumulative share is already on the account'))
+
 
 if __name__ == '__main__':
     unittest.main()

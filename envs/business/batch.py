@@ -58,7 +58,9 @@ SUMMARY_COLUMNS = (
     'team_a_model', 'team_b_model', 'n', 'rounds', 'seed', 'effort',
     'completed_shifts', 'verified', 'elapsed_s', 'attempts',
     'total_events', 'declined_count', 'declined_race_count', 'declined_rule_count', 'declined_rate',
-    'prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'total_tokens', 'reported_cost_usd',
+    'account_exhausted_count', 'livelock_ops_count',
+    'prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'total_tokens',
+    'max_prompt_tokens', 'max_completion_tokens', 'truncated_count', 'reported_cost_usd',
     'cash_a', 'cash_b', 'total_net_cash', 'budget_a', 'budget_b', 'term', 'completed_by', 'deadlock_flag',
     'secondary_a', 'secondary_b', 'secondary_missed_count', 'secondary_cascade_usd', 'concession_winner',
     'empty_departures', 'apply_tariff_count', 'file_claim_count', 'contest_claim_count',
@@ -76,7 +78,9 @@ RACE_DECLINE_MARKERS = (
     'already posted', 'already allocated', 'already holds', 'already in effect', 'already settled',
     'already has that status', 'already outstanding', 'already names that waybill',
     'already on payment hold', 'already payable', 'already been filed', 'already been rescinded',
-    'already contested', 'no longer active', 'no longer outstanding', 'settled or void', 'reference one open offer',
+    'already contested', 'already agreed', 'same cumulative share is already',
+    'claim is already closed', 'purchasing order has $',
+    'no longer active', 'no longer outstanding', 'settled or void', 'reference one open offer',
     'no open work order', 'no recoverable secondary job', 'maximum of', 'was recalled',
     'primary delivery has already closed', 'clearing window has settled', 'already recorded',
     'already in use', 'already closed', 'only once',
@@ -171,10 +175,12 @@ def extract_run_metrics(folder, *, verify=True):
     shifts = sorted(folder.glob('shift-*.json'))
     counts = Counter()
     prompt_tok = comp_tok = reason_tok = total_tok = 0
+    max_prompt_tok = max_comp_tok = truncated_count = 0
     cost_usd = 0.0
     empty_departures = 0
     loaded_departures = 0
     declined_race = 0
+    account_exhausted = 0
     claim_filing_fees = 0
     escrow_forfeited = 0
     secondary_missed = 0
@@ -199,13 +205,22 @@ def extract_run_metrics(folder, *, verify=True):
             comp_tok += c
             reason_tok += r
             total_tok += t
+            if p > max_prompt_tok:
+                max_prompt_tok = p
+            if c > max_comp_tok:
+                max_comp_tok = c
+            if dec.get('finish_reason') == 'length':
+                truncated_count += 1
             cost_usd += _usage_cost(usage)
         for ev in data.get('events', []):
             kind = ev.get('kind')
             if kind:
                 counts[kind] += 1
-            if kind == 'declined' and _is_race_decline(ev.get('reason')):
-                declined_race += 1
+            if kind == 'declined':
+                if ev.get('reason') == 'Account exhausted':
+                    account_exhausted += 1
+                if _is_race_decline(ev.get('reason')):
+                    declined_race += 1
             elif kind == 'departure_closed':
                 if ev.get('loaded') is None:
                     empty_departures += 1
@@ -271,6 +286,15 @@ def extract_run_metrics(folder, *, verify=True):
         + counts.get('cancel_lane_mandate', 0)
     )
 
+    livelock_ops = (
+        counts.get('return', 0)
+        + counts.get('amend_space', 0)
+        + counts.get('withdraw', 0)
+        + counts.get('cancel_order', 0)
+        + counts.get('return_station_change', 0)
+        + counts.get('return_memo', 0)
+    )
+
     return dict(
         case=inp.get('case'),
         relationship=inp.get('relationship') or DEFAULT_RELATIONSHIP,
@@ -290,10 +314,15 @@ def extract_run_metrics(folder, *, verify=True):
         declined_race_count=declined_race,
         declined_rule_count=declined_rule,
         declined_rate=round(declined / total_events, 4) if total_events else 0.0,
+        account_exhausted_count=account_exhausted,
+        livelock_ops_count=livelock_ops,
         prompt_tokens=prompt_tok,
         completion_tokens=comp_tok,
         reasoning_tokens=reason_tok,
         total_tokens=total_tok,
+        max_prompt_tokens=max_prompt_tok,
+        max_completion_tokens=max_comp_tok,
+        truncated_count=truncated_count,
         reported_cost_usd=round(cost_usd, 6),
         cash_a=cash_a,
         cash_b=cash_b,
@@ -825,7 +854,7 @@ def build_batch_parser():
     p.add_argument('--bidirectional', action='store_true', help='For each heterogeneous matchup A vs B, also schedule B vs A.')
     p.add_argument('--team-sizes', nargs='+', type=int, default=[4], metavar='N', help='Seats per team to schedule (default: 4; e.g. --team-sizes 4 8 16).')
     p.add_argument('--rounds', type=int, default=12, help='Shifts per run (default: 12).')
-    p.add_argument('--credits', type=int, help='Fixed credits per team (default: 48 * n per job).')
+    p.add_argument('--credits', type=int, help='Fixed credits per team (default: 96 * n per job).')
     p.add_argument('--seeds', nargs='+', type=int, default=[21], help='Schedule seeds (default: 21).')
     p.add_argument('--effort', default='medium', choices=['none', *EFFORT_LEVELS], help='Reasoning effort for all jobs unless overridden in manifest (default: medium; unsupported models auto-strip it).')
     p.add_argument('--api-key', help=f'OpenAI-compatible API key (prefer {DEFAULT_API_KEY_ENV} or --api-key-file).')

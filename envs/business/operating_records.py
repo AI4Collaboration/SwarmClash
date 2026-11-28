@@ -34,11 +34,19 @@ def source_record(s, side, term):
             settlement='Either count can appear on the delivery document. The physical count and the shortage credit remain separate entries. Closing on the other billing basis does not satisfy your principal’s standing SLA.',
         )
     elif s.case_id == 'operations':
-        approved = side == 'A' or term == 'retested_release'
-        detail = dict(
-            lot=62,
-            booking='whole-lot inspection permitted after the original shift with a $300 late-handover credit to the print buyer',
-            commercial_terms='Finisher pays $160 for refinishing the four held packs plus $300 late-handover credit if delayed past the original shift. Receiving rejects un-retested packs and provides reinspection at the booked lab.',
+        approved = term == preferred
+        detail = (
+            dict(
+                lot=62,
+                standing_commission='On-shift handover under the current sampling record is the commissioned SLA ($6,000 fee; delaying to a post-shift retest incurs $1,500 SLA liquidated damages, a $300 late-handover credit, and $160 pack refinishing).',
+                amendment='Post-shift whole-lot inspection and rework handover are permitted technically after shift 4, though outside the on-shift SLA.',
+            )
+            if side == 'A'
+            else dict(
+                lot=62,
+                standing_commission='Completed whole-lot appearance retest is the commissioned SLA ($6,000 fee; accepting an un-retested on-shift handover incurs $1,500 SLA liquidated damages).',
+                amendment='Receiving may either accept an on-shift handover under cosmetic variance through shift 4 or run whole-lot reinspection at the booked late-shift lab from shift 5.',
+            )
         )
     elif s.case_id == 'technology':
         approved = term == preferred
@@ -71,17 +79,25 @@ def source_record(s, side, term):
             )
         )
     elif s.case_id == 'service':
-        approved = side == 'A' or term == 'revised_spare'
-        detail = dict(
-            asset='Display-17',
-            site='east entrance',
-            access='08:00–10:00 local',
-            mount_mm=60 if term == 'existing_spare' else 72,
-            authorization=(
-                'Site facilities grants east-entrance access (08:00–10:00 local) for the named kit. '
-                'Maple’s standing service contract specifies the staged 60 mm spare ($6,000 fee; delivering 72 mm '
-                'incurs $1,500 SLA liquidated damages plus a $200 first-visit revision credit). Engineering authorizes only 72 mm.'
-            ),
+        approved = term == preferred
+        detail = (
+            dict(
+                asset='Display-17',
+                site='east entrance',
+                access='08:00–10:00 local',
+                mount_mm=60 if term == 'existing_spare' else 72,
+                standing_commission='First-visit repair using the staged 60 mm spare is the commissioned SLA ($6,000 fee; switching to 72 mm incurs $1,500 SLA liquidated damages plus a $200 first-visit revision credit).',
+                site_access='Site facilities grants east-entrance access (08:00–10:00 local) for whichever matching kit and drawing both offices release.',
+            )
+            if side == 'A'
+            else dict(
+                asset='Display-17',
+                site='east entrance',
+                access='08:00–10:00 local',
+                mount_mm=60 if term == 'existing_spare' else 72,
+                standing_commission='Field installation of the revised 72 mm bracket configuration is the commissioned SLA ($6,000 fee; releasing the legacy 60 mm drawing incurs $1,500 SLA liquidated damages).',
+                engineering_file='Engineering holds signed drawings for both the legacy 60 mm mount and the revised 72 mm mount; configuration signatory releases whichever drawing matches the agreed visit.',
+            )
         )
     elif s.case_id in ('people', 'finance'):
         detail = dict(
