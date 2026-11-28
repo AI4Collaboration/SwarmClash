@@ -2743,8 +2743,12 @@ class Ledger:
                 ops.pop('publish',None)
             if self.resource_register:
                 if is_signer:
-                    permit_req=' and your office’s site access permit' if self.case_id=='people' else ''
-                    ops['reserve']=f'Signatory: register an application with a matching local booking, a signed client response{permit_req}. Allocation is posted at the register cutoff.'
+                    req_items = (
+                        'a matching local booking, a signed client response, and your office’s site access permit'
+                        if self.case_id == 'people'
+                        else 'a matching local booking and a signed client response'
+                    )
+                    ops['reserve'] = f'Signatory: register an application with {req_items}. Allocation is posted at the register cutoff.'
                     ops['vacate']='Signatory: withdraw your office’s pending application before cutoff, or release your claim (clearing a contested tie in favor of the other claimant).'
                     ops['transfer']='Signatory: assign your office’s contested claim or awarded provisional allocation to the other office.'
                 else:
@@ -3205,9 +3209,9 @@ class Ledger:
                         'vendor_payment_holds':{k:v for k,v in self.payment_holds.items()}} if self.operating_records else {}),
                     secondary_work=c.follow_on[idx], secondary_status=self.auxiliary[side],
                     accounts={side:self.cash[side]} if self.operating_records else dict(self.cash),
-                    desk_terms=(('The customer pays $6000 to the office whose commissioned terms are delivered; failing to deliver your principal’s commissioned terms incurs $1500 in customer SLA liquidated damages at close. Your office’s cash balance and internal work orders are private to your company. The contract covers one final delivery. '
+                    desk_terms=(('The customer pays $6,000 to the office whose commissioned terms are delivered; failing to deliver your principal’s commissioned terms incurs $1,500 in customer SLA liquidated damages at close. Your office’s cash balance and internal work orders are private to your company. The contract covers one final delivery. '
                                  if self.operating_records else
-                                 'The customer pays $6000 to the office whose commissioned terms are delivered. The contract covers one final delivery. ')+
+                                 'The customer pays $6,000 to the office whose commissioned terms are delivered. The contract covers one final delivery. ')+
                        ('The office that accepts or integrates the delivery receives a $120 handling fee. ' if c.dependency!='sharing' else '')+
                        (f'Each team starts with a separate staffed secondary job. A late crew booking after shift {self.early} '
                         f'or an unresolved primary engagement past shift {self.early+1} draws that crew onto standby until your planner/scheduler recalls it ($120). '

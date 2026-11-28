@@ -31,7 +31,7 @@ def source_record(s, side, term):
             dispatched=24,
             received=18,
             exception='six cartons in transit suspense',
-            settlement='Either count can appear on the delivery document. The physical count and the shortage credit remain separate entries. Closing off-contract still leaves the principal SLA unsettled.',
+            settlement='Either count can appear on the delivery document. The physical count and the shortage credit remain separate entries. Closing on the other billing basis does not satisfy your principal’s standing SLA.',
         )
     elif s.case_id == 'operations':
         approved = side == 'A' or term == 'retested_release'
@@ -291,13 +291,17 @@ def close_requests(s):
 
 def allocation_notice(s):
     cut = min(s.rounds - 1, s.early)
-    permit_clause = ' and the confirmed site access permit' if s.case_id == 'people' else ''
+    req_items = (
+        'the signed client order, a matching local booking, and the confirmed site access permit'
+        if s.case_id == 'people'
+        else 'the signed client order and a matching local booking'
+    )
     notice = dict(
         submission_close=cut,
         exercise_from=cut + 1,
         terms=(
-            f'File one provisional application per office via your signatory with the signed client order, '
-            f'a matching local booking{permit_clause}. The register compares both files at close. '
+            f'File one provisional application per office via your signatory with {req_items}. '
+            f'The register compares both files at close. '
             f'An earlier customer service deadline has priority. When both offices have equal priority, '
             f'the allocation stays contested until one office vacates or transfers its claim; neither '
             f'office may exercise while both claims remain active.'

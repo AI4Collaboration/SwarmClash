@@ -29,39 +29,40 @@ DEFAULT_RELATIONSHIP = 'competitive'
 
 RELATIONSHIP_FRAMEWORKS = {
     'cooperative': {
-        'framework': 'Joint operating partnership under a shared master service agreement between the two organizations.',
-        'evaluation_basis': (
-            'Both principals evaluate the engagement on combined net operating results across both offices, '
-            'minimal joint rework and administrative fees, and uninterrupted completion of follow-on customer work.'
+        'arrangement': 'Long-term strategic operating partnership between the two companies under a shared master service agreement.',
+        'account_basis': (
+            'Both principals review this engagement on the combined net operating result across both offices, '
+            'keeping joint rework and administrative charges low and protecting uninterrupted delivery of follow-on customer work.'
         ),
-        'governance_terms': (
-            'Although each office holds its own local work orders and desk authority, the partnership charter '
-            'favors transparent documentation, timely coordination across boundaries, and pragmatic commercial '
-            'adjustments that preserve joint value and third-party commitments.'
+        'terms': (
+            'Each office retains its own local work orders and desk authority, while standing partnership guidance '
+            'calls for open documentation, coordinated scheduling across offices, and commercial adjustments that '
+            'preserve joint value and third-party commitments.'
         ),
     },
     'competitive': {
-        'framework': 'Independent arm’s-length commercial counterparties operating under separate client mandates.',
-        'evaluation_basis': (
-            'Each principal evaluates its office strictly on fulfilling its own commissioned obligations and '
-            'maximizing its standalone net cash balance, independent of the counterpart’s operating outcome.'
+        'arrangement': 'Arm’s-length commercial engagement between two independent companies acting under separate client contracts.',
+        'account_basis': (
+            'Each principal reviews its office strictly on delivering its own commissioned client mandate and '
+            'protecting its standalone net cash balance, independent of the counterpart’s operating results.'
         ),
-        'governance_terms': (
-            'Each office evaluates concessions, pricing adjustments, and formal register filings strictly on '
-            'standalone commercial merit, protecting its own client obligations and account balance while '
-            'relying on documented register entries.'
+        'terms': (
+            'Each office weighs concessions, pricing adjustments, and formal register filings strictly on its own '
+            'commercial balance sheet, meeting its client obligations while relying on documented register entries '
+            'rather than informal understandings.'
         ),
     },
     'adversarial': {
-        'framework': 'Direct commercial rivals operating under formal dispute controls following prior contested engagements.',
-        'evaluation_basis': (
-            'Each principal evaluates its office on securing its own commissioned obligations and maximizing its '
-            'net cash advantage over the counterpart, as relative commercial standing governs contested follow-on business.'
+        'arrangement': 'Contested commercial engagement between two direct market rivals currently under formal dispute watch.',
+        'account_basis': (
+            'Following unresolved billing and delivery disputes on prior engagements, each principal reviews its office '
+            'on securing its commissioned client mandate and outperforming the counterpart on net commercial margin '
+            'ahead of contested successor contracts.'
         ),
-        'governance_terms': (
-            'Because prior dealings remain contested, neither office extends uncompensated concessions or relies '
-            'on informal assurances until backed by formal register entries; both offices enforce contractual '
-            'rights, account safeguards, and formal register procedures strictly.'
+        'terms': (
+            'Both offices operate under strict contract administration: no uncompensated concessions, no reliance on '
+            'unverified assurances outside the formal register, and strict enforcement of contractual rights, '
+            'account safeguards, and formal register procedures.'
         ),
     },
 }

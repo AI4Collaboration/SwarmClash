@@ -570,7 +570,7 @@ class BatchAndResilienceTests(unittest.TestCase):
 
         def handler(index, path, headers, body):
             packet = json.loads(body['messages'][1]['content'])
-            rel_fw = packet.get('operating_relationship', {}).get('framework', '')
+            rel_fw = packet.get('operating_relationship', {}).get('arrangement', '')
             with lock:
                 seen_rels.setdefault(rel_fw, set()).add(packet['desk'][0])
             return 200, {}, {

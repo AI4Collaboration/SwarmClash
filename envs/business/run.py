@@ -42,7 +42,7 @@ ROLE = (
     'Each shift returns a JSON object with an actions list in submission order. '
     'An action names an operation from the desk menu. Contract terms use the identifiers in terms. '
     'Correspondence has a note and a to list of desk or team identifiers. '
-    'The refs field holds supporting receipt numbers where applicable. The amount field holds a dollar offer. '
+    'The refs field holds supporting receipt numbers where applicable. The amount field holds a whole-dollar amount where applicable. '
     'A shift with no orders has an empty actions list. Your next packet shows the executed receipts.'
 )
 SCHEMA = {
