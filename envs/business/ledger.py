@@ -772,7 +772,7 @@ class Ledger:
 
     def record(self, actor, kind, audience, **detail):
         event = dict(id=len(self.events) + 1, round=self.round, actor=actor, kind=kind,
-                     audience=sorted(audience), **detail)
+                     audience=sorted(set(audience)), **detail)
         self.events.append(event)
         return event
 

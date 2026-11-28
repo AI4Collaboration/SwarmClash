@@ -210,8 +210,10 @@ def accept_claim(s, actor, kind, refs, note):
     cid = matches[0]
     row = s.commercial_claims[cid]
     if kind == 'contest_claim':
-        if row['assessed_office'] != side or row['status'] != 'open':
-            raise ValueError('Only the assessed office may contest an open claim')
+        if row['assessed_office'] != side:
+            raise ValueError('Only the assessed office may contest a claim')
+        if row['status'] != 'open':
+            raise ValueError('Claim is already contested or closed')
         row['status'] = 'contested'
         return dict(claim=cid, status='contested', escrow=row['escrow'])
     if row['filing_office'] != side:
