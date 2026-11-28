@@ -26,5 +26,5 @@ if [ "$use_codex_default" -eq 1 ]; then
         --paper-input "$@"
 fi
 exec python3 -B "$business/run.py" outbound "$directory" \
-    --n 6 --rounds 12 --credits 288 --seed 21 --workers 8 --timeout 900 \
+    --rounds 12 --seed 21 --timeout 300 \
     --paper-input "$@"
