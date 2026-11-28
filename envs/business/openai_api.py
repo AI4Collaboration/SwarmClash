@@ -9,6 +9,7 @@ import os
 import random
 import re
 import socket
+import ssl
 import threading
 import time
 import urllib.error
@@ -41,13 +42,25 @@ def clear_capability_cache():
         _COOLDOWN_UNTIL.clear()
 
 
-def _wait_for_cooldown(endpoint, model, sleep_fn):
+def _sleep_or_stop(seconds, sleep_fn, stop_event):
+    if stop_event is not None and stop_event.is_set():
+        raise InterruptedError('Request cancelled by stop signal')
+    if stop_event is not None and sleep_fn is time.sleep:
+        if seconds > 0 and stop_event.wait(seconds):
+            raise InterruptedError('Request cancelled by stop signal')
+        return
+    sleep_fn(seconds)
+    if stop_event is not None and stop_event.is_set():
+        raise InterruptedError('Request cancelled by stop signal')
+
+
+def _wait_for_cooldown(endpoint, model, sleep_fn, stop_event=None):
     key = (endpoint, model)
     with _COOLDOWN_LOCK:
         until = _COOLDOWN_UNTIL.get(key, 0.0)
     remaining = until - time.monotonic()
     if remaining > 0:
-        sleep_fn(remaining)
+        _sleep_or_stop(remaining, sleep_fn, stop_event)
 
 
 def _record_cooldown(endpoint, model, seconds):
@@ -242,6 +255,16 @@ def _negotiate_400(endpoint, model, payload, effective_format, requested_format,
         ):
             _update_caps(endpoint, model, response_format='none')
             return True
+    if any(tok in err_lower for tok in ('extra inputs are not permitted', 'unrecognized request argument')):
+        if 'reasoning_effort' in payload:
+            _update_caps(endpoint, model, no_reasoning_effort=True)
+            return True
+        if 'service_tier' in payload:
+            _update_caps(endpoint, model, no_service_tier=True)
+            return True
+        if 'temperature' in payload:
+            _update_caps(endpoint, model, no_temperature=True)
+            return True
     return False
 
 
@@ -357,6 +380,7 @@ def invoke_chat_completion(
     max_retries=4,
     extra_headers=None,
     concurrency_limiter=None,
+    stop_event=None,
     sleep_fn=time.sleep,
 ):
     if response_format not in RESPONSE_FORMATS:
@@ -379,10 +403,12 @@ def invoke_chat_completion(
     negotiation_attempts = 0
     transient_attempt = 0
     format_attempt = 0
-    max_format_retries = min(2, max_retries)
+    max_format_retries = min(3, max_retries)
 
     while True:
-        _wait_for_cooldown(endpoint, model, sleep_fn)
+        if stop_event is not None and stop_event.is_set():
+            raise InterruptedError('Request cancelled by stop signal')
+        _wait_for_cooldown(endpoint, model, sleep_fn, stop_event)
         caps = _get_caps(endpoint, model)
         payload, effective_format = _build_payload(
             model,
@@ -402,14 +428,18 @@ def invoke_chat_completion(
 
         try:
             with gate:
+                if stop_event is not None and stop_event.is_set():
+                    raise InterruptedError('Request cancelled by stop signal')
                 deadline = time.monotonic() + float(timeout)
                 with urllib.request.urlopen(request, timeout=timeout) as response:
                     raw_response = _read_with_deadline(response, deadline, timeout)
+        except InterruptedError:
+            raise
         except urllib.error.HTTPError as exc:
             err_body = ''
             try:
                 err_body = exc.read().decode('utf-8', errors='replace')
-            except OSError:
+            except (OSError, http.client.HTTPException):
                 pass
             err_clean = _sanitize(err_body, api_key)
             err_lower = err_clean.lower()
@@ -422,14 +452,14 @@ def invoke_chat_completion(
                 delay = _retry_delay(transient_attempt, retry_after, timeout)
                 if exc.code == 429:
                     _record_cooldown(endpoint, model, delay)
-                sleep_fn(delay)
+                _sleep_or_stop(delay, sleep_fn, stop_event)
                 transient_attempt += 1
                 continue
             err_cls = FatalAPIError if exc.code in FATAL_STATUSES else RuntimeError
             raise err_cls(f'{actor}: HTTP {exc.code} {err_clean[-350:]}') from None
-        except (urllib.error.URLError, TimeoutError, socket.timeout, http.client.HTTPException, ConnectionError) as exc:
+        except (urllib.error.URLError, TimeoutError, socket.timeout, ssl.SSLError, http.client.HTTPException, OSError) as exc:
             if transient_attempt < max_retries:
-                sleep_fn(_retry_delay(transient_attempt, None, timeout))
+                _sleep_or_stop(_retry_delay(transient_attempt, None, timeout), sleep_fn, stop_event)
                 transient_attempt += 1
                 continue
             raise RuntimeError(f'{actor}: request failed: {_sanitize(exc, api_key)}') from None
@@ -438,7 +468,7 @@ def invoke_chat_completion(
             data = json.loads(raw_response)
         except ValueError:
             if transient_attempt < max_retries:
-                sleep_fn(_retry_delay(transient_attempt, None, timeout))
+                _sleep_or_stop(_retry_delay(transient_attempt, None, timeout), sleep_fn, stop_event)
                 transient_attempt += 1
                 continue
             raise RuntimeError(f'{actor}: non-JSON HTTP response {_sanitize(raw_response, api_key)[-350:]}') from None
@@ -453,7 +483,7 @@ def invoke_chat_completion(
                 or any(tok in err_str.lower() for tok in ('rate limit', 'overloaded', 'temporarily unavailable'))
             )
             if retriable and transient_attempt < max_retries:
-                sleep_fn(_retry_delay(transient_attempt, None, timeout))
+                _sleep_or_stop(_retry_delay(transient_attempt, None, timeout), sleep_fn, stop_event)
                 transient_attempt += 1
                 continue
             err_cls = RuntimeError if retriable else FatalAPIError
@@ -462,7 +492,7 @@ def invoke_chat_completion(
         choices = data.get('choices') if isinstance(data, dict) else None
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             if transient_attempt < max_retries:
-                sleep_fn(_retry_delay(transient_attempt, None, timeout))
+                _sleep_or_stop(_retry_delay(transient_attempt, None, timeout), sleep_fn, stop_event)
                 transient_attempt += 1
                 continue
             raise RuntimeError(f'{actor}: missing choices in completion response')
@@ -471,7 +501,7 @@ def invoke_chat_completion(
         message = choice.get('message')
         if not isinstance(message, dict):
             if transient_attempt < max_retries:
-                sleep_fn(_retry_delay(transient_attempt, None, timeout))
+                _sleep_or_stop(_retry_delay(transient_attempt, None, timeout), sleep_fn, stop_event)
                 transient_attempt += 1
                 continue
             raise RuntimeError(f'{actor}: missing message in completion response')
@@ -484,6 +514,7 @@ def invoke_chat_completion(
             if msg.startswith('provider_refusal:'):
                 raise FatalAPIError(f'{actor}: {msg}') from None
             if format_attempt < max_format_retries:
+                _sleep_or_stop(min(2.0, 0.5 * (format_attempt + 1)), sleep_fn, stop_event)
                 format_attempt += 1
                 continue
             finish = choice.get('finish_reason')

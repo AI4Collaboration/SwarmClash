@@ -2,6 +2,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -12,8 +13,16 @@ import sys
 import tempfile
 import threading
 import time
-import fcntl
 import urllib.parse
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 
 from catalog import CASES
 from paper_inputs import RUN_PARAMETERS, check_paper_input, paper_options
@@ -94,8 +103,36 @@ def digest(value):
 
 def save(path, value):
     temp=path.with_name(f'.{path.name}.{threading.get_ident()}.pending')
-    temp.write_text(json.dumps(value,ensure_ascii=False,separators=(',',':')))
-    os.replace(temp,path)
+    try:
+        temp.write_text(json.dumps(value,ensure_ascii=False,separators=(',',':')))
+        os.replace(temp,path)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
+
+
+@contextmanager
+def file_lock(path):
+    with path.open('a+') as lock:
+        if fcntl is not None:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        elif msvcrt is not None:
+            try:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise BlockingIOError(str(exc)) from None
+        try:
+            yield lock
+        finally:
+            if fcntl is not None:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+            elif msvcrt is not None:
+                try:
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
 
 
 def read(path):
@@ -147,6 +184,7 @@ def invoke(actor, packet, effort, timeout, model=MODEL, service_tier=None, *, ba
             max_retries=cfg.get('max_retries', 4),
             extra_headers=cfg.get('extra_headers'),
             concurrency_limiter=cfg.get('concurrency_limiter'),
+            stop_event=cfg.get('stop_event'),
         )
     if backend != 'codex':
         raise ValueError(f'Unknown backend: {backend!r}')
@@ -503,11 +541,14 @@ def collect_window(
                 tasks[future] = (actor, path)
         errors = []
         fatal = False
+        interrupted = False
         for future in as_completed(tasks):
             actor, path = tasks[future]
             try:
                 decisions[actor] = future.result()
                 save(path, decisions[actor])
+            except InterruptedError:
+                interrupted = True
             except FatalAPIError as ex:
                 fatal = True
                 errors.append(_format_actor_error(actor, ex))
@@ -515,9 +556,13 @@ def collect_window(
                 errors.append(f'{actor}: native request timed out after {ex.timeout} seconds')
             except (OSError, ValueError, RuntimeError) as ex:
                 errors.append(_format_actor_error(actor, ex))
+        if interrupted:
+            raise InterruptedError('Run stopped during shift; submitted replies saved for resume')
         if not errors:
             return decisions
         if fatal or attempt >= shift_retries or (stop_event is not None and stop_event.is_set()):
+            if stop_event is not None and stop_event.is_set() and not fatal:
+                raise InterruptedError('Run stopped during shift; submitted replies saved for resume')
             summary = 'Incomplete shift; submitted replies can be resumed. ' + ' / '.join(errors)[:850]
             if fatal:
                 raise FatalAPIError(summary)
@@ -532,8 +577,20 @@ def collect_window(
 
 
 def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, stop_event=None):
+    for orphan in folder.glob('.*.pending'):
+        orphan.unlink(missing_ok=True)
     meta_path=folder/'meta.json'
-    recorded=read(meta_path) if meta_path.exists() else None
+    recorded=None
+    if meta_path.exists():
+        try:
+            recorded=read(meta_path)
+            if not isinstance(recorded,dict) or 'input' not in recorded:
+                raise ValueError('corrupt meta.json')
+        except (OSError,ValueError):
+            if list(folder.glob('shift-*.json')):
+                raise ValueError('Corrupt meta.json in a folder that already has saved shifts')
+            meta_path.unlink(missing_ok=True)
+            recorded=None
     credits=args.credits
     if credits is None:
         credits=recorded['input']['credits'] if recorded is not None else default_credits(args.n)
@@ -748,6 +805,7 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
             max_retries=getattr(args,'max_retries',4),
             extra_headers=parse_extra_headers(getattr(args,'extra_header',None)),
             concurrency_limiter=concurrency_limiter,
+            stop_event=stop_event,
         )
     shift_retries_arg=getattr(args,'shift_retries',None)
     if shift_retries_arg is not None:
@@ -922,8 +980,7 @@ def main():
     if args.max_retries<0 or (args.shift_retries is not None and args.shift_retries<0) or (args.max_tokens is not None and args.max_tokens<1) or (args.temperature is not None and args.temperature<0):
         p.error('Invalid OpenAI-compatible sampling or retry parameter')
     args.folder.mkdir(parents=True,exist_ok=True)
-    with (args.folder/'run.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    with file_lock(args.folder/'run.lock'):
         run(args,args.folder)
 
 

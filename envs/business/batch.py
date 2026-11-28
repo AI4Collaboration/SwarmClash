@@ -4,7 +4,6 @@ import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -680,8 +679,7 @@ def run_batch(args, *, sleep_fn=time.sleep):
 
             try:
                 folder.mkdir(parents=True, exist_ok=True)
-                with (folder / 'run.lock').open('a') as lock:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with runner.file_lock(folder / 'run.lock'):
                     runner.run(
                         ns, folder,
                         concurrency_limiter=limiter,

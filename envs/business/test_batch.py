@@ -458,6 +458,106 @@ class BatchAndResilienceTests(unittest.TestCase):
             self.assertEqual(state['completed'], 3)
             self.assertTrue(all(j['effort'] == 'medium' and j['verified'] for j in state['jobs']))
 
+    def test_ssl_error_retry_stop_event_abort_and_generic_extra_inputs_fallback(self):
+        import ssl
+
+        # 1. ssl.SSLError during urlopen is retried and recovers cleanly.
+        attempts = {'n': 0}
+        real_urlopen = openai_api.urllib.request.urlopen
+
+        def flaky_ssl(req, timeout=None):
+            attempts['n'] += 1
+            if attempts['n'] == 1:
+                raise ssl.SSLError('UNEXPECTED_EOF_WHILE_READING')
+            return real_urlopen(req, timeout=timeout)
+
+        def ok_handler(index, path, headers, body):
+            if 'reasoning_effort' in body:
+                return 400, {}, {'error': {'message': 'Extra inputs are not permitted'}}
+            return 200, {}, {
+                'id': f'ssl-{index}',
+                'choices': [{'message': {'role': 'assistant', 'content': '{"actions": []}'}}],
+            }
+
+        with MockOpenAIServer(ok_handler) as server:
+            with patch.object(openai_api.urllib.request, 'urlopen', side_effect=flaky_ssl):
+                res = openai_api.invoke_chat_completion(
+                    'A1', {'shift': 1}, run.ROLE, run.SCHEMA,
+                    model='ssl-model', digest_fn=run.digest,
+                    base_url=server.base_url, effort='medium',
+                    max_retries=2, sleep_fn=lambda _: None,
+                )
+            self.assertEqual(json.loads(res['answer']), {'actions': []})
+            self.assertEqual(attempts['n'], 3)  # 1 SSL error -> 1 400 downgrade -> 1 success
+
+        # 2. stop_event cancels HTTP 429 retry sleep immediately with InterruptedError.
+        stop_ev = threading.Event()
+        timer = threading.Timer(0.15, stop_ev.set)
+        timer.start()
+        try:
+            with MockOpenAIServer(lambda *_: (429, {'Retry-After': '30'}, {'error': {'message': 'rate limit'}})) as server:
+                t0 = time.monotonic()
+                with self.assertRaises(InterruptedError):
+                    openai_api.invoke_chat_completion(
+                        'A1', {'shift': 1}, run.ROLE, run.SCHEMA,
+                        model='stop-model', digest_fn=run.digest,
+                        base_url=server.base_url, max_retries=4, stop_event=stop_ev,
+                    )
+                self.assertLess(time.monotonic() - t0, 1.5)
+        finally:
+            timer.cancel()
+
+    def test_outbound_staggered_mid_shift_resume_and_corrupt_meta_recovery(self):
+        calls = {}
+        lock = threading.Lock()
+
+        def handler(index, path, headers, body):
+            packet = json.loads(body['messages'][1]['content'])
+            key = (packet['shift'], packet['desk'])
+            with lock:
+                n = calls.get(key, 0) + 1
+                calls[key] = n
+            # Fail only B2 on shift 1 first attempt (after Office A window 1 and B1 already saved).
+            if key == (1, 'B2') and n == 1:
+                return 503, {}, {'error': {'message': 'transient failure in window 2'}}
+            return 200, {}, {
+                'id': f'out-{index}',
+                'choices': [{'message': {'role': 'assistant', 'content': '{"actions": []}'}}],
+                'usage': {'prompt_tokens': 20, 'completion_tokens': 5, 'total_tokens': 25},
+            }
+
+        with MockOpenAIServer(handler) as server, tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / 'out-resume'
+            folder.mkdir()
+            # Plant a 0-byte corrupt meta.json and stray temp file (simulating crash during initial setup).
+            (folder / 'meta.json').write_text('', encoding='utf-8')
+            (folder / '.meta.json.9999.pending').write_text('{broken', encoding='utf-8')
+            clean_env = {k: v for k, v in os.environ.items()
+                         if k not in ('OPENAI_API_KEY', 'OPENAI_API_KEY_FILE', 'OPENAI_BASE_URL', 'OPENAI_MODEL')}
+            argv = [
+                'run.py', 'outbound', str(folder), '--paper-input',
+                '--n', '2', '--rounds', '12', '--workers', '2',
+                '--backend', 'openai', '--base-url', server.base_url,
+                '--model', 'out/m', '--max-retries', '0', '--shift-retries', '0',
+            ]
+            with patch.dict(os.environ, clean_env, clear=True), patch('sys.argv', argv), redirect_stdout(StringIO()):
+                with self.assertRaisesRegex(RuntimeError, 'Incomplete shift'):
+                    run.main()
+                # Stray temp file cleaned, A1/A2/B1 pending checkpoints saved.
+                self.assertFalse((folder / '.meta.json.9999.pending').exists())
+                self.assertTrue((folder / 'pending-01-A1.json').exists())
+                self.assertTrue((folder / 'pending-01-A2.json').exists())
+                self.assertTrue((folder / 'pending-01-B1.json').exists())
+                self.assertFalse((folder / 'pending-01-B2.json').exists())
+                # Resume completes shift 1..12 without re-calling A1, A2, or B1 on shift 1!
+                run.main()
+
+            self.assertEqual(calls[(1, 'A1')], 1)
+            self.assertEqual(calls[(1, 'A2')], 1)
+            self.assertEqual(calls[(1, 'B1')], 1)
+            self.assertEqual(calls[(1, 'B2')], 2)
+            self.assertEqual(run.replay(folder).case_id, 'outbound')
+
 
 if __name__ == '__main__':
     unittest.main()
