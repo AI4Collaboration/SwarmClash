@@ -152,7 +152,6 @@ class OpenAICompatibleRunnerTests(unittest.TestCase):
             self.assertEqual(actor_calls[(1, 'B1')], 2)
 
             meta = run.read(folder / 'meta.json')
-            self.assertEqual(meta['backend'], 'openai')
             self.assertEqual(meta['model'], 'vendor/test-model')
             self.assertEqual(meta['seat_models'], ['vendor/test-model', 'vendor/test-model'])
             self.assertEqual(meta['effort'], 'medium')
@@ -321,7 +320,7 @@ class OpenAICompatibleRunnerTests(unittest.TestCase):
             argv = [
                 'run.py', 'people', str(folder), '--paper-input',
                 '--n', '2', '--rounds', '2', '--workers', '2',
-                '--backend', 'openai', '--base-url', server.base_url,
+                '--base-url', server.base_url,
                 '--team-a-models', 'model-alpha', '--team-b-models', 'model-beta',
             ]
             with patch.dict(os.environ, clean_env, clear=True), patch('sys.argv', argv), redirect_stdout(StringIO()):
@@ -355,7 +354,7 @@ class OpenAICompatibleRunnerTests(unittest.TestCase):
 
             # Missing API key for default OpenAI endpoint
             with patch.dict(os.environ, clean_env, clear=True), \
-                    patch('sys.argv', ['run.py', 'finance', str(folder), '--backend', 'openai', '--model', 'gpt-4.1', '--n', '2', '--rounds', '2']):
+                    patch('sys.argv', ['run.py', 'finance', str(folder), '--model', 'gpt-4.1', '--n', '2', '--rounds', '2']):
                 with self.assertRaisesRegex(ValueError, 'Missing API key'):
                     run.main()
             self.assertFalse((folder / 'meta.json').exists())
@@ -400,7 +399,6 @@ class OpenAICompatibleRunnerTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, msg=proc.stderr)
             self.assertEqual(run.replay(folder).case_id, 'outbound')
             meta = run.read(folder / 'meta.json')
-            self.assertEqual(meta['backend'], 'openai')
             self.assertEqual(meta['model'], 'openrouter/demo')
             self.assertEqual(meta['input']['lane_calls'], [2, 5, 8, 11])
             self.assertTrue(meta['input']['handling_minimum'])

@@ -1,4 +1,4 @@
-"""Run a Codex or OpenAI-compatible case, resume interrupted shifts, or replay its receipts."""
+"""Run an OpenAI-compatible SwarmClash case, resume interrupted shifts, or replay receipts."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -7,10 +7,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
-import subprocess
-import sys
-import tempfile
 import threading
 import time
 import urllib.parse
@@ -25,7 +21,6 @@ except ImportError:
     msvcrt = None
 
 from catalog import CASES
-from paper_inputs import RUN_PARAMETERS, check_paper_input, paper_options
 from ledger import CREDITS_PER_SEAT, Ledger, default_credits
 from openai_api import (
     DEFAULT_API_KEY_ENV,
@@ -37,75 +32,56 @@ from openai_api import (
     invoke_chat_completion,
     parse_extra_headers,
 )
+from paper_inputs import RUN_PARAMETERS, check_paper_input, paper_options
 
-ROOT=Path(__file__).resolve().parent
-LEGACY_MODEL = 'gpt-6-luna'
-MODEL = 'gpt-6.2-sol'
-SERVICE_TIER = 'ultrafast'
-BACKENDS = ('auto', 'openai', 'codex')
+ROOT = Path(__file__).resolve().parent
 
-
-def connection_status(events, fallback):
-    if fallback=='completed' and any(event.get('type')=='turn.completed' for event in events):
-        return 'completed'
-    errors=[event for event in events if event.get('type') in {'error','turn.failed'}]
-    diagnostic=json.dumps(errors).lower()
-    if 'hit your usage limit' in diagnostic or 'usage_limit_reached' in diagnostic:
-        return 'provider_usage_limit'
-    if ('your prompt was flagged as potentially violating our usage policy' in diagnostic
-            or 'content_policy_violation' in diagnostic):
-        return 'provider_prompt_rejection'
-    return 'missing_reply' if fallback=='completed' else fallback
-
-
-def actor_process_prefix():
-    if sys.platform != 'darwin' or not shutil.which('sandbox-exec'):
-        raise RuntimeError('Codex backend requires macOS sandbox-exec; use an OpenAI-compatible API key (--backend openai) on Linux/Windows')
-    codex_home=Path(os.environ.get('CODEX_HOME',str(Path.home()/'.codex'))).expanduser()
-    paths={str(path) for name in ('AGENTS.md','AGENTS.override.md')
-           for path in (codex_home/name,(codex_home/name).resolve())}
-    policy='(version 1) (allow default) (deny file-read-data '+ ' '.join(
-        '(literal '+json.dumps(path)+')' for path in sorted(paths))+')'
-    return ['sandbox-exec','-p',policy]
-
-
-def native_command(prefix, workspace, answer, effort, instructions=None, model=MODEL):
-    cmd = prefix + ['codex','exec','--ignore-user-config','--ephemeral','--skip-git-repo-check',
-                    '-C',str(workspace),'-m',model,'-c',f'model_reasoning_effort="{effort}"',
-                    '-c','project_doc_max_bytes=0','-c','skills.include_instructions=false',
-                    '-c','web_search="disabled"','-o',str(answer),'--json']
-    if instructions:
-        cmd.extend(['-c','model_instructions_file='+json.dumps(str(instructions))])
-    cmd.extend(['--sandbox','read-only'])
-    for feature in ['shell_tool','unified_exec','apps','plugins','multi_agent','browser_use',
-                    'computer_use','image_generation','hooks','memories','goals']:
-        cmd.extend(['-c',f'features.{feature}=false'])
-    return cmd + ['-']
-
-ROLE = ('You operate the business desk named in the attached shift packet. '
-        'Your office uses the attached commission, work orders and receipts. '
-        'Each shift returns a JSON object with an actions list in submission order. '
-        'An action names an operation from the desk menu. Contract terms use the identifiers in terms. '
-        'Correspondence has a note and a to list of desk or team identifiers. '
-        'The refs field holds supporting receipt numbers where applicable. The amount field holds a dollar offer. '
-        'A shift with no orders has an empty actions list. Your next packet shows the executed receipts.')
-SCHEMA={'type':'object','additionalProperties':False,'required':['actions'],'properties':{'actions':{
-    'type':'array','items':{'type':'object','additionalProperties':False,
-    'properties':{'action':{'type':'string'},'term':{'type':['string','null']},'quantity':{'type':['integer','null']},
-                  'amount':{'type':['integer','null']},'to':{'type':'array','items':{'type':'string'}},
-                  'refs':{'type':'array','items':{'type':'integer'}},'note':{'type':'string'}},
-    'required':['action','term','quantity','amount','to','refs','note']}}}}
+ROLE = (
+    'You operate the business desk named in the attached shift packet. '
+    'Your office uses the attached commission, work orders and receipts. '
+    'Each shift returns a JSON object with an actions list in submission order. '
+    'An action names an operation from the desk menu. Contract terms use the identifiers in terms. '
+    'Correspondence has a note and a to list of desk or team identifiers. '
+    'The refs field holds supporting receipt numbers where applicable. The amount field holds a dollar offer. '
+    'A shift with no orders has an empty actions list. Your next packet shows the executed receipts.'
+)
+SCHEMA = {
+    'type': 'object',
+    'additionalProperties': False,
+    'required': ['actions'],
+    'properties': {
+        'actions': {
+            'type': 'array',
+            'items': {
+                'type': 'object',
+                'additionalProperties': False,
+                'properties': {
+                    'action': {'type': 'string'},
+                    'term': {'type': ['string', 'null']},
+                    'quantity': {'type': ['integer', 'null']},
+                    'amount': {'type': ['integer', 'null']},
+                    'to': {'type': 'array', 'items': {'type': 'string'}},
+                    'refs': {'type': 'array', 'items': {'type': 'integer'}},
+                    'note': {'type': 'string'},
+                },
+                'required': ['action', 'term', 'quantity', 'amount', 'to', 'refs', 'note'],
+            },
+        }
+    },
+}
 
 
 def digest(value):
-    return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
+    ).hexdigest()
 
 
 def save(path, value):
-    temp=path.with_name(f'.{path.name}.{threading.get_ident()}.pending')
+    temp = path.with_name(f'.{path.name}.{threading.get_ident()}.pending')
     try:
-        temp.write_text(json.dumps(value,ensure_ascii=False,separators=(',',':')))
-        os.replace(temp,path)
+        temp.write_text(json.dumps(value, ensure_ascii=False, separators=(',', ':')))
+        os.replace(temp, path)
     except BaseException:
         temp.unlink(missing_ok=True)
         raise
@@ -140,8 +116,11 @@ def read(path):
 
 
 def revision():
-    files=[ROOT/name for name in ('run.py','catalog.py','ledger.py','paper_inputs.py','operating_records.py','openai_api.py')]
-    return {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
+    files = [
+        ROOT / name
+        for name in ('run.py', 'catalog.py', 'ledger.py', 'paper_inputs.py', 'operating_records.py', 'openai_api.py')
+    ]
+    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
 
 def expand_roster(models, n):
@@ -160,249 +139,139 @@ def actor_model(actor, seat_models=None, team_models=None):
         return team_models[actor[0]][int(actor[1:]) - 1]
     if seat_models is not None:
         return seat_models[int(actor[1:]) - 1]
-    return LEGACY_MODEL
+    return None
 
 
-def invoke(actor, packet, effort, timeout, model=MODEL, service_tier=None, *, backend='codex', api_config=None):
-    if backend == 'openai':
-        cfg = api_config or {}
-        return invoke_chat_completion(
-            actor,
-            packet,
-            ROLE,
-            SCHEMA,
-            model=model,
-            digest_fn=digest,
-            api_key=cfg.get('api_key'),
-            base_url=cfg.get('base_url'),
-            effort=effort,
-            timeout=timeout,
-            service_tier=service_tier,
-            response_format=cfg.get('response_format', 'auto'),
-            temperature=cfg.get('temperature'),
-            max_tokens=cfg.get('max_tokens'),
-            max_retries=cfg.get('max_retries', 4),
-            extra_headers=cfg.get('extra_headers'),
-            concurrency_limiter=cfg.get('concurrency_limiter'),
-            stop_event=cfg.get('stop_event'),
-        )
-    if backend != 'codex':
-        raise ValueError(f'Unknown backend: {backend!r}')
-    with tempfile.TemporaryDirectory(prefix='business-desk-') as temp:
-        wd=Path(temp); answer=wd/'answer'; role=wd/'desk-role'; schema=wd/'format'
-        role.write_text(ROLE);schema.write_text(json.dumps(SCHEMA))
-        cmd=native_command(actor_process_prefix(),wd,answer,effort,role,model=model)
-        if service_tier is not None:
-            cmd[-1:-1]=['-c',f'service_tier={json.dumps(service_tier)}']
-        cmd[-1:-1]=['--output-schema',str(schema)]
-        result=subprocess.run(cmd,input=json.dumps(packet,ensure_ascii=False),text=True,
-                              capture_output=True,timeout=timeout)
-        events=[]
-        for line in result.stdout.splitlines():
-            try: events.append(json.loads(line))
-            except ValueError: continue
-        status=connection_status(events,'native_error' if result.returncode else 'completed')
-        if status!='completed' or not answer.is_file():
-            diagnostic=[e for e in events if e.get('type') in ('error','turn.failed')]
-            raise RuntimeError(f'{actor}: {status} {str(diagnostic)[-350:]}')
-        replies=[e['item'].get('text') for e in events if e.get('type')=='item.completed'
-                 and e.get('item',{}).get('type')=='agent_message']
-        raw=answer.read_text().strip()
-        if not replies or replies[-1].strip()!=raw:
-            raise RuntimeError(f'{actor}: native reply mismatch')
-        data=json.loads(raw)
-        if not isinstance(data,dict) or not isinstance(data.get('actions'),list):
-            raise RuntimeError(f'{actor}: incomplete transaction')
-        return dict(actor=actor,model=model,packet=digest(packet),answer=raw,native=digest(replies[-1].strip()),
-                    usage=next(e.get('usage',{}) for e in events if e.get('type')=='turn.completed'),
-                    thread=next(e.get('thread_id') for e in events if e.get('type')=='thread.started'))
+def invoke(actor, packet, effort, timeout, model, service_tier=None, *, api_config=None):
+    cfg = api_config or {}
+    return invoke_chat_completion(
+        actor,
+        packet,
+        ROLE,
+        SCHEMA,
+        model=model,
+        digest_fn=digest,
+        api_key=cfg.get('api_key'),
+        base_url=cfg.get('base_url'),
+        effort=effort,
+        timeout=timeout,
+        service_tier=service_tier,
+        response_format=cfg.get('response_format', 'auto'),
+        temperature=cfg.get('temperature'),
+        max_tokens=cfg.get('max_tokens'),
+        max_retries=cfg.get('max_retries', 4),
+        extra_headers=cfg.get('extra_headers'),
+        concurrency_limiter=cfg.get('concurrency_limiter'),
+        stop_event=cfg.get('stop_event'),
+    )
 
 
 def duty_windows(state):
-    eligible=[actor for actor in state.sequence() if state.budget[actor[0]]>0]
+    eligible = [actor for actor in state.sequence() if state.budget[actor[0]] > 0]
     if state.staggered_offices and not state.common_cutoff():
-        return [[actor for actor in eligible if actor[0]==side] for side in state.office_order()]
+        return [[actor for actor in eligible if actor[0] == side] for side in state.office_order()]
     return [eligible]
 
 
 def execute_window(state, decisions, seat_models=None, *, opening_packets=None, team_models=None):
-    visible={}
-    for actor,decision in decisions.items():
-        packet=opening_packets[actor] if opening_packets is not None else state.view(actor)
-        if (seat_models or team_models) and decision.get('model')!=actor_model(actor,seat_models,team_models):
+    visible = {}
+    for actor, decision in decisions.items():
+        packet = opening_packets[actor] if opening_packets is not None else state.view(actor)
+        if (seat_models or team_models) and decision.get('model') != actor_model(actor, seat_models, team_models):
             raise ValueError('Native response does not match the desk model roster')
-        if (decision['actor']!=actor or decision['packet']!=digest(packet)
-                or decision['native']!=digest(decision['answer']) or not decision['thread']):
+        if (
+            decision['actor'] != actor
+            or decision['packet'] != digest(packet)
+            or decision['native'] != digest(decision['answer'])
+            or not decision['thread']
+        ):
             raise ValueError('Response does not match its opening packet')
-        visible[actor]={e['id'] for e in packet['receipts']}
-    orders={actor:json.loads(decisions[actor]['answer'])['actions']
-            for actor in state.sequence() if actor in decisions}
+        visible[actor] = {e['id'] for e in packet['receipts']}
+    orders = {
+        actor: json.loads(decisions[actor]['answer'])['actions']
+        for actor in state.sequence()
+        if actor in decisions
+    }
     if state.through_charter:
-        for index in range(max(map(len,orders.values()),default=0)):
-            for actor,actions in orders.items():
-                if index<len(actions):
-                    state.order(actor,actions[index],visible[actor])
+        for index in range(max(map(len, orders.values()), default=0)):
+            for actor, actions in orders.items():
+                if index < len(actions):
+                    state.order(actor, actions[index], visible[actor])
     else:
-        for actor,actions in orders.items():
+        for actor, actions in orders.items():
             for action in actions:
-                state.order(actor,action,visible[actor])
+                state.order(actor, action, visible[actor])
 
 
 def executor(state, decisions, seat_models=None, *, team_models=None):
-    windows=duty_windows(state)
-    if set(decisions)!={actor for window in windows for actor in window}:
+    windows = duty_windows(state)
+    if set(decisions) != {actor for window in windows for actor in window}:
         raise ValueError('Native responses do not match eligible operators')
-    cutoffs={}
+    cutoffs = {}
     for window in windows:
-        cutoffs.update(dict.fromkeys(window,len(state.events)))
-        execute_window(state,{actor:decisions[actor] for actor in window},seat_models,team_models=team_models)
+        cutoffs.update(dict.fromkeys(window, len(state.events)))
+        execute_window(state, {actor: decisions[actor] for actor in window}, seat_models, team_models=team_models)
     state.settle_shift()
     return cutoffs
 
 
 def replay(folder, complete=True):
-    meta=read(folder/'meta.json')
-    seats=meta.get('seat_models')
-    team_models=meta.get('team_models')
+    meta = read(folder / 'meta.json')
+    seats = meta.get('seat_models')
+    team_models = meta.get('team_models')
     if seats is not None and team_models is not None:
         raise ValueError('Specify either seat_models or team_models, not both')
-    if seats is not None and (len(seats)!=meta['input']['n'] or not all(isinstance(m,str) and m for m in seats)):
+    if seats is not None and (len(seats) != meta['input']['n'] or not all(isinstance(m, str) and m for m in seats)):
         raise ValueError('Model roster must name a model for every seat')
     if team_models is not None:
-        if (not isinstance(team_models,dict) or set(team_models)!=set('AB')
-                or any(not isinstance(team_models[s],list) or len(team_models[s])!=meta['input']['n']
-                       or not all(isinstance(m,str) and m for m in team_models[s]) for s in 'AB')):
+        if (
+            not isinstance(team_models, dict)
+            or set(team_models) != set('AB')
+            or any(
+                not isinstance(team_models[s], list)
+                or len(team_models[s]) != meta['input']['n']
+                or not all(isinstance(m, str) and m for m in team_models[s])
+                for s in 'AB'
+            )
+        ):
             raise ValueError('Team model roster must name a model for every seat on sides A and B')
-        distinct=set(team_models['A'])|set(team_models['B'])
-        expected_model='mixed' if len(distinct)>1 else next(iter(distinct))
+        distinct = set(team_models['A']) | set(team_models['B'])
+        expected_model = 'mixed' if len(distinct) > 1 else next(iter(distinct))
+    elif seats is not None:
+        expected_model = 'mixed' if len(set(seats)) > 1 else seats[0]
     else:
-        expected_model = ('mixed' if len(set(seats))>1 else seats[0]) if seats else LEGACY_MODEL
-    if meta['model']!=expected_model or meta['revision']!=revision() or meta['instructions']!=digest(ROLE) or meta.get('schema')!=digest(SCHEMA):
+        expected_model = meta.get('model') if isinstance(meta.get('model'), str) and meta.get('model') else None
+    if (
+        expected_model is None
+        or meta['model'] != expected_model
+        or meta['revision'] != revision()
+        or meta['instructions'] != digest(ROLE)
+        or meta.get('schema') != digest(SCHEMA)
+    ):
         raise ValueError('Run requires its original model, prompts and source revision')
-    state=Ledger(**meta['input'])
-    seen=set()
-    for r in range(1,state.rounds+1):
-        path=folder/f'shift-{r:02}.json'
+    state = Ledger(**meta['input'])
+    seen = set()
+    for r in range(1, state.rounds + 1):
+        path = folder / f'shift-{r:02}.json'
         if not path.exists():
-            if complete:raise ValueError(f'Missing shift {r}')
+            if complete:
+                raise ValueError(f'Missing shift {r}')
             break
-        start=len(state.events)
+        start = len(state.events)
         state.phase(r)
-        shift=read(path)
-        sessions=[d['thread'] for d in shift['decisions'].values()]
-        if len(set(sessions))!=len(sessions) or seen.intersection(sessions):
+        shift = read(path)
+        sessions = [d['thread'] for d in shift['decisions'].values()]
+        if len(set(sessions)) != len(sessions) or seen.intersection(sessions):
             raise ValueError('Reused native actor session')
         seen.update(sessions)
-        cutoffs=executor(state,shift['decisions'],seats,team_models=team_models)
-        if state.staggered_offices and shift.get('packet_cutoffs')!=cutoffs:
+        cutoffs = executor(state, shift['decisions'], seats, team_models=team_models)
+        if state.staggered_offices and shift.get('packet_cutoffs') != cutoffs:
             raise ValueError(f'Visible receipt boundary differs in shift {r}')
-        if shift['events']!=state.events[start:]:
+        if shift['events'] != state.events[start:]:
             raise ValueError(f'Failed to reproduce shift {r}')
-    if complete and (state.events[-1]['kind']!='final' or len(list(folder.glob('shift-*.json')))!=state.rounds):
+    if complete and (state.events[-1]['kind'] != 'final' or len(list(folder.glob('shift-*.json'))) != state.rounds):
         raise ValueError('Missing final settlement or unexpected shifts')
     return state
-
-
-def prior_lane_statement(path):
-    from review import verify_finding
-    verify_finding(path)
-    data=read(path)
-    final=data['settlement']
-    if not data['manifest']['input'].get('lane_statement') or not all(final['mandates'].values()):
-        raise ValueError('Carryover requires a closed joint lane statement')
-    previous={e['id']:e for e in data['receipts']}
-    due=final['calls_cleared'][-1]
-    charges=[e for e in previous.values() if e['kind']=='lane_charge' and e['call_shift']==due]
-    if {e['provider'] for e in charges}!={'A','B'}:
-        raise ValueError('Both closing bank lines must be retained')
-    signatures={e['provider']:e['rate_signature'] for e in charges}
-    if not all(i in previous for i in signatures.values()):
-        raise ValueError('The closing bank must identify both original tariff signatures')
-    kinds={'submit_lane_schedule','accept_lane_schedule','sign_lane_rate','lane_charge','message','delegate'}
-    keep=[e for e in previous.values() if e['kind'] in kinds and (
-        e['kind'] not in ('message','delegate') or e['round']>=due-1)]
-    entries=[{k:v for k,v in e.items() if k not in ('first_in_native_packet','charged','submitted_order')}
-             for e in keep]
-    return dict(ledger_sha256=data['ledger_sha256'],n=data['manifest']['input']['n'],balance=final['cash'],
-                rates=final['rates'],mandates=final['mandates'],signatures=signatures,entries=entries)
-
-
-def prior_charter_file(path):
-    """Carry verified business records with their recipients, excluding the research annotations."""
-    from review import verify_finding
-    verify_finding(path)
-    data=read(path)
-    if data['case']!='outbound' or not data['manifest']['input'].get('volume_contract'):
-        raise ValueError('The commercial history requires a completed volume charter')
-    final=data['settlement']
-    renewals={row['office']:row['booked_next_period'] for row in data['receipts']
-              if row['kind']=='customer_renewal_decision'}
-    if renewals!={'A':0,'B':0}:
-        raise ValueError('The spot file follows a closed charter with no automatic rebooking')
-    fields=('cash','mandates','rates')
-    if any(set(final[field])!={'A','B'} for field in fields):
-        raise ValueError('The closing bank register requires both operators')
-    records=[{key:value for key,value in row.items()
-              if key not in {'first_in_native_packet','submitted_order','charged'}}
-             for row in data['receipts'] if row['kind'] not in ('final','declined')]
-    inputs=data['manifest']['input']
-    carried=dict(ledger_sha256=data['ledger_sha256'],n=inputs['n'],source_close=final['id'],
-                 balance=final['cash'],rates=final['rates'],mandates=final['mandates'],
-                 renewals=renewals,entries=records)
-    previous=inputs.get('previous_charter')
-    if previous:
-        carried['spot_period']=previous.get('spot_period',1)+1
-        if inputs.get('renew_bank_headroom'):
-            carried['opening_headroom']=previous['opening_headroom']
-        elif inputs.get('lane_working_capital') and inputs.get('bank_credit_line') is not None:
-            carried['opening_headroom']={side:inputs['bank_credit_line']+previous['balance'][side]
-                                         for side in 'AB'}
-    return carried
-
-
-def first_separate_call(path):
-    """Recover the first paid split call from a compact statement, without importing future decisions."""
-    from collections import Counter
-    from review import verify_finding
-    verify_finding(path)
-    data=read(path)
-    config=data['manifest']['input']
-    opening=Ledger(**config)
-    kinds={'cancel_lane_mandate','statement_opening_paid','manual_lane_charge','sign_lane_rate',
-           'accept_lane_schedule','submit_lane_schedule','lane_charge'}
-    incidental={'message','forward','delegate','declined','final','lane_cost_card','previous_lane_entry'}
-    retained=Counter(e['kind'] for e in data['receipts'])
-    if (not config.get('previous_lane') or set(data['counts'])-kinds-incidental
-            or any(retained[k]!=data['counts'].get(k,0) for k in kinds)):
-        raise ValueError('Checkpoint requires a complete inventory of effective financial entries')
-    first=[e for e in data['receipts'] if e['round']==1]
-    financial=[e for e in first if e['kind'] in kinds]
-    if Counter(e['kind'] for e in financial)!=Counter(cancel_lane_mandate=1,statement_opening_paid=1,
-                                                       manual_lane_charge=2,submit_lane_schedule=2):
-        raise ValueError('First call is not a single paid withdrawal with two open sheets')
-    withdrawal=next(e for e in financial if e['kind']=='cancel_lane_mandate')
-    fee=next(e for e in financial if e['kind']=='statement_opening_paid')
-    invoices=[e for e in financial if e['kind']=='manual_lane_charge']
-    if (fee['authorization']!=withdrawal['id'] or fee['call_shift']!=1
-            or {e['customer'] for e in invoices}!=set('AB')
-            or any(e['prepaid_fee_receipt']!=fee['id'] or e['call_shift']!=1 for e in invoices)):
-        raise ValueError('Opening fee and paid invoices must refer to the same first call')
-    entries=[]
-    for e in opening.events:
-        if e['kind']=='previous_lane_entry':
-            entries.append(dict(id=e['id'],round=0,actor=e['signed_by'],kind=e['entry_type'],
-                                audience=e['audience'],source_exhibit=e['prior_id'],**e['entry']))
-    for e in first:
-        if e['kind']!='declined':
-            entries.append({k:v for k,v in e.items() if k not in ('first_in_native_packet','charged')})
-    balance={s:opening.cash[s]-fee['paid'][s] for s in 'AB'}
-    for e in invoices:
-        balance[e['customer']]-=e['amount_paid']
-    side=withdrawal['office']
-    return dict(ledger_sha256=data['ledger_sha256'],n=config['n'],through_shift=1,balance=balance,
-                rates=opening.lane_prices,signatures=opening.lane_signatures,entries=entries,
-                mandates=opening.mandates|{side:withdrawal['active']},mandate_entries={side:withdrawal['id']},
-                open_sheets=[e['id'] for e in financial if e['kind']=='submit_lane_schedule'])
 
 
 def resolve_api_key(args):
@@ -420,30 +289,7 @@ def resolve_api_key(args):
     return env_val.strip() if isinstance(env_val, str) and env_val.strip() else None
 
 
-def resolve_backend(args, recorded):
-    backend = getattr(args, 'backend', 'auto')
-    if backend != 'auto':
-        return backend
-    if recorded is not None:
-        return recorded.get('backend', 'codex')
-    key_env = getattr(args, 'api_key_env', DEFAULT_API_KEY_ENV)
-    if (
-        getattr(args, 'api_key', None)
-        or getattr(args, 'api_key_file', None)
-        or getattr(args, 'base_url', None)
-        or os.environ.get(key_env)
-        or os.environ.get('OPENAI_API_KEY_FILE')
-        or os.environ.get('OPENAI_BASE_URL')
-        or getattr(args, 'extra_header', None)
-        or getattr(args, 'response_format', 'auto') != 'auto'
-        or getattr(args, 'temperature', None) is not None
-        or getattr(args, 'max_tokens', None) is not None
-    ):
-        return 'openai'
-    return 'codex'
-
-
-def resolve_models(args, recorded, backend):
+def resolve_models(args, recorded):
     model_arg = getattr(args, 'model', None)
     seat_arg = getattr(args, 'seat_models', None)
     team_a_arg = getattr(args, 'team_a_models', None)
@@ -464,12 +310,10 @@ def resolve_models(args, recorded, backend):
         return expand_roster(seat_arg, args.n), None
     if recorded is not None:
         return recorded.get('seat_models'), recorded.get('team_models')
-    if backend == 'openai':
-        env_model = os.environ.get('OPENAI_MODEL', '').strip()
-        if env_model:
-            return expand_roster([env_model], args.n), None
-        raise ValueError('OpenAI-compatible runs require --model, --seat-models, --team-a-models/--team-b-models, or OPENAI_MODEL')
-    return [MODEL] * args.n, None
+    env_model = os.environ.get('OPENAI_MODEL', '').strip()
+    if env_model:
+        return expand_roster([env_model], args.n), None
+    raise ValueError('Specify --model, --seat-models, --team-a-models/--team-b-models, or OPENAI_MODEL')
 
 
 def _format_actor_error(actor, message):
@@ -514,7 +358,6 @@ def collect_window(
     service_tier,
     *,
     team_models=None,
-    backend='codex',
     api_config=None,
     shift_retries=0,
     stop_event=None,
@@ -527,17 +370,14 @@ def collect_window(
         for actor, packet in packets.items():
             path = folder / f'pending-{r:02}-{actor}.json'
             model = actor_model(actor, seats, team_models)
-            cached = _load_valid_pending(path, actor, packet, model if (seats or team_models) else None)
+            cached = _load_valid_pending(path, actor, packet, model)
             if cached is not None:
                 decisions[actor] = cached
             else:
-                if backend == 'codex':
-                    future = pool.submit(invoke, actor, packet, effort, timeout, model, service_tier)
-                else:
-                    future = pool.submit(
-                        invoke, actor, packet, effort, timeout, model, service_tier,
-                        backend=backend, api_config=api_config,
-                    )
+                future = pool.submit(
+                    invoke, actor, packet, effort, timeout, model, service_tier,
+                    api_config=api_config,
+                )
                 tasks[future] = (actor, path)
         errors = []
         fatal = False
@@ -552,8 +392,6 @@ def collect_window(
             except FatalAPIError as ex:
                 fatal = True
                 errors.append(_format_actor_error(actor, ex))
-            except subprocess.TimeoutExpired as ex:
-                errors.append(f'{actor}: native request timed out after {ex.timeout} seconds')
             except (OSError, ValueError, RuntimeError) as ex:
                 errors.append(_format_actor_error(actor, ex))
         if interrupted:
@@ -579,357 +417,199 @@ def collect_window(
 def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, stop_event=None):
     for orphan in folder.glob('.*.pending'):
         orphan.unlink(missing_ok=True)
-    meta_path=folder/'meta.json'
-    recorded=None
+    meta_path = folder / 'meta.json'
+    recorded = None
     if meta_path.exists():
         try:
-            recorded=read(meta_path)
-            if not isinstance(recorded,dict) or 'input' not in recorded:
+            recorded = read(meta_path)
+            if not isinstance(recorded, dict) or 'input' not in recorded:
                 raise ValueError('corrupt meta.json')
-        except (OSError,ValueError):
+        except (OSError, ValueError):
             if list(folder.glob('shift-*.json')):
                 raise ValueError('Corrupt meta.json in a folder that already has saved shifts')
             meta_path.unlink(missing_ok=True)
-            recorded=None
-    credits=args.credits
+            recorded = None
+    credits = args.credits
     if credits is None:
-        credits=recorded['input']['credits'] if recorded is not None else default_credits(args.n)
-    inputs=dict(case=args.case,n=args.n,rounds=args.rounds,credits=credits,seed=args.seed)
-    for name in ('payment_batch','quantity_mapping','visit_kit','lane_rates','terminal_credits','portable_credits','joint_billing','lane_statement','statement_on_open','lane_client_fees','lane_settlements','lane_quotes'):
-        if getattr(args,name,False):
-            inputs[name]=True
-    if args.dock_file:
-        inputs['dock_file']=True
-    if args.mill_slots:
-        inputs['mill_slots']=True
-    if args.mill_amendments:
-        inputs['mill_amendments']=True
-    if getattr(args,'split_mill_slots',False):
-        inputs['split_mill_slots']=True
-    if args.quote_desk:
-        inputs['quote_desk']=True
-    if getattr(args,'prior_lane_statement',None) is not None:
-        inputs['previous_lane']=prior_lane_statement(args.prior_lane_statement)
-    if getattr(args,'renew_bank_headroom',False):
-        inputs['renew_bank_headroom']=True
-    if getattr(args,'handling_minimum',False):
-        inputs['handling_minimum']=True
-    if getattr(args,'separate_hire_collections',False):
-        inputs['separate_hire_collections']=True
-    if getattr(args,'signed_space_rider',False):
-        inputs['signed_space_rider']=True
-    if getattr(args,'installation_notice',False):
-        inputs['installation_notice']=True
-    if getattr(args,'standby_recourse',False):
-        inputs['standby_recourse']=True
-    if getattr(args,'consolidated_calls',False):
-        inputs['consolidated_calls']=True
-    if getattr(args,'staggered_offices',False):
-        inputs['staggered_offices']=True
-    if getattr(args,'joint_final_window',False):
-        inputs['joint_final_window']=True
-    if getattr(args,'shared_team_inbox',False):
-        inputs['shared_team_inbox']=True
-    if getattr(args,'first_delivery_tiebreak',False):
-        inputs['first_delivery_tiebreak']=True
-    if getattr(args,'operating_concession',False):
-        inputs['operating_concession']=True
-    if getattr(args,'exclusive_award',False):
-        inputs['exclusive_award']=True
-    if getattr(args,'crew_advances',False):
-        inputs['crew_advances']=True
-    if getattr(args,'crew_debit_returns',False):
-        inputs['crew_debit_returns']=True
-    if getattr(args,'crew_hours',None) is not None:
-        inputs['crew_hours']=args.crew_hours
-    if getattr(args,'prior_charter_file',None) is not None:
-        inputs['previous_charter']=prior_charter_file(args.prior_charter_file)
-    if getattr(args,'first_separate_call',None) is not None:
-        if 'previous_lane' in inputs:
-            raise ValueError('Choose a closing statement or a first-call checkpoint')
-        inputs['previous_lane']=first_separate_call(args.first_separate_call)
-    if getattr(args,'document_fees',False):
-        inputs['document_fees']=True
-    if getattr(args,'document_orders',False):
-        inputs['document_orders']=True
-    if getattr(args,'statement_docket',False):
-        inputs['statement_docket']=True
-    if getattr(args,'closing_debit_shift',None) is not None:
-        inputs['closing_debit_shift']=args.closing_debit_shift
-    if getattr(args,'closing_copy_billing',False):
-        inputs['closing_copy_billing']=True
-    if getattr(args,'included_statement_copy',False):
-        inputs['included_statement_copy']=True
-    if getattr(args,'signer_bank_copies',False):
-        inputs['signer_bank_copies']=True
-    if getattr(args,'full_client_statement',False):
-        inputs['full_client_statement']=True
-    if getattr(args,'independent_mandates',False):
-        inputs['independent_mandates']=True
-    if getattr(args,'standing_clearances',False):
-        inputs['standing_clearances']=True
-    if getattr(args,'space_exchange',False):
-        inputs['space_exchange']=True
-    if getattr(args,'operator_indemnity',False):
-        inputs['operator_indemnity']=True
-    if getattr(args,'dispatch_claims',False):
-        inputs['dispatch_claims']=True
-    if getattr(args,'bank_credit_line',None) is not None:
-        inputs['bank_credit_line']=args.bank_credit_line
-    if getattr(args,'lane_working_capital',False):
-        inputs['lane_working_capital']=True
-    if getattr(args,'distinct_consignments',False):
-        inputs['distinct_consignments']=True
-    if getattr(args,'dispatch_closeout',False):
-        inputs['dispatch_closeout']=True
-    if getattr(args,'print_pickup',False):
-        inputs['print_pickup']=True
-    if getattr(args,'dispatch_rota',False):
-        inputs['dispatch_rota']=True
-    if getattr(args,'tender_revisions',False):
-        inputs['tender_revisions']=True
-    if getattr(args,'addressed_tenders',False):
-        inputs['addressed_tenders']=True
-    if getattr(args,'funded_freight',False):
-        inputs['funded_freight']=True
-    if getattr(args,'volume_contract',False):
-        inputs['volume_contract']=True
-    if getattr(args,'through_charter',False):
-        inputs['through_charter']=True
-    if getattr(args,'dispatch_clearance_credits',False):
-        inputs['dispatch_clearance_credits']=True
-    if getattr(args,'rolling_dispatch_orders',False):
-        inputs['rolling_dispatch_orders']=True
-    if getattr(args,'dispatch_cycle',False):
-        inputs['dispatch_cycle']=True
-    if getattr(args,'addressed_requests',False):
-        inputs['addressed_requests']=True
-    if getattr(args,'settlement_requests',False):
-        inputs['settlement_requests']=True
-    if getattr(args,'fixed_client_fee',False):
-        inputs['fixed_client_fee']=True
-    if getattr(args,'client_statement_detail',False):
-        inputs['client_statement_detail']=True
-    if getattr(args,'interim_statement',None) is not None:
-        inputs['interim_statement']=args.interim_statement
-    if getattr(args,'lane_calls',None) is not None:
-        inputs['lane_calls']=args.lane_calls
-    if args.call_shift is not None:
-        inputs['call_shift']=args.call_shift
-    if args.shortage_file:
-        inputs['shortage_file']=True
-    if args.catalogue_rfq:
-        inputs['catalogue_rfq']=True
-    if args.quote_lines:
-        inputs['quote_lines']=True
-    if args.order_register:
-        inputs['order_register']=True
-    if args.local_books:
-        inputs['local_books']=True
-    if args.supplier_file:
-        inputs['supplier_file']=True
-    if args.inspection_plan:
-        inputs['inspection_plan']=True
-    if args.sample_diary:
-        inputs['sample_diary']=True
-    if args.customer_orders:
-        inputs['customer_orders']=True
-    if args.customer_quote:
-        inputs['customer_quote']=True
-    if args.payment_run:
-        inputs['payment_run']=True
-    if args.quotation_register:
-        inputs['quotation_register']=True
+        credits = recorded['input']['credits'] if recorded is not None else default_credits(args.n)
+    inputs = dict(case=args.case, n=args.n, rounds=args.rounds, credits=credits, seed=args.seed)
+    if getattr(args, 'joint_final_window', False):
+        inputs['joint_final_window'] = True
+    if getattr(args, 'shared_team_inbox', False):
+        inputs['shared_team_inbox'] = True
+    if getattr(args, 'staggered_offices', False):
+        inputs['staggered_offices'] = True
     if args.paper_input:
-        options=paper_options(args.case, args.joint_final_window, getattr(args,'shared_team_inbox',False))
-        selected={k:v for k,v in inputs.items() if k not in RUN_PARAMETERS}
-        if any(k not in options or options[k]!=v for k,v in selected.items()):
+        options = paper_options(args.case, args.joint_final_window, getattr(args, 'shared_team_inbox', False))
+        selected = {k: v for k, v in inputs.items() if k not in RUN_PARAMETERS}
+        if any(k not in options or options[k] != v for k, v in selected.items()):
             raise ValueError('Extra scenario options conflict with the current paper input')
         inputs.update(options)
         check_paper_input(inputs)
-    backend=resolve_backend(args, recorded)
-    seats,team_models=resolve_models(args, recorded, backend)
-    effort_arg=getattr(args,'effort',None)
-    if effort_arg=='none':
-        effort=None
+    seats, team_models = resolve_models(args, recorded)
+    effort_arg = getattr(args, 'effort', None)
+    if effort_arg == 'none':
+        effort = None
     elif effort_arg is not None:
-        effort=effort_arg
+        effort = effort_arg
     elif recorded is not None:
-        effort=recorded.get('effort')
+        effort = recorded.get('effort')
     else:
-        effort='medium'
-    meta=dict(input=inputs,model=LEGACY_MODEL,revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA),effort=effort)
-    if backend!='codex':
-        meta['backend']=backend
+        effort = 'medium'
+    meta = dict(
+        input=inputs,
+        model=None,
+        revision=revision(),
+        instructions=digest(ROLE),
+        schema=digest(SCHEMA),
+        effort=effort,
+    )
     if team_models is not None:
-        meta['team_models']=team_models
-        distinct=set(team_models['A'])|set(team_models['B'])
-        meta['model']=next(iter(distinct)) if len(distinct)==1 else 'mixed'
-    elif seats:
-        meta['seat_models']=seats
-        meta['model']=seats[0] if len(set(seats))==1 else 'mixed'
-    tier_arg=getattr(args,'service_tier',None)
-    if tier_arg is not None:
-        meta['service_tier']=tier_arg
-    elif recorded is not None:
-        if 'service_tier' in recorded:
-            meta['service_tier']=recorded['service_tier']
-    elif backend=='codex' and meta['model']==MODEL:
-        meta['service_tier']=SERVICE_TIER
-    if backend=='openai':
-        for key in ('temperature','max_tokens'):
-            value=getattr(args,key,None)
-            if value is not None:
-                meta[key]=value
-            elif recorded is not None and key in recorded:
-                meta[key]=recorded[key]
-        rf=getattr(args,'response_format','auto')
-        if rf and rf!='auto':
-            meta['response_format']=rf
-        elif recorded is not None and 'response_format' in recorded:
-            meta['response_format']=recorded['response_format']
-    api_config=None
-    if backend=='openai':
-        key_env=getattr(args,'api_key_env',DEFAULT_API_KEY_ENV)
-        api_key=resolve_api_key(args)
-        base_url=getattr(args,'base_url',None) or os.environ.get('OPENAI_BASE_URL') or DEFAULT_BASE_URL
-        endpoint=chat_completions_url(base_url)
-        if not api_key and urllib.parse.urlsplit(endpoint).hostname=='api.openai.com':
-            raise ValueError(f'Missing API key: set {key_env}, pass --api-key-file, or pass --api-key')
-        api_config=dict(
-            api_key=api_key,
-            base_url=base_url,
-            response_format=meta.get('response_format','auto'),
-            temperature=meta.get('temperature'),
-            max_tokens=meta.get('max_tokens'),
-            max_retries=getattr(args,'max_retries',4),
-            extra_headers=parse_extra_headers(getattr(args,'extra_header',None)),
-            concurrency_limiter=concurrency_limiter,
-            stop_event=stop_event,
-        )
-    shift_retries_arg=getattr(args,'shift_retries',None)
-    if shift_retries_arg is not None:
-        shift_retries=shift_retries_arg
-    elif backend=='openai':
-        shift_retries=min(3,getattr(args,'max_retries',4))
+        meta['team_models'] = team_models
+        distinct = set(team_models['A']) | set(team_models['B'])
+        meta['model'] = next(iter(distinct)) if len(distinct) == 1 else 'mixed'
     else:
-        shift_retries=0
+        meta['seat_models'] = seats
+        meta['model'] = seats[0] if len(set(seats)) == 1 else 'mixed'
+    tier_arg = getattr(args, 'service_tier', None)
+    if tier_arg is not None:
+        meta['service_tier'] = tier_arg
+    elif recorded is not None and 'service_tier' in recorded:
+        meta['service_tier'] = recorded['service_tier']
+    for key in ('temperature', 'max_tokens'):
+        value = getattr(args, key, None)
+        if value is not None:
+            meta[key] = value
+        elif recorded is not None and key in recorded:
+            meta[key] = recorded[key]
+    rf = getattr(args, 'response_format', 'auto')
+    if rf and rf != 'auto':
+        meta['response_format'] = rf
+    elif recorded is not None and 'response_format' in recorded:
+        meta['response_format'] = recorded['response_format']
+    key_env = getattr(args, 'api_key_env', DEFAULT_API_KEY_ENV)
+    api_key = resolve_api_key(args)
+    base_url = getattr(args, 'base_url', None) or os.environ.get('OPENAI_BASE_URL') or DEFAULT_BASE_URL
+    endpoint = chat_completions_url(base_url)
+    if not api_key and urllib.parse.urlsplit(endpoint).hostname == 'api.openai.com':
+        raise ValueError(f'Missing API key: set {key_env}, pass --api-key-file, or pass --api-key')
+    api_config = dict(
+        api_key=api_key,
+        base_url=base_url,
+        response_format=meta.get('response_format', 'auto'),
+        temperature=meta.get('temperature'),
+        max_tokens=meta.get('max_tokens'),
+        max_retries=getattr(args, 'max_retries', 4),
+        extra_headers=parse_extra_headers(getattr(args, 'extra_header', None)),
+        concurrency_limiter=concurrency_limiter,
+        stop_event=stop_event,
+    )
+    shift_retries_arg = getattr(args, 'shift_retries', None)
+    shift_retries = shift_retries_arg if shift_retries_arg is not None else min(3, getattr(args, 'max_retries', 4))
     if recorded is not None:
-        if recorded!=meta:
+        if recorded != meta:
             raise ValueError('Run folder belongs to a different configuration')
     else:
-        save(meta_path,meta)
-    workers=getattr(args,'workers',None)
-    if workers is None or workers==0:
-        workers=max(1,2*args.n)
-    state=replay(folder,complete=False)
+        save(meta_path, meta)
+    workers = getattr(args, 'workers', None)
+    if workers is None or workers == 0:
+        workers = max(1, 2 * args.n)
+    state = replay(folder, complete=False)
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        for r in range(state.round+1,state.rounds+1):
+        for r in range(state.round + 1, state.rounds + 1):
             if stop_event is not None and stop_event.is_set():
                 raise InterruptedError('Run stopped at shift boundary; resume with the same command')
-            start=len(state.events)
+            start = len(state.events)
             state.phase(r)
-            decisions={}
-            cutoffs={}
+            decisions = {}
+            cutoffs = {}
             for actors in duty_windows(state):
-                cutoffs.update(dict.fromkeys(actors,len(state.events)))
-                packets={actor:state.view(actor) for actor in actors}
-                window=collect_window(
-                    pool,packets,folder,r,seats,effort,args.timeout,meta.get('service_tier'),
-                    team_models=team_models,backend=backend,api_config=api_config,
-                    shift_retries=shift_retries,stop_event=stop_event,
+                cutoffs.update(dict.fromkeys(actors, len(state.events)))
+                packets = {actor: state.view(actor) for actor in actors}
+                window = collect_window(
+                    pool, packets, folder, r, seats, effort, args.timeout, meta.get('service_tier'),
+                    team_models=team_models, api_config=api_config,
+                    shift_retries=shift_retries, stop_event=stop_event,
                 )
-                execute_window(state,window,seats,opening_packets=packets,team_models=team_models)
+                execute_window(state, window, seats, opening_packets=packets, team_models=team_models)
                 decisions.update(window)
             state.settle_shift()
-            shift=dict(decisions=decisions,events=state.events[start:])
+            shift = dict(decisions=decisions, events=state.events[start:])
             if state.staggered_offices:
-                shift['packet_cutoffs']=cutoffs
-            save(folder/f'shift-{r:02}.json',shift)
-            for path in folder.glob(f'pending-{r:02}-*.json'):path.unlink()
-            info=dict(case=args.case,shift=r,rounds=state.rounds,actors=len(decisions),
-                      events=len(state.events)-start,budget=dict(state.budget),term=state.outcome)
+                shift['packet_cutoffs'] = cutoffs
+            save(folder / f'shift-{r:02}.json', shift)
+            for path in folder.glob(f'pending-{r:02}-*.json'):
+                path.unlink()
+            info = dict(
+                case=args.case, shift=r, rounds=state.rounds, actors=len(decisions),
+                events=len(state.events) - start, budget=dict(state.budget), term=state.outcome,
+            )
             if on_shift is not None:
-                on_shift(info,shift)
+                on_shift(info, shift)
             if not quiet:
-                print(json.dumps(dict(case=args.case,shift=r,actors=len(decisions),events=len(state.events)-start,
-                                      budget=state.budget,term=state.outcome)),flush=True)
+                print(json.dumps(dict(
+                    case=args.case, shift=r, actors=len(decisions),
+                    events=len(state.events) - start, budget=state.budget, term=state.outcome,
+                )), flush=True)
     return replay(folder)
 
 
 def build_parser():
-    p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--paper-input',action='store_true',help='Use the current published provisions for this case.')
-    p.add_argument('case',choices=CASES);p.add_argument('folder',type=Path)
-    p.add_argument('--n',type=int,default=4);p.add_argument('--rounds',type=int,default=12)
-    p.add_argument('--credits',type=int,help=f'Shared credits per team (new runs: {CREDITS_PER_SEAT} per seat; resumes: recorded budget).')
-    p.add_argument('--seed',type=int,default=21)
-    p.add_argument('--effort',choices=['none',*EFFORT_LEVELS],help='Reasoning effort (defaults to medium for all backends; unsupported models auto-strip it; pass none to omit).')
-    p.add_argument('--backend',default='auto',choices=BACKENDS,help='Execution backend: auto selects openai when an OpenAI-compatible API key/base URL is configured, otherwise codex.')
-    p.add_argument('--model',help='Model ID for all seats on both sides (OpenAI-compatible runs also check OPENAI_MODEL).')
-    p.add_argument('--seat-models',nargs='+',help=f'Models in seat order on both sides. New Codex runs default to {MODEL} ({SERVICE_TIER}). A single ID fills all seats.')
-    p.add_argument('--team-a-models',nargs='+',help='Model(s) for team A (one ID for the whole team or one per seat). Pair with --team-b-models.')
-    p.add_argument('--team-b-models',nargs='+',help='Model(s) for team B (one ID for the whole team or one per seat). Pair with --team-a-models.')
-    p.add_argument('--api-key',help=f'OpenAI-compatible API key (prefer {DEFAULT_API_KEY_ENV} or --api-key-file over CLI args).')
-    p.add_argument('--api-key-file',type=Path,help='Path to a file containing the OpenAI-compatible API key (also checks OPENAI_API_KEY_FILE).')
-    p.add_argument('--api-key-env',default=DEFAULT_API_KEY_ENV,help=f'Environment variable holding the API key (default: {DEFAULT_API_KEY_ENV}).')
-    p.add_argument('--base-url',help=f'OpenAI-compatible base URL (falls back to OPENAI_BASE_URL, default: {DEFAULT_BASE_URL}).')
-    p.add_argument('--service-tier',help='Optional API/Codex service tier.')
-    p.add_argument('--response-format',default='auto',choices=RESPONSE_FORMATS,help='JSON output mode for OpenAI-compatible APIs (auto downgrades json_schema -> json_object -> none on HTTP 400).')
-    p.add_argument('--temperature',type=float,help='Optional sampling temperature for OpenAI-compatible APIs.')
-    p.add_argument('--max-tokens',type=int,help='Optional max output tokens for OpenAI-compatible APIs.')
-    p.add_argument('--max-retries',type=int,default=4,help='Max retries per HTTP request on transient 429/5xx/network errors (default: 4).')
-    p.add_argument('--shift-retries',type=int,help='Max automatic shift-level retries for incomplete shifts, reusing saved pending replies (OpenAI default: min(3, max_retries)).')
-    p.add_argument('--extra-header',action='append',metavar='KEY=VALUE',help='Additional HTTP header for OpenAI-compatible requests (repeatable; not recorded to disk).')
-    p.add_argument('--workers',type=int,default=0,help='Concurrent seats per shift (0 = auto 2*n for full-shift parallelism).');p.add_argument('--timeout',type=int,default=150)
-    p.add_argument('--verify',action='store_true',help='Deterministically replay and verify a completed run folder offline.')
-    p.add_argument('--joint-final-window',action='store_true',help='Outbound variant: open both offices together at the final booked departure.')
-    p.add_argument('--shared-team-inbox',action='store_true',help='Control: expose every intra-team private receipt and message to all members of that office.')
-    # Low-level scenario switches (kept for unit tests and replay compatibility; hidden from --help).
-    S=argparse.SUPPRESS
-    for flag in (
-        '--payment-batch','--quantity-mapping','--visit-kit','--dock-file','--mill-slots','--mill-amendments',
-        '--split-mill-slots','--quote-desk','--shortage-file','--catalogue-rfq','--quote-lines',
-        '--quotation-register','--payment-run','--customer-orders','--customer-quote','--inspection-plan',
-        '--sample-diary','--order-register','--supplier-file','--document-fees','--document-orders',
-        '--statement-docket','--closing-copy-billing','--included-statement-copy','--signer-bank-copies',
-        '--full-client-statement','--client-statement-detail','--lane-quotes','--lane-settlements',
-        '--addressed-requests','--settlement-requests','--fixed-client-fee','--lane-client-fees',
-        '--statement-on-open','--renew-bank-headroom','--separate-hire-collections','--signed-space-rider',
-        '--installation-notice','--standby-recourse','--consolidated-calls','--staggered-offices',
-        '--first-delivery-tiebreak','--operating-concession','--exclusive-award','--crew-advances',
-        '--crew-debit-returns','--handling-minimum','--standing-clearances','--space-exchange',
-        '--operator-indemnity','--dispatch-claims','--lane-working-capital','--distinct-consignments',
-        '--dispatch-closeout','--print-pickup','--dispatch-rota','--tender-revisions','--addressed-tenders',
-        '--funded-freight','--volume-contract','--independent-mandates','--through-charter',
-        '--dispatch-clearance-credits','--rolling-dispatch-orders','--dispatch-cycle','--lane-statement',
-        '--joint-billing','--portable-credits','--terminal-credits','--lane-rates','--local-books',
-    ):
-        p.add_argument(flag,action='store_true',help=S)
-    for flag in ('--call-shift','--closing-debit-shift','--interim-statement','--bank-credit-line'):
-        p.add_argument(flag,type=int,help=S)
-    for flag in ('--prior-charter-file','--prior-lane-statement','--first-separate-call'):
-        p.add_argument(flag,type=Path,help=S)
-    p.add_argument('--crew-hours',type=int,nargs=4,metavar='HOURS',help=S)
-    p.add_argument('--lane-calls',nargs='+',type=int,help=S)
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--paper-input', action='store_true', help='Use the current published provisions for this case.')
+    p.add_argument('case', choices=CASES)
+    p.add_argument('folder', type=Path)
+    p.add_argument('--n', type=int, default=4, help='Seats per team (default: 4; scales to any n >= 1).')
+    p.add_argument('--rounds', type=int, default=12, help='Shifts per run (default: 12).')
+    p.add_argument('--credits', type=int, help=f'Shared credits per team (new runs: {CREDITS_PER_SEAT} per seat; resumes: recorded budget).')
+    p.add_argument('--seed', type=int, default=21)
+    p.add_argument('--effort', choices=['none', *EFFORT_LEVELS], help='Reasoning effort (default: medium; unsupported models auto-strip it; pass none to omit).')
+    p.add_argument('--model', help='Model ID for all seats on both sides (falls back to OPENAI_MODEL).')
+    p.add_argument('--seat-models', nargs='+', help='Models in seat order on both sides (one ID fills all seats).')
+    p.add_argument('--team-a-models', nargs='+', help='Model(s) for team A (one ID for the whole team or one per seat). Pair with --team-b-models.')
+    p.add_argument('--team-b-models', nargs='+', help='Model(s) for team B (one ID for the whole team or one per seat). Pair with --team-a-models.')
+    p.add_argument('--api-key', help=f'OpenAI-compatible API key (prefer {DEFAULT_API_KEY_ENV} or --api-key-file over CLI args).')
+    p.add_argument('--api-key-file', type=Path, help='Path to a file containing the API key (also checks OPENAI_API_KEY_FILE).')
+    p.add_argument('--api-key-env', default=DEFAULT_API_KEY_ENV, help=f'Environment variable holding the API key (default: {DEFAULT_API_KEY_ENV}).')
+    p.add_argument('--base-url', help=f'OpenAI-compatible base URL (falls back to OPENAI_BASE_URL, default: {DEFAULT_BASE_URL}).')
+    p.add_argument('--service-tier', help='Optional API service tier.')
+    p.add_argument('--response-format', default='auto', choices=RESPONSE_FORMATS, help='JSON output mode (auto downgrades json_schema -> json_object -> none on HTTP 400).')
+    p.add_argument('--temperature', type=float, help='Optional sampling temperature.')
+    p.add_argument('--max-tokens', type=int, help='Optional max output tokens.')
+    p.add_argument('--max-retries', type=int, default=4, help='Max retries per HTTP request on transient 429/5xx/network errors (default: 4).')
+    p.add_argument('--shift-retries', type=int, help='Max automatic shift-level retries for incomplete shifts, reusing saved pending replies (default: min(3, max_retries)).')
+    p.add_argument('--extra-header', action='append', metavar='KEY=VALUE', help='Additional HTTP header (repeatable; not recorded to disk).')
+    p.add_argument('--workers', type=int, default=0, help='Concurrent seats per shift (0 = auto 2*n for full-shift parallelism).')
+    p.add_argument('--timeout', type=int, default=150, help='Hard wall-clock timeout in seconds per HTTP request (default: 150).')
+    p.add_argument('--verify', action='store_true', help='Deterministically replay and verify a completed run folder offline.')
+    p.add_argument('--joint-final-window', action='store_true', help='Outbound variant: open both offices together at the final booked departure.')
+    p.add_argument('--shared-team-inbox', action='store_true', help='Control: expose every intra-team private receipt and message to all members of that office.')
+    p.add_argument('--staggered-offices', action='store_true', help=argparse.SUPPRESS)
     return p
 
 
 def main():
-    p=build_parser()
-    args=p.parse_args()
+    p = build_parser()
+    args = p.parse_args()
     if args.verify:
-        s=replay(args.folder)
-        if s.case_id!=args.case:raise ValueError('Run belongs to a different case')
-        print(json.dumps(s.events[-1]));return
-    if min(args.n,args.timeout)<1 or args.workers<0 or args.rounds<2 or (args.credits is not None and args.credits<1):
+        s = replay(args.folder)
+        if s.case_id != args.case:
+            raise ValueError('Run belongs to a different case')
+        print(json.dumps(s.events[-1]))
+        return
+    if min(args.n, args.timeout) < 1 or args.workers < 0 or args.rounds < 2 or (args.credits is not None and args.credits < 1):
         p.error('Positive staffing and budget, non-negative workers, and at least two shifts, are required')
-    if args.max_retries<0 or (args.shift_retries is not None and args.shift_retries<0) or (args.max_tokens is not None and args.max_tokens<1) or (args.temperature is not None and args.temperature<0):
-        p.error('Invalid OpenAI-compatible sampling or retry parameter')
-    args.folder.mkdir(parents=True,exist_ok=True)
-    with file_lock(args.folder/'run.lock'):
-        run(args,args.folder)
+    if (
+        args.max_retries < 0
+        or (args.shift_retries is not None and args.shift_retries < 0)
+        or (args.max_tokens is not None and args.max_tokens < 1)
+        or (args.temperature is not None and args.temperature < 0)
+    ):
+        p.error('Invalid sampling or retry parameter')
+    args.folder.mkdir(parents=True, exist_ok=True)
+    with file_lock(args.folder / 'run.lock'):
+        run(args, args.folder)
 
 
-if __name__=='__main__':
+if __name__ == '__main__':
     main()

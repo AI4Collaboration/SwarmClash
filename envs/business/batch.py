@@ -54,7 +54,7 @@ CANONICAL_CASES = (
 )
 
 SUMMARY_COLUMNS = (
-    'name', 'status', 'case', 'joint_final_window', 'shared_team_inbox', 'backend', 'model',
+    'name', 'status', 'case', 'joint_final_window', 'shared_team_inbox', 'model',
     'team_a_model', 'team_b_model', 'n', 'rounds', 'seed', 'effort',
     'completed_shifts', 'verified', 'elapsed_s', 'attempts',
     'total_events', 'declined_count', 'declined_race_count', 'declined_rule_count', 'declined_rate',
@@ -117,7 +117,7 @@ def job_slug(case, *, model=None, seat_models=None, team_a_models=None, team_b_m
         label = seat_models[0] if len(set(seat_models)) == 1 else '+'.join(seat_models)
         model_part = slugify(label)
     else:
-        model_part = slugify(model or runner.MODEL)
+        model_part = slugify(model or 'model')
     suffix = f'n{n}-r{rounds}-s{seed}'
     if effort:
         suffix += f'-{slugify(effort)}'
@@ -272,7 +272,6 @@ def extract_run_metrics(folder, *, verify=True):
         case=inp.get('case'),
         joint_final_window=bool(inp.get('joint_final_window', False)),
         shared_team_inbox=bool(inp.get('shared_team_inbox', False)),
-        backend=meta.get('backend', 'codex'),
         model=meta.get('model'),
         team_a_model=team_a,
         team_b_model=team_b,
@@ -418,8 +417,6 @@ def build_jobs(args):
             env_model = os.environ.get('OPENAI_MODEL', '').strip()
             if env_model:
                 rosters.append(dict(model=env_model, seat_models=None, team_a_models=None, team_b_models=None))
-            elif args.backend == 'codex':
-                rosters.append(dict(model=None, seat_models=[runner.MODEL], team_a_models=None, team_b_models=None))
             else:
                 raise ValueError('Specify --models, --matchups, --manifest, or OPENAI_MODEL')
 
@@ -484,7 +481,6 @@ def build_run_namespace(job, args):
     ns.credits = job['credits'] if job['credits'] is not None else default_credits(job['n'])
     ns.seed = job['seed']
     ns.effort = job['effort']
-    ns.backend = args.backend
     ns.model = job['model']
     ns.seat_models = job['seat_models']
     ns.team_a_models = job['team_a_models']
@@ -550,6 +546,7 @@ def run_batch(args, *, sleep_fn=time.sleep):
                 name=j['name'],
                 case=j['case'],
                 joint_final_window=j['joint_final_window'],
+                shared_team_inbox=j.get('shared_team_inbox', False),
                 n=j['n'],
                 rounds=j['rounds'],
                 seed=j['seed'],
@@ -814,7 +811,6 @@ def build_batch_parser():
     p.add_argument('--credits', type=int, help='Fixed credits per team (default: 48 * n per job).')
     p.add_argument('--seeds', nargs='+', type=int, default=[21], help='Schedule seeds (default: 21).')
     p.add_argument('--effort', default='medium', choices=['none', *EFFORT_LEVELS], help='Reasoning effort for all jobs unless overridden in manifest (default: medium; unsupported models auto-strip it).')
-    p.add_argument('--backend', default='auto', choices=runner.BACKENDS, help='Execution backend (default: auto).')
     p.add_argument('--api-key', help=f'OpenAI-compatible API key (prefer {DEFAULT_API_KEY_ENV} or --api-key-file).')
     p.add_argument('--api-key-file', type=Path, help='Path to a file containing the API key (also checks OPENAI_API_KEY_FILE).')
     p.add_argument('--api-key-env', default=DEFAULT_API_KEY_ENV, help=f'Environment variable holding the API key (default: {DEFAULT_API_KEY_ENV}).')

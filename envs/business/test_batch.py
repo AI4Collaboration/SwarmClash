@@ -279,7 +279,6 @@ class BatchAndResilienceTests(unittest.TestCase):
                 cap_args = parser.parse_args([
                     '--out-dir', str(out_dir),
                     '--manifest', str(manifest_path),
-                    '--backend', 'openai',
                     '--base-url', server.base_url,
                     '--max-cost-usd', '1.0',
                     '--parallel-runs', '1',
@@ -296,7 +295,6 @@ class BatchAndResilienceTests(unittest.TestCase):
                 resume_args = parser.parse_args([
                     '--out-dir', str(out_dir),
                     '--manifest', str(manifest_path),
-                    '--backend', 'openai',
                     '--base-url', server.base_url,
                     '--parallel-runs', '1',
                 ])
@@ -335,7 +333,7 @@ class BatchAndResilienceTests(unittest.TestCase):
             argv = [
                 'run.py', 'finance', str(folder), '--paper-input',
                 '--n', '1', '--rounds', '2', '--workers', '2',
-                '--backend', 'openai', '--base-url', server.base_url, '--model', 'demo/m',
+                '--base-url', server.base_url, '--model', 'demo/m',
             ]
             with patch.dict(os.environ, clean_env, clear=True), patch('sys.argv', argv), redirect_stdout(StringIO()):
                 run.main()
@@ -445,7 +443,6 @@ class BatchAndResilienceTests(unittest.TestCase):
                 '--models', 'auto/m',
                 '--team-sizes', '2',
                 '--rounds', '2',
-                '--backend', 'openai',
                 '--base-url', server.base_url,
             ])
             with redirect_stdout(StringIO()):
@@ -537,7 +534,7 @@ class BatchAndResilienceTests(unittest.TestCase):
             argv = [
                 'run.py', 'outbound', str(folder), '--paper-input',
                 '--n', '2', '--rounds', '12', '--workers', '2',
-                '--backend', 'openai', '--base-url', server.base_url,
+                '--base-url', server.base_url,
                 '--model', 'out/m', '--max-retries', '0', '--shift-retries', '0',
             ]
             with patch.dict(os.environ, clean_env, clear=True), patch('sys.argv', argv), redirect_stdout(StringIO()):

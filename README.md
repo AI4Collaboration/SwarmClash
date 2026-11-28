@@ -19,7 +19,7 @@ Run all commands from the **repository root**.
 | **Environment variables** | `export OPENAI_API_KEY="sk-..."` and (optional) `export OPENAI_BASE_URL="https://openrouter.ai/api/v1"` |
 | **Key file (recommended for agents)** | Pass `--api-key-file /path/to/api.key` (or set `OPENAI_API_KEY_FILE=/path/to/api.key`) and `--base-url ...` |
 | **Custom env var name** | Pass `--api-key-env OPENROUTER_API_KEY --base-url https://openrouter.ai/api/v1` |
-| **Keyless local server (vLLM / Ollama)** | Pass `--backend openai --base-url http://127.0.0.1:8000/v1 --model <model-id>` (no key needed) |
+| **Keyless local server (vLLM / Ollama)** | Pass `--base-url http://127.0.0.1:8000/v1 --model <model-id>` (no key needed) |
 
 API keys and `--extra-header` values are **never** written to `meta.json`, shift logs, `batch_state.json`, `summary.csv`, or error messages.
 
@@ -200,8 +200,8 @@ envs/business/
   operating_records.py             # Customer files, contested allocation, arbitrage-free claim escrow
   paper_inputs.py                  # Frozen --paper-input configurations for all 9 cases
   catalog.py                       # Case definitions, roles, commissions, and records
-  review.py                        # Transcript viewer, trace archiver (--archive), verifier (--check-finding)
-  test_*.py                        # Unit test suite (149 tests)
+  review.py                        # Receipt transcript viewer and read-opportunity inspector
+  test_*.py                        # Unit test suite (146 tests)
 ```
 
 ## Verification Tests

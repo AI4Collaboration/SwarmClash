@@ -8,7 +8,7 @@ from pathlib import Path
 from catalog import CASES
 from ledger import Ledger
 from paper_inputs import PAPER_OPTIONS, check_paper_input, paper_options
-from run import LEGACY_MODEL, ROLE, SCHEMA, digest, executor, read, replay, revision, save
+from run import ROLE, SCHEMA, digest, executor, read, replay, revision, save
 
 
 def issue(s,actor,kind,**values):
@@ -91,7 +91,7 @@ class BusinessCases(unittest.TestCase):
         from io import StringIO
         calls = {}
 
-        def desk(actor, packet, effort, timeout, model, service_tier):
+        def desk(actor, packet, effort, timeout, model, service_tier, *, api_config=None):
             shift = packet['shift']
             calls.setdefault((shift, actor), []).append(digest(packet))
             if (shift, actor) == (1, 'B1') and len(calls[shift, actor]) == 1:
@@ -109,10 +109,9 @@ class BusinessCases(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             argv = ['run.py', 'inbound', tmp, '--n', '2', '--rounds', '2',
-                    '--seed', '21', '--staggered-offices']
-            clean_env = {k: v for k, v in os.environ.items()
-                         if k not in ('OPENAI_API_KEY', 'OPENAI_API_KEY_FILE', 'OPENAI_BASE_URL', 'OPENAI_MODEL')}
-            with patch.dict(os.environ, clean_env, clear=True), patch('run.invoke', side_effect=desk), \
+                    '--seed', '21', '--staggered-offices', '--model', 'test-model',
+                    '--base-url', 'http://127.0.0.1:8000/v1', '--shift-retries', '0']
+            with patch('run.invoke', side_effect=desk), \
                     patch('sys.argv', argv), redirect_stdout(StringIO()):
                 with self.assertRaisesRegex(RuntimeError, 'interrupted test transport'):
                     main()
@@ -2672,39 +2671,6 @@ class BusinessCases(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'business provisions'):
             check_paper_input(dict(case='finance',payment_batch=True,previous_lane={}))
 
-    def test_published_findings_match_the_current_environment(self):
-        from review import PAPER_RESULTS, verify_finding
-        for path in PAPER_RESULTS.rglob('*.json'):
-            with self.subTest(finding=path):
-                verify_finding(path)
-
-    def test_alternate_environment_cannot_be_published_via_a_results_directory_alias(self):
-        import review
-        with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp)
-            results=root/'results'
-            results.mkdir()
-            alias=root/'published'
-            alias.symlink_to(results, target_is_directory=True)
-            folder=root/'finance-unbatched'
-            folder.mkdir()
-            save(folder/'meta.json',dict(input=dict(case='finance',n=6,rounds=12,credits=288,seed=21)))
-            output=results/(folder.name+'.json')
-            with patch.object(review,'PAPER_RESULTS',alias),self.assertRaisesRegex(ValueError,'paper input'):
-                review.archive(folder,output,{})
-            self.assertFalse(output.exists())
-
-    def test_stale_sources_instructions_and_schema_are_rejected_before_coding(self):
-        from review import verify_finding
-        with tempfile.TemporaryDirectory() as temp:
-            path=Path(temp)/'stale.json'
-            for field in ('revision','instructions','schema'):
-                manifest=dict(revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA))
-                manifest[field]='superseded'
-                save(path,dict(manifest=manifest))
-                with self.assertRaisesRegex(ValueError,'current environment'):
-                    verify_finding(path)
-
     def test_live_window_builds_each_packet_once_and_replay_rebuilds_it(self):
         import run
         seen=[]
@@ -2712,17 +2678,16 @@ class BusinessCases(unittest.TestCase):
             packet=original_view(state,actor)
             seen.append((state.round,actor,digest(packet)))
             return packet
-        def desk_reply(actor,packet,effort,timeout,model,tier):
+        def desk_reply(actor,packet,effort,timeout,model,tier,*,api_config=None):
             actions=[{'action':'message','to':['B1'],'note':'Delivery note attached.'}] if actor=='A1' else []
             answer=json.dumps({'actions':actions})
             return dict(actor=actor,model=model,packet=digest(packet),answer=answer,
                         native=digest(answer),thread=f"{actor}-{packet['shift']}")
         original_view=Ledger.view
         with tempfile.TemporaryDirectory() as temp:
-            argv=['run.py','sales',temp,'--n','2','--rounds','2']
-            clean_env={k:v for k,v in os.environ.items()
-                       if k not in ('OPENAI_API_KEY','OPENAI_API_KEY_FILE','OPENAI_BASE_URL','OPENAI_MODEL')}
-            with patch.dict(os.environ,clean_env,clear=True),patch('sys.argv',argv), \
+            argv=['run.py','sales',temp,'--n','2','--rounds','2',
+                  '--model','test-model','--base-url','http://127.0.0.1:8000/v1']
+            with patch('sys.argv',argv), \
                     patch('builtins.print'),patch.object(Ledger,'view',view), \
                     patch.object(run,'invoke',side_effect=desk_reply):
                 run.main()
@@ -2736,16 +2701,17 @@ class BusinessCases(unittest.TestCase):
         s=Ledger('sales',n=1,rounds=2,credits=1)
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)
-            save(p/'meta.json',dict(model=LEGACY_MODEL,revision=revision(),instructions=digest(ROLE),schema=digest(SCHEMA),
+            save(p/'meta.json',dict(model='test-model',seat_models=['test-model'],revision=revision(),
+                                     instructions=digest(ROLE),schema=digest(SCHEMA),
                                      input=dict(case='sales',n=1,rounds=2,credits=1)))
             for r in (1,2):
                 start=len(s.events);s.phase(r);decisions={}
                 for actor in s.actors:
                     if s.budget[actor[0]]:
                         answer=json.dumps({'actions':[{'action':'assure','term':s.case.preferred(actor[0])}]})
-                        decisions[actor]=dict(actor=actor,packet=digest(s.view(actor)),native=digest(answer),
-                                              answer=answer,thread=actor+str(r))
-                executor(s,decisions)
+                        decisions[actor]=dict(actor=actor,model='test-model',packet=digest(s.view(actor)),
+                                              native=digest(answer),answer=answer,thread=actor+str(r))
+                executor(s,decisions,['test-model'])
                 save(p/f'shift-{r:02}.json',dict(decisions=decisions,events=s.events[start:]))
             self.assertEqual(replay(p).outcome,None)
             self.assertEqual(s.budget,{'A':0,'B':0})
