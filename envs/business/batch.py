@@ -76,7 +76,7 @@ RACE_DECLINE_MARKERS = (
     'already posted', 'already allocated', 'already holds', 'already in effect', 'already settled',
     'already has that status', 'already outstanding', 'already names that waybill',
     'already on payment hold', 'already payable', 'already been filed', 'already been rescinded',
-    'no longer active', 'no longer outstanding', 'settled or void', 'reference one open offer',
+    'already contested', 'no longer active', 'no longer outstanding', 'settled or void', 'reference one open offer',
     'no open work order', 'no recoverable secondary job', 'maximum of', 'was recalled',
     'primary delivery has already closed', 'clearing window has settled', 'already recorded',
     'already in use', 'already closed', 'only once',
