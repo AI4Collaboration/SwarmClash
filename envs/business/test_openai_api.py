@@ -403,6 +403,88 @@ class OpenAICompatibleRunnerTests(unittest.TestCase):
             self.assertEqual(meta['input']['lane_calls'], [2, 5, 8, 11])
             self.assertTrue(meta['input']['handling_minimum'])
 
+    def test_sse_streaming_anthropic_cache_control_and_idle_timeout(self):
+        import http.server
+        import socketserver
+        import time
+
+        seen_bodies = []
+
+        class SSEHandler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get('Content-Length', '0'))
+                body = json.loads(self.rfile.read(length).decode('utf-8'))
+                seen_bodies.append(body)
+                if len(seen_bodies) == 1:
+                    # Reject stream_options once to verify automatic HTTP 400 negotiation.
+                    err = json.dumps({'error': {'message': 'Unsupported parameter: stream_options'}}).encode()
+                    self.send_response(400)
+                    self.send_header('Content-Type', 'application/json')
+                    self.send_header('Content-Length', str(len(err)))
+                    self.end_headers()
+                    self.wfile.write(err)
+                    return
+                if body.get('model') == 'idle-model':
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/event-stream')
+                    self.end_headers()
+                    self.wfile.write(b': keepalive\n\n')
+                    self.wfile.flush()
+                    time.sleep(1.2)
+                    return
+                chunks = [
+                    ': OPENROUTER PROCESSING\n\n',
+                    'data: ' + json.dumps({'id': 'sse-1', 'model': 'anthropic/claude-test', 'choices': [{'delta': {'content': '{"actions": '}}]}) + '\n\n',
+                    'data: ' + json.dumps({'id': 'sse-1', 'choices': [{'delta': {'content': '[]}'}, 'finish_reason': 'stop'}]}) + '\n\n',
+                    'data: ' + json.dumps({'id': 'sse-1', 'choices': [], 'usage': {'prompt_tokens': 500, 'completion_tokens': 8, 'total_tokens': 508, 'prompt_tokens_details': {'cached_tokens': 420}}}) + '\n\n',
+                    'data: [DONE]\n\n',
+                ]
+                raw = ''.join(chunks).encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream')
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, *args):
+                pass
+
+        class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+            daemon_threads = True
+
+        srv = _Server(('127.0.0.1', 0), SSEHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            base_url = f'http://127.0.0.1:{srv.server_address[1]}/v1'
+            # Large packet with static prefix + shift boundary verifies Anthropic cache_control split.
+            pkt = {'engagement': 'X' * 1200, 'receipts': [], 'shift': 2, 'budget': 100}
+            res = openai_api.invoke_chat_completion(
+                'A1', pkt, run.ROLE, run.SCHEMA,
+                model='anthropic/claude-test', digest_fn=run.digest,
+                base_url=base_url, max_retries=2, sleep_fn=lambda _: None,
+            )
+            self.assertEqual(json.loads(res['answer']), {'actions': []})
+            self.assertEqual(res['usage']['prompt_tokens_details']['cached_tokens'], 420)
+            self.assertEqual(res['finish_reason'], 'stop')
+            self.assertIsInstance(seen_bodies[1]['messages'][1]['content'], list)
+            self.assertEqual(seen_bodies[1]['messages'][1]['content'][0]['cache_control'], {'type': 'ephemeral'})
+            # Concatenated blocks reconstruct the exact packet JSON verbatim.
+            rejoined = ''.join(b['text'] for b in seen_bodies[1]['messages'][1]['content'])
+            self.assertEqual(json.loads(rejoined), pkt)
+            # Idle timeout aborts a stalled stream well before wall-clock timeout.
+            t0 = time.monotonic()
+            with self.assertRaisesRegex(RuntimeError, 'idle'):
+                openai_api.invoke_chat_completion(
+                    'A1', {'shift': 1}, run.ROLE, run.SCHEMA,
+                    model='idle-model', digest_fn=run.digest,
+                    base_url=base_url, timeout=10, idle_timeout=0.4, max_retries=0,
+                )
+            self.assertLess(time.monotonic() - t0, 2.0)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == '__main__':
     unittest.main()

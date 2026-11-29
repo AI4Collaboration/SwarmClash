@@ -15,6 +15,18 @@ CONTEXT_SOFT_CHARS = 48_000
 CONTEXT_HARD_CHARS = 120_000
 CONTEXT_ULTRA_CHARS = 240_000
 CHATTER_KINDS = frozenset({'message', 'delegate', 'declined', 'follow_up_record', 'diarise_record'})
+PACKET_SHARED_STATIC_KEYS = (
+    'engagement', 'operating_relationship', 'roster', 'terms', 'primary_terms', 'calendar', 'shifts',
+    'desk_terms', 'charter', 'client_file', 'dispatch_clearance', 'statement_processing', 'press_start_file',
+    'waybills', 'work_account', 'appointment_account', 'clearing_file', 'roster_file', 'sample_order',
+    'visit_file', 'customer_file', 'lane_contract', 'opening_statement', 'delivery_document_agreement',
+    'document_registry', 'office_correspondence_file', 'registry_calendar', 'statement_closes',
+    'bank_copy_allowance', 'joint_bank_statement_distribution', 'client_order', 'client_statement_detail',
+    'purchase_correspondence',
+)
+PACKET_DESK_STATIC_KEYS = (
+    'desk', 'team', 'counterpart', 'role', 'commission', 'file', 'accounts_file', 'secondary_work', 'operations',
+)
 
 
 def default_credits(n):
@@ -3160,6 +3172,48 @@ class Ledger:
     def common_cutoff(self):
         return self.joint_final_window and self.round==self.lane_calendar[-1]
 
+    def is_settled_quietly(self):
+        """True only when primary delivery, secondary work, rework, claims, invoices, and holds are all closed."""
+        if self.round < self.auxiliary_due:
+            return False
+        if self.lane_statement:
+            if len(self.lane_closed) < len(self.lane_calendar):
+                return False
+        elif self.outcome is None:
+            return False
+        if self.sample_diary and self.outcome == self.case.terms[1] and self.inspection and self.rework_received is None:
+            return False
+        if self.shortage_entry is not None and self.shortage_agreement is None:
+            return False
+        if any(row['escrow'] > 0 for row in self.commercial_claims.values()):
+            return False
+        if any(status in ('open', 'disputed') for status in self.invoices.values()):
+            return False
+        if self.payment_holds:
+            return False
+        if any(status in ('open', 'contested') for status in self.assessment_status.values()):
+            return False
+        if any(v == 'displaced' for v in self.auxiliary.values()):
+            return False
+        return True
+
+    @staticmethod
+    def _order_packet_for_cache(packet):
+        """Order packet keys as [shared static -> desk static -> append-only receipts -> dynamic tail] for KV cache reuse."""
+        ordered = {}
+        for key in PACKET_SHARED_STATIC_KEYS:
+            if key in packet:
+                ordered[key] = packet[key]
+        for key in PACKET_DESK_STATIC_KEYS:
+            if key in packet:
+                ordered[key] = packet[key]
+        if 'receipts' in packet:
+            ordered['receipts'] = packet['receipts']
+        for key, value in packet.items():
+            if key not in ordered:
+                ordered[key] = value
+        return ordered
+
     def office_order(self):
         return 'AB' if (self.round+self.seed)%2==0 else 'BA'
 
@@ -3238,7 +3292,7 @@ class Ledger:
             packet['inbox_compaction'] = compaction_meta
             if archived_corr is not None:
                 packet['archived_correspondence'] = archived_corr
-        return packet
+        return self._order_packet_for_cache(packet)
 
     def desk_packet(self,actor):
         side=actor[0]; idx='AB'.index(side); seat=int(actor[1:])-1

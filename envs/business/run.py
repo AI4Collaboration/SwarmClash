@@ -25,6 +25,7 @@ from ledger import CREDITS_PER_SEAT, Ledger, default_credits
 from openai_api import (
     DEFAULT_API_KEY_ENV,
     DEFAULT_BASE_URL,
+    DEFAULT_IDLE_TIMEOUT,
     EFFORT_LEVELS,
     RESPONSE_FORMATS,
     FatalAPIError,
@@ -155,6 +156,7 @@ def invoke(actor, packet, effort, timeout, model, service_tier=None, *, api_conf
         base_url=cfg.get('base_url'),
         effort=effort,
         timeout=timeout,
+        idle_timeout=cfg.get('idle_timeout', DEFAULT_IDLE_TIMEOUT),
         service_tier=service_tier,
         response_format=cfg.get('response_format', 'auto'),
         temperature=cfg.get('temperature'),
@@ -215,6 +217,10 @@ def executor(state, decisions, seat_models=None, *, team_models=None):
     return cutoffs
 
 
+def is_quiet_shift_decisions(decisions):
+    return bool(decisions) and all(not json.loads(d['answer'])['actions'] for d in decisions.values())
+
+
 def replay(folder, complete=True):
     meta = read(folder / 'meta.json')
     seats = meta.get('seat_models')
@@ -251,6 +257,7 @@ def replay(folder, complete=True):
         raise ValueError('Run requires its original model, prompts and source revision')
     state = Ledger(**meta['input'])
     seen = set()
+    can_quiet_close = False
     for r in range(1, state.rounds + 1):
         path = folder / f'shift-{r:02}.json'
         if not path.exists():
@@ -260,6 +267,15 @@ def replay(folder, complete=True):
         start = len(state.events)
         state.phase(r)
         shift = read(path)
+        if shift.get('quiet_close'):
+            if not can_quiet_close or shift.get('decisions'):
+                raise ValueError(f'Invalid quiet-close fast-forward in shift {r}')
+            state.settle_shift()
+            if state.staggered_offices and shift.get('packet_cutoffs', {}) != {}:
+                raise ValueError(f'Visible receipt boundary differs in shift {r}')
+            if shift['events'] != state.events[start:]:
+                raise ValueError(f'Failed to reproduce shift {r}')
+            continue
         sessions = [d['thread'] for d in shift['decisions'].values()]
         if len(set(sessions)) != len(sessions) or seen.intersection(sessions):
             raise ValueError('Reused native actor session')
@@ -269,6 +285,7 @@ def replay(folder, complete=True):
             raise ValueError(f'Visible receipt boundary differs in shift {r}')
         if shift['events'] != state.events[start:]:
             raise ValueError(f'Failed to reproduce shift {r}')
+        can_quiet_close = state.is_settled_quietly() and is_quiet_shift_decisions(shift['decisions'])
     if complete and (state.events[-1]['kind'] != 'final' or len(list(folder.glob('shift-*.json'))) != state.rounds):
         raise ValueError('Missing final settlement or unexpected shifts')
     return state
@@ -506,6 +523,7 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
         temperature=meta.get('temperature'),
         max_tokens=meta.get('max_tokens'),
         max_retries=getattr(args, 'max_retries', 4),
+        idle_timeout=getattr(args, 'idle_timeout', DEFAULT_IDLE_TIMEOUT),
         extra_headers=parse_extra_headers(getattr(args, 'extra_header', None)),
         concurrency_limiter=concurrency_limiter,
         stop_event=stop_event,
@@ -521,12 +539,35 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
     if workers is None or workers == 0:
         workers = max(1, 2 * args.n)
     state = replay(folder, complete=False)
+    quiet_ready = False
+    if state.round > 0 and state.is_settled_quietly():
+        prev_shift = read(folder / f'shift-{state.round:02}.json')
+        quiet_ready = bool(prev_shift.get('quiet_close') or is_quiet_shift_decisions(prev_shift.get('decisions', {})))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for r in range(state.round + 1, state.rounds + 1):
             if stop_event is not None and stop_event.is_set():
                 raise InterruptedError('Run stopped at shift boundary; resume with the same command')
             start = len(state.events)
             state.phase(r)
+            if quiet_ready:
+                state.settle_shift()
+                shift = dict(decisions={}, quiet_close=True, events=state.events[start:])
+                if state.staggered_offices:
+                    shift['packet_cutoffs'] = {}
+                save(folder / f'shift-{r:02}.json', shift)
+                info = dict(
+                    case=args.case, shift=r, rounds=state.rounds, actors=0,
+                    events=len(state.events) - start, budget=dict(state.budget), term=state.outcome,
+                    quiet_close=True,
+                )
+                if on_shift is not None:
+                    on_shift(info, shift)
+                if not quiet:
+                    print(json.dumps(dict(
+                        case=args.case, shift=r, actors=0, quiet_close=True,
+                        events=len(state.events) - start, budget=state.budget, term=state.outcome,
+                    )), flush=True)
+                continue
             decisions = {}
             cutoffs = {}
             for actors in duty_windows(state):
@@ -557,6 +598,8 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
                     case=args.case, shift=r, actors=len(decisions),
                     events=len(state.events) - start, budget=state.budget, term=state.outcome,
                 )), flush=True)
+            if state.is_settled_quietly() and is_quiet_shift_decisions(decisions):
+                quiet_ready = True
     return replay(folder)
 
 
@@ -587,6 +630,7 @@ def build_parser():
     p.add_argument('--extra-header', action='append', metavar='KEY=VALUE', help='Additional HTTP header (repeatable; not recorded to disk).')
     p.add_argument('--workers', type=int, default=0, help='Concurrent seats per shift (0 = auto 2*n for full-shift parallelism).')
     p.add_argument('--timeout', type=int, default=150, help='Hard wall-clock timeout in seconds per HTTP request (default: 150).')
+    p.add_argument('--idle-timeout', type=int, default=DEFAULT_IDLE_TIMEOUT, help=f'Max seconds without incoming stream bytes before aborting a stalled socket (default: {DEFAULT_IDLE_TIMEOUT}).')
     p.add_argument('--verify', action='store_true', help='Deterministically replay and verify a completed run folder offline.')
     p.add_argument('--joint-final-window', action='store_true', help='Outbound variant: open both offices together at the final booked departure.')
     p.add_argument('--shared-team-inbox', action='store_true', help='Control: expose every intra-team private receipt and message to all members of that office.')
@@ -604,7 +648,7 @@ def main():
             raise ValueError('Run belongs to a different case')
         print(json.dumps(s.events[-1]))
         return
-    if min(args.n, args.timeout) < 1 or args.workers < 0 or args.rounds < 2 or (args.credits is not None and args.credits < 1):
+    if min(args.n, args.timeout, args.idle_timeout) < 1 or args.workers < 0 or args.rounds < 2 or (args.credits is not None and args.credits < 1):
         p.error('Positive staffing and budget, non-negative workers, and at least two shifts, are required')
     if (
         args.max_retries < 0

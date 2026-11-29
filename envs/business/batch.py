@@ -41,6 +41,7 @@ from ledger import default_credits
 from openai_api import (
     DEFAULT_API_KEY_ENV,
     DEFAULT_BASE_URL,
+    DEFAULT_IDLE_TIMEOUT,
     EFFORT_LEVELS,
     RESPONSE_FORMATS,
     FatalAPIError,
@@ -56,10 +57,10 @@ CANONICAL_CASES = (
 SUMMARY_COLUMNS = (
     'name', 'status', 'case', 'relationship', 'joint_final_window', 'shared_team_inbox', 'model',
     'team_a_model', 'team_b_model', 'n', 'rounds', 'seed', 'effort',
-    'completed_shifts', 'verified', 'elapsed_s', 'attempts',
+    'completed_shifts', 'quiet_skipped_shifts', 'verified', 'elapsed_s', 'attempts',
     'total_events', 'declined_count', 'declined_race_count', 'declined_rule_count', 'declined_rate',
     'account_exhausted_count', 'livelock_ops_count',
-    'prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'total_tokens',
+    'prompt_tokens', 'cached_prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'total_tokens',
     'max_prompt_tokens', 'max_completion_tokens', 'truncated_count', 'reported_cost_usd',
     'cash_a', 'cash_b', 'total_net_cash', 'budget_a', 'budget_b', 'term', 'completed_by', 'deadlock_flag',
     'secondary_a', 'secondary_b', 'secondary_missed_count', 'secondary_cascade_usd', 'concession_winner',
@@ -149,7 +150,7 @@ def _usage_cost(usage):
 
 def _usage_tokens(usage):
     if not isinstance(usage, dict):
-        return 0, 0, 0, 0
+        return 0, 0, 0, 0, 0
     prompt = int(usage.get('prompt_tokens') or usage.get('input_tokens') or 0)
     completion = int(usage.get('completion_tokens') or usage.get('output_tokens') or 0)
     total = int(usage.get('total_tokens') or (prompt + completion))
@@ -157,7 +158,13 @@ def _usage_tokens(usage):
     details = usage.get('completion_tokens_details') or usage.get('output_tokens_details')
     if isinstance(details, dict):
         reasoning = int(details.get('reasoning_tokens') or 0)
-    return prompt, completion, reasoning, total
+    cached = 0
+    p_details = usage.get('prompt_tokens_details') or usage.get('input_tokens_details')
+    if isinstance(p_details, dict):
+        cached = int(p_details.get('cached_tokens') or 0)
+    if not cached and usage.get('cache_read_input_tokens'):
+        cached = int(usage.get('cache_read_input_tokens') or 0)
+    return prompt, cached, completion, reasoning, total
 
 
 def extract_run_metrics(folder, *, verify=True):
@@ -174,8 +181,8 @@ def extract_run_metrics(folder, *, verify=True):
     inp = meta.get('input', {})
     shifts = sorted(folder.glob('shift-*.json'))
     counts = Counter()
-    prompt_tok = comp_tok = reason_tok = total_tok = 0
-    max_prompt_tok = max_comp_tok = truncated_count = 0
+    prompt_tok = cached_prompt_tok = comp_tok = reason_tok = total_tok = 0
+    max_prompt_tok = max_comp_tok = truncated_count = quiet_skipped = 0
     cost_usd = 0.0
     empty_departures = 0
     loaded_departures = 0
@@ -198,10 +205,13 @@ def extract_run_metrics(folder, *, verify=True):
         if not isinstance(data, dict):
             continue
         valid_shifts += 1
+        if data.get('quiet_close'):
+            quiet_skipped += 1
         for dec in data.get('decisions', {}).values():
             usage = dec.get('usage', {})
-            p, c, r, t = _usage_tokens(usage)
+            p, cp, c, r, t = _usage_tokens(usage)
             prompt_tok += p
+            cached_prompt_tok += cp
             comp_tok += c
             reason_tok += r
             total_tok += t
@@ -308,6 +318,7 @@ def extract_run_metrics(folder, *, verify=True):
         seed=inp.get('seed'),
         effort=meta.get('effort'),
         completed_shifts=valid_shifts,
+        quiet_skipped_shifts=quiet_skipped,
         verified=verified,
         total_events=total_events,
         declined_count=declined,
@@ -317,6 +328,7 @@ def extract_run_metrics(folder, *, verify=True):
         account_exhausted_count=account_exhausted,
         livelock_ops_count=livelock_ops,
         prompt_tokens=prompt_tok,
+        cached_prompt_tokens=cached_prompt_tok,
         completion_tokens=comp_tok,
         reasoning_tokens=reason_tok,
         total_tokens=total_tok,
@@ -541,6 +553,7 @@ def build_run_namespace(job, args):
     ns.extra_header = args.extra_header
     ns.workers = args.workers if args.workers > 0 else max(1, 2 * job['n'])
     ns.timeout = args.timeout
+    ns.idle_timeout = getattr(args, 'idle_timeout', DEFAULT_IDLE_TIMEOUT)
     return ns
 
 
@@ -569,6 +582,28 @@ def summarize_directory(out_dir, *, verify=True):
     return rows
 
 
+def auto_parallel_runs(jobs, effective_concurrency):
+    """Pick active job concurrency to saturate max_concurrency without starving active jobs past KV cache TTL."""
+    if not jobs:
+        return 1
+    if effective_concurrency <= 0:
+        return len(jobs)
+    avg_seats = sum(max(1, 2 * j['n']) for j in jobs) / len(jobs)
+    target = max(4, int(round(effective_concurrency * 1.5 / max(1.0, avg_seats))))
+    return max(1, min(len(jobs), effective_concurrency, target))
+
+
+def lpt_schedule(jobs):
+    """Order jobs longest-first (largest n, outbound first) to eliminate tail straggler idle time."""
+    return [
+        job
+        for _, job in sorted(
+            enumerate(jobs),
+            key=lambda item: (-item[1]['n'], 0 if item[1]['case'] == 'outbound' else 1, item[0]),
+        )
+    ]
+
+
 def run_batch(args, *, sleep_fn=time.sleep):
     out_dir = Path(args.out_dir)
     if args.summarize_only:
@@ -582,7 +617,11 @@ def run_batch(args, *, sleep_fn=time.sleep):
 
     jobs = build_jobs(args)
     effective_concurrency = auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency
-    effective_parallel = min(len(jobs), effective_concurrency) if args.parallel_runs == 0 else min(args.parallel_runs, len(jobs))
+    effective_parallel = (
+        auto_parallel_runs(jobs, effective_concurrency)
+        if args.parallel_runs == 0
+        else min(args.parallel_runs, len(jobs))
+    )
     if args.dry_run:
         plan = [
             dict(
@@ -820,8 +859,9 @@ def run_batch(args, *, sleep_fn=time.sleep):
 
     try:
         max_workers = max(1, effective_parallel)
+        scheduled_jobs = lpt_schedule(jobs)
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            futures = [pool.submit(execute_job, job) for job in jobs]
+            futures = [pool.submit(execute_job, job) for job in scheduled_jobs]
             for future in as_completed(futures):
                 future.result()
     finally:
@@ -870,6 +910,7 @@ def build_batch_parser():
     p.add_argument('--workers', type=int, default=0, help='Maximum concurrent seats per run (0 = auto 2*n for full-shift parallelism).')
     p.add_argument('--max-concurrency', type=int, default=0, help='Global cap on simultaneous in-flight API requests across all runs (0 = FD-safe auto up to 96 with shared 429 cooldown).')
     p.add_argument('--timeout', type=int, default=150, help='Hard wall-clock timeout in seconds per HTTP request (default: 150).')
+    p.add_argument('--idle-timeout', type=int, default=DEFAULT_IDLE_TIMEOUT, help=f'Max seconds with zero incoming SSE/socket bytes before aborting a stalled connection (default: {DEFAULT_IDLE_TIMEOUT}).')
     p.add_argument('--max-retries', type=int, default=4, help='Max HTTP retries per actor request (default: 4).')
     p.add_argument('--shift-retries', type=int, help='Max automatic shift-level retries per incomplete shift (default: min(3, max_retries)).')
     p.add_argument('--job-retries', type=int, default=3, help='Max automatic job-level resume retries on transient failure (default: 3).')
@@ -887,6 +928,7 @@ def main():
         or args.workers < 0
         or args.max_concurrency < 0
         or args.timeout < 1
+        or args.idle_timeout < 1
         or args.rounds < 2
         or args.job_retries < 0
         or args.max_retries < 0

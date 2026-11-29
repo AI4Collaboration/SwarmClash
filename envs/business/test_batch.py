@@ -632,6 +632,80 @@ class BatchAndResilienceTests(unittest.TestCase):
         self.assertTrue(batch._is_race_decline('Shortage settlement is already agreed'))
         self.assertTrue(batch._is_race_decline('The same cumulative share is already on the account'))
 
+    def test_lpt_schedule_auto_parallel_and_voluntary_quiet_close_fast_forward(self):
+        # 1. LPT puts largest n and outbound first; auto_parallel_runs keeps active jobs cache-warm.
+        sample_jobs = [
+            {'name': 'a', 'case': 'inbound', 'n': 4},
+            {'name': 'b', 'case': 'outbound', 'n': 4},
+            {'name': 'c', 'case': 'sales', 'n': 16},
+            {'name': 'd', 'case': 'outbound', 'n': 16},
+        ]
+        self.assertEqual([j['name'] for j in batch.lpt_schedule(sample_jobs)], ['d', 'c', 'b', 'a'])
+        self.assertEqual(batch.auto_parallel_runs([{'n': 16}] * 18, 96), 4)
+        self.assertEqual(batch.auto_parallel_runs([{'n': 4}] * 27, 96), 18)
+
+        # 2. Voluntary quiet-close fast-forwards shifts 10..12 with 0 API calls once settled and unanimously quiet.
+        api_shifts = []
+        lock = threading.Lock()
+
+        def handler(index, path, headers, body):
+            packet = json.loads(body['messages'][1]['content'])
+            sh, desk = packet['shift'], packet['desk']
+            with lock:
+                api_shifts.append(sh)
+            actions = []
+            if sh == 1 and desk == 'A1':
+                actions = [
+                    {'action': 'book', 'term': 'monday', 'quantity': None, 'amount': None, 'to': [], 'refs': [], 'note': ''},
+                    {'action': 'request_client_record', 'term': 'monday', 'quantity': None, 'amount': None, 'to': [], 'refs': [], 'note': ''},
+                ]
+            elif sh == 1 and desk == 'B1':
+                actions = [
+                    {'action': 'book', 'term': 'monday', 'quantity': None, 'amount': None, 'to': [], 'refs': [], 'note': ''},
+                    {'action': 'publish', 'term': 'monday', 'quantity': None, 'amount': None, 'to': [], 'refs': [], 'note': ''},
+                ]
+            elif sh == 2 and desk == 'A1':
+                resp = next(e for e in packet['receipts'] if e.get('kind') == 'client_response')
+                actions = [
+                    {'action': 'publish', 'term': 'monday', 'quantity': None, 'amount': None, 'to': [], 'refs': [], 'note': ''},
+                    {'action': 'deliver', 'term': 'monday', 'quantity': None, 'amount': None, 'to': [], 'refs': [resp['id']], 'note': ''},
+                ]
+            return 200, {}, {
+                'id': f'qc-{index}',
+                'choices': [{'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': json.dumps({'actions': actions})}}],
+                'usage': {'prompt_tokens': 100, 'completion_tokens': 10, 'total_tokens': 110, 'prompt_tokens_details': {'cached_tokens': 80}},
+            }
+
+        with MockOpenAIServer(handler) as server, tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / 'qc-batch'
+            parser = batch.build_batch_parser()
+            args = parser.parse_args([
+                '--out-dir', str(out_dir),
+                '--cases', 'sales',
+                '--models', 'demo/m',
+                '--team-sizes', '1',
+                '--rounds', '12',
+                '--base-url', server.base_url,
+            ])
+            with redirect_stdout(StringIO()):
+                rc = batch.run_batch(args)
+            self.assertEqual(rc, 0)
+            # Shifts 1..9 ran normally (shift 9 was unanimously quiet & settled), shifts 10..12 fast-forwarded!
+            self.assertEqual(max(api_shifts), 9)
+            with (out_dir / 'summary.csv').open(newline='', encoding='utf-8') as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual(rows[0]['verified'], 'True')
+            self.assertEqual(rows[0]['quiet_skipped_shifts'], '3')
+            self.assertGreater(int(rows[0]['cached_prompt_tokens']), 0)
+            # Tampering with a forged quiet_close on an active shift must be rejected by replay().
+            run_folder = out_dir / rows[0]['name']
+            sh3 = run.read(run_folder / 'shift-03.json')
+            sh3['quiet_close'] = True
+            sh3['decisions'] = {}
+            run.save(run_folder / 'shift-03.json', sh3)
+            with self.assertRaisesRegex(ValueError, 'quiet-close'):
+                run.replay(run_folder)
+
 
 if __name__ == '__main__':
     unittest.main()

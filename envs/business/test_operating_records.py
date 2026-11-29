@@ -502,3 +502,48 @@ class OperatingRecordsTests(unittest.TestCase):
             s_shared.settle_shift()
         n_shared = next(e for e in s_shared.events if e['kind'] == 'secondary_crew_reassigned' and e['office'] == 'A')
         self.assertIn(n_shared['id'], {e['id'] for e in s_shared.visible('A6')})
+
+    def test_packet_cache_prefix_ordering_and_quiet_close_conditions(self):
+        import json
+        from catalog import CASES
+        for case in CASES:
+            s = Ledger(case, n=4, rounds=12, credits=96*4, seed=21, **paper_options(case))
+            s.phase(1)
+            pkt1 = s.view('A1')
+            keys = list(pkt1.keys())
+            # Static fields come before append-only receipts, and per-shift dynamic fields come after receipts.
+            self.assertLess(keys.index('engagement'), keys.index('receipts'))
+            self.assertLess(keys.index('operations'), keys.index('receipts'))
+            self.assertLess(keys.index('receipts'), keys.index('shift'))
+            self.assertLess(keys.index('receipts'), keys.index('budget'))
+            # Shift 1 and shift 2 share the exact same serialized JSON prefix all the way through shift-0 receipts.
+            j1 = json.dumps(pkt1, ensure_ascii=False, separators=(',', ':'))
+            s.settle_shift()
+            s.phase(2)
+            j2 = json.dumps(s.view('A1'), ensure_ascii=False, separators=(',', ':'))
+            receipts_end_1 = j1.index(',"shift":') - 1  # right before closing ']' of receipts
+            self.assertTrue(j2.startswith(j1[:receipts_end_1]), f'{case} broke append-only KV prefix')
+
+        # Quiet-close is strictly False while unsettled, before shift 9, or while claims/invoices/holds remain open.
+        s = Ledger('sales', n=2, rounds=12, credits=96*2, seed=21, **paper_options('sales'))
+        s.phase(1)
+        self.assertFalse(s.is_settled_quietly())
+        issue(s, 'A1', 'book', term='monday')
+        issue(s, 'B1', 'book', term='monday')
+        issue(s, 'A1', 'request_client_record', term='monday')
+        s.settle_shift()
+        s.phase(2)
+        resp = next(e for e in s.events if e['kind'] == 'client_response')
+        issue(s, 'A2', 'publish', term='monday')
+        issue(s, 'B2', 'publish', term='monday')
+        issue(s, 'A1', 'deliver', term='monday', refs=[resp['id']])
+        s.settle_shift()
+        self.assertIsNotNone(s.outcome)
+        self.assertFalse(s.is_settled_quietly())  # Still before auxiliary_due (shift 9)
+        for r in range(3, 10):
+            s.phase(r)
+            s.settle_shift()
+        self.assertTrue(s.is_settled_quietly())  # Shift 9 closed with zero open claims/invoices/holds!
+        # An active payment hold blocks quiet-close.
+        s.payment_holds['A'] = 1
+        self.assertFalse(s.is_settled_quietly())

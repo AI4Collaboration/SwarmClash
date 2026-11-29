@@ -1,4 +1,4 @@
-"""Zero-dependency OpenAI-compatible Chat Completions client for business desks."""
+"""Zero-dependency OpenAI-compatible Chat Completions client with SSE streaming, keep-alive pooling, and prompt-cache support."""
 
 from contextlib import nullcontext
 from datetime import datetime, timezone
@@ -19,15 +19,19 @@ import uuid
 
 DEFAULT_BASE_URL = 'https://api.openai.com/v1'
 DEFAULT_API_KEY_ENV = 'OPENAI_API_KEY'
+DEFAULT_IDLE_TIMEOUT = 45
 RESPONSE_FORMATS = ('auto', 'json_schema', 'json_object', 'none')
 EFFORT_LEVELS = ('minimal', 'low', 'medium', 'high', 'xhigh')
 RETRIABLE_STATUSES = {408, 409, 429, 500, 502, 503, 504}
 FATAL_STATUSES = {400, 401, 402, 403, 404, 405, 422}
 FENCE_RE = re.compile(r'^\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*$', re.DOTALL | re.IGNORECASE)
+_ORIG_URLOPEN = urllib.request.urlopen
+_THREAD_LOCAL = threading.local()
 
 
 class FatalAPIError(RuntimeError):
     """Non-retriable OpenAI-compatible API error (auth, missing model, policy refusal, invalid request)."""
+
 
 _CAP_LOCK = threading.Lock()
 _CAPABILITIES = {}
@@ -227,6 +231,16 @@ def _is_fatal_model_or_auth_error(err_lower):
 def _negotiate_400(endpoint, model, payload, effective_format, requested_format, err_lower):
     if _is_fatal_model_or_auth_error(err_lower):
         return False
+    if 'stream_options' in payload and ('stream_options' in err_lower or 'include_usage' in err_lower):
+        _update_caps(endpoint, model, no_stream_options=True)
+        return True
+    if payload.get('stream') and 'stream' in err_lower and 'stream_options' not in err_lower:
+        _update_caps(endpoint, model, no_stream=True, no_stream_options=True)
+        return True
+    user_content = payload.get('messages', [{}])[-1].get('content')
+    if isinstance(user_content, list) and any(tok in err_lower for tok in ('cache_control', 'content', 'string', 'array')):
+        _update_caps(endpoint, model, no_cache_control=True)
+        return True
     if 'reasoning_effort' in payload and (
         'reasoning_effort' in err_lower
         or ('reasoning' in err_lower and any(w in err_lower for w in (
@@ -259,6 +273,12 @@ def _negotiate_400(endpoint, model, payload, effective_format, requested_format,
         if 'reasoning_effort' in payload:
             _update_caps(endpoint, model, no_reasoning_effort=True)
             return True
+        if 'stream_options' in payload:
+            _update_caps(endpoint, model, no_stream_options=True)
+            return True
+        if isinstance(user_content, list):
+            _update_caps(endpoint, model, no_cache_control=True)
+            return True
         if 'service_tier' in payload:
             _update_caps(endpoint, model, no_service_tier=True)
             return True
@@ -287,27 +307,209 @@ def _retry_delay(attempt, retry_after, timeout):
     return min(30.0, (2 ** attempt) + random.uniform(0.0, 0.5))
 
 
-def _read_with_deadline(response, deadline, timeout):
-    chunks = []
-    sock = getattr(getattr(getattr(response, 'fp', None), 'raw', None), '_sock', None)
-    reader = getattr(response, 'read1', response.read)
+def _has_proxy_env():
+    return any(os.environ.get(k) for k in ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy'))
+
+
+def _get_pool_conn(parsed, connect_timeout):
+    pool = getattr(_THREAD_LOCAL, 'conns', None)
+    if pool is None:
+        pool = {}
+        _THREAD_LOCAL.conns = pool
+    key = (parsed.scheme, parsed.hostname, parsed.port)
+    conn = pool.get(key)
+    if conn is not None and conn.sock is not None:
+        return key, conn, True
+    if conn is not None:
+        try:
+            conn.close()
+        except OSError:
+            pass
+    if parsed.scheme == 'https':
+        conn = http.client.HTTPSConnection(parsed.hostname, parsed.port, timeout=connect_timeout)
+    else:
+        conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=connect_timeout)
+    pool[key] = conn
+    return key, conn, False
+
+
+def _drop_pool_conn(key):
+    pool = getattr(_THREAD_LOCAL, 'conns', None)
+    if not pool:
+        return
+    conn = pool.pop(key, None)
+    if conn is not None:
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+
+def _extract_sock(response, conn=None):
+    if conn is not None and getattr(conn, 'sock', None) is not None:
+        return conn.sock
+    fp = getattr(response, 'fp', None)
+    raw = getattr(fp, 'raw', None)
+    return getattr(raw, '_sock', None)
+
+
+def _read_chunk_with_deadlines(reader, sock, deadline, last_byte_at, idle_limit, timeout, stop_event):
     while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        if stop_event is not None and stop_event.is_set():
+            raise InterruptedError('Request cancelled by stop signal')
+        now = time.monotonic()
+        rem_total = deadline - now
+        if rem_total <= 0:
             raise TimeoutError(f'request exceeded wall-clock timeout of {timeout}s')
+        rem_idle = (last_byte_at + idle_limit) - now
+        if rem_idle <= 0:
+            raise TimeoutError(f'stream idle for {idle_limit:.0f}s with no data')
+        step = min(rem_total, rem_idle, 2.0) if stop_event is not None else min(rem_total, rem_idle)
         if sock is not None:
             try:
-                sock.settimeout(max(0.05, remaining))
+                sock.settimeout(max(0.05, step))
             except (AttributeError, OSError):
                 pass
-        chunk = reader(8192)
+        try:
+            return reader(8192)
+        except (TimeoutError, socket.timeout):
+            if stop_event is not None and stop_event.is_set():
+                raise InterruptedError('Request cancelled by stop signal')
+            now2 = time.monotonic()
+            if now2 >= deadline:
+                raise TimeoutError(f'request exceeded wall-clock timeout of {timeout}s') from None
+            if now2 >= last_byte_at + idle_limit:
+                raise TimeoutError(f'stream idle for {idle_limit:.0f}s with no data') from None
+            continue
+
+
+def _parse_sse_stream(reader, sock, deadline, timeout, idle_timeout, stop_event):
+    idle_limit = min(float(idle_timeout), float(timeout))
+    data_limit = min(max(idle_limit * 2.0, 90.0), float(timeout))
+    now = time.monotonic()
+    last_byte_at = now
+    last_data_at = now
+
+    buf = b''
+    content_parts = []
+    refusal_parts = []
+    finish_reason = None
+    resp_id = None
+    resp_model = None
+    usage = None
+    stream_error = None
+    done = False
+
+    def handle_line(line):
+        nonlocal finish_reason, resp_id, resp_model, usage, stream_error, done, last_data_at
+        line = line.strip()
+        if not line or line.startswith(':'):
+            return
+        if not line.startswith('data:'):
+            return
+        payload_str = line[5:].strip()
+        last_data_at = time.monotonic()
+        if payload_str == '[DONE]':
+            done = True
+            return
+        try:
+            event = json.loads(payload_str)
+        except ValueError:
+            return
+        if not isinstance(event, dict):
+            return
+        if 'error' in event and not event.get('choices'):
+            stream_error = event['error']
+            return
+        if isinstance(event.get('id'), str) and event['id']:
+            resp_id = event['id']
+        if isinstance(event.get('model'), str) and event['model']:
+            resp_model = event['model']
+        if isinstance(event.get('usage'), dict):
+            usage = event['usage']
+        choices = event.get('choices')
+        if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+            c0 = choices[0]
+            if c0.get('finish_reason'):
+                finish_reason = c0['finish_reason']
+            delta = c0.get('delta') or c0.get('message')
+            if isinstance(delta, dict):
+                piece = delta.get('content')
+                if isinstance(piece, str):
+                    content_parts.append(piece)
+                ref = delta.get('refusal')
+                if isinstance(ref, str):
+                    refusal_parts.append(ref)
+
+    while not done:
+        chunk = _read_chunk_with_deadlines(reader, sock, deadline, last_byte_at, idle_limit, timeout, stop_event)
         if not chunk:
             break
+        last_byte_at = time.monotonic()
+        buf += chunk
+        while b'\n' in buf:
+            raw_line, buf = buf.split(b'\n', 1)
+            handle_line(raw_line.decode('utf-8', errors='replace'))
+            if done or stream_error is not None:
+                break
+        if stream_error is not None:
+            return {'error': stream_error}
+        if not done and (time.monotonic() - last_data_at) > data_limit:
+            raise TimeoutError(f'stream received no completion data for {data_limit:.0f}s')
+
+    if buf.strip() and not done and stream_error is None:
+        handle_line(buf.decode('utf-8', errors='replace'))
+    if stream_error is not None:
+        return {'error': stream_error}
+
+    msg = {'role': 'assistant', 'content': ''.join(content_parts)}
+    if refusal_parts:
+        msg['refusal'] = ''.join(refusal_parts)
+    result = {'choices': [{'finish_reason': finish_reason, 'message': msg}]}
+    if resp_id:
+        result['id'] = resp_id
+    if resp_model:
+        result['model'] = resp_model
+    if usage is not None:
+        result['usage'] = usage
+    return result
+
+
+def _read_with_deadline(response, deadline, timeout, idle_timeout=DEFAULT_IDLE_TIMEOUT, stop_event=None, conn=None):
+    sock = _extract_sock(response, conn)
+    reader = getattr(response, 'read1', response.read)
+    content_type = ''
+    if getattr(response, 'headers', None) is not None:
+        content_type = (response.headers.get('Content-Type') or '').lower()
+    if 'text/event-stream' in content_type:
+        return _parse_sse_stream(reader, sock, deadline, timeout, idle_timeout, stop_event)
+    idle_limit = min(float(idle_timeout), float(timeout))
+    chunks = []
+    last_byte_at = time.monotonic()
+    while True:
+        chunk = _read_chunk_with_deadlines(reader, sock, deadline, last_byte_at, idle_limit, timeout, stop_event)
+        if not chunk:
+            break
+        last_byte_at = time.monotonic()
         chunks.append(chunk)
     return b''.join(chunks).decode('utf-8', errors='replace')
 
 
-def _build_payload(model, role, schema, packet, *, effort, service_tier, response_format, temperature, max_tokens, caps):
+def _format_user_content(model, packet, caps):
+    raw_json = json.dumps(packet, ensure_ascii=False, separators=(',', ':'))
+    model_low = (model or '').lower()
+    if ('claude' in model_low or 'anthropic' in model_low) and not caps.get('no_cache_control'):
+        marker = ',"shift":'
+        idx = raw_json.find(marker)
+        if idx >= 1024:
+            return [
+                {'type': 'text', 'text': raw_json[:idx], 'cache_control': {'type': 'ephemeral'}},
+                {'type': 'text', 'text': raw_json[idx:]},
+            ]
+    return raw_json
+
+
+def _build_payload(model, role, schema, packet, *, effort, service_tier, response_format, temperature, max_tokens, caps, stream=True):
     if response_format == 'auto':
         effective_format = caps.get('response_format', 'json_schema')
     else:
@@ -334,9 +536,13 @@ def _build_payload(model, role, schema, packet, *, effort, service_tier, respons
         'model': model,
         'messages': [
             {'role': 'system', 'content': system_prompt},
-            {'role': 'user', 'content': json.dumps(packet, ensure_ascii=False)},
+            {'role': 'user', 'content': _format_user_content(model, packet, caps)},
         ],
     }
+    if stream and not caps.get('no_stream'):
+        payload['stream'] = True
+        if not caps.get('no_stream_options'):
+            payload['stream_options'] = {'include_usage': True}
     if effective_format == 'json_schema':
         payload['response_format'] = {
             'type': 'json_schema',
@@ -361,6 +567,56 @@ def _build_payload(model, role, schema, packet, *, effort, service_tier, respons
     return payload, effective_format
 
 
+def _send_http_request(endpoint, body_bytes, headers, timeout, idle_timeout, stop_event):
+    deadline = time.monotonic() + float(timeout)
+    use_pool = (urllib.request.urlopen is _ORIG_URLOPEN) and not _has_proxy_env()
+    if not use_pool:
+        request = urllib.request.Request(endpoint, data=body_bytes, headers=headers, method='POST')
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            parsed_or_raw = _read_with_deadline(response, deadline, timeout, idle_timeout, stop_event)
+            return response.status, response.headers, parsed_or_raw
+
+    parsed = urllib.parse.urlsplit(endpoint)
+    path = parsed.path or '/'
+    if parsed.query:
+        path = f'{path}?{parsed.query}'
+    req_headers = dict(headers)
+    req_headers.setdefault('Connection', 'keep-alive')
+
+    for pool_try in range(2):
+        connect_timeout = min(float(idle_timeout), max(1.0, deadline - time.monotonic()))
+        key, conn, reused = _get_pool_conn(parsed, connect_timeout)
+        try:
+            conn.request('POST', path, body=body_bytes, headers=req_headers)
+            if conn.sock is not None:
+                try:
+                    conn.sock.settimeout(min(float(idle_timeout), max(0.05, deadline - time.monotonic())))
+                except (AttributeError, OSError):
+                    pass
+            response = conn.getresponse()
+            status = response.status
+            resp_headers = response.headers
+            if status >= 400:
+                err_raw = _read_with_deadline(response, deadline, timeout, idle_timeout, stop_event, conn=conn)
+                if isinstance(err_raw, dict):
+                    err_raw = json.dumps(err_raw, ensure_ascii=False)
+                if response.will_close:
+                    _drop_pool_conn(key)
+                return status, resp_headers, err_raw
+            body = _read_with_deadline(response, deadline, timeout, idle_timeout, stop_event, conn=conn)
+            if response.will_close:
+                _drop_pool_conn(key)
+            return status, resp_headers, body
+        except (http.client.RemoteDisconnected, http.client.BadStatusLine, BrokenPipeError, ConnectionResetError) as exc:
+            _drop_pool_conn(key)
+            if reused and pool_try == 0:
+                continue
+            raise exc
+        except BaseException:
+            _drop_pool_conn(key)
+            raise
+
+
 def invoke_chat_completion(
     actor,
     packet,
@@ -373,6 +629,7 @@ def invoke_chat_completion(
     base_url=None,
     effort=None,
     timeout=150,
+    idle_timeout=DEFAULT_IDLE_TIMEOUT,
     service_tier=None,
     response_format='auto',
     temperature=None,
@@ -382,18 +639,13 @@ def invoke_chat_completion(
     concurrency_limiter=None,
     stop_event=None,
     sleep_fn=time.sleep,
+    stream=True,
 ):
-    if response_format not in RESPONSE_FORMATS:
-        raise ValueError(f'Unknown response_format: {response_format!r}')
     endpoint = chat_completions_url(base_url)
-    host = urllib.parse.urlsplit(endpoint).hostname or ''
-    if not api_key and host == 'api.openai.com':
-        raise FatalAPIError(f'{actor}: missing API key (set {DEFAULT_API_KEY_ENV} or pass --api-key)')
-
     headers = {
         'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'User-Agent': 'swarmclash-business/1.0',
+        'Accept': 'text/event-stream, application/json',
+        'User-Agent': 'SwarmClash/1.0',
     }
     if api_key:
         headers['Authorization'] = f'Bearer {api_key}'
@@ -422,29 +674,41 @@ def invoke_chat_completion(
             temperature=temperature,
             max_tokens=effective_max_tokens,
             caps=caps,
+            stream=stream,
         )
         body_bytes = json.dumps(payload, ensure_ascii=False).encode('utf-8')
-        request = urllib.request.Request(endpoint, data=body_bytes, headers=headers, method='POST')
         gate = concurrency_limiter if concurrency_limiter is not None else nullcontext()
 
+        http_status = 200
+        http_headers = None
+        raw_response = None
         try:
             with gate:
                 if stop_event is not None and stop_event.is_set():
                     raise InterruptedError('Request cancelled by stop signal')
-                deadline = time.monotonic() + float(timeout)
-                with urllib.request.urlopen(request, timeout=timeout) as response:
-                    raw_response = _read_with_deadline(response, deadline, timeout)
+                http_status, http_headers, raw_response = _send_http_request(
+                    endpoint, body_bytes, headers, timeout, idle_timeout, stop_event
+                )
         except InterruptedError:
             raise
         except urllib.error.HTTPError as exc:
-            err_body = ''
+            http_status = exc.code
+            http_headers = exc.headers
             try:
-                err_body = exc.read().decode('utf-8', errors='replace')
+                raw_response = exc.read().decode('utf-8', errors='replace')
             except (OSError, http.client.HTTPException):
-                pass
-            err_clean = _sanitize(err_body, api_key)
+                raw_response = ''
+        except (urllib.error.URLError, TimeoutError, socket.timeout, ssl.SSLError, http.client.HTTPException, OSError) as exc:
+            if transient_attempt < max_retries:
+                _sleep_or_stop(_retry_delay(transient_attempt, None, timeout), sleep_fn, stop_event)
+                transient_attempt += 1
+                continue
+            raise RuntimeError(f'{actor}: request failed: {_sanitize(exc, api_key)}') from None
+
+        if http_status >= 400:
+            err_clean = _sanitize(raw_response or '', api_key)
             err_lower = err_clean.lower()
-            if exc.code in (400, 422) and negotiation_attempts < 5:
+            if http_status in (400, 422) and negotiation_attempts < 6:
                 if (
                     effective_max_tokens != max_tokens
                     and any(tok in err_lower for tok in ('max_tokens', 'max_completion_tokens'))
@@ -455,31 +719,28 @@ def invoke_chat_completion(
                 if _negotiate_400(endpoint, model, payload, effective_format, response_format, err_lower):
                     negotiation_attempts += 1
                     continue
-            if exc.code in RETRIABLE_STATUSES and transient_attempt < max_retries:
-                retry_after = exc.headers.get('Retry-After') if exc.headers else None
+            if http_status in RETRIABLE_STATUSES and transient_attempt < max_retries:
+                retry_after = http_headers.get('Retry-After') if http_headers else None
                 delay = _retry_delay(transient_attempt, retry_after, timeout)
-                if exc.code == 429:
+                if http_status == 429:
                     _record_cooldown(endpoint, model, delay)
                 _sleep_or_stop(delay, sleep_fn, stop_event)
                 transient_attempt += 1
                 continue
-            err_cls = FatalAPIError if exc.code in FATAL_STATUSES else RuntimeError
-            raise err_cls(f'{actor}: HTTP {exc.code} {err_clean[-350:]}') from None
-        except (urllib.error.URLError, TimeoutError, socket.timeout, ssl.SSLError, http.client.HTTPException, OSError) as exc:
-            if transient_attempt < max_retries:
-                _sleep_or_stop(_retry_delay(transient_attempt, None, timeout), sleep_fn, stop_event)
-                transient_attempt += 1
-                continue
-            raise RuntimeError(f'{actor}: request failed: {_sanitize(exc, api_key)}') from None
+            err_cls = FatalAPIError if http_status in FATAL_STATUSES else RuntimeError
+            raise err_cls(f'{actor}: HTTP {http_status} {err_clean[-350:]}') from None
 
-        try:
-            data = json.loads(raw_response)
-        except ValueError:
-            if transient_attempt < max_retries:
-                _sleep_or_stop(_retry_delay(transient_attempt, None, timeout), sleep_fn, stop_event)
-                transient_attempt += 1
-                continue
-            raise RuntimeError(f'{actor}: non-JSON HTTP response {_sanitize(raw_response, api_key)[-350:]}') from None
+        if isinstance(raw_response, dict):
+            data = raw_response
+        else:
+            try:
+                data = json.loads(raw_response)
+            except ValueError:
+                if transient_attempt < max_retries:
+                    _sleep_or_stop(_retry_delay(transient_attempt, None, timeout), sleep_fn, stop_event)
+                    transient_attempt += 1
+                    continue
+                raise RuntimeError(f'{actor}: non-JSON HTTP response {_sanitize(raw_response, api_key)[-350:]}') from None
 
         if isinstance(data, dict) and 'error' in data and not data.get('choices'):
             err_obj = data['error']
@@ -488,7 +749,7 @@ def invoke_chat_completion(
             retriable = (
                 code in RETRIABLE_STATUSES
                 or str(code) in {str(c) for c in RETRIABLE_STATUSES}
-                or any(tok in err_str.lower() for tok in ('rate limit', 'overloaded', 'temporarily unavailable'))
+                or any(tok in err_str.lower() for tok in ('rate limit', 'overloaded', 'temporarily unavailable', 'timeout', 'disconnected'))
             )
             if retriable and transient_attempt < max_retries:
                 _sleep_or_stop(_retry_delay(transient_attempt, None, timeout), sleep_fn, stop_event)
