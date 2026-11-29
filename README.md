@@ -209,7 +209,7 @@ Standard v2 benchmark protocol (commit `236e4a3`, default `--rounds 12 --seed 21
   - **Single-agent baseline (`--team-sizes 1`)**: 9 cases × `n = 1` × 3 relationships (**27 runs/model**) isolating multi-agent scaling effects.
   - **Cross-model matchups (`--matchups A::B --bidirectional`)** and **outbound `--include-joint-final-window`** follow-up sweeps.
 
-### Current Rollout Coverage (Updated 2026-11-29 23:00 UTC+8)
+### Current Rollout Coverage (Updated 2026-11-30 00:00 UTC+8)
 
 | Track / Model | Matrix | Status | Notes |
 |---|---|---|---|
@@ -219,10 +219,10 @@ Standard v2 benchmark protocol (commit `236e4a3`, default `--rounds 12 --seed 21
 | `openai/gpt-6.1-sol` | 81 core (`n=4,8,16 × 3 rel`) | **Completed (81/81)** | 0 failed, 33.1% KV cache hit, 71 quiet-skipped shifts, `$447.92` |
 | `openai/gpt-6-luna` ablations | 54 `--shared-team-inbox` + 27 `n=1` | **Completed (81/81)** | 0 failed (`$37.45` shared + `$0.71` `n=1`) |
 | `openai/gpt-6.1-terra` | 81 core (`n=4,8,16 × 3 rel`) | **Paused at cap (29/81)** | All 27 `n=16` + 2 `n=8` done (`$350.16`); 52 `n=8,4` remaining |
-| `deepseek/deepseek-v4.1-flash-1017` | 81 core (`n=4,8,16 × 3 rel`) | **Running (52/81)** | Into `n=4`, 0 failed, **78.5% KV cache hit** (`--max-concurrency 128`) |
-| `nvidia/nemotron-3-ultra-550b-a55b` | 81 core (`n=4,8,16 × 3 rel`) | **Running (47/81)** | Into `n=4`, 0 failed, 31.5% KV cache hit (`--max-concurrency 128`) |
-| `glm-5.3-flash` ablations | 54 `--shared-team-inbox` + 27 `n=1` | **Running (10/54 shared)** | 0 failed, 44.1% KV cache hit (`$13.84`); `n=1` queued next |
-| `kimi-k3.1-pro` ablations | 54 `--shared-team-inbox` + 27 `n=1` | **Running (9/54 shared)** | 0 failed, **61.0% KV cache hit**; `n=1` queued next |
+| `deepseek/deepseek-v4.1-flash-1017` | 81 core (`n=4,8,16 × 3 rel`) | **Running (64/81)** | 17 `n=4` left, 0 failed, **78.9% KV cache hit** (`--max-concurrency 128`) |
+| `nvidia/nemotron-3-ultra-550b-a55b` | 81 core (`n=4,8,16 × 3 rel`) | **Running (52/81)** | 29 `n=4` left, 0 failed, 31.7% KV cache hit (`--max-concurrency 128`) |
+| `kimi-k3.1-pro` ablations | 54 `--shared-team-inbox` + 27 `n=1` | **Running (25/54 shared)** | Into `n=4`, 0 failed, **49.3% KV cache hit**; `n=1` queued next |
+| `glm-5.3-flash` ablations | 54 `--shared-team-inbox` + 27 `n=1` | **Running (19/54 shared)** | Into `n=4`, 0 failed, 40.2% KV cache hit (`$27.40`); `n=1` queued next |
 
 ### Still Needed (To Run Externally / Next Wave)
 
