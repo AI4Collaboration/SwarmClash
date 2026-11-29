@@ -448,12 +448,12 @@ class OperatingRecordsTests(unittest.TestCase):
         fwd = issue(s, 'A1', 'forward', refs=[rep['id']], to=['A3'], note='Forwarding reply')
         self.assertTrue(all('enclosures' not in enc for enc in fwd['enclosures']))
         self.assertTrue(any(enc['id'] == book_a['id'] for enc in fwd['enclosures']))
-        # Flood shifts 1..4 with verbose chatter: Pass 1 triggers first, then Pass 2 archives older shifts.
-        big_note = 'Long operational status update regarding shift schedules. ' * 25
+        # Flood shifts 1..4 with verbose chatter to verify Pass 1 (>160K) and Pass 2 (>260K) safety-net compaction.
+        big_note = 'Long operational status update regarding shift schedules. ' * 40
         for r in range(1, 5):
             if r > 1:
                 s.phase(r)
-            for _ in range(30):
+            for _ in range(25):
                 issue(s, 'A1', 'message', to=['A2'], note=big_note)
             s.settle_shift()
         s.phase(5)
@@ -543,7 +543,10 @@ class OperatingRecordsTests(unittest.TestCase):
         for r in range(3, 10):
             s.phase(r)
             s.settle_shift()
-        self.assertTrue(s.is_settled_quietly())  # Shift 9 closed with zero open claims/invoices/holds!
+        self.assertFalse(s.is_settled_quietly())  # Shift 9 just posted secondary_close; teams must see it on shift 10!
+        s.phase(10)
+        s.settle_shift()
+        self.assertTrue(s.is_settled_quietly())  # Shift 10 closed with zero open claims/invoices/holds!
         # An active payment hold blocks quiet-close.
         s.payment_holds['A'] = 1
         self.assertFalse(s.is_settled_quietly())

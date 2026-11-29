@@ -690,12 +690,12 @@ class BatchAndResilienceTests(unittest.TestCase):
             with redirect_stdout(StringIO()):
                 rc = batch.run_batch(args)
             self.assertEqual(rc, 0)
-            # Shifts 1..9 ran normally (shift 9 was unanimously quiet & settled), shifts 10..12 fast-forwarded!
-            self.assertEqual(max(api_shifts), 9)
+            # Shifts 1..10 ran normally (teams see shift-9 secondary_close on shift 10 and stay unanimously quiet), shifts 11..12 fast-forward!
+            self.assertEqual(max(api_shifts), 10)
             with (out_dir / 'summary.csv').open(newline='', encoding='utf-8') as handle:
                 rows = list(csv.DictReader(handle))
             self.assertEqual(rows[0]['verified'], 'True')
-            self.assertEqual(rows[0]['quiet_skipped_shifts'], '3')
+            self.assertEqual(rows[0]['quiet_skipped_shifts'], '2')
             self.assertGreater(int(rows[0]['cached_prompt_tokens']), 0)
             # Tampering with a forged quiet_close on an active shift must be rejected by replay().
             run_folder = out_dir / rows[0]['name']

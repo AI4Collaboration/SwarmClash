@@ -11,9 +11,9 @@ from catalog import CASES, HARBOR_SHIPMENTS, PRIOR_JOBS, RELATIONSHIP_FRAMEWORKS
 DEFAULT_CREDITS = 96
 CREDITS_PER_SEAT = 96
 FREIGHT_SERVICE_FEE = 80
-CONTEXT_SOFT_CHARS = 48_000
-CONTEXT_HARD_CHARS = 120_000
-CONTEXT_ULTRA_CHARS = 240_000
+CONTEXT_SOFT_CHARS = 160_000
+CONTEXT_HARD_CHARS = 260_000
+CONTEXT_ULTRA_CHARS = 340_000
 CHATTER_KINDS = frozenset({'message', 'delegate', 'declined', 'follow_up_record', 'diarise_record'})
 PACKET_SHARED_STATIC_KEYS = (
     'engagement', 'operating_relationship', 'roster', 'terms', 'primary_terms', 'calendar', 'shifts',
@@ -3034,8 +3034,8 @@ class Ledger:
                 row = dict(item)
                 row.pop('enclosures', None)
                 note = row.get('note')
-                if isinstance(note, str) and len(note) > 140:
-                    row['note'] = note[:140] + '…'
+                if isinstance(note, str) and len(note) > 300:
+                    row['note'] = note[:300] + '…'
                     compacted_notes += 1
                 pass1.append(row)
             elif 0 < rnd < cutoff_soft and item.get('enclosures'):
@@ -3051,8 +3051,8 @@ class Ledger:
                         new_encs.append(enc)
                 row['enclosures'] = new_encs
                 note = row.get('note')
-                if isinstance(note, str) and len(note) > 180:
-                    row['note'] = note[:180] + '…'
+                if isinstance(note, str) and len(note) > 300:
+                    row['note'] = note[:300] + '…'
                     compacted_notes += 1
                 pass1.append(row)
             else:
@@ -3178,8 +3178,8 @@ class Ledger:
         return self.joint_final_window and self.round==self.lane_calendar[-1]
 
     def is_settled_quietly(self):
-        """True only when primary delivery, secondary work, rework, claims, invoices, and holds are all closed."""
-        if self.round < self.auxiliary_due:
+        """True only after secondary work has posted (round > auxiliary_due) and all deliveries, rework, claims, invoices, and holds are closed."""
+        if self.round <= self.auxiliary_due:
             return False
         if self.lane_statement:
             if len(self.lane_closed) < len(self.lane_calendar):

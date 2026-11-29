@@ -909,7 +909,7 @@ def build_batch_parser():
     p.add_argument('--parallel-runs', type=int, default=0, help='Maximum runs executing concurrently (0 = auto-max across all queued jobs).')
     p.add_argument('--workers', type=int, default=0, help='Maximum concurrent seats per run (0 = auto 2*n for full-shift parallelism).')
     p.add_argument('--max-concurrency', type=int, default=0, help='Global cap on simultaneous in-flight API requests across all runs (0 = FD-safe auto up to 96 with shared 429 cooldown).')
-    p.add_argument('--timeout', type=int, default=150, help='Hard wall-clock timeout in seconds per HTTP request (default: 150).')
+    p.add_argument('--timeout', type=int, default=180, help='Hard wall-clock timeout in seconds per HTTP request (default: 180).')
     p.add_argument('--idle-timeout', type=int, default=DEFAULT_IDLE_TIMEOUT, help=f'Max seconds with zero incoming SSE/socket bytes before aborting a stalled connection (default: {DEFAULT_IDLE_TIMEOUT}).')
     p.add_argument('--max-retries', type=int, default=4, help='Max HTTP retries per actor request (default: 4).')
     p.add_argument('--shift-retries', type=int, help='Max automatic shift-level retries per incomplete shift (default: min(3, max_retries)).')

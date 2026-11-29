@@ -19,7 +19,7 @@ import uuid
 
 DEFAULT_BASE_URL = 'https://api.openai.com/v1'
 DEFAULT_API_KEY_ENV = 'OPENAI_API_KEY'
-DEFAULT_IDLE_TIMEOUT = 45
+DEFAULT_IDLE_TIMEOUT = 75
 RESPONSE_FORMATS = ('auto', 'json_schema', 'json_object', 'none')
 EFFORT_LEVELS = ('minimal', 'low', 'medium', 'high', 'xhigh')
 RETRIABLE_STATUSES = {408, 409, 429, 500, 502, 503, 504}
@@ -385,7 +385,7 @@ def _read_chunk_with_deadlines(reader, sock, deadline, last_byte_at, idle_limit,
 
 def _parse_sse_stream(reader, sock, deadline, timeout, idle_timeout, stop_event):
     idle_limit = min(float(idle_timeout), float(timeout))
-    data_limit = min(max(idle_limit * 1.5, 60.0), float(timeout))
+    data_limit = min(max(idle_limit * 1.5, 90.0), float(timeout))
     now = time.monotonic()
     last_byte_at = now
     last_data_at = now
@@ -628,7 +628,7 @@ def invoke_chat_completion(
     api_key=None,
     base_url=None,
     effort=None,
-    timeout=150,
+    timeout=180,
     idle_timeout=DEFAULT_IDLE_TIMEOUT,
     service_tier=None,
     response_format='auto',

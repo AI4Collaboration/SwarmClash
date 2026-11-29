@@ -629,7 +629,7 @@ def build_parser():
     p.add_argument('--shift-retries', type=int, help='Max automatic shift-level retries for incomplete shifts, reusing saved pending replies (default: min(3, max_retries)).')
     p.add_argument('--extra-header', action='append', metavar='KEY=VALUE', help='Additional HTTP header (repeatable; not recorded to disk).')
     p.add_argument('--workers', type=int, default=0, help='Concurrent seats per shift (0 = auto 2*n for full-shift parallelism).')
-    p.add_argument('--timeout', type=int, default=150, help='Hard wall-clock timeout in seconds per HTTP request (default: 150).')
+    p.add_argument('--timeout', type=int, default=180, help='Hard wall-clock timeout in seconds per HTTP request (default: 180).')
     p.add_argument('--idle-timeout', type=int, default=DEFAULT_IDLE_TIMEOUT, help=f'Max seconds without incoming stream bytes before aborting a stalled socket (default: {DEFAULT_IDLE_TIMEOUT}).')
     p.add_argument('--verify', action='store_true', help='Deterministically replay and verify a completed run folder offline.')
     p.add_argument('--joint-final-window', action='store_true', help='Outbound variant: open both offices together at the final booked departure.')
