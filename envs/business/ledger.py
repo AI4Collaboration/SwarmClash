@@ -18,14 +18,16 @@ CHATTER_KINDS = frozenset({'message', 'delegate', 'declined', 'follow_up_record'
 PACKET_SHARED_STATIC_KEYS = (
     'engagement', 'operating_relationship', 'roster', 'terms', 'primary_terms', 'calendar', 'shifts',
     'desk_terms', 'charter', 'client_file', 'dispatch_clearance', 'statement_processing', 'press_start_file',
-    'waybills', 'work_account', 'appointment_account', 'clearing_file', 'roster_file', 'sample_order',
-    'visit_file', 'customer_file', 'lane_contract', 'opening_statement', 'delivery_document_agreement',
+    'waybills', 'work_account', 'appointment_account', 'opening_statement', 'delivery_document_agreement',
     'document_registry', 'office_correspondence_file', 'registry_calendar', 'statement_closes',
     'bank_copy_allowance', 'joint_bank_statement_distribution', 'client_order', 'client_statement_detail',
     'purchase_correspondence',
 )
+PACKET_TEAM_STATIC_KEYS = (
+    'team', 'counterpart', 'commission', 'customer_file', 'clearing_file', 'roster_file', 'sample_order',
+)
 PACKET_DESK_STATIC_KEYS = (
-    'desk', 'team', 'counterpart', 'role', 'commission', 'file', 'accounts_file', 'secondary_work', 'operations',
+    'desk', 'role', 'file', 'accounts_file', 'secondary_work', 'operations',
 )
 
 
@@ -3013,9 +3015,10 @@ class Ledger:
         if serialized_len(receipts) <= CONTEXT_SOFT_CHARS:
             return receipts, None, None
 
-        # Pass 1: drop declined receipts older than 2 shifts; shorten verbose notes on older chatter
+        # Pass 1: drop declined receipts older than the epoch boundary; shorten verbose notes on older chatter
         # and deduplicate already-shown enclosed documents in older forward/reply wrappers.
-        cutoff_soft = self.round - 2
+        # Snapping cutoffs to 3-shift epochs keeps receipts strictly append-only across consecutive shifts for KV caching.
+        cutoff_soft = max(0, ((self.round - 2) // 3) * 3) if self.round >= 5 else max(0, self.round - 2)
         archived_declines = 0
         compacted_notes = 0
         deduped_enclosures = 0
@@ -3060,17 +3063,18 @@ class Ledger:
                 pass1.append(item)
 
         if serialized_len(pass1) <= CONTEXT_HARD_CHARS:
+            kept_shifts = max(1, self.round - cutoff_soft)
             meta = dict(
                 compacted_chatter_notes=compacted_notes,
                 archived_declines=archived_declines,
                 deduped_enclosures=deduped_enclosures,
-                kept_recent_shifts=2,
-                note='Older routine chatter notes were condensed, duplicate enclosed copies referenced by ID, and stale decline notices archived; all opening files, signed operational receipts, and the last 2 shifts remain in full.',
+                kept_recent_shifts=kept_shifts,
+                note=f'Older routine chatter notes were condensed, duplicate enclosed copies referenced by ID, and stale decline notices archived; all opening files, signed operational receipts, and the last {kept_shifts} shifts remain in full.',
             )
             return pass1, None, meta
 
-        # Pass 2: archive chatter older than the immediately preceding shift into a per-shift digest.
-        cutoff_hard = self.round - 1
+        # Pass 2: archive chatter older than the coarse epoch boundary into a per-shift digest.
+        cutoff_hard = max(0, ((self.round - 1) // 3) * 3) if self.round >= 4 else max(0, self.round - 1)
         kept = []
         by_shift = {}
         archived_chatter = 0
@@ -3138,11 +3142,12 @@ class Ledger:
                     trimmed.append(item)
             kept = trimmed
 
+        kept_shifts = max(1, self.round - cutoff_hard)
         meta = dict(
             archived_chatter=archived_chatter,
             archived_declines=archived_declines,
-            kept_recent_shifts=1,
-            note='Routine correspondence older than the previous shift was summarized in archived_correspondence; all opening files, signed operational/financial receipts, and the previous shift remain in full.',
+            kept_recent_shifts=kept_shifts,
+            note=f'Routine correspondence older than the last {kept_shifts} shift(s) was summarized in archived_correspondence; all opening files, signed operational/financial receipts, and the most recent shift(s) remain in full.',
         )
         return kept, digest_rows or None, meta
 
@@ -3199,12 +3204,9 @@ class Ledger:
 
     @staticmethod
     def _order_packet_for_cache(packet):
-        """Order packet keys as [shared static -> desk static -> append-only receipts -> dynamic tail] for KV cache reuse."""
+        """Order packet keys as [shared static -> team static -> desk static -> append-only receipts -> dynamic tail] for KV cache reuse."""
         ordered = {}
-        for key in PACKET_SHARED_STATIC_KEYS:
-            if key in packet:
-                ordered[key] = packet[key]
-        for key in PACKET_DESK_STATIC_KEYS:
+        for key in (*PACKET_SHARED_STATIC_KEYS, *PACKET_TEAM_STATIC_KEYS, *PACKET_DESK_STATIC_KEYS):
             if key in packet:
                 ordered[key] = packet[key]
         if 'receipts' in packet:
