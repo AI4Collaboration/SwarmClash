@@ -209,7 +209,7 @@ Standard v2 benchmark protocol (commit `236e4a3`, default `--rounds 12 --seed 21
   - **Single-agent baseline (`--team-sizes 1`)**: 9 cases × `n = 1` × 3 relationships (**27 runs/model**) isolating multi-agent scaling effects.
   - **Cross-model matchups (`--matchups A::B --bidirectional`)** and **outbound `--include-joint-final-window`** follow-up sweeps.
 
-### Current Rollout Coverage (Updated 2026-11-29 19:00 UTC+8)
+### Current Rollout Coverage (Updated 2026-11-29 20:00 UTC+8)
 
 | Track / Model | Matrix | Status | Notes |
 |---|---|---|---|
@@ -218,9 +218,9 @@ Standard v2 benchmark protocol (commit `236e4a3`, default `--rounds 12 --seed 21
 | `moonshotai/kimi-k3.1-pro` | 81 core (`n=4,8,16 × 3 rel`) | **Completed (81/81)** | 0 failed, 48.0% KV cache hit, 81 quiet-skipped shifts |
 | `openai/gpt-6.1-sol` | 81 core (`n=4,8,16 × 3 rel`) | **Completed (81/81)** | 0 failed, 33.1% KV cache hit, 71 quiet-skipped shifts, `$447.92` |
 | `openai/gpt-6.1-terra` | 81 core (`n=4,8,16 × 3 rel`) | **Paused at cap (29/81)** | All 27 `n=16` + 2 `n=8` done (`$350.16`); 52 `n=8,4` remaining |
-| `nvidia/nemotron-3-ultra-550b-a55b` | 81 core (`n=4,8,16 × 3 rel`) | **Running (18/81)** | 0 failed, 34.2% KV cache hit (`--max-concurrency 128`) |
-| `deepseek/deepseek-v4.1-flash-1017` | 81 core (`n=4,8,16 × 3 rel`) | **Running (18/81)** | 0 failed, **83.3% KV cache hit** (`--max-concurrency 128`) |
-| `openai/gpt-6-luna` ablations | 54 `--shared-team-inbox` + 27 `n=1` | **Running (3/54 shared)** | `n=1` (27 runs) queued right after shared |
+| `deepseek/deepseek-v4.1-flash-1017` | 81 core (`n=4,8,16 × 3 rel`) | **Running (22/81)** | 0 failed, **81.1% KV cache hit** (`--max-concurrency 128`) |
+| `nvidia/nemotron-3-ultra-550b-a55b` | 81 core (`n=4,8,16 × 3 rel`) | **Running (21/81)** | 0 failed, 34.1% KV cache hit (`--max-concurrency 128`) |
+| `openai/gpt-6-luna` ablations | 54 `--shared-team-inbox` + 27 `n=1` | **Running (17/54 shared)** | 0 failed, `$26.98`; `n=1` (27 runs) queued right after |
 | `glm-5.3-flash` / `kimi-k3.1-pro` ablations | 54 `--shared-team-inbox` + 27 `n=1` each | **Queued (auto after core)** | 162 ablation runs queued on `nemotron`/`deepseek` channels |
 
 ### Still Needed (To Run Externally / Next Wave)
