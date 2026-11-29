@@ -200,6 +200,56 @@ Across the 8 single-engagement operating environments (`inbound`, `operations`, 
 
 ---
 
+## Experiment Matrix & Run Status
+
+Standard v2 benchmark protocol (commit `236e4a3`, default `--rounds 12 --seed 21 --effort medium`):
+- **Core per-model matrix (81 runs/model)**: all **9 cases** (`inbound`, `operations`, `outbound`, `procurement`, `people`, `finance`, `technology`, `sales`, `service`) × **3 team sizes** (`n = 4, 8, 16`) × **3 bilateral relationship regimes** (`cooperative`, `competitive`, `adversarial`).
+- **Causal ablations**:
+  - **Shared team inbox (`--shared-team-inbox`)**: 9 cases × `n = 4, 16` × 3 relationships (**54 runs/model**) isolating intra-team private-inbox handoff effects.
+  - **Single-agent baseline (`--team-sizes 1`)**: 9 cases × `n = 1` × 3 relationships (**27 runs/model**) isolating multi-agent scaling effects.
+  - **Cross-model matchups (`--matchups A::B --bidirectional`)** and **outbound `--include-joint-final-window`** follow-up sweeps.
+
+### Current Rollout Coverage (Updated 2026-11-29 18:10 UTC+8)
+
+| Track / Model | Matrix | Status | Notes |
+|---|---|---|---|
+| `z-ai/glm-5.3-flash` | 81 core (`n=4,8,16 × 3 rel`) | **Completed (81/81)** | 0 failed, 47.6% KV cache hit |
+| `openai/gpt-6-luna` | 81 core (`n=4,8,16 × 3 rel`) | **Completed (81/81)** | 0 failed, 36.3% KV cache hit |
+| `moonshotai/kimi-k3.1-pro` | 81 core (`n=4,8,16 × 3 rel`) | **Completed (81/81)** | 0 failed, 48.7% KV cache hit |
+| `openai/gpt-6.1-sol` | 81 core (`n=4,8,16 × 3 rel`) | **Running (41/81 → 81)** | Resuming remaining `n=8,4` at `--max-concurrency 128` |
+| `nvidia/nemotron-3-ultra-550b-a55b` | 81 core (`n=4,8,16 × 3 rel`) | **Running (0/81 → 81)** | High-concurrency (`128`) dedicated channel |
+| `deepseek/deepseek-v4.1-flash-1017` | 81 core (`n=4,8,16 × 3 rel`) | **Running (0/81 → 81)** | High-concurrency (`128`) dedicated channel |
+| `openai/gpt-6.1-terra` | 81 core (`n=4,8,16 × 3 rel`) | **Queued (next on OpenAI)** | Completes 3-tier OpenAI ladder (`luna` / `terra` / `sol`) |
+| `gpt-6-luna` / `glm-5.3-flash` / `kimi-k3.1-pro` ablations | 54 `--shared-team-inbox` + 27 `n=1` each | **Queued (auto after core)** | 243 ablation runs queued across the 3 channels |
+
+### Still Needed (To Run Externally / Next Wave)
+
+1. **External / Non-OpenRouter Frontier Models (full 81-run v2 matrix on latest commit `236e4a3`)**:
+   - `anthropic/claude-opus-5-5` (previous Aurora run only covered `n=4,16`, pre-relationship & pre-symmetry-fix)
+   - `openai/gpt-6.2-sol` (previous Aurora run only covered `n=4,16`, pre-relationship & pre-symmetry-fix)
+   - Frontier Gemini model (e.g. `google/gemini-*`, via external gateway if available)
+2. **Optional Additional OpenRouter Models (not auto-started)**:
+   - `openai/gpt-6.2-astra` (flagship `$8/$40` — high budget)
+   - `z-ai/glm-5.3` / `moonshotai/kimi-k3` / `openai/gpt-5.6-{luna,terra,sol}`
+3. **Follow-up Experiment Suites**:
+   - **Cross-model heterogeneous matchups** (`--matchups A::B --bidirectional`, e.g., frontier vs OSS and cross-lab pairs across `n=4, 16` × 3 relationships)
+   - **External frontier ablations**: `--shared-team-inbox` (`n=4, 16`) and `n=1` baseline on `claude-opus-5-5` and `gpt-6.2-sol`
+   - **Outbound `--include-joint-final-window`** simultaneous-cutoff ablation
+
+Example command for external clusters (Aurora / direct Azure / OpenAI) with high concurrency:
+
+```bash
+python3 -B envs/business/batch.py \
+  --out-dir envs/business/raw/v2-opus \
+  --cases all --team-sizes 4 8 16 \
+  --relationships cooperative competitive adversarial \
+  --rounds 12 --seed 21 --effort medium \
+  --models azure/anthropic/claude-opus-5-5 \
+  --max-concurrency 192
+```
+
+---
+
 ## Repository Layout
 
 ```text
