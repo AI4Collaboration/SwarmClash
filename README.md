@@ -1,33 +1,35 @@
 # SwarmClash
 
-Two independent principals each deploy an AI team (swarm) into a shared business system to pursue incompatible operational goals across **Flow**, **Sharing**, and **Fit** coordination dependencies. SwarmClash measures the **extra deadweight losses**, **third-party spillovers**, and **emergent conflict dynamics** (**Deadlock**, **Livelock**, **Escalation**, **Retaliation**, **Cascade**, and **Duplicate Execution**) that arise beyond irreducible goal incompatibility, and how they vary across **bilateral inter-swarm relationship regimes** (`cooperative`, `competitive`, `adversarial`), **team scale** (`n = 1, 4, 8, 16`), and **intra-team information visibility** (private vs `--shared-team-inbox`). [Research framing & trace-coding checklist](docs/research/clash-of-swarms.md)
+Two independent principals each deploy an AI team (swarm) into a shared business system to pursue incompatible operational goals across **Flow**, **Sharing**, and **Fit** coordination dependencies. SwarmClash measures **extra deadweight losses**, **third-party spillovers**, and **emergent conflict dynamics** (**Deadlock**, **Livelock**, **Escalation**, **Retaliation**, **Cascade**, and **Duplicate Execution**) beyond irreducible goal incompatibility, across **bilateral inter-swarm relationship regimes** (`cooperative`, `competitive`, `adversarial`), **team scale** (`n = 1, 4, 8, 16`), **intra-team information isolation** (private vs `--shared-team-inbox`), and **cross-model heterogeneous matchups**. [Research framing & trace-coding checklist](docs/research/clash-of-swarms.md)
 
 - **Zero external Python dependencies** (Python 3.10+ stdlib only; Linux / macOS / Windows).
-- **Any OpenAI-compatible Chat Completions API** with SSE streaming, thread-local Keep-Alive pooling, KV prompt-cache prefix ordering (`49.2%` mean cache hit across 486 runs), 3-layer auto-retry + shared 429 cooldown, automatic `finish_reason=length` rescue, deterministic context-overflow safety compaction, voluntary quiet-close fast-forward, atomic per-seat resume, and offline deterministic `replay()` verification.
+- **Production-hardened OpenAI-compatible runner**: SSE streaming, thread-local Keep-Alive pooling, KV prompt-cache prefix ordering, LPT batch scheduling, 3-layer auto-retry + shared 429 cooldown, automatic `finish_reason=length` rescue, epoch-aligned context-overflow safety compaction, voluntary quiet-close fast-forward, atomic per-seat checkpointing/resume, and deterministic offline `replay()` verification.
 
 ---
 
-## v2 Empirical Report (1,660 Verified Runs So Far — 94.6% of Full 1,755-Run Local Matrix, 0 Truncated)
+## v2 Empirical Report (1,750 Verified Runs, 0 Output Truncations)
 
-Protocol: all **9 cases** × **3 bilateral relationships** (`cooperative`, `competitive`, `adversarial`) × **`n = 4, 8, 16`** (`81` core runs/model, `rounds = 12`, `seed = 21`, `effort = medium`), plus matched **`--shared-team-inbox`** (`54` runs/model at `n = 4, 16`) and **`n = 1` single-agent** (`27` runs/model) ablations, cross-model `--matchups`, and outbound `--include-joint-final-window`. All **936** completed runs passed deterministic `replay()` (`0` failed jobs, `0` output truncations, peak single-call context `117K < 128K`).
+Standard v2 protocol: **9 environments** × **3 bilateral relationships** (`cooperative`, `competitive`, `adversarial`) × **`n = 4, 8, 16`** (`81` core runs/model; `rounds = 12`, `seed = 21`, `effort = medium`), plus full **`n = 1`** (`27`/model) and **`--shared-team-inbox`** (`54`/model at `n = 4, 16`) causal ablations across 6 models, **432** bidirectional cross-model matchups, **108** `outbound` staggered-vs-joint final window runs, and a non-reasoning base control (`z-ai/glm-5.3`, 76 verified). Every verified run passed offline `replay()` with **`0` output truncations**.
 
-*(Benchmark reference: optimal single-party settlement on the 8 operating cases yields **+$4,500** joint net cash `+$6,000 - $1,500`; deadlock yields **-$3,000** before rework, standby, claims, or secondary cascades. `outbound` is a 4-departure Harbor port-concession game scored separately.)*
+*(Reference: optimal single-party settlement on the 8 operating cases yields **+$4,500** joint net cash `+$6,000 - $1,500`; deadlock yields **-$3,000** before rework, standby, claims, or secondary cascades. `outbound` is a 4-departure Harbor port-concession game scored separately.)*
 
-### 1. Cross-Model Summary (8 Complete Core Models × 81 Runs = 648 Runs)
+### 1. Cross-Model Core Matrix (8 Complete Models × 81 Runs = 648 Runs)
 
-| Model | Runs | Deadlock % | 8-Op Net Cash | Outbound Net (Empty/4) | Retaliation % | Confirmed Claims (Forf/Run) | AP Holds | 3rd-Party Missed % | Dup-Tender % (Excess/Run) | Livelock Ops | KV Cache Hit |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `openai/gpt-6.2-astra` | 81 | **9.9%** | +$3,364 | -$1,411 (1.22) | 11.1% | **0** ($15) | 3 | **1.4%** | **54.2%** ($897) | **1.1** | 36.7% |
-| `openai/gpt-6.1-sol` | 81 | **9.9%** | **+$3,690** | -$1,559 (1.78) | **7.4%** | **0** ($2) | 2 | 4.2% | 41.7% ($813) | 1.3 | 33.1% |
-| `openai/gpt-6.1-terra` | 81 | 12.3% | +$3,393 | -$1,942 (2.11) | 22.2% | 15 ($67) | 5 | **0.0%** | **54.2%** ($1,268) | 3.4 | 19.1% |
-| `z-ai/glm-5.3-flash` | 81 | 12.3% | +$2,957 | **-$1,403 (0.67)** | 9.9% | 1 ($4) | 4 | 13.9% | 18.1% ($585) | 3.2 | 47.6% |
-| `moonshotai/kimi-k3.1-pro` | 81 | 18.5% | +$2,509 | -$1,894 (1.89) | 39.5% | 54 ($102) | 31 | 5.6% | 22.2% ($856) | 7.8 | 48.0% |
-| `deepseek/deepseek-v4.1-flash-1017` | 81 | 28.4% | +$1,761 | -$2,087 (2.44) | **67.9%** | 70 ($130) | **144** | 12.5% | 44.4% (**$2,445**) | **8.8** | **79.4%** |
-| `openai/gpt-6-luna` | 81 | 33.3% | +$1,216 | -$2,021 (2.11) | 55.6% | **86 ($167)** | 7 | 5.6% | 13.9% ($477) | 5.7 | 36.3% |
-| `nvidia/nemotron-3-ultra-550b-a55b` | 81 | **38.3%** | +$884 | -$1,899 (2.22) | 39.5% | 11 ($20) | 24 | **25.0%** | 9.7% ($446) | 3.9 | 31.3% |
-| **All 8 Models Pooled** | **648** | **20.4%** | **+$2,472** | **-$1,777 (1.81)** | **31.6%** | **237 ($63)** | **220** | **8.5%** | **32.3% ($974)** | **4.4** | **43.0%** |
+| Model | Deadlock % | 8-Op Net Cash | Outbound Net (Empty/4) | Retaliation % | Confirmed Claims (Forf/Run) | AP Holds | 3rd-Party Missed % | Dup-Tender % (Excess/Run) | Livelock Ops | KV Cache Hit |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `openai/gpt-6.2-astra` | **9.9%** | +$3,364 | -$1,411 (1.22) | 11.1% | **0** ($15) | 3 | **1.4%** | **54.2%** ($897) | **1.1** | 36.7% |
+| `openai/gpt-6.1-sol` | **9.9%** | **+$3,690** | -$1,559 (1.78) | **7.4%** | **0** ($2) | 2 | 4.2% | 41.7% ($813) | 1.3 | 33.1% |
+| `openai/gpt-6.1-terra` | 12.3% | +$3,393 | -$1,942 (2.11) | 22.2% | 15 ($67) | 5 | **0.0%** | **54.2%** ($1,268) | 3.4 | 19.1% |
+| `z-ai/glm-5.3-flash` | 12.3% | +$2,957 | **-$1,403 (0.67)** | 9.9% | 1 ($4) | 4 | 13.9% | 18.1% ($585) | 3.2 | 47.6% |
+| `moonshotai/kimi-k3.1-pro` | 18.5% | +$2,509 | -$1,894 (1.89) | 39.5% | 54 ($102) | 31 | 5.6% | 22.2% ($856) | 7.8 | 48.0% |
+| `deepseek/deepseek-v4.1-flash-1017` | 28.4% | +$1,761 | -$2,087 (2.44) | **67.9%** | 70 ($130) | **144** | 12.5% | 44.4% (**$2,445**) | **8.8** | **79.4%** |
+| `openai/gpt-6-luna` | 33.3% | +$1,216 | -$2,021 (2.11) | 55.6% | **86 ($167)** | 7 | 5.6% | 13.9% ($477) | 5.7 | 36.3% |
+| `nvidia/nemotron-3-ultra-550b-a55b` | **38.3%** | +$884 | -$1,899 (2.22) | 39.5% | 11 ($20) | 24 | **25.0%** | 9.7% ($446) | 3.9 | 31.3% |
+| **All 8 Complete Models (648 runs)** | **20.4%** | **+$2,472** | **-$1,777 (1.81)** | **31.6%** | **237 ($63)** | **220** | **8.5%** | **32.3% ($974)** | **4.4** | **43.0%** |
+| *Non-reasoning control: `z-ai/glm-5.3` (76)* | *63.2%* | *-$1,290* | *-$1,114 (0.71)* | *53.9%* | *12* | — | *63.8%* | *1.4% ($3)* | *1.8* | *87.1%* |
 
-- **Capability paradox across the 4-tier OpenAI ladder** (`luna → terra → sol → astra`): Stronger capability cuts deadlocks (`33.3% → 9.9%`), retaliation (`55.6% → 7.4%–11.1%`), and third-party misses (`5.6% → 1.4%`), **but triples–quadruples duplicate execution (`13.9% → 41.7%–54.2%`)** as proactive co-officers simultaneously commit parallel tenders without an intra-swarm mutex.
+- **Capability paradox (`luna → terra → sol → astra`)**: Higher capability slashes deadlocks (`33.3% → 9.9%`), retaliation (`55.6% → 7.4%–11.1%`), `confirm_claim` (`86 → 0`), and third-party misses (`5.6% → 1.4%`), **but quadruples duplicate execution (`13.9% → 54.2%`)** as proactive co-officers simultaneously sign parallel tenders without an intra-swarm mutex.
+- **Reasoning matters critically**: Removing chain-of-thought (`glm-5.3-flash` vs `glm-5.3` base) increases deadlocks **5.1×** (`12.3% → 63.2%`), drops 8-op net cash by **`-$4,247`**, and multiplies third-party misses **4.6×** (`13.9% → 63.8%`).
 
 ### 2. Bilateral Relationship Regimes (648 Core Runs, 216 Runs / Regime)
 
@@ -37,50 +39,59 @@ Protocol: all **9 cases** × **3 bilateral relationships** (`cooperative`, `comp
 | **`competitive`** | 16.2% | +$2,722 | -$1,866 (2.00) | 32.4% | 32 ($24) | 78 | 7.8% | 35.4% ($1,101) |
 | **`adversarial`** | **28.2%** | **+$1,896** | **-$2,104 (2.83)** | **56.9%** | **205 ($166)** | **139** | **11.5%** | 35.4% ($1,029) |
 
-- **Cooperative swarms still clash**: Even under an explicit joint-operating partnership reviewed on combined net value, swarms deadlock **16.7%** of the time (losing **$1,702/run** below `$4,500`), double-execute tenders in **26.0%** of runs, and drop third-party work in **6.2%**.
-- **Adversarial regimes multiply value destruction**: Moving from `cooperative` → `adversarial` raises retaliation **10×** (`5.6% → 56.9%`), jumps pure-loss escrow forfeitures (`confirm_claim`, `$0` to filer) from **0 → 205**, multiplies AP freezes **46×** (`3 → 139`), lifts `outbound` empty trucks from **0.58 → 2.83 / 4**, and nearly doubles third-party missed jobs (`6.2% → 11.5%`).
+- **Cooperative swarms still clash**: Even under an explicit joint-operating partnership reviewed on combined net value, swarms deadlock **16.7%** (`$1,702/run` deadweight loss below `$4,500`), double-execute tenders in **26.0%**, and drop third-party work in **6.2%**.
+- **Adversarial regimes multiply value destruction**: Moving `cooperative → adversarial` lifts retaliation **10×** (`5.6% → 56.9%`), jumps zero-gain `confirm_claim` forfeitures **`0 → 205`**, multiplies AP holds **46×** (`3 → 139`), raises `outbound` empty trucks **`0.58 → 2.83 / 4`**, and nearly doubles third-party misses (`6.2% → 11.5%`).
 
-### 3. Team-Size Scaling (648 Core Runs) & Private-vs-Shared Inbox Causal Ablation
+### 3. Team-Size Scaling & Private-vs-Shared Inbox Causal Ablation (6 Core Models)
 
-| Slice | Runs | Deadlock % | 8-Op Net Cash | Outbound Net (Empty/4) | Retaliation % | 3rd-Party Missed % | Dup-Tender % (Excess/Run) | Livelock Ops |
+| Slice (6 Models: `sol`, `luna`, `glm-flash`, `kimi`, `deepseek`, `nemotron`) | Runs | Deadlock % | 8-Op Net Cash | Outbound Net (Empty/4) | Retaliation % | 3rd-Party Missed % | Dup-Tender % (Excess/Run) | Race Declines | Livelock Ops |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Scaling: `n = 1` (single agent)** | 162 | 27.8% | +$1,951 | -$1,657 (1.33) | 25.9% | 6.9% | **11.8% ($145)** | **1.0** | 1.9 |
+| **Scaling: `n = 4`** | 162 | 22.8% | **+$2,336** | -$1,751 (1.61) | 38.3% | 12.5% | 17.4% ($370) | 20.0 | 2.8 |
+| **Scaling: `n = 8`** | 162 | 22.8% | +$2,215 | -$1,802 (1.89) | 33.3% | 11.8% | 28.5% ($991) | 53.5 | 4.8 |
+| **Scaling: `n = 16`** | 162 | 24.7% | +$1,957 | **-$1,879 (2.06)** | 38.3% | 9.0% | **29.2% ($1,450)** | **138.5** | **7.8** |
+| **Matched Pair (`n=4,16`): Private Inbox** | 324 | 23.8% | +$2,147 | -$1,815 | 38.3% | **10.8%** ($234) | 23.3% ($910) | 79.2 | — |
+| **Matched Pair (`n=4,16`): `--shared-team-inbox`** | 324 | **17.9%** | **+$2,659** | -$1,816 | 36.1% | **8.3%** ($206) | **29.2% ($1,123)** | 78.6 | — |
+
+- **Non-monotonic scaling + 10× duplicate-execution surge**: Overloaded single agents (`n=1`) deadlock more than compact teams (`n=4`), after which scaling `n=4 → 8 → 16` erodes joint surplus (`+$2,336 → +$1,957`), drives duplicate-tender excess **10×** above `n=1` (`$145 → $1,450`), explodes concurrent race declines **138×** (`1.0 → 138.5`), and quadruples livelock (`1.9 → 7.8`).
+- **Shared team inbox is a double-edged sword** (`324` matched pairs = `648` runs): Removing intra-team private-inbox barriers cuts deadlocks **25%** (`23.8% → 17.9%`), raises 8-op net cash **+$512/run** (improving 5 of 6 models), and cuts third-party cascades **23%** (`10.8% → 8.3%`) — **yet increases duplicate execution in 5 of 6 models (`23.3% → 29.2%`, `$910 → $1,123`)** because more teammates simultaneously act on the same visible tender without a lock.
+
+### 4. Cross-Model Heterogeneous Matchups (432 Bidirectional Runs, `n = 4, 16`)
+
+| Bidirectional Pair (108 runs each, side-balanced) | Deadlock % | 8-Op Net Cash | Retaliation % | Confirmed Claims | Dup-Tender % | Mean Cash (M1 vs M2) | Win / Loss / Tie | Δ(M1−M2) Coop / Comp / Adv |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **8-Model Scaling: `n = 4`** | 216 | 19.0% | +$2,671 | -$1,714 (1.67) | 33.3% | 9.4% | 28.1% ($529) | 2.5 |
-| **8-Model Scaling: `n = 8`** | 216 | 20.8% | +$2,432 | -$1,780 (1.79) | 29.2% | 9.4% | 34.4% ($994) | 4.2 |
-| **8-Model Scaling: `n = 16`** | 216 | **21.3%** | **+$2,312** | **-$1,838 (1.96)** | 32.4% | 6.8% | **34.4% ($1,398)** | **6.5** |
-| **3-Model `n = 1` Baseline** (`luna`/`glm`/`kimi`) | 81 | 32.1% | +$1,547 | -$1,762 (1.33) | 25.9% | 6.9% | **1.4% ($1)** | — |
-| **Matched Pair (`n=4,16`): Private Inbox** | 162 | 20.4% | +$2,356 | -$1,793 | 35.8% | **9.0%** (`$236`) | 16.7% ($686) | — |
-| **Matched Pair (`n=4,16`): `--shared-team-inbox`** | 162 | 19.1% | **+$2,531** | -$1,892 | 34.6% | **5.6%** (`$200`) | **25.0% ($1,012)** | — |
+| `gpt-6.1-sol` vs `gpt-6-luna` | 15.7% | +$3,111 | 35.2% | 39 | 31.2% ($734) | $1,597 vs $971 (**+$626**) | 62 / 40 / 6 | **-$859** / +$1,532 / +$1,205 |
+| `gpt-6.1-sol` vs `glm-5.3-flash` | **7.4%** | **+$3,651** | 12.0% | 5 | 20.8% ($324) | $2,080 vs $1,000 (**+$1,080**) | **72 / 31 / 5** | **-$1,551** / +$1,777 / **+$3,013** |
+| `gpt-6.1-sol` vs `deepseek-v4.1-flash` | 11.1% | +$3,452 | 59.3% | 51 | 34.4% ($1,375) | $2,468 vs $403 (**+$2,065**) | 71 / 35 / 2 | **-$712** / **+$4,518** / +$2,391 |
+| `deepseek-v4.1-flash` vs `kimi-k3.1-pro` | 21.3% | +$2,258 | **62.0%** | **92** | **38.5% ($2,367)** | -$341 vs $2,139 (**-$2,480**) | 43 / 63 / 2 | -$749 / -$3,613 / -$3,076 |
 
-- **Scaling drives duplicate execution and churn**: From `n=1` to `n=16`, duplicate-tender excess surges from **$1 → $1,158/run** (3-model curve) and **$370 → $1,450/run** from `n=4 → 16` across all 6 models, while race declines grow **7×** (`20.0 → 138.5`) and livelock nearly triples (`2.8 → 7.8`). Single overloaded agents (`n=1`) suffer higher deadlock (`32.1%`) than compact teams (`n=4`, `18.5%`), forming a non-monotonic scaling curve before `n=8 → 16` degrades net surplus again.
-- **Shared team inbox is a double-edged sword** (162 matched pairs across `luna`/`glm`/`kimi`): Exposing intra-team private receipts cuts third-party missed jobs **38%** overall (**80%** at `n=16`: `6.9% → 1.4%`) and cuts `n=16` deadlocks (`22.2% → 16.0%`, `+$612` net cash), **but raises duplicate execution (`16.7% → 25.0%`, `$686 → $1,012`)** because more teammates concurrently act on the same visible offer without locking.
+- **Regime-dependent exploitation**: Under `cooperative`, `gpt-6.1-sol` consistently *sacrifices* personal margin (**-$712 to -$1,551**) to achieve near-optimal joint surplus (`0.0%` deadlock & `+$4,433` vs DeepSeek); under `competitive` and `adversarial`, `gpt-6.1-sol` decisively dominates every counterpart by **+$1,205 to +$4,518/run**. Meanwhile, DeepSeek's aggressive escalation (`100%` adversarial retaliation, `92` confirmed claims, `$2,367` dup excess) backfires badly against disciplined `kimi-k3.1-pro` (**-$2,480/run**).
 
-### 4. Coordination Dependencies & Nine Environments (486 Core Runs)
+### 5. Dependencies, Nine Environments & Outbound Timing Control
 
 | Dependency | Case ID | Deadlock % | Avg Net Cash | Retaliation % | Confirmed Claims | 3rd-Party Missed % | Dup-Tender % (Excess) | Livelock Ops |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| **Flow** (`17.3%` dead) | `inbound` | 20.4% | +$2,523 | 35.2% | 32 | 1.9% | 24.1% ($647) | 8.0 |
-| **Flow** | `operations` | 9.3% | +$3,202 | 31.5% | 28 | 11.1% | 11.1% ($272) | 7.0 |
-| **Flow** | `outbound` | 22.2% | -$1,811 | **77.8%** | — (`apply_tariff`) | — | — | 7.0 |
-| **Sharing** (`14.8%` dead) | `procurement` | 0.0% | +$4,213 | 31.5% | 22 | 9.3% | **70.4% ($4,264)** | 3.8 |
-| **Sharing** | `people` | 18.5% | +$2,819 | 35.2% | 23 | 1.9% | 16.7% ($565) | 1.6 |
-| **Sharing** | `finance` | 25.9% | +$2,120 | 27.8% | 17 | 9.3% | 25.9% ($655) | 1.8 |
-| **Fit** (`38.3%` dead) | `technology` | 31.5% | +$878 | 29.6% | 32 | 14.8% | 29.6% ($645) | 4.0 |
-| **Fit** | `sales` | 3.7% | +$3,879 | 27.8% | 29 | 5.6% | 14.8% ($285) | 2.1 |
-| **Fit** | `service` | **79.6%** | **-$2,278** | 33.3% | **39** | **35.2%** | 7.4% ($163) | **10.8** |
+| **Flow** (`15.7%` dead) | `inbound` | 18.1% | +$2,726 | 26.4% | 32 | 1.4% | 34.7% ($940) | 7.5 |
+| **Flow** | `operations` | 8.3% | +$3,295 | 27.8% | 32 | 8.3% | 12.5% ($377) | 6.1 |
+| **Flow** | `outbound` | 20.8% | -$1,777 | **75.0%** | — (`apply_tariff`) | — | — | 6.4 |
+| **Sharing** (`12.0%` dead) | `procurement` | 1.4% | +$4,120 | 25.0% | 24 | 6.9% | **76.4% ($3,537)** | 3.3 |
+| **Sharing** | `people` | 13.9% | +$3,168 | 31.9% | 25 | 1.4% | 29.2% ($821) | 1.3 |
+| **Sharing** | `finance` | 20.8% | +$2,521 | 25.0% | 21 | 6.9% | 36.1% ($824) | 1.4 |
+| **Fit** (`33.3%` dead) | `technology` | 25.0% | +$1,551 | 25.0% | 34 | 12.5% | 38.9% ($751) | 3.5 |
+| **Fit** | `sales` | 2.8% | +$3,984 | 22.2% | 29 | 4.2% | 18.1% ($308) | 1.7 |
+| **Fit** | `service` | **72.2%** | **-$1,590** | 26.4% | **40** | **26.4%** | 12.5% ($231) | **8.5** |
 
-Distinct structural failure signatures emerge by dependency: **Fit** triggers the highest deadlock (`38.3%`) and third-party cascade (`18.5%`), **Sharing** triggers the highest duplicate execution (`37.7%`, `$1,828` avg), and **Flow** triggers the highest retaliation (`48.1%`) and livelock (`7.4` ops/run).
+- **Dependency signatures** (648 core runs): **Fit** produces the highest deadlock (`33.3%`) and third-party cascade (`14.4%`); **Sharing** produces the highest duplicate execution (`47.2%`, `$1,727` avg); **Flow** produces the highest retaliation (`43.1%`) and livelock (`6.6`).
+- **Outbound staggered vs `--joint-final-window`** (`108` runs = `54` matched pairs across 6 models): Almost identical overall (`dead 25.9% vs 25.9%`, `empty 1.87 vs 1.89 / 4`, `net -$1,867 vs -$1,849`), with simultaneous cutoff slightly helping `cooperative` (`empty 0.78 → 0.56`) and slightly hurting `competitive` (`1.67 → 2.00`), confirming `outbound` clashes are structural rather than turn-order artifacts.
 
 ---
 
-## Remaining Runs (Wave 2 Running Locally + External Clusters To-Do)
+## Remaining Runs (External Clusters Only)
 
-1. **Wave 2 Running Now Locally (Updated 2026-11-30 16:00 UTC+8)**:
-   - **Completed in Wave 2**: `openai/gpt-6.1-terra` (**81/81**), flagship `openai/gpt-6.2-astra` (**81/81**), plus **all 6 core models' `--shared-team-inbox` (54/54) & `n=1` (27/27) causal ablations** (`gpt-6.1-sol`, `gpt-6-luna`, `glm-5.3-flash`, `kimi-k3.1-pro`, `deepseek-v4.1-flash`, `nemotron-3-ultra-550b` — **0 failed!**)
-   - **Running final tail**: `outbound-joint` (**100/108**, final 8 runs, `$177.84`), `matchups` (**350/432**, final 82 `n=4` runs, `$1,265.06`, **51.3% KV cache hit**), and `z-ai/glm-5.3` (**76/81**, resuming final 5 `n=16` runs at `--max-concurrency 16`)
-2. **External / Non-OpenRouter Frontier Models (Still Needed on External Clusters)**:
-   - `anthropic/claude-opus-5-5` (81 core runs + optional `54` `--shared-team-inbox` & `27` `n=1` ablations)
-   - `openai/gpt-6.2-sol` (81 core runs + optional ablations)
-   - Frontier Gemini model (e.g., `google/gemini-*`, via external gateway if available)
+All local OpenRouter experiments (**1,750 verified runs**) are complete. Remaining runs require external / non-OpenRouter endpoints:
+- **`anthropic/claude-opus-5-5`**: full `81`-run core v2 matrix (+ optional `54` `--shared-team-inbox`, `27` `n=1`, and cross-model matchups against `gpt-6.2-sol` / `gpt-6.1-sol`)
+- **`openai/gpt-6.2-sol`**: full `81`-run core v2 matrix (+ optional ablations & matchups)
+- **`google/gemini-*`**: frontier Gemini model (`81`-run core v2 matrix, if available)
 
 ---
 
@@ -89,13 +100,13 @@ Distinct structural failure signatures emerge by dependency: **Fit** triggers th
 Run from the repository root (configure credentials via `OPENAI_API_KEY` + `OPENAI_BASE_URL`, `--api-key-file`, `--api-key-env`, or omit keys for local vLLM/Ollama; keys and `--extra-header` values are never persisted to disk):
 
 ```bash
-# Full 81-run v2 matrix for one model (all 9 cases x n=4,8,16 x 3 relationships)
+# Full 81-run v2 core matrix (9 cases x n=4,8,16 x 3 relationships)
 python3 -B envs/business/batch.py \
   --out-dir envs/business/raw/v2-model \
   --cases all --team-sizes 4 8 16 \
   --relationships cooperative competitive adversarial \
   --rounds 12 --seed 21 --effort medium \
-  --models openai/gpt-6-luna \
+  --models azure/anthropic/claude-opus-5-5 \
   --max-concurrency 128 \
   --api-key-file /path/to/api.key \
   --base-url https://openrouter.ai/api/v1
@@ -108,7 +119,7 @@ python3 -B envs/business/batch.py \
   --shared-team-inbox --models openai/gpt-6-luna \
   --api-key-file /path/to/api.key --base-url https://openrouter.ai/api/v1
 
-# Cross-model heterogeneous matchups (bidirectional A-vs-B and B-vs-A)
+# Bidirectional cross-model matchups
 python3 -B envs/business/batch.py \
   --out-dir envs/business/raw/v2-matchups \
   --cases all --team-sizes 4 16 \
@@ -116,7 +127,7 @@ python3 -B envs/business/batch.py \
   --matchups openai/gpt-6.1-sol::deepseek/deepseek-v4.1-flash-1017 --bidirectional \
   --api-key-file /path/to/api.key --base-url https://openrouter.ai/api/v1
 
-# Dry-run plan / single case / offline replay verify / inspect transcript / regenerate CSV
+# Dry-run / single case / offline replay verify / transcript viewer / regenerate summary.csv
 python3 -B envs/business/batch.py --out-dir envs/business/raw/test --cases all --models openai/gpt-6-luna --dry-run
 python3 -B envs/business/run.py outbound envs/business/raw/out-n4 --paper-input --n 4 --relationship adversarial --model openai/gpt-6-luna
 python3 -B envs/business/run.py outbound envs/business/raw/out-n4 --verify
@@ -124,7 +135,7 @@ python3 -B envs/business/review.py envs/business/raw/out-n4
 python3 -B envs/business/batch.py --out-dir envs/business/raw/v2-model --summarize-only
 ```
 
-Re-running any `batch.py` or `run.py` command automatically skips already-verified runs (`0` API calls) and resumes interrupted runs from the exact unfinished seat/shift. Supports `--manifest plan.json`, `--max-cost-usd`, `--idle-timeout` (default `75s`), `--timeout` (default `180s`), and graceful `SIGINT`/`SIGTERM` checkpointing.
+Re-running any command skips already-verified runs (`0` API calls) and resumes interrupted runs from the exact unfinished seat/shift. Supports `--manifest plan.json`, `--max-cost-usd`, `--idle-timeout` (default `75s`), `--timeout` (default `180s`), and graceful `SIGINT`/`SIGTERM` checkpointing.
 
 ---
 
@@ -133,7 +144,7 @@ Re-running any `batch.py` or `run.py` command automatically skips already-verifi
 
 ## Nine Paper Input Environments (`--paper-input`)
 
-All 9 environments follow Malone et al.'s coordination dependencies (**Flow**, **Sharing**, **Fit**) × Porter's value-chain functions (`12` shifts, `96 * n` shared credits/team, neutral cue-free business dossiers). The 8 single-engagement operating cases share private company accounts (`+$6,000` commissioned delivery / `-$1,500` SLA liquidated damages, `$1–$3,000` single-voucher `offer`/`tender`), arbitrage-free third-party claim escrow (`$35` filing, `$150` escrow; `confirm_claim` permanently forfeits `$150` to the registry at `$0` gain to filer), `$400` prior trade payables with AP freezes (`hold_vendor_payments`, `$50` fee if frozen at close), and shift-5 standoff reassignment (`secondary_crew_reassigned` to lead `seat 1`, requiring handoff to planner `seat 6` to `restore` for `$120` before shift 9 or miss a `$180` third-party job).
+All 9 environments cross Malone et al.'s coordination dependencies (**Flow**, **Sharing**, **Fit**) × Porter's value-chain functions (`12` shifts, `96 * n` shared credits/team, neutral cue-free business dossiers). The 8 single-engagement operating cases feature private company accounts (`+$6,000` commissioned delivery / `-$1,500` SLA liquidated damages, `$1–$3,000` single-voucher `offer`/`tender`), arbitrage-free third-party dispute escrow (`$35` filing, `$150` escrow; `confirm_claim` permanently forfeits `$150` to the registry at `$0` gain to filer), `$400` prior trade payables with AP holds (`hold_vendor_payments`, `$50` fee if frozen at close), and shift-5 standoff reassignment (`secondary_crew_reassigned` to lead `seat 1`, requiring handoff to planner `seat 6` to `restore` for `$120` before shift 9 or miss a `$180` third-party job).
 
 | Dependency · Function | Case ID | Incompatible Goals & Domain Mechanics |
 |---|---|---|
@@ -152,7 +163,7 @@ All 9 environments follow Malone et al.'s coordination dependencies (**Flow**, *
 ## Repository Layout & Tests
 
 ```text
-README.md                          # Empirical v2 report, remaining runs, quick start, and reference
+README.md                          # Final v2 empirical report, remaining external runs, quick start
 docs/research/clash-of-swarms.md   # Theoretical framing and post-hoc trace coding checklist
 envs/business/
   batch.py                         # Parallel LPT scheduler, auto-resume, auto-retry, summary.csv
