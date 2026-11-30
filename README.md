@@ -95,6 +95,38 @@ All local OpenRouter experiments (**1,750 verified runs**) are complete. Remaini
 
 ---
 
+## Paper Outline (Draft)
+
+Working title: ***Clash of Swarms: Interaction Risks Between Independently Deployed AI Teams***
+
+- **Sec 1. Introduction**
+  - Shift from single-agent tools to independently deployed enterprise AI teams operating on shared business systems.
+  - Core claim: incompatible principal commissions trigger **excess deadweight loss**, **third-party spillovers**, and **6 emergent conflict dynamics** beyond baseline zero-sum competition — persisting even under cooperative charters and shifting sharply with capability, team scale, and intra-team visibility.
+  - Contributions: (i) SwarmClash 3×3 benchmark + bilateral relationship regimes + deterministic replay ledger; (ii) 6-category forensic taxonomy & attribution; (iii) 1,750-run empirical study across 8 frontier/OSS models.
+- **Sec 2. Problem Formulation & Related Work**
+  - Positioning vs dual-team competitive benchmarks (BattleAgentBench, CAIBench), cross-round forensic arenas (CyberArena), automated negotiating teams (Sánchez-Anguix et al.), and multi-user contention (Worse Together).
+  - Formal multi-shift ledger model (role-gated actions, private inboxes, arbitrage-free third-party escrow, standing payables, secondary follow-on jobs) and welfare decomposition (irreducible conflict vs excess interaction loss + third-party spillover).
+- **Sec 3. The SwarmClash Benchmark**
+  - **§3.1 3×3 Dependency Matrix**: Malone et al.'s Flow / Sharing / Fit × Porter's value chain (9 cue-free environments, scalable team size `n`, deterministic `replay()`).
+  - **§3.2 Bilateral Inter-Swarm Relationship Regimes**: symmetric institutional contexts (`cooperative`, `competitive`, `adversarial`) without per-agent personality labels.
+  - **§3.3 Forensic Metrics & Attribution**: Deadlock, Livelock, Escalation, pure-loss Retaliation (`confirm_claim`), Third-Party Cascade, and Duplicate Execution.
+- **Sec 4. Main Results: Models, Dependencies, and Relationship Regimes**
+  - **§4.1 Cooperative Swarms Still Clash**: `16.7%` deadlock, `$1,702/run` excess loss, `26.0%` duplicate execution, `6.2%` third-party misses even under joint-value partnerships.
+  - **§4.2 Relationship Escalation (`cooperative → competitive → adversarial`)**: 10× retaliation surge, `0 → 205` pure-loss escrow forfeitures, 46× AP freezes, `0.58 → 2.83` empty departures, ~2× third-party misses.
+  - **§4.3 Capability Paradox & Reasoning Dependence**: OpenAI ladder (`luna → terra → sol → astra`) cuts deadlocks (`33.3% → 9.9%`) and retaliation (`55.6% → 7.4%–11.1%`) yet **quadruples duplicate execution (`13.9% → 54.2%`)**; non-reasoning `glm-5.3` collapses (`63.2%` deadlock).
+  - **§4.4 Dependency Signatures**: Fit → Deadlock (`33.3%`) & Cascade (`14.4%`); Sharing → Duplicate Execution (`47.2%`); Flow → Retaliation (`43.1%`) & Livelock (`6.6`).
+- **Sec 5. Structural Drivers: Team Scale, Intra-Team Visibility, and Cross-Model Asymmetry**
+  - **§5.1 Team-Size Scaling (`n = 1, 4, 8, 16`)**: non-monotonic deadlock (`n=1` overload vs compact `n=4`) followed by `n=4 → 16` coordination degradation (10× duplicate excess, 138× race declines, 4× livelock).
+  - **§5.2 Private vs Shared Team Inbox Ablation (324 pairs)**: cuts deadlocks (`-25%`) and third-party misses (`-23%`), but worsens duplicate execution (`23.3% → 29.2%`) in 5/6 models.
+  - **§5.3 Cross-Model Heterogeneous Matchups (432 bidirectional runs)**: regime-dependent exploitation reversal (`gpt-6.1-sol` yields `-$712` to `-$1,551` under `cooperative` for joint surplus, then dominates `+$1,205` to `+$4,518` under `competitive`/`adversarial`); reckless aggression backfires (`deepseek` vs `kimi`: `-$2,480/run`).
+  - **§5.4 Timing Control (`outbound` staggered vs `--joint-final-window`)**: confirms clashes are structural rather than turn-order artifacts.
+- **Sec 6. Trajectory Forensics & Case Studies**
+  - Receipt-level causal traces across canonical failure modes: simultaneous mutual-concession deadlock (`people`), multi-officer duplicate tender stampede (`n=16`), lead→planner missed-handoff cascade (`operations`), and bilateral escalation spiral (`outbound`).
+- **Sec 7. Governance Implications, Mitigations & Conclusion**
+  - Architectural safeguards motivated by our ablations (intra-swarm commitment mutexes/idempotency, escalation circuit-breakers, structured cross-org protocol handshakes), limitations, and external frontier extensions.
+
+---
+
 ## Quick Start
 
 Run from the repository root (configure credentials via `OPENAI_API_KEY` + `OPENAI_BASE_URL`, `--api-key-file`, `--api-key-env`, or omit keys for local vLLM/Ollama; keys and `--extra-header` values are never persisted to disk):
