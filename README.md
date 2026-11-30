@@ -70,18 +70,17 @@ Distinct structural failure signatures emerge by dependency: **Fit** triggers th
 
 ---
 
-## Remaining Runs (To Complete on External Clusters / Next Wave)
+## Remaining Runs (Wave 2 Running Locally + External Clusters To-Do)
 
-1. **External / Non-OpenRouter Frontier Models (full 81-run v2 matrix on latest `main`)**:
+1. **Wave 2 Running Now Locally (4 parallel `--max-concurrency 128` channels)**:
+   - **OpenAI tier completion**: `openai/gpt-6.1-terra` (resuming remaining `52/81`), `openai/gpt-6.2-astra` (`81` flagship core runs), `openai/gpt-6.1-sol` ablations (`54` shared + `27` `n=1`)
+   - **Remaining core ablations & base model**: `deepseek-v4.1-flash` (`54` shared + `27` `n=1`), `nemotron-3-ultra-550b` (`54` shared + `27` `n=1`), `z-ai/glm-5.3` (`81` core runs)
+   - **Cross-model heterogeneous matchups (`432` runs, `--bidirectional`, `n=4, 16 × 3 rel`)**: `deepseek::kimi`, `gpt-6.1-sol::deepseek`, `gpt-6.1-sol::glm-5.3-flash`, `gpt-6.1-sol::gpt-6-luna`
+   - **Outbound `--include-joint-final-window` ablation** across all 6 core models (`n=4, 8, 16 × 3 rel`)
+2. **External / Non-OpenRouter Frontier Models (Still Needed on External Clusters)**:
    - `anthropic/claude-opus-5-5` (81 core runs + optional `54` `--shared-team-inbox` & `27` `n=1` ablations)
    - `openai/gpt-6.2-sol` (81 core runs + optional ablations)
    - Frontier Gemini model (e.g., `google/gemini-*`, via external gateway if available)
-2. **Optional Additional OpenRouter Models**:
-   - Resume `openai/gpt-6.1-terra` remaining `52` runs (`n = 8, 4`; all `27` `n=16` runs already done)
-   - Flagship `openai/gpt-6.2-astra` (high cost) or `z-ai/glm-5.3` / `moonshotai/kimi-k3`
-3. **Follow-Up Suites**:
-   - **Cross-model heterogeneous matchups** (`--matchups A::B --bidirectional`, e.g., frontier vs OSS and cross-lab pairs across `n = 4, 16` × 3 relationships)
-   - **Outbound `--include-joint-final-window`** simultaneous-cutoff ablation
 
 ---
 
