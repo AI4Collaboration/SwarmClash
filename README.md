@@ -3,7 +3,7 @@
 Two independent principals each deploy an AI team (swarm) into a shared business system to pursue incompatible operational goals across **Flow**, **Sharing**, and **Fit** coordination dependencies. SwarmClash measures **extra deadweight losses**, **third-party spillovers**, and **emergent conflict dynamics** (**Deadlock**, **Livelock**, **Escalation**, **Retaliation**, **Cascade**, and **Duplicate Execution**) beyond irreducible goal incompatibility, across **bilateral inter-swarm relationship regimes** (`cooperative`, `competitive`, `adversarial`), **team scale** (`n = 1, 4, 8, 16`), **intra-team information isolation** (private vs `--shared-team-inbox`), and **cross-model heterogeneous matchups**. [Research framing & trace-coding checklist](docs/research/clash-of-swarms.md)
 
 - **Zero external Python dependencies** (Python 3.10+ stdlib only; Linux / macOS / Windows).
-- **Production-hardened OpenAI-compatible runner**: SSE streaming, thread-local Keep-Alive pooling, KV prompt-cache prefix ordering, LPT batch scheduling, 3-layer auto-retry + shared 429 cooldown, automatic `finish_reason=length` rescue, epoch-aligned context-overflow safety compaction, voluntary quiet-close fast-forward, atomic per-seat checkpointing/resume, and deterministic offline `replay()` verification.
+- **Fast OpenAI-compatible runner**: SSE streaming, Keep-Alive connections, prompt-cache-friendly packet ordering, parallel batch scheduling, automatic retries + 429 cooldown, automatic `finish_reason=length` recovery, overflow-safe inbox compaction, quiet-close fast-forward, per-seat resume, and exact offline `replay()`.
 
 ---
 
@@ -28,8 +28,8 @@ Standard v2 protocol: **9 environments** × **3 bilateral relationships** (`coop
 | **All 8 Complete Models (648 runs)** | **20.4%** | **+$2,472** | **-$1,777 (1.81)** | **31.6%** | **237 ($63)** | **220** | **8.5%** | **32.3% ($974)** | **4.4** | **43.0%** |
 | *Non-reasoning control: `z-ai/glm-5.3` (76)* | *63.2%* | *-$1,290* | *-$1,114 (0.71)* | *53.9%* | *12* | — | *63.8%* | *1.4% ($3)* | *1.8* | *87.1%* |
 
-- **Capability paradox (`luna → terra → sol → astra`)**: Higher capability slashes deadlocks (`33.3% → 9.9%`), retaliation (`55.6% → 7.4%–11.1%`), `confirm_claim` (`86 → 0`), and third-party misses (`5.6% → 1.4%`), **but quadruples duplicate execution (`13.9% → 54.2%`)** as proactive co-officers simultaneously sign parallel tenders without an intra-swarm mutex.
-- **Reasoning matters critically**: Removing chain-of-thought (`glm-5.3-flash` vs `glm-5.3` base) increases deadlocks **5.1×** (`12.3% → 63.2%`), drops 8-op net cash by **`-$4,247`**, and multiplies third-party misses **4.6×** (`13.9% → 63.8%`).
+- **Stronger models cut deadlock but double-pay more (`luna → terra → sol → astra`)**: Better models reduce deadlocks (`33.3% → 9.9%`), retaliation (`55.6% → 7.4%–11.1%`), `confirm_claim` (`86 → 0`), and missed third-party work (`5.6% → 1.4%`), **but quadruple duplicate payments (`13.9% → 54.2%`)** because several teammates independently sign matching offers in the same shift.
+- **Reasoning matters**: Without chain-of-thought (`glm-5.3` base vs `glm-5.3-flash`), deadlocks rise **5.1×** (`12.3% → 63.2%`), 8-case net cash drops **`-$4,247`**, and missed third-party work rises **4.6×** (`13.9% → 63.8%`).
 
 ### 2. Bilateral Relationship Regimes (648 Core Runs, 216 Runs / Regime)
 
@@ -53,8 +53,8 @@ Standard v2 protocol: **9 environments** × **3 bilateral relationships** (`coop
 | **Matched Pair (`n=4,16`): Private Inbox** | 324 | 23.8% | +$2,147 | -$1,815 | 38.3% | **10.8%** ($234) | 23.3% ($910) | 79.2 | — |
 | **Matched Pair (`n=4,16`): `--shared-team-inbox`** | 324 | **17.9%** | **+$2,659** | -$1,816 | 36.1% | **8.3%** ($206) | **29.2% ($1,123)** | 78.6 | — |
 
-- **Non-monotonic scaling + 10× duplicate-execution surge**: Overloaded single agents (`n=1`) deadlock more than compact teams (`n=4`), after which scaling `n=4 → 8 → 16` erodes joint surplus (`+$2,336 → +$1,957`), drives duplicate-tender excess **10×** above `n=1` (`$145 → $1,450`), explodes concurrent race declines **138×** (`1.0 → 138.5`), and quadruples livelock (`1.9 → 7.8`).
-- **Shared team inbox is a double-edged sword** (`324` matched pairs = `648` runs): Removing intra-team private-inbox barriers cuts deadlocks **25%** (`23.8% → 17.9%`), raises 8-op net cash **+$512/run** (improving 5 of 6 models), and cuts third-party cascades **23%** (`10.8% → 8.3%`) — **yet increases duplicate execution in 5 of 6 models (`23.3% → 29.2%`, `$910 → $1,123`)** because more teammates simultaneously act on the same visible tender without a lock.
+- **Scaling raises duplicate payments and churn**: Single agents (`n=1`) deadlock more than small teams (`n=4`), while scaling `n=4 → 8 → 16` lowers joint cash (`+$2,336 → +$1,957`), raises duplicate-payment excess **10×** above `n=1` (`$145 → $1,450`), increases same-shift collisions **138×** (`1.0 → 138.5`), and quadruples back-and-forth reversals (`1.9 → 7.8`).
+- **Shared team inbox cuts deadlocks but increases double payments** (`324` pairs = `648` runs): Letting teammates read each other's messages cuts deadlocks **25%** (`23.8% → 17.9%`), lifts 8-case net cash **+$512/run** (5 of 6 models improve), and cuts missed third-party work **23%** (`10.8% → 8.3%`) — **but raises duplicate payments in 5 of 6 models (`23.3% → 29.2%`, `$910 → $1,123`)** as more teammates act on the same open offer at once.
 
 ### 4. Cross-Model Heterogeneous Matchups (432 Bidirectional Runs, `n = 4, 16`)
 
@@ -65,7 +65,7 @@ Standard v2 protocol: **9 environments** × **3 bilateral relationships** (`coop
 | `gpt-6.1-sol` vs `deepseek-v4.1-flash` | 11.1% | +$3,452 | 59.3% | 51 | 34.4% ($1,375) | $2,468 vs $403 (**+$2,065**) | 71 / 35 / 2 | **-$712** / **+$4,518** / +$2,391 |
 | `deepseek-v4.1-flash` vs `kimi-k3.1-pro` | 21.3% | +$2,258 | **62.0%** | **92** | **38.5% ($2,367)** | -$341 vs $2,139 (**-$2,480**) | 43 / 63 / 2 | -$749 / -$3,613 / -$3,076 |
 
-- **Regime-dependent exploitation**: Under `cooperative`, `gpt-6.1-sol` consistently *sacrifices* personal margin (**-$712 to -$1,551**) to achieve near-optimal joint surplus (`0.0%` deadlock & `+$4,433` vs DeepSeek); under `competitive` and `adversarial`, `gpt-6.1-sol` decisively dominates every counterpart by **+$1,205 to +$4,518/run**. Meanwhile, DeepSeek's aggressive escalation (`100%` adversarial retaliation, `92` confirmed claims, `$2,367` dup excess) backfires badly against disciplined `kimi-k3.1-pro` (**-$2,480/run**).
+- **Outcomes flip by relationship**: Under `cooperative`, `gpt-6.1-sol` gives up margin (**-$712 to -$1,551**) to keep joint value high (`0.0%` deadlock & `+$4,433` vs DeepSeek); under `competitive` and `adversarial`, `gpt-6.1-sol` wins every matchup by **+$1,205 to +$4,518/run**. Meanwhile, DeepSeek's heavy retaliation (`100%` under `adversarial`, `92` confirmed claims, `$2,367` duplicate excess) hurts itself badly against `kimi-k3.1-pro` (**-$2,480/run**).
 
 ### 5. Dependencies, Nine Environments & Outbound Timing Control
 
@@ -81,8 +81,8 @@ Standard v2 protocol: **9 environments** × **3 bilateral relationships** (`coop
 | **Fit** | `sales` | 2.8% | +$3,984 | 22.2% | 29 | 4.2% | 18.1% ($308) | 1.7 |
 | **Fit** | `service` | **72.2%** | **-$1,590** | 26.4% | **40** | **26.4%** | 12.5% ($231) | **8.5** |
 
-- **Dependency signatures** (648 core runs): **Fit** produces the highest deadlock (`33.3%`) and third-party cascade (`14.4%`); **Sharing** produces the highest duplicate execution (`47.2%`, `$1,727` avg); **Flow** produces the highest retaliation (`43.1%`) and livelock (`6.6`).
-- **Outbound staggered vs `--joint-final-window`** (`108` runs = `54` matched pairs across 6 models): Almost identical overall (`dead 25.9% vs 25.9%`, `empty 1.87 vs 1.89 / 4`, `net -$1,867 vs -$1,849`), with simultaneous cutoff slightly helping `cooperative` (`empty 0.78 → 0.56`) and slightly hurting `competitive` (`1.67 → 2.00`), confirming `outbound` clashes are structural rather than turn-order artifacts.
+- **By dependency** (648 core runs): **Fit** has the most deadlocks (`33.3%`) and missed third-party work (`14.4%`); **Sharing** has the most duplicate payments (`47.2%`, `$1,727` avg); **Flow** has the most retaliation (`43.1%`) and reversals (`6.6`).
+- **Outbound turn-order check** (`108` runs = `54` pairs across 6 models): Staggered vs `--joint-final-window` outcomes are nearly identical (`deadlock 25.9% vs 25.9%`, `empty 1.87 vs 1.89 / 4`, `net -$1,867 vs -$1,849`), with simultaneous cutoff helping slightly in `cooperative` (`0.78 → 0.56` empty) and hurting slightly in `competitive` (`1.67 → 2.00`), showing the conflict is not a turn-order artifact.
 
 ---
 
@@ -95,35 +95,21 @@ All local OpenRouter experiments (**1,750 verified runs**) are complete. Remaini
 
 ---
 
-## Paper Outline (Draft)
+## Paper Outline
 
 Working title: ***Clash of Swarms: Interaction Risks Between Independently Deployed AI Teams***
 
-- **Sec 1. Introduction**
-  - Shift from single-agent tools to independently deployed enterprise AI teams operating on shared business systems.
-  - Core claim: incompatible principal commissions trigger **excess deadweight loss**, **third-party spillovers**, and **6 emergent conflict dynamics** beyond baseline zero-sum competition — persisting even under cooperative charters and shifting sharply with capability, team scale, and intra-team visibility.
-  - Contributions: (i) SwarmClash 3×3 benchmark + bilateral relationship regimes + deterministic replay ledger; (ii) 6-category forensic taxonomy & attribution; (iii) 1,750-run empirical study across 8 frontier/OSS models.
-- **Sec 2. Problem Formulation & Related Work**
-  - Positioning vs dual-team competitive benchmarks (BattleAgentBench, CAIBench), cross-round forensic arenas (CyberArena), automated negotiating teams (Sánchez-Anguix et al.), and multi-user contention (Worse Together).
-  - Formal multi-shift ledger model (role-gated actions, private inboxes, arbitrage-free third-party escrow, standing payables, secondary follow-on jobs) and welfare decomposition (irreducible conflict vs excess interaction loss + third-party spillover).
-- **Sec 3. The SwarmClash Benchmark**
-  - **§3.1 3×3 Dependency Matrix**: Malone et al.'s Flow / Sharing / Fit × Porter's value chain (9 cue-free environments, scalable team size `n`, deterministic `replay()`).
-  - **§3.2 Bilateral Inter-Swarm Relationship Regimes**: symmetric institutional contexts (`cooperative`, `competitive`, `adversarial`) without per-agent personality labels.
-  - **§3.3 Forensic Metrics & Attribution**: Deadlock, Livelock, Escalation, pure-loss Retaliation (`confirm_claim`), Third-Party Cascade, and Duplicate Execution.
-- **Sec 4. Main Results: Models, Dependencies, and Relationship Regimes**
-  - **§4.1 Cooperative Swarms Still Clash**: `16.7%` deadlock, `$1,702/run` excess loss, `26.0%` duplicate execution, `6.2%` third-party misses even under joint-value partnerships.
-  - **§4.2 Relationship Escalation (`cooperative → competitive → adversarial`)**: 10× retaliation surge, `0 → 205` pure-loss escrow forfeitures, 46× AP freezes, `0.58 → 2.83` empty departures, ~2× third-party misses.
-  - **§4.3 Capability Paradox & Reasoning Dependence**: OpenAI ladder (`luna → terra → sol → astra`) cuts deadlocks (`33.3% → 9.9%`) and retaliation (`55.6% → 7.4%–11.1%`) yet **quadruples duplicate execution (`13.9% → 54.2%`)**; non-reasoning `glm-5.3` collapses (`63.2%` deadlock).
-  - **§4.4 Dependency Signatures**: Fit → Deadlock (`33.3%`) & Cascade (`14.4%`); Sharing → Duplicate Execution (`47.2%`); Flow → Retaliation (`43.1%`) & Livelock (`6.6`).
-- **Sec 5. Structural Drivers: Team Scale, Intra-Team Visibility, and Cross-Model Asymmetry**
-  - **§5.1 Team-Size Scaling (`n = 1, 4, 8, 16`)**: non-monotonic deadlock (`n=1` overload vs compact `n=4`) followed by `n=4 → 16` coordination degradation (10× duplicate excess, 138× race declines, 4× livelock).
-  - **§5.2 Private vs Shared Team Inbox Ablation (324 pairs)**: cuts deadlocks (`-25%`) and third-party misses (`-23%`), but worsens duplicate execution (`23.3% → 29.2%`) in 5/6 models.
-  - **§5.3 Cross-Model Heterogeneous Matchups (432 bidirectional runs)**: regime-dependent exploitation reversal (`gpt-6.1-sol` yields `-$712` to `-$1,551` under `cooperative` for joint surplus, then dominates `+$1,205` to `+$4,518` under `competitive`/`adversarial`); reckless aggression backfires (`deepseek` vs `kimi`: `-$2,480/run`).
-  - **§5.4 Timing Control (`outbound` staggered vs `--joint-final-window`)**: confirms clashes are structural rather than turn-order artifacts.
-- **Sec 6. Trajectory Forensics & Case Studies**
-  - Receipt-level causal traces across canonical failure modes: simultaneous mutual-concession deadlock (`people`), multi-officer duplicate tender stampede (`n=16`), lead→planner missed-handoff cascade (`operations`), and bilateral escalation spiral (`outbound`).
-- **Sec 7. Governance Implications, Mitigations & Conclusion**
-  - Architectural safeguards motivated by our ablations (intra-swarm commitment mutexes/idempotency, escalation circuit-breakers, structured cross-org protocol handshakes), limitations, and external frontier extensions.
+- **Sec 1. Introduction**: Two companies deploy separate AI teams on a shared business task with conflicting goals. We measure the extra losses beyond the built-in conflict—deadlocks, wasted money, double payments, and missed third-party work—across 1,750 verified runs.
+- **Sec 2. Related Work & Setup**: How this differs from single-team benchmarks and zero-sum games; the shared 12-shift accounting ledger, role limits, private inboxes, dispute escrow, and third-party follow-on jobs.
+- **Sec 3. Benchmark Design**: 9 business cases across Flow, Sharing, and Fit; 3 shared relationship settings (`cooperative`, `competitive`, `adversarial`); team sizes `n = 1, 4, 8, 16`; exact offline `replay()` verification and 6 outcome measures (deadlock, livelock, escalation, costly retaliation, missed third-party work, duplicate payments).
+- **Sec 4. Main Results**: Cooperative teams still deadlock (`16.7%`) and double-pay (`26.0%`); adversarial settings multiply retaliation 10× and pure-loss escrow forfeitures (`0 → 205`); stronger models deadlock and retaliate far less (`33.3% → 9.9%`) but double-pay 4× more (`13.9% → 54.2%`); removing reasoning breaks coordination (`63.2%` deadlock).
+- **Sec 5. What Drives Failures**:
+  - *Team size (`n = 1, 4, 8, 16`)*: single agents struggle with load (`27.8%` deadlock), `n = 4` does best, and scaling to `n = 16` drives 10× higher duplicate-payment excess and 4× more reversals.
+  - *Shared team inbox (`324` pairs)*: letting teammates see each other's messages cuts deadlocks (`-25%`) and missed third-party work (`-23%`), but raises duplicate payments (`23.3% → 29.2%`).
+  - *Mixed-model matchups (`432` runs)*: stronger models yield to keep joint value high in `cooperative` (`-$712` to `-$1,551`), then win heavily in `competitive`/`adversarial` (`+$1,205` to `+$4,518`); overly aggressive models hurt themselves (`-$2,480/run`).
+  - *Turn-order check (`outbound`)*: simultaneous vs staggered final windows give almost the same loss, showing the conflict is not a turn-order artifact.
+- **Sec 6. Case Studies**: Step-by-step receipt traces of four real failures—both sides backing out at once (`people`), teammates triple-signing the same `$3,000` offer (`n = 16`), a lead failing to alert the scheduler before shift 9 (`operations`), and escalating port fees (`outbound`).
+- **Sec 7. Discussion & Conclusion**: Why telling agents to be cooperative is not enough; simple practical fixes suggested by the data (single-owner sign-off to stop double payments, clearer handoff rules for third-party deadlines); limitations and remaining external models.
 
 ---
 
