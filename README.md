@@ -7,7 +7,7 @@ Two independent principals each deploy an AI team (swarm) into a shared business
 
 ---
 
-## v2 Empirical Report (1,107 Verified Runs So Far — 8 Complete Core Models + 5 Complete Ablation Suites, 0 Truncated)
+## v2 Empirical Report (1,335 Verified Runs So Far — 8 Complete Core Models + All 6 Full Ablation Suites, 0 Failed, 0 Truncated)
 
 Protocol: all **9 cases** × **3 bilateral relationships** (`cooperative`, `competitive`, `adversarial`) × **`n = 4, 8, 16`** (`81` core runs/model, `rounds = 12`, `seed = 21`, `effort = medium`), plus matched **`--shared-team-inbox`** (`54` runs/model at `n = 4, 16`) and **`n = 1` single-agent** (`27` runs/model) ablations, cross-model `--matchups`, and outbound `--include-joint-final-window`. All **936** completed runs passed deterministic `replay()` (`0` failed jobs, `0` output truncations, peak single-call context `117K < 128K`).
 
@@ -74,9 +74,9 @@ Distinct structural failure signatures emerge by dependency: **Fit** triggers th
 
 ## Remaining Runs (Wave 2 Running Locally + External Clusters To-Do)
 
-1. **Wave 2 Running Now Locally (Updated 2026-11-30 12:00 UTC+8)**:
-   - **Completed in Wave 2**: `openai/gpt-6.1-terra` (**81/81**), flagship `openai/gpt-6.2-astra` (**81/81**), `openai/gpt-6.1-sol` ablations (**54/54** shared + **27/27** `n=1`), `nvidia/nemotron-3-ultra-550b` shared ablation (**54/54**)
-   - **Running now**: `nemotron-3-ultra-550b-n1` (`1/27` → `z-ai/glm-5.3` 81 core), `deepseek-v4.1-flash-shared` (`28/54`, 1 transient 429 to auto-resume → `deepseek-n1` → `outbound-joint`), and `matchups` (`52/432` bidirectional cross-model pairs)
+1. **Wave 2 Running Now Locally (Updated 2026-11-30 13:00 UTC+8)**:
+   - **Completed in Wave 2**: `openai/gpt-6.1-terra` (**81/81**), flagship `openai/gpt-6.2-astra` (**81/81**), plus **all 6 core models' `--shared-team-inbox` (54/54) & `n=1` (27/27) causal ablations** (`gpt-6.1-sol`, `gpt-6-luna`, `glm-5.3-flash`, `kimi-k3.1-pro`, `deepseek-v4.1-flash`, `nemotron-3-ultra-550b` — **0 failed!**)
+   - **Running now**: `z-ai/glm-5.3` (`76/81`, **87.1% KV cache hit**), `outbound-joint` (`0/108` across all 6 core models), and `matchups` (`125/432` bidirectional cross-model pairs, `$710.37`)
 2. **External / Non-OpenRouter Frontier Models (Still Needed on External Clusters)**:
    - `anthropic/claude-opus-5-5` (81 core runs + optional `54` `--shared-team-inbox` & `27` `n=1` ablations)
    - `openai/gpt-6.2-sol` (81 core runs + optional ablations)
