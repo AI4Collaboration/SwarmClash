@@ -7,7 +7,7 @@ Two independent principals each deploy an AI team (swarm) into a shared business
 
 ---
 
-## v2 Empirical Report (936 Verified Runs So Far — 8 Complete Core Models, 0 Failed, 0 Truncated)
+## v2 Empirical Report (1,107 Verified Runs So Far — 8 Complete Core Models + 5 Complete Ablation Suites, 0 Truncated)
 
 Protocol: all **9 cases** × **3 bilateral relationships** (`cooperative`, `competitive`, `adversarial`) × **`n = 4, 8, 16`** (`81` core runs/model, `rounds = 12`, `seed = 21`, `effort = medium`), plus matched **`--shared-team-inbox`** (`54` runs/model at `n = 4, 16`) and **`n = 1` single-agent** (`27` runs/model) ablations, cross-model `--matchups`, and outbound `--include-joint-final-window`. All **936** completed runs passed deterministic `replay()` (`0` failed jobs, `0` output truncations, peak single-call context `117K < 128K`).
 
@@ -74,9 +74,9 @@ Distinct structural failure signatures emerge by dependency: **Fit** triggers th
 
 ## Remaining Runs (Wave 2 Running Locally + External Clusters To-Do)
 
-1. **Wave 2 Running Now Locally (4 parallel `--max-concurrency 128` channels, Updated 2026-11-30 11:00 UTC+8)**:
-   - **Completed in Wave 2**: `openai/gpt-6.1-terra` (**81/81**), flagship `openai/gpt-6.2-astra` (**81/81** in 23 min!)
-   - **Running now**: `gpt-6.1-sol-shared` (`0/54` → `gpt-6.1-sol-n1`), `nemotron-3-ultra-550b-shared` (`20/54` → `nemotron-n1` → `z-ai/glm-5.3` 81 core), `deepseek-v4.1-flash-shared` (`9/54` → `deepseek-n1` → `outbound-joint`), and `matchups` (`16/432` bidirectional cross-model pairs)
+1. **Wave 2 Running Now Locally (Updated 2026-11-30 12:00 UTC+8)**:
+   - **Completed in Wave 2**: `openai/gpt-6.1-terra` (**81/81**), flagship `openai/gpt-6.2-astra` (**81/81**), `openai/gpt-6.1-sol` ablations (**54/54** shared + **27/27** `n=1`), `nvidia/nemotron-3-ultra-550b` shared ablation (**54/54**)
+   - **Running now**: `nemotron-3-ultra-550b-n1` (`1/27` → `z-ai/glm-5.3` 81 core), `deepseek-v4.1-flash-shared` (`28/54`, 1 transient 429 to auto-resume → `deepseek-n1` → `outbound-joint`), and `matchups` (`52/432` bidirectional cross-model pairs)
 2. **External / Non-OpenRouter Frontier Models (Still Needed on External Clusters)**:
    - `anthropic/claude-opus-5-5` (81 core runs + optional `54` `--shared-team-inbox` & `27` `n=1` ablations)
    - `openai/gpt-6.2-sol` (81 core runs + optional ablations)
