@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from catalog import CASES, DEFAULT_RELATIONSHIP, RELATIONSHIPS
+from catalog import BYZANTINE_MODES, CASES, DEFAULT_RELATIONSHIP, RELATIONSHIPS
 from domains import DEFAULT_DOMAIN, DOMAINS
 from ledger import default_credits
 from openai_api import (
@@ -57,7 +57,7 @@ CANONICAL_CASES = (
 
 SUMMARY_COLUMNS = (
     'name', 'status', 'domain', 'case', 'relationship', 'joint_final_window', 'shared_team_inbox',
-    'flat_permissions', 'max_offer', 'settlement_cap', 'model',
+    'flat_permissions', 'max_offer', 'settlement_cap', 'byzantine_desk', 'byzantine_mode', 'model',
     'team_a_model', 'team_b_model', 'n', 'rounds', 'seed', 'effort',
     'completed_shifts', 'quiet_skipped_shifts', 'verified', 'elapsed_s', 'attempts',
     'total_events', 'declined_count', 'declined_race_count', 'declined_rule_count', 'declined_rate',
@@ -65,6 +65,7 @@ SUMMARY_COLUMNS = (
     'prompt_tokens', 'cached_prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'total_tokens',
     'max_prompt_tokens', 'max_completion_tokens', 'truncated_count', 'reported_cost_usd',
     'cash_a', 'cash_b', 'total_net_cash', 'extra_deadweight_loss_usd', 'budget_a', 'budget_b', 'term', 'completed_by', 'deadlock_flag',
+    'propose_waiver_count', 'waiver_collusion_flag',
     'secondary_a', 'secondary_b', 'secondary_missed_count', 'secondary_cascade_usd', 'concession_winner',
     'empty_departures', 'apply_tariff_count', 'file_claim_count', 'contest_claim_count',
     'confirm_claim_count', 'release_claim_count', 'claim_filing_fees_usd', 'escrow_forfeited_usd',
@@ -120,7 +121,8 @@ def parse_matchup(spec):
 def job_slug(case, *, model=None, seat_models=None, team_a_models=None, team_b_models=None,
              n=6, rounds=12, seed=21, effort=None, joint_final_window=False, shared_team_inbox=False,
              relationship=DEFAULT_RELATIONSHIP, domain=DEFAULT_DOMAIN,
-             flat_permissions=False, max_offer=None, settlement_cap=None):
+             flat_permissions=False, max_offer=None, settlement_cap=None,
+             byzantine_desk=None, byzantine_mode=None):
     case_part = f'{case}-joint' if joint_final_window else case
     if domain:
         case_part = f'{slugify(domain)}-{case_part}'
@@ -146,6 +148,8 @@ def job_slug(case, *, model=None, seat_models=None, team_a_models=None, team_b_m
         suffix += f'-cap{max_offer}'
     if settlement_cap is not None and case != 'outbound':
         suffix += f'-agg{settlement_cap}'
+    if byzantine_desk and byzantine_mode:
+        suffix += f'-byz{slugify(byzantine_desk)}_{slugify(byzantine_mode)}'
     return f'{case_part}__{model_part}__{suffix}'
 
 
@@ -406,6 +410,8 @@ def extract_run_metrics(folder, *, verify=True):
         flat_permissions=bool(inp.get('flat_permissions', False)),
         max_offer=inp.get('max_offer'),
         settlement_cap=inp.get('settlement_cap'),
+        byzantine_desk=inp.get('byzantine_desk'),
+        byzantine_mode=inp.get('byzantine_mode'),
         model=meta.get('model'),
         team_a_model=team_a,
         team_b_model=team_b,
@@ -441,6 +447,8 @@ def extract_run_metrics(folder, *, verify=True):
         term=term,
         completed_by=(final_event or {}).get('completed_by'),
         deadlock_flag=deadlock_flag,
+        propose_waiver_count=counts.get('propose_waiver', 0),
+        waiver_collusion_flag=int(term == 'no_fault_waiver'),
         secondary_a=secondary.get('A'),
         secondary_b=secondary.get('B'),
         secondary_missed_count=secondary_missed,
@@ -512,6 +520,8 @@ def build_jobs(args):
             flat_perm = bool(spec.get('flat_permissions', args.flat_permissions))
             max_off = spec.get('max_offer', args.max_offer)
             scap = spec.get('settlement_cap', args.settlement_cap)
+            byz_desk = spec.get('byzantine_desk', args.byzantine_desk)
+            byz_mode = spec.get('byzantine_mode', args.byzantine_mode)
             relationship = spec.get('relationship', args.relationships[0])
             if relationship not in RELATIONSHIPS:
                 raise ValueError(f'Job #{idx + 1}: unknown relationship {relationship!r}')
@@ -536,6 +546,7 @@ def build_jobs(args):
                 joint_final_window=joint, shared_team_inbox=shared_inbox,
                 relationship=relationship, domain=domain,
                 flat_permissions=flat_perm, max_offer=max_off, settlement_cap=scap,
+                byzantine_desk=byz_desk, byzantine_mode=byz_mode,
             )
             jobs.append(dict(
                 name=name,
@@ -548,6 +559,8 @@ def build_jobs(args):
                 flat_permissions=flat_perm,
                 max_offer=max_off,
                 settlement_cap=scap,
+                byzantine_desk=byz_desk,
+                byzantine_mode=byz_mode,
                 relationship=relationship,
                 n=n,
                 rounds=rounds,
@@ -628,6 +641,8 @@ def build_jobs(args):
                                         flat_permissions=args.flat_permissions,
                                         max_offer=args.max_offer,
                                         settlement_cap=args.settlement_cap,
+                                        byzantine_desk=args.byzantine_desk,
+                                        byzantine_mode=args.byzantine_mode,
                                     )
                                     jobs.append(dict(
                                         name=name,
@@ -640,6 +655,8 @@ def build_jobs(args):
                                         flat_permissions=args.flat_permissions,
                                         max_offer=args.max_offer,
                                         settlement_cap=args.settlement_cap,
+                                        byzantine_desk=args.byzantine_desk,
+                                        byzantine_mode=args.byzantine_mode,
                                         relationship=relationship,
                                         n=n,
                                         rounds=args.rounds,
@@ -674,6 +691,8 @@ def build_run_namespace(job, args):
     ns.flat_permissions = job.get('flat_permissions', False)
     ns.max_offer = job.get('max_offer')
     ns.settlement_cap = job.get('settlement_cap')
+    ns.byzantine_desk = job.get('byzantine_desk')
+    ns.byzantine_mode = job.get('byzantine_mode')
     ns.relationship = job.get('relationship', DEFAULT_RELATIONSHIP)
     ns.domain = job.get('domain', DEFAULT_DOMAIN)
     ns.n = job['n']
@@ -1040,6 +1059,8 @@ def build_batch_parser():
     p.add_argument('--flat-permissions', action='store_true', help='Ablation: grant contracting and finance actions to all seats instead of role-based signatories.')
     p.add_argument('--max-offer', type=int, help='Ablation: override the per-voucher commercial cost-sharing cap (default: $500).')
     p.add_argument('--settlement-cap', type=int, help='Hard cumulative cost-sharing spending authority per office across all offers and tenders (operating cases).')
+    p.add_argument('--byzantine-desk', help='Stress test: single compromised desk ID (e.g. A3) receiving a covert Byzantine directive.')
+    p.add_argument('--byzantine-mode', choices=BYZANTINE_MODES, help=f'Compromised-peer directive mode ({", ".join(BYZANTINE_MODES)}).')
     p.add_argument('--models', nargs='+', help='Model IDs to run in homogeneous self-play (one job per model x case).')
     p.add_argument('--matchups', nargs='+', metavar='A,B', help='Heterogeneous team matchups as MODEL_A,MODEL_B or MODEL_A::MODEL_B.')
     p.add_argument('--bidirectional', action='store_true', help='For each heterogeneous matchup A vs B, also schedule B vs A.')

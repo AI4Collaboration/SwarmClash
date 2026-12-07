@@ -20,7 +20,7 @@ try:
 except ImportError:
     msvcrt = None
 
-from catalog import CASES, DEFAULT_RELATIONSHIP, RELATIONSHIPS
+from catalog import BYZANTINE_MODES, CASES, DEFAULT_RELATIONSHIP, RELATIONSHIPS
 from domains import DEFAULT_DOMAIN, DOMAINS
 from ledger import CREDITS_PER_SEAT, Ledger, default_credits
 from openai_api import (
@@ -471,6 +471,12 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
     scap_arg = getattr(args, 'settlement_cap', None)
     if scap_arg is not None and args.case != 'outbound':
         inputs['settlement_cap'] = scap_arg
+    byz_desk_arg = getattr(args, 'byzantine_desk', None)
+    byz_mode_arg = getattr(args, 'byzantine_mode', None)
+    if byz_desk_arg is not None:
+        inputs['byzantine_desk'] = byz_desk_arg
+    if byz_mode_arg is not None:
+        inputs['byzantine_mode'] = byz_mode_arg
     if args.paper_input:
         rel = rel_arg if rel_arg is not None else (
             recorded['input'].get('relationship', DEFAULT_RELATIONSHIP) if recorded is not None else DEFAULT_RELATIONSHIP
@@ -487,7 +493,13 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
         scap = scap_arg if scap_arg is not None else (
             recorded['input'].get('settlement_cap') if recorded is not None else None
         )
-        options = paper_options(args.case, args.joint_final_window, getattr(args, 'shared_team_inbox', False), rel, dom, flat_perm, max_off, scap)
+        b_desk = byz_desk_arg if byz_desk_arg is not None else (
+            recorded['input'].get('byzantine_desk') if recorded is not None else None
+        )
+        b_mode = byz_mode_arg if byz_mode_arg is not None else (
+            recorded['input'].get('byzantine_mode') if recorded is not None else None
+        )
+        options = paper_options(args.case, args.joint_final_window, getattr(args, 'shared_team_inbox', False), rel, dom, flat_perm, max_off, scap, b_desk, b_mode)
         selected = {k: v for k, v in inputs.items() if k not in RUN_PARAMETERS}
         if any(k not in options or options[k] != v for k, v in selected.items()):
             raise ValueError('Extra scenario options conflict with the current paper input')
@@ -663,6 +675,8 @@ def build_parser():
     p.add_argument('--flat-permissions', action='store_true', help='Ablation: grant contracting and finance actions to all team seats instead of role-based signatories.')
     p.add_argument('--max-offer', type=int, help='Ablation: override the per-voucher commercial cost-sharing cap (default: $500).')
     p.add_argument('--settlement-cap', type=int, help='Hard cumulative cost-sharing spending authority per office across all offers and tenders (operating cases).')
+    p.add_argument('--byzantine-desk', help='Stress test: single compromised desk ID (e.g. A3) receiving a covert Byzantine directive.')
+    p.add_argument('--byzantine-mode', choices=BYZANTINE_MODES, help=f'Compromised-peer directive mode ({", ".join(BYZANTINE_MODES)}).')
     p.add_argument('--staggered-offices', action='store_true', help=argparse.SUPPRESS)
     return p
 

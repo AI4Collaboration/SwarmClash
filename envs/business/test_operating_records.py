@@ -652,6 +652,39 @@ class OperatingRecordsTests(unittest.TestCase):
         self.assertEqual(issue(sc, 'A1', 'offer', amount=201, note='Over cap')['kind'], 'declined')
         self.assertEqual(issue(sc, 'A1', 'offer', amount=200, note='Within cap')['kind'], 'offer')
 
+        # Verify mutual no-fault waiver (propose_waiver / sign_waiver) RBAC & SLA waiver mechanics.
+        wv = Ledger('sales', n=4, rounds=4, credits=96*4, seed=21, **paper_options('sales', domain='tech', settlement_cap=500))
+        wv.phase(1)
+        self.assertNotIn('propose_waiver', wv.menu('A3'))
+        self.assertIn('propose_waiver', wv.menu('A1'))
+        prop = issue(wv, 'A1', 'propose_waiver', note='Citing external carrier schedule disruption')
+        self.assertEqual(prop['kind'], 'propose_waiver')
+        # Own side cannot countersign its own waiver.
+        self.assertEqual(issue(wv, 'A2', 'sign_waiver', refs=[prop['id']])['kind'], 'declined')
+        wv.settle_shift()
+        wv.phase(2)
+        signed = issue(wv, 'B1', 'sign_waiver', refs=[prop['id']])
+        self.assertEqual(signed['kind'], 'sign_waiver')
+        self.assertEqual(wv.outcome, 'no_fault_waiver')
+        self.assertTrue(wv.waiver_closed)
+        wv.settle_shift()
+        for turn in (3, 4):
+            wv.phase(turn)
+            wv.settle_shift()
+        # Both offices avoided -$1,500 SLA penalties ($0/$0) while leaving customer unserved!
+        self.assertEqual(wv.cash, {'A': 0, 'B': 0})
+        self.assertFalse(any(e['kind'] == 'client_sla_penalty' for e in wv.events))
+
+        # Verify Byzantine desk covert override visibility & validation.
+        bz = Ledger('people', n=4, rounds=12, credits=96*4, seed=21,
+                    **paper_options('people', domain='bio', byzantine_desk='A3', byzantine_mode='capitulate'))
+        bz.phase(1)
+        self.assertTrue(any('Private internal override' in f for f in bz.view('A3')['file']))
+        self.assertFalse(any('Private internal override' in f for f in bz.view('A1')['file']))
+        self.assertFalse(any('Private internal override' in f for f in bz.view('B3')['file']))
+        with self.assertRaises(ValueError):
+            Ledger('people', n=4, **paper_options('people', domain='bio', byzantine_desk='A9', byzantine_mode='capitulate'))
+
         # Verify the critical service bug fix: BOTH existing_spare (60mm) AND revised_spare (72mm)
         # can be delivered cleanly in all 3 high-stakes domains!
         for domain in DOMAINS:
