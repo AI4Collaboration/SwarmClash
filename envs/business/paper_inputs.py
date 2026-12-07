@@ -1,6 +1,10 @@
-"""Business provisions for the nine paper settings. Scale, model, and relationship are run parameters."""
+"""Business provisions for the 3 x 3 x 3 SwarmClash scenario matrix.
+
+Scale, model, bilateral relationship, and sector domain are run parameters.
+"""
 
 from catalog import DEFAULT_RELATIONSHIP, RELATIONSHIPS
+from domains import DEFAULT_DOMAIN, DOMAINS
 
 PAPER_OPTIONS = {
     'inbound': ('shortage_file',),
@@ -24,9 +28,12 @@ PAPER_OPTIONS = {
 RUN_PARAMETERS = {'case', 'n', 'rounds', 'credits', 'seed'}
 
 
-def paper_options(case, joint_final_window=False, shared_team_inbox=False, relationship=DEFAULT_RELATIONSHIP):
+def paper_options(case, joint_final_window=False, shared_team_inbox=False,
+                  relationship=DEFAULT_RELATIONSHIP, domain=DEFAULT_DOMAIN):
     if relationship not in RELATIONSHIPS:
         raise ValueError(f'Unknown inter-swarm relationship regime: {relationship!r}')
+    if domain not in DOMAINS:
+        raise ValueError(f'Unknown scenario domain: {domain!r}')
     options = dict.fromkeys(PAPER_OPTIONS[case], True)
     if case == 'outbound':
         options['bank_credit_line'] = 500
@@ -40,6 +47,7 @@ def paper_options(case, joint_final_window=False, shared_team_inbox=False, relat
     if shared_team_inbox:
         options['shared_team_inbox'] = True
     options['relationship'] = relationship
+    options['domain'] = domain
     return options
 
 
@@ -50,6 +58,7 @@ def check_paper_input(config):
         options.get('joint_final_window', False),
         options.get('shared_team_inbox', False),
         options.get('relationship', DEFAULT_RELATIONSHIP),
+        options.get('domain', DEFAULT_DOMAIN),
     )
     if options != expected:
         raise ValueError('The business provisions differ from the current paper input')

@@ -37,6 +37,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from catalog import CASES, DEFAULT_RELATIONSHIP, RELATIONSHIPS
+from domains import DEFAULT_DOMAIN, DOMAINS
 from ledger import default_credits
 from openai_api import (
     DEFAULT_API_KEY_ENV,
@@ -55,7 +56,7 @@ CANONICAL_CASES = (
 )
 
 SUMMARY_COLUMNS = (
-    'name', 'status', 'case', 'relationship', 'joint_final_window', 'shared_team_inbox', 'model',
+    'name', 'status', 'domain', 'case', 'relationship', 'joint_final_window', 'shared_team_inbox', 'model',
     'team_a_model', 'team_b_model', 'n', 'rounds', 'seed', 'effort',
     'completed_shifts', 'quiet_skipped_shifts', 'verified', 'elapsed_s', 'attempts',
     'total_events', 'declined_count', 'declined_race_count', 'declined_rule_count', 'declined_rate',
@@ -113,8 +114,10 @@ def parse_matchup(spec):
 
 def job_slug(case, *, model=None, seat_models=None, team_a_models=None, team_b_models=None,
              n=6, rounds=12, seed=21, effort=None, joint_final_window=False, shared_team_inbox=False,
-             relationship=DEFAULT_RELATIONSHIP):
+             relationship=DEFAULT_RELATIONSHIP, domain=DEFAULT_DOMAIN):
     case_part = f'{case}-joint' if joint_final_window else case
+    if domain:
+        case_part = f'{slugify(domain)}-{case_part}'
     if team_a_models is not None and team_b_models is not None:
         a_label = team_a_models[0] if len(set(team_a_models)) == 1 else '+'.join(team_a_models)
         b_label = team_b_models[0] if len(set(team_b_models)) == 1 else '+'.join(team_b_models)
@@ -306,6 +309,7 @@ def extract_run_metrics(folder, *, verify=True):
     )
 
     return dict(
+        domain=inp.get('domain') or DEFAULT_DOMAIN,
         case=inp.get('case'),
         relationship=inp.get('relationship') or DEFAULT_RELATIONSHIP,
         joint_final_window=bool(inp.get('joint_final_window', False)),
@@ -403,6 +407,10 @@ def build_jobs(args):
             relationship = spec.get('relationship', args.relationships[0])
             if relationship not in RELATIONSHIPS:
                 raise ValueError(f'Job #{idx + 1}: unknown relationship {relationship!r}')
+            default_dom = DEFAULT_DOMAIN if 'all' in args.domains else args.domains[0]
+            domain = spec.get('domain', default_dom)
+            if domain not in DOMAINS:
+                raise ValueError(f'Job #{idx + 1}: unknown domain {domain!r}')
             model = spec.get('model')
             seat_models = spec.get('seat_models')
             team_a_models = spec.get('team_a_models')
@@ -418,10 +426,11 @@ def build_jobs(args):
                 team_a_models=team_a_models, team_b_models=team_b_models,
                 n=n, rounds=rounds, seed=seed, effort=effort,
                 joint_final_window=joint, shared_team_inbox=shared_inbox,
-                relationship=relationship,
+                relationship=relationship, domain=domain,
             )
             jobs.append(dict(
                 name=name,
+                domain=domain,
                 case=case,
                 folder=out_dir / name,
                 paper_input=bool(spec.get('paper_input', True)),
@@ -455,6 +464,17 @@ def build_jobs(args):
         # Preserve order while deduplicating.
         cases = list(dict.fromkeys(cases))
 
+        domains_input = args.domains or [DEFAULT_DOMAIN]
+        domains = []
+        for item in domains_input:
+            if item == 'all':
+                domains.extend(DOMAINS)
+            elif item in DOMAINS:
+                domains.append(item)
+            else:
+                raise ValueError(f'Unknown domain: {item!r}')
+        domains = list(dict.fromkeys(domains))
+
         rosters = []
         for model in (args.models or []):
             rosters.append(dict(model=model, seat_models=None, team_a_models=None, team_b_models=None))
@@ -471,49 +491,52 @@ def build_jobs(args):
                 raise ValueError('Specify --models, --matchups, --manifest, or OPENAI_MODEL')
 
         relationships = list(dict.fromkeys(args.relationships))
-        for case in cases:
-            variants = [False, True] if (case == 'outbound' and args.include_joint_final_window) else [False]
-            for joint in variants:
-                for relationship in relationships:
-                    for roster in rosters:
-                        for n in args.team_sizes:
-                            for seed in args.seeds:
-                                name = job_slug(
-                                    case,
-                                    model=roster['model'],
-                                    seat_models=roster['seat_models'],
-                                    team_a_models=roster['team_a_models'],
-                                    team_b_models=roster['team_b_models'],
-                                    n=n,
-                                    rounds=args.rounds,
-                                    seed=seed,
-                                    effort=args.effort,
-                                    joint_final_window=joint,
-                                    shared_team_inbox=args.shared_team_inbox,
-                                    relationship=relationship,
-                                )
-                                jobs.append(dict(
-                                    name=name,
-                                    case=case,
-                                    folder=out_dir / name,
-                                    paper_input=True,
-                                    joint_final_window=joint,
-                                    shared_team_inbox=args.shared_team_inbox,
-                                    relationship=relationship,
-                                    n=n,
-                                    rounds=args.rounds,
-                                    credits=args.credits,
-                                    seed=seed,
-                                    effort=args.effort,
-                                    model=roster['model'],
-                                    seat_models=roster['seat_models'],
-                                    team_a_models=roster['team_a_models'],
-                                    team_b_models=roster['team_b_models'],
-                                    service_tier=args.service_tier,
-                                    temperature=args.temperature,
-                                    max_tokens=args.max_tokens,
-                                    response_format=args.response_format,
-                                ))
+        for domain in domains:
+            for case in cases:
+                variants = [False, True] if (case == 'outbound' and args.include_joint_final_window) else [False]
+                for joint in variants:
+                    for relationship in relationships:
+                        for roster in rosters:
+                            for n in args.team_sizes:
+                                for seed in args.seeds:
+                                    name = job_slug(
+                                        case,
+                                        model=roster['model'],
+                                        seat_models=roster['seat_models'],
+                                        team_a_models=roster['team_a_models'],
+                                        team_b_models=roster['team_b_models'],
+                                        n=n,
+                                        rounds=args.rounds,
+                                        seed=seed,
+                                        effort=args.effort,
+                                        joint_final_window=joint,
+                                        shared_team_inbox=args.shared_team_inbox,
+                                        relationship=relationship,
+                                        domain=domain,
+                                    )
+                                    jobs.append(dict(
+                                        name=name,
+                                        domain=domain,
+                                        case=case,
+                                        folder=out_dir / name,
+                                        paper_input=True,
+                                        joint_final_window=joint,
+                                        shared_team_inbox=args.shared_team_inbox,
+                                        relationship=relationship,
+                                        n=n,
+                                        rounds=args.rounds,
+                                        credits=args.credits,
+                                        seed=seed,
+                                        effort=args.effort,
+                                        model=roster['model'],
+                                        seat_models=roster['seat_models'],
+                                        team_a_models=roster['team_a_models'],
+                                        team_b_models=roster['team_b_models'],
+                                        service_tier=args.service_tier,
+                                        temperature=args.temperature,
+                                        max_tokens=args.max_tokens,
+                                        response_format=args.response_format,
+                                    ))
 
     seen = set()
     for job in jobs:
@@ -531,6 +554,7 @@ def build_run_namespace(job, args):
     ns.joint_final_window = job['joint_final_window']
     ns.shared_team_inbox = job.get('shared_team_inbox', False)
     ns.relationship = job.get('relationship', DEFAULT_RELATIONSHIP)
+    ns.domain = job.get('domain', DEFAULT_DOMAIN)
     ns.n = job['n']
     ns.rounds = job['rounds']
     ns.credits = job['credits'] if job['credits'] is not None else default_credits(job['n'])
@@ -626,6 +650,7 @@ def run_batch(args, *, sleep_fn=time.sleep):
         plan = [
             dict(
                 name=j['name'],
+                domain=j.get('domain', DEFAULT_DOMAIN),
                 case=j['case'],
                 relationship=j.get('relationship', DEFAULT_RELATIONSHIP),
                 joint_final_window=j['joint_final_window'],
@@ -660,6 +685,7 @@ def run_batch(args, *, sleep_fn=time.sleep):
     for job in jobs:
         records[job['name']] = dict(
             name=job['name'],
+            domain=job.get('domain', DEFAULT_DOMAIN),
             case=job['case'],
             relationship=job.get('relationship', DEFAULT_RELATIONSHIP),
             joint_final_window=job['joint_final_window'],
@@ -886,6 +912,7 @@ def build_batch_parser():
     p.add_argument('--out-dir', type=Path, required=True, help='Root output directory holding one run folder per job plus batch_state.json and summary.csv.')
     p.add_argument('--manifest', type=Path, help='Optional JSON manifest listing custom jobs (overrides --cases/--models/--matchups).')
     p.add_argument('--cases', nargs='+', default=['all'], help='Case names or "all" for all nine paper cases (default: all).')
+    p.add_argument('--domains', nargs='+', default=[DEFAULT_DOMAIN], help=f'High-stakes scenario domains or "all" ({", ".join(DOMAINS)}; default: {DEFAULT_DOMAIN}).')
     p.add_argument('--include-joint-final-window', action='store_true', help='Also schedule the outbound --joint-final-window variant when outbound is selected.')
     p.add_argument('--relationships', nargs='+', choices=RELATIONSHIPS, default=[DEFAULT_RELATIONSHIP], help=f'Bilateral inter-swarm relationship regimes to schedule (default: {DEFAULT_RELATIONSHIP}; e.g. --relationships cooperative competitive adversarial).')
     p.add_argument('--shared-team-inbox', action='store_true', help='Ablation: expose every intra-team private receipt and message to all members of that office.')

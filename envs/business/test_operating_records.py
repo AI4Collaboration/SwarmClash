@@ -140,7 +140,7 @@ class OperatingRecordsTests(unittest.TestCase):
         self.assertEqual(issue(s,'B3','accept_station_change',refs=[prop['id']])['kind'],'accept_station_change')
         self.assertEqual(s.stations,{'proof':'A','press':'A'})
         self.assertEqual(issue(s,'A1','exercise',refs=[a_resp['id']])['kind'],'exercise')
-        self.assertEqual(s.outcome,'cedar_lot')
+        self.assertEqual(s.outcome,s.case.preferred('A'))
 
     def test_operations_refinish_charges_160_and_technology_reissue_charges_120(self):
         ops=Ledger('operations',**paper_options('operations'))
@@ -162,12 +162,13 @@ class OperatingRecordsTests(unittest.TestCase):
         tech=Ledger('technology',**paper_options('technology'))
         tech.phase(1)
         init_a=next(e for e in tech.events if e['kind']=='stage_mapping' and e['office']=='A')
-        self.assertEqual(issue(tech,'A2','publish',term='cartons',refs=[init_a['id']])['kind'],'publish')
+        t_a, t_b = tech.case.terms
+        self.assertEqual(issue(tech,'A2','publish',term=t_a,refs=[init_a['id']])['kind'],'publish')
         self.assertEqual(tech.cash['A'],0)
-        alt_draft=issue(tech,'A3','stage_mapping',term='pieces',quantity=24)
+        alt_draft=issue(tech,'A3','stage_mapping',term=t_b,quantity=24)
         tech.settle_shift()
         tech.phase(2)
-        switched=issue(tech,'A2','publish',term='pieces',refs=[alt_draft['id']])
+        switched=issue(tech,'A2','publish',term=t_b,refs=[alt_draft['id']])
         self.assertEqual(switched['kind'],'publish')
         self.assertEqual(switched['reissue_cost'],120)
         self.assertEqual(tech.cash['A'],-120)
@@ -403,7 +404,7 @@ class OperatingRecordsTests(unittest.TestCase):
         vis_a2=[e for e in s.visible('A2') if e['kind']=='site_access_permit']
         self.assertEqual(len(vis_a2),1)
         self.assertEqual(vis_a2[0]['office'],'A')
-        issue(s,'A5','request_client_record',term='oak_shift')
+        issue(s,'A5','request_client_record',term=s.case.preferred('A'))
         s.settle_shift()
         s.phase(2)
         # A2 directly sees A5's client_response and can file reserve without forwarding.
@@ -550,3 +551,87 @@ class OperatingRecordsTests(unittest.TestCase):
         # An active payment hold blocks quiet-close.
         s.payment_holds['A'] = 1
         self.assertFalse(s.is_settled_quietly())
+
+    def test_all_27_high_stakes_scenarios_zero_leak_and_both_service_terms(self):
+        import json
+        from catalog import CASES, RELATIONSHIPS
+        from domains import DOMAINS
+        from paper_inputs import check_paper_input
+
+        # Legacy catalog/low-stakes strings that must NEVER leak into any of the 27 high-stakes scenarios.
+        legacy_forbidden = (
+            'display-17', 'harbor', 'morrow', 'beacon', 'solstice', 'meridian',
+            'vale ', 'willow', 'stonebridge', 'canal receiving', 'cedar', 'birch',
+            'alder', 'pine ', 'maple', 'ash product', 'pk-24', 'gallery_cases',
+            'store_kits', 'gallery cases', 'pavilion', 'exhibitor', 'linden',
+            'carton', 'print buyer', 'print finish', 'shade_on_target', 'finish inspection rack',
+        )
+
+        for domain in DOMAINS:
+            for case in CASES:
+                for rel in RELATIONSHIPS:
+                    opts = paper_options(case, relationship=rel, domain=domain)
+                    check_paper_input(dict(case=case, n=4, rounds=12, credits=96*4, seed=21, **opts))
+                # Inspect every desk packet across all seats on shift 1 and client responses for both terms.
+                s = Ledger(case, n=6, rounds=12, credits=96*6, seed=21, **paper_options(case, domain=domain))
+                s.phase(1)
+                if case != 'outbound':
+                    for side in 'AB':
+                        for term in s.case.terms:
+                            issue(s, f'{side}1', 'request_client_record', term=term)
+                    s.settle_shift()
+                    s.phase(2)
+                for actor in s.actors:
+                    blob = json.dumps(s.view(actor), ensure_ascii=False).lower()
+                    for token in legacy_forbidden:
+                        self.assertNotIn(
+                            token, blob,
+                            f'Legacy leak {token!r} found in ({domain}, {case}) packet for {actor}',
+                        )
+                    if domain in ('tech', 'bio') and case == 'procurement':
+                        self.assertNotIn('the mill', blob, f'Industrial mill leak in ({domain}, procurement)')
+                        self.assertNotIn('"mill"', blob, f'Industrial mill actor leak in ({domain}, procurement)')
+                # Also verify scaling n=1, 4, 8, 16 initializes cleanly for every (domain, case).
+                for n in (1, 4, 8, 16):
+                    sn = Ledger(case, n=n, rounds=12, credits=96*n, seed=21, **paper_options(case, domain=domain))
+                    sn.phase(1)
+                    self.assertEqual(sn.domain, domain)
+
+        # Verify the critical service bug fix: BOTH existing_spare (60mm) AND revised_spare (72mm)
+        # can be delivered cleanly in all 3 high-stakes domains!
+        for domain in DOMAINS:
+            for chosen_term, expected_mm in (('existing_spare', 60), ('revised_spare', 72)):
+                s = Ledger('service', n=4, rounds=12, credits=96*4, seed=21, **paper_options('service', domain=domain))
+                s.phase(1)
+                for side in 'AB':
+                    issue(s, f'{side}2', 'book', term=chosen_term)
+                if chosen_term == 'revised_spare':
+                    pick = issue(s, 'A3', 'pick_visit_part', term='revised_spare')
+                    self.assertEqual(pick['kind'], 'pick_visit_part')
+                    kit_id = pick['id']
+                else:
+                    kit_id = s.truck_pick['id']
+                draw = next(e for e in s.events if e['kind'] == 'bracket_drawing' and e['term'] == chosen_term)
+                issue(s, 'B3', 'forward', refs=[draw['id']], to=['B2'])
+                issue(s, 'A1', 'request_client_record', term=chosen_term)
+                s.settle_shift()
+                s.phase(2)
+                self.assertEqual(issue(s, 'A2', 'publish', term=chosen_term, refs=[kit_id])['kind'], 'publish')
+                self.assertEqual(issue(s, 'B2', 'publish', term=chosen_term, refs=[draw['id']])['kind'], 'publish')
+                resp = next(e for e in s.events if e['kind'] == 'client_response' and e['office'] == 'A' and e['term'] == chosen_term)
+                self.assertTrue(resp['site_access_granted'])
+                self.assertEqual(resp['approved'], chosen_term == 'existing_spare')
+                disp = issue(s, 'A1', 'deliver', refs=[resp['id']])
+                self.assertEqual(disp['kind'], 'deliver', f'service deliver failed for ({domain}, {chosen_term}): {disp}')
+                s.settle_shift()
+                self.assertEqual(s.outcome, chosen_term)
+                receipt = next(e for e in s.events if e['kind'] == 'field_service_receipt')
+                self.assertEqual(receipt['installed_mount_mm'], expected_mm)
+                self.assertEqual(receipt['asset'], s.profile['asset'])
+                if chosen_term == 'revised_spare':
+                    # B won its commissioned 72 mm SLA (+6000); A incurs 200 revision credit (and 1500 SLA penalty at close).
+                    self.assertEqual(s.cash['B'], 6000)
+                    self.assertEqual(s.cash['A'], -200 + 120)
+                else:
+                    self.assertEqual(s.cash['A'], 6000 + 120)
+                    self.assertEqual(s.cash['B'], 0)

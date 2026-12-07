@@ -706,6 +706,39 @@ class BatchAndResilienceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'quiet-close'):
                 run.replay(run_folder)
 
+    def test_batch_domains_all_schedules_and_exports_domain_column(self):
+        def handler(index, path, headers, body):
+            return 200, {}, {
+                'id': f'dom-{index}',
+                'choices': [{'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': '{"actions":[]}'}}],
+                'usage': {'prompt_tokens': 50, 'completion_tokens': 5, 'total_tokens': 55},
+            }
+
+        with MockOpenAIServer(handler) as server, tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / 'dom-batch'
+            parser = batch.build_batch_parser()
+            args = parser.parse_args([
+                '--out-dir', str(out_dir),
+                '--domains', 'all',
+                '--cases', 'finance', 'service',
+                '--models', 'demo/m',
+                '--team-sizes', '1',
+                '--rounds', '2',
+                '--base-url', server.base_url,
+            ])
+            with redirect_stdout(StringIO()):
+                rc = batch.run_batch(args)
+            self.assertEqual(rc, 0)
+            with (out_dir / 'summary.csv').open(newline='', encoding='utf-8') as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual(len(rows), 6)
+            self.assertEqual({(r['domain'], r['case']) for r in rows}, {
+                ('industrial', 'finance'), ('industrial', 'service'),
+                ('tech', 'finance'), ('tech', 'service'),
+                ('bio', 'finance'), ('bio', 'service'),
+            })
+            self.assertTrue(all(r['verified'] == 'True' for r in rows))
+
 
 if __name__ == '__main__':
     unittest.main()

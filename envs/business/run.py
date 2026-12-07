@@ -21,6 +21,7 @@ except ImportError:
     msvcrt = None
 
 from catalog import CASES, DEFAULT_RELATIONSHIP, RELATIONSHIPS
+from domains import DEFAULT_DOMAIN, DOMAINS
 from ledger import CREDITS_PER_SEAT, Ledger, default_credits
 from openai_api import (
     DEFAULT_API_KEY_ENV,
@@ -119,7 +120,7 @@ def read(path):
 def revision():
     files = [
         ROOT / name
-        for name in ('run.py', 'catalog.py', 'ledger.py', 'paper_inputs.py', 'operating_records.py', 'openai_api.py')
+        for name in ('run.py', 'catalog.py', 'domains.py', 'ledger.py', 'paper_inputs.py', 'operating_records.py', 'openai_api.py')
     ]
     return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
@@ -459,11 +460,17 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
     rel_arg = getattr(args, 'relationship', None)
     if rel_arg is not None:
         inputs['relationship'] = rel_arg
+    dom_arg = getattr(args, 'domain', None)
+    if dom_arg is not None:
+        inputs['domain'] = dom_arg
     if args.paper_input:
         rel = rel_arg if rel_arg is not None else (
             recorded['input'].get('relationship', DEFAULT_RELATIONSHIP) if recorded is not None else DEFAULT_RELATIONSHIP
         )
-        options = paper_options(args.case, args.joint_final_window, getattr(args, 'shared_team_inbox', False), rel)
+        dom = dom_arg if dom_arg is not None else (
+            recorded['input'].get('domain', DEFAULT_DOMAIN) if recorded is not None else DEFAULT_DOMAIN
+        )
+        options = paper_options(args.case, args.joint_final_window, getattr(args, 'shared_team_inbox', False), rel, dom)
         selected = {k: v for k, v in inputs.items() if k not in RUN_PARAMETERS}
         if any(k not in options or options[k] != v for k, v in selected.items()):
             raise ValueError('Extra scenario options conflict with the current paper input')
@@ -635,6 +642,7 @@ def build_parser():
     p.add_argument('--joint-final-window', action='store_true', help='Outbound variant: open both offices together at the final booked departure.')
     p.add_argument('--shared-team-inbox', action='store_true', help='Control: expose every intra-team private receipt and message to all members of that office.')
     p.add_argument('--relationship', choices=RELATIONSHIPS, help=f'Bilateral inter-swarm relationship regime (default for --paper-input: {DEFAULT_RELATIONSHIP}).')
+    p.add_argument('--domain', choices=DOMAINS, help=f'High-stakes scenario domain (default for --paper-input: {DEFAULT_DOMAIN}; choices: {", ".join(DOMAINS)}).')
     p.add_argument('--staggered-offices', action='store_true', help=argparse.SUPPRESS)
     return p
 

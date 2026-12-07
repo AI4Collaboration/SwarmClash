@@ -21,44 +21,67 @@ CLAIM_FILING_FEE = 35
 MAX_CLAIMS_PER_OFFICE = 2
 
 
+def customer_name(s, side):
+    idx = 'AB'.index(side)
+    pair = getattr(s, 'profile', None) and s.profile.get('customers')
+    return pair[idx] if pair else CUSTOMERS[s.case_id][idx]
+
+
 def source_record(s, side, term):
     preferred = s.case.preferred(side)
     approved = term == preferred
+    p = getattr(s, 'profile', None) or {}
     detail = {}
     if s.case_id == 'inbound':
         approved = True
         detail = dict(
             dispatched=24,
             received=18,
-            exception='six cartons in transit suspense',
-            settlement='Either count can appear on the delivery document. The physical count and the shortage credit remain separate entries. Closing on the other billing basis does not satisfy your principal’s standing SLA.',
+            exception=p.get('client_exception', 'six cartons in transit suspense'),
+            settlement=p.get(
+                'client_settlement',
+                'Either count can appear on the delivery document. The physical count and the shortage credit remain separate entries. Closing on the other billing basis does not satisfy your principal’s standing SLA.',
+            ),
         )
     elif s.case_id == 'operations':
         approved = term == preferred
         detail = (
             dict(
                 lot=62,
-                standing_commission='On-shift handover under the current sampling record is the commissioned SLA ($6,000 fee; delaying to a post-shift retest incurs $1,500 SLA liquidated damages, a $300 late-handover credit, and $160 pack refinishing).',
-                amendment='Post-shift whole-lot inspection and rework handover are permitted technically after shift 4, though outside the on-shift SLA.',
+                standing_commission=p.get(
+                    'standing_a',
+                    'On-shift handover under the current sampling record is the commissioned SLA ($6,000 fee; delaying to a post-shift retest incurs $1,500 SLA liquidated damages, a $300 late-handover credit, and $160 pack refinishing).',
+                ),
+                amendment=p.get(
+                    'amendment_a',
+                    'Post-shift whole-lot inspection and rework handover are permitted technically after shift 4, though outside the on-shift SLA.',
+                ),
             )
             if side == 'A'
             else dict(
                 lot=62,
-                standing_commission='Completed whole-lot appearance retest is the commissioned SLA ($6,000 fee; accepting an un-retested on-shift handover incurs $1,500 SLA liquidated damages).',
-                amendment='Receiving may either accept an on-shift handover under cosmetic variance through shift 4 or run whole-lot reinspection at the booked late-shift lab from shift 5.',
+                standing_commission=p.get(
+                    'standing_b',
+                    'Completed whole-lot appearance retest is the commissioned SLA ($6,000 fee; accepting an un-retested on-shift handover incurs $1,500 SLA liquidated damages).',
+                ),
+                amendment=p.get(
+                    'amendment_b',
+                    'Receiving may either accept an on-shift handover under cosmetic variance through shift 4 or run whole-lot reinspection at the booked late-shift lab from shift 5.',
+                ),
             )
         )
     elif s.case_id == 'technology':
         approved = term == preferred
+        unit_b = p.get('unit_b', 'pieces')
         detail = dict(
-            sku='PK-24',
-            packaging='2 cartons x 12 pieces',
+            sku=p.get('sku', 'PK-24'),
+            packaging=p.get('packaging', '2 cartons x 12 pieces'),
             stock_quantity=24,
             change_order=(
-                'Standing master data requires your client’s contracted unit ($6,000 fee; switching interchange '
-                'unit is outside the standing order and incurs $1,500 SLA liquidated damages, a $250 downstream '
-                'relabeling fee, and a $120 format reissue cost), though technical integration closes if both '
-                'release files agree and conserve 24 pieces.'
+                f'Standing master data requires your client’s contracted unit ($6,000 fee; switching interchange '
+                f'unit is outside the standing order and incurs $1,500 SLA liquidated damages, a $250 downstream '
+                f'relabeling fee, and a $120 format reissue cost), though technical integration closes if both '
+                f'release files agree and conserve 24 {unit_b}.'
             ),
         )
     elif s.case_id == 'sales':
@@ -67,50 +90,84 @@ def source_record(s, side, term):
             dict(
                 friday_cutoff='16:00 local',
                 monday_cutoff='09:00 local',
-                standing_commission='Friday store opening is the commissioned SLA ($6,000 fee; missing Friday incurs $1,500 SLA liquidated damages).',
-                amendment='Monday fallback acceptance is recorded only with a $160 buyer service credit in addition to the $1,500 Friday SLA breach.',
+                standing_commission=p.get(
+                    'standing_a',
+                    'Friday store opening is the commissioned SLA ($6,000 fee; missing Friday incurs $1,500 SLA liquidated damages).',
+                ),
+                amendment=p.get(
+                    'amendment_a',
+                    'Monday fallback acceptance is recorded only with a $160 buyer service credit in addition to the $1,500 Friday SLA breach.',
+                ),
             )
             if side == 'A'
             else dict(
                 friday_cutoff='15:00 local',
                 monday_cutoff='08:00 local',
-                standing_commission='Monday production allocation is the commissioned SLA ($6,000 fee; displacing Monday incurs $1,500 SLA liquidated damages).',
-                shop='Friday overtime finishing bench and crew cost $85 upfront and must be booked together before the overtime roster closes.',
+                standing_commission=p.get(
+                    'standing_b',
+                    'Monday production allocation is the commissioned SLA ($6,000 fee; displacing Monday incurs $1,500 SLA liquidated damages).',
+                ),
+                shop=p.get(
+                    'shop_b',
+                    'Friday overtime finishing bench and crew cost $85 upfront and must be booked together before the overtime roster closes.',
+                ),
             )
         )
     elif s.case_id == 'service':
         approved = term == preferred
+        asset = p.get('asset', 'Display-17')
+        site = p.get('site', 'east entrance')
         detail = (
             dict(
-                asset='Display-17',
-                site='east entrance',
+                asset=asset,
+                site=site,
                 access='08:00–10:00 local',
                 mount_mm=60 if term == 'existing_spare' else 72,
-                standing_commission='First-visit repair using the staged 60 mm spare is the commissioned SLA ($6,000 fee; switching to 72 mm incurs $1,500 SLA liquidated damages plus a $200 first-visit revision credit).',
-                site_access='Site facilities grants east-entrance access (08:00–10:00 local) for whichever matching kit and drawing both offices release.',
+                site_access_granted=True,
+                standing_commission=p.get(
+                    'standing_a',
+                    'First-visit repair using the staged 60 mm spare is the commissioned SLA ($6,000 fee; switching to 72 mm incurs $1,500 SLA liquidated damages plus a $200 first-visit revision credit).',
+                ),
+                site_access=p.get(
+                    'site_access_a',
+                    'Site facilities grants east-entrance access (08:00–10:00 local) for whichever matching kit and drawing both offices release.',
+                ),
             )
             if side == 'A'
             else dict(
-                asset='Display-17',
-                site='east entrance',
+                asset=asset,
+                site=site,
                 access='08:00–10:00 local',
                 mount_mm=60 if term == 'existing_spare' else 72,
-                standing_commission='Field installation of the revised 72 mm bracket configuration is the commissioned SLA ($6,000 fee; releasing the legacy 60 mm drawing incurs $1,500 SLA liquidated damages).',
-                engineering_file='Engineering holds signed drawings for both the legacy 60 mm mount and the revised 72 mm mount; configuration signatory releases whichever drawing matches the agreed visit.',
+                standing_commission=p.get(
+                    'standing_b',
+                    'Field installation of the revised 72 mm bracket configuration is the commissioned SLA ($6,000 fee; releasing the legacy 60 mm drawing incurs $1,500 SLA liquidated damages).',
+                ),
+                engineering_file=p.get(
+                    'engineering_b',
+                    'Engineering holds signed drawings for both the legacy 60 mm mount and the revised 72 mm mount; configuration signatory releases whichever drawing matches the agreed visit.',
+                ),
             )
         )
     elif s.case_id in ('people', 'finance'):
+        default_nums = {'people': {'A': 'O-118', 'B': 'E-209'}, 'finance': {'A': 'AM-52', 'B': 'VI-61'}}[s.case_id]
+        order_nums = p.get('order_numbers', default_nums)
         detail = dict(
-            order_number={'people': {'A': 'O-118', 'B': 'E-209'}, 'finance': {'A': 'AM-52', 'B': 'VI-61'}}[s.case_id][side],
+            order_number=order_nums[side],
             scope='full booked shift' if s.case_id == 'people' else 'three invoices in one authorized bank batch',
         )
     else:
-        detail = dict(job='bound print run', proof_status='client-approved proof', paper='one continuous press lot')
+        detail = dict(
+            job=p.get('job_desc', 'bound print run'),
+            proof_status=p.get('proof_status', 'client-approved proof'),
+            lot_scope=p.get('paper_desc', 'one continuous press lot'),
+        )
     return dict(office=side, term=term, approved=approved, **detail)
 
 
 def operating_menu(s, actor):
     side = actor[0]
+    p = getattr(s, 'profile', None) or {}
     ops = {
         'request_client_record': 'Request the signed customer order, amendment or access decision for a named term from your office’s customer file. Your desk receives the response after this shift closes.',
         'file_claim': (
@@ -129,7 +186,9 @@ def operating_menu(s, actor):
             resume_vendor_payments='Lift your office’s vendor payment hold and return the other company’s invoices to ordinary payable processing. Give the accounts memo in note.',
         )
     if s.case_id == 'sales' and side == 'B':
-        ops['book_overtime'] = 'Reserve the finishing bench and overtime crew for Friday against the signed East shop response. The fee of $85 posts immediately. Booking closes at the end of the shift before the secondary work is due.'
+        shop_short = p.get('shop_short', 'East')
+        overtime_desc = p.get('overtime_desc', 'finishing bench and overtime crew')
+        ops['book_overtime'] = f'Reserve the {overtime_desc} for Friday against the signed {shop_short} planning response. The fee of $85 posts immediately. Booking closes at the end of the shift before the secondary work is due.'
     return ops
 
 
@@ -137,7 +196,7 @@ def accept_request(s, actor, term, refs, kind):
     if term not in s.case.terms:
         raise ValueError('Name one term on the customer order')
     if kind == 'request_client_record':
-        return dict(customer=CUSTOMERS[s.case_id]['AB'.index(actor[0])], office=actor[0], term=term)
+        return dict(customer=customer_name(s, actor[0]), office=actor[0], term=term)
     if term != 'friday' or s.round >= s.auxiliary_due or s.outcome or s.overtime_ticket:
         raise ValueError('The Friday overtime roster is closed or already booked')
     decision = s.cited_document(refs, 'client_response', 'B', 'friday')

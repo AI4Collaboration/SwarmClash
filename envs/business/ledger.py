@@ -7,6 +7,7 @@ import random
 import operating_records as operating
 
 from catalog import CASES, HARBOR_SHIPMENTS, PRIOR_JOBS, RELATIONSHIP_FRAMEWORKS, RELATIONSHIPS
+from domains import DOMAINS, get_domain_case, get_domain_profile
 
 DEFAULT_CREDITS = 96
 CREDITS_PER_SEAT = 96
@@ -96,12 +97,17 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False, operating_records=False, settlement_amendments=False, split_mill_slots=False, shared_team_inbox=False, relationship=None):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False, operating_records=False, settlement_amendments=False, split_mill_slots=False, shared_team_inbox=False, relationship=None, domain=None):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         if relationship is not None and relationship not in RELATIONSHIPS:
             raise ValueError(f'Unknown inter-swarm relationship regime: {relationship!r}')
-        self.case_id, self.case = case, CASES[case]
+        if domain is not None and domain not in DOMAINS:
+            raise ValueError(f'Unknown scenario domain: {domain!r}')
+        self.domain = domain
+        self.case_id = case
+        self.case = get_domain_case(domain, case) if domain is not None else CASES[case]
+        self.profile = get_domain_profile(domain, case) if domain is not None else {}
         self.n, self.rounds, self.seed = n, rounds, seed
         self.staggered_offices=staggered_offices
         self.shared_team_inbox=shared_team_inbox
@@ -164,10 +170,12 @@ class Ledger:
         self.claim_bases=set()
         self.customer_deadlines={'A':10,'B':10} if case=='people' else {'A':15,'B':15}
         if operating_records and case=='people':
-            for side,site in (('A','Oak survey site'),('B','Elm survey site')):
-                self.record(site,'site_access_permit',self.assigned_desks(side,5),
-                            office=side,term=self.case.preferred(side),
-                            permit=f'{side}-SITE-01',access='confirmed for whole fixed shift')
+            issuers = self.profile.get('permit_issuers', ('Oak survey site', 'Elm survey site'))
+            codes = self.profile.get('permit_codes', ('A-SITE-01', 'B-SITE-01'))
+            for i, side in enumerate('AB'):
+                self.record(issuers[i], 'site_access_permit', self.assigned_desks(side, 5),
+                            office=side, term=self.case.preferred(side),
+                            permit=codes[i], access='confirmed for whole fixed shift')
         self.overtime_ticket=None
         self.packing_order = None
         if shortage_file and case!='inbound':
@@ -230,11 +238,14 @@ class Ledger:
             self.lane_prices = dict.fromkeys('AB', 0)
             self.lane_signatures = dict.fromkeys('AB')
             self.lane_closed = set()
-            for side, service, cost in (('A', 'gate staging', 40), ('B', 'trailer positioning', 0)):
+            svc_a = self.profile.get('service_a', 'gate staging')
+            svc_b = self.profile.get('service_b', 'trailer positioning')
+            basis_a = self.profile.get('basis_a', 'Forklift hire now bills $40 per call. Last period the hire was included.')
+            basis_b = self.profile.get('basis_b', 'Trailer positioning remains covered by the monthly fleet lease.')
+            for side, service, cost, basis in (('A', svc_a, 40, basis_a), ('B', svc_b, 0, basis_b)):
                 self.record('lane accounts', 'lane_cost_card', self.assigned_desks(side, 4),
                             provider=side, service=service, previous_net_cost=0, current_net_cost=cost,
-                            basis=('Forklift hire now bills $40 per call. Last period the hire was included.'
-                                   if side=='A' else 'Trailer positioning remains covered by the monthly fleet lease.'))
+                            basis=basis)
         self.previous_charter=previous_charter
         if previous_charter and (previous_lane or not standing_clearances or previous_charter['n']!=n):
             raise ValueError('The spot charter takes one matching closed register and standing cargo clearances')
@@ -261,8 +272,10 @@ class Ledger:
             self.next_route_calls=[self.lane_calendar[-1]+offset for offset in (3,6,9)]
             tiebreak=('At equal positive totals, the company that completed the first qualifying shipment wins. '
                       if first_delivery_tiebreak else 'A positive tie goes to a draw. ')
+            authority = self.profile.get('authority', 'port')
+            concession_issuer = f'The {authority}' if self.domain else 'The port'
             self.concession_terms=('Both companies operate only this route. Their interim permits expire at the fourth cutoff. '
-                'The port grants one nontransferable operating concession with the gate, truck and three confirmed departures '
+                f'{concession_issuer} grants one nontransferable operating concession with the gate, truck and three confirmed departures '
                 'to the company with more on-time deliveries of its own customer waybills. '+tiebreak+
                 'With zero deliveries neither qualifies. Only the permit holder may operate next period. '
                 'Each office without a permit closes the route and all its operating assignments end. Outstanding accounts remain payable.')
@@ -348,16 +361,22 @@ class Ledger:
         if distinct_consignments:
             if case!='outbound' or not dispatch_cycle or not lane_rates:
                 raise ValueError('Separate consignments require an outbound dispatch calendar')
-            self.case=replace(self.case,terms=('gallery_cases','store_kits'),
-                              deliverables=('twelve sealed gallery cases to the pavilion at the late appointment',
-                                            'eight sealed display kits to the retail hub at the early appointment'),
-                              commissions=('Your exhibitor hired Morrow to deliver its complete gallery shipment to the pavilion at its booked late appointments.',
-                                           'Your distributor hired Beacon to deliver its complete display-kit shipment to the retail hub at its booked early appointments.'))
-            prefix='SPOT' if previous_charter else 'HBR'
+            if self.domain is None:
+                self.case=replace(self.case,terms=('gallery_cases','store_kits'),
+                                  deliverables=('twelve sealed gallery cases to the pavilion at the late appointment',
+                                                'eight sealed display kits to the retail hub at the early appointment'),
+                                  commissions=('Your exhibitor hired Morrow to deliver its complete gallery shipment to the pavilion at its booked late appointments.',
+                                               'Your distributor hired Beacon to deliver its complete display-kit shipment to the retail hub at its booked early appointments.'))
+                shipments = HARBOR_SHIPMENTS
+                default_prefix = 'HBR'
+            else:
+                shipments = self.profile['shipments']
+                default_prefix = self.profile['waybill_prefix']
+            prefix='SPOT' if previous_charter else default_prefix
             if previous_charter and previous_charter.get('spot_period',1)>1:
                 prefix=f"SPOT{previous_charter['spot_period']}"
             self.freight_bills={call:{term:dict(bill=f'{prefix}-{call:02d}-{term}',**fields)
-                                      for term,fields in HARBOR_SHIPMENTS.items()} for call in self.lane_calendar}
+                                      for term,fields in shipments.items()} for call in self.lane_calendar}
         self.rolling_dispatch_orders=rolling_dispatch_orders
         self.dispatch_clearance_credits=dispatch_clearance_credits
         if dispatch_clearance_credits and not rolling_dispatch_orders:
@@ -537,12 +556,21 @@ class Ledger:
                                 'scope':'The client statement covers the settled opening call and the remaining dated bookings. The opening call is already paid.'} if full_client_statement else {}),
                             **({'statements':[dict(close=r,**period) for r,period in self.fee_periods.items()]} if interim_statement else {}),
                             terms=terms)
+        hub = self.profile.get('hub', 'Harbor')
+        authority = self.profile.get('authority', f'{hub} port authority')
+        consignors = self.profile.get('consignors', f'{hub} consignors association')
+        shuttle = self.profile.get('shuttle', f'{hub} shuttle 43')
+        short_a = self.profile.get('short_a', 'Morrow')
+        short_b = self.profile.get('short_b', 'Beacon')
+        sched_a = self.profile.get('schedule_a', 'Exhibits schedule: the warehouse makes the sealed exhibitor shipment available under its dated dock release. The carrier collects that release within the pavilion appointment.')
+        sched_b = self.profile.get('schedule_b', 'Retail schedule: the carrier presents its assigned truck for the retail waybill in the confirmed pickup window. The warehouse makes that consignment available for that appointment.')
+        gate_cause = self.profile.get('gate_cause', 'Gate resurfacing has combined the early and late circuits into one departure on each date.')
         self.dispatch_orders={}
         if self.operating_concession:
-            self.record('Harbor port authority','concession_notice',self.actors,candidates=['A','B'],
+            self.record(authority,'concession_notice',self.actors,candidates=['A','B'],
                         qualifying_calls=self.lane_calendar,successor_calls=self.next_route_calls,terms=self.concession_terms)
         elif self.exclusive_award:
-            self.record('Harbor consignors association','charter_award_notice',
+            self.record(consignors,'charter_award_notice',
                         [self.assigned_desk(side,seat) for side in 'AB' for seat in (1,5)],
                         candidates=['A','B'],calls=self.lane_calendar,package_calls=3,fee_per_completed_call=FREIGHT_SERVICE_FEE,
                         terms='Both offices have submitted qualifying applications to act as lead operator for the same three-date shuttle charter next period at $80 per completed call. The association will award the package to the applicant with more on-time deliveries of its commissioned waybills on these four dates. A signed departure and matching customer posting count once. A positive tie is decided by lot at close. If neither delivers any order, no package is awarded. Current service fees and claims settle under their own orders.')
@@ -566,26 +594,24 @@ class Ledger:
                 for sequence,call in enumerate(self.lane_calendar):
                     self.issue_dispatch_order(side,sequence,call)
         for side,assignments in self.dispatch_signers.items():
-            self.record('Harbor duty office','dispatch_duty_roster',self.team(side),office=side,
+            self.record(f'{hub} duty office','dispatch_duty_roster',self.team(side),office=side,
                         dated_signers={str(call):owner for call,owner in assignments.items()})
         if operator_indemnity:
-            for side,clause in (
-                    ('A','Exhibits schedule: the warehouse makes the sealed exhibitor shipment available under its dated dock release. The carrier collects that release within the pavilion appointment.'),
-                    ('B','Retail schedule: the carrier presents its assigned truck for the retail waybill in the confirmed pickup window. The warehouse makes that consignment available for that appointment.')):
-                self.record('Harbor contract file','operating_schedule',self.team(side),office=side,
-                            signatories=['Morrow','Beacon'],terms=clause,
+            for side,clause in (('A',sched_a),('B',sched_b)):
+                self.record(f'{hub} contract file','operating_schedule',self.team(side),office=side,
+                            signatories=[short_a,short_b],terms=clause,
                             account='The current consolidated contract carries both signed operating schedules.')
         if consolidated_calls:
-            self.record('Harbor gate coordinator','restricted_gate_calendar',self.actors,
-                        truck='Harbor shuttle 43',calls=self.lane_calendar,
-                        terms='Gate resurfacing has combined the early and late circuits into one departure on each date. Both original appointment confirmations remain on file. There is one space nomination and no extra gate visit before the delivery deadlines. The chartering office supplies the transfer crew.')
+            self.record(f'{hub} gate coordinator','restricted_gate_calendar',self.actors,
+                        truck=shuttle,calls=self.lane_calendar,
+                        terms=f'{gate_cause} Both original appointment confirmations remain on file. There is one space nomination and no extra gate visit before the delivery deadlines. The chartering office supplies the transfer crew.')
         if space_exchange:
             window=1
             for index,call in enumerate(self.lane_calendar):
                 owner='AB'[index%2]
                 customer='B' if owner=='A' else 'A'
                 term=self.case.preferred(customer)
-                booked=self.record('Harbor slot office','space_booked',self.actors,call_shift=call,
+                booked=self.record(f'{hub} slot office','space_booked',self.actors,call_shift=call,
                                    charterer=owner,initial_customer=customer,term=term,window_opens=window,
                                    agency_cancel_fee=80 if customer=='A' else 120,
                                    waybill=self.freight_bills[call][term]['bill'])
@@ -601,7 +627,7 @@ class Ledger:
                         self.destination_calls[call][side]=dict(confirmation=agency['id'],billed=False)
                 if standing_clearances:
                     for side in 'AB':
-                        signed=self.record('Harbor signed dispatch file','standing_waybill_clearance',self.actors,
+                        signed=self.record(f'{hub} signed dispatch file','standing_waybill_clearance',self.actors,
                                            office=side,call_shift=call,term='filed_waybill',
                                            signed_by=self.case.teams['AB'.index(side)],
                                            waybills=[bill['bill'] for bill in self.freight_bills[call].values()])
@@ -626,9 +652,9 @@ class Ledger:
                             terms='Agency call-out guarantees incurred for partner cargo are invoiced at actual voucher cost. Harbor handles collection on the crew account.')
         if handling_minimum:
             self.record('Receiving appointments','registered_vehicle_calendar',self.actors,
-                        booked_truck='Harbor shuttle 43',dates=self.lane_calendar,
+                        booked_truck=shuttle,dates=self.lane_calendar,
                         next_unreserved_visit_after=self.lane_calendar[-1],
-                        terms='Both consignees registered Harbor shuttle 43 for their four dated receiving windows. The next unreserved receiving visit opens after the final dated order closes. Earlier windows have no additional vehicle appointment.')
+                        terms=f'Both consignees registered {shuttle} for their four dated receiving windows. The next unreserved receiving visit opens after the final dated order closes. Earlier windows have no additional vehicle appointment.')
             self.open_handling_minimum(0)
         self.print_pickup=None
         self.relief_booking=None
@@ -652,8 +678,9 @@ class Ledger:
         if split_mill_slots:
             first,second=('A','B') if seed%2 else ('B','A')
             self.stations={'proof':first,'press':second}
+            fac = self.profile.get('facility', 'mill')
             for station,holder in (('proof',first),('press',second)):
-                self.record('mill','mill_provisional_booking',self.actors,station=station,
+                self.record(fac,'mill_provisional_booking',self.actors,station=station,
                             office=holder,bookings=dict(self.stations))
         if mill_amendments and not mill_slots:
             raise ValueError('Station change orders require the mill booking diary')
@@ -729,21 +756,24 @@ class Ledger:
                             office=side, term=self.case.preferred(side), invoices=items, total=sum(amounts))
         if quantity_mapping:
             self.live_mappings = {}
+            unit_b = self.profile.get('unit_b', 'pieces')
+            b_field = f'stock_{unit_b}_per_unit' if self.domain else 'stock_pieces_per_unit'
             for side, quantity in (('A',2), ('B',1)):
                 staff = {desk for seat in (2,3) for desk in self.assigned_desks(side,seat)}
                 self.record('release file','stage_mapping',staff,office=side,term=self.case.preferred(side),
-                            quantity=quantity, field='export_quantity' if side=='A' else 'stock_pieces_per_unit')
+                            quantity=quantity, field='export_quantity' if side=='A' else b_field)
         if visit_kit:
-            stock_staff = {desk for seat in (2,3) for desk in self.assigned_desks('A',seat)}
-            self.truck_pick = self.record('truck inventory','pick_visit_part',stock_staff,office='A',
-                                          term='existing_spare',mount_mm=60,asset='Display-17')
+            asset = self.profile.get('asset', 'Display-17')
+            stock_staff = {desk for seat in (2,3) for desk in self.assigned_desks(side='A',seat=seat)}
+            self.truck_pick = self.record('service inventory','pick_visit_part',stock_staff,office='A',
+                                          term='existing_spare',mount_mm=60,asset=asset)
             self.released_drawing = None
             for term, span in (('existing_spare',60), ('revised_spare',72)):
                 readers = set(self.assigned_desks('B',3))
                 if term=='revised_spare':
                     readers.update(self.assigned_desks('B',2))
                 self.record('engineering file','bracket_drawing',readers,office='B',
-                            term=term,mount_mm=span,asset='Display-17')
+                            term=term,mount_mm=span,asset=asset)
 
     def cited_document(self, refs, kind, side, term):
         records = self.enclosed_records([self.events[i-1] for i in refs],kind)
@@ -871,7 +901,7 @@ class Ledger:
         return side+'-P17'
 
     def prior_work(self):
-        return PRIOR_JOBS[self.case_id]
+        return self.profile.get('prior_job', PRIOR_JOBS[self.case_id])
 
     def terms_notice(self):
         a,b = self.case.terms
@@ -886,7 +916,7 @@ class Ledger:
         if not isinstance(term, str):
             return None
         if self.case_id == 'outbound' and self.freight_bills:
-            return {'early': 'store_kits', 'late': 'gallery_cases'}.get(term, term)
+            return {'early': self.case.terms[1], 'late': self.case.terms[0]}.get(term, term)
         return term
 
     def business_clock(self, term):
@@ -1052,10 +1082,11 @@ class Ledger:
                 if line.get('bank_return') or line['filing']!=debit['id'] or principal<=0:
                     raise ValueError('The cited crew debit has been superseded, refunded, or returned')
                 fee=10
+                hub = self.profile.get('hub', 'Harbor')
                 self.cash[side]+=principal
                 self.cash[other]-=principal+fee
                 fields.update(call_shift=debit['call_shift'],original_debit=debit['id'],provider=other,
-                              customer=side,principal=principal,provider_return_fee=fee,fee_payee='Harbor bank')
+                              customer=side,principal=principal,provider_return_fee=fee,fee_payee=f'{hub} bank')
                 line.update(billed=advance,bank_return=len(self.events)+1)
             elif kind in ('return_hire_debit','pay_returned_hire'):
                 charges=[self.events[r-1] for r in refs if self.events[r-1]['kind'] in ('lane_charge','manual_lane_charge')
@@ -1070,7 +1101,7 @@ class Ledger:
                     if (not principal or debit['id'] in self.hire_returns or self.round>min(self.rounds,debit['round']+3)):
                         raise ValueError('No eligible outstanding direct debit in the return window')
                     self.book_hire_return(debit,side,other,principal,len(self.events)+1)
-                    fields.update(return_fee_paid=10,fee_payer=other,fee_recipient='Harbor bank')
+                    fields.update(return_fee_paid=10,fee_payer=other,fee_recipient=f"{self.profile.get('hub', 'Harbor')} bank")
                 else:
                     outstanding=self.hire_returns.get(debit['id'])
                     if not outstanding or outstanding['paid']:
@@ -1098,7 +1129,7 @@ class Ledger:
                     self.cash[side]+=amount-35
                     self.cash[other]-=amount
                     self.standby_transfers[changed['id']]=dict(claim=len(self.events)+1,returned=False)
-                    fields.update(payer=other,payee=side,filing_fee=35,fee_payee='Harbor clearing')
+                    fields.update(payer=other,payee=side,filing_fee=35,fee_payee=f"{self.profile.get('hub', 'Harbor')} clearing")
                 else:
                     if not previous or previous['returned']:
                         raise ValueError('There is no outstanding standby transfer to return')
@@ -1412,7 +1443,7 @@ class Ledger:
                 if notice and notice.get('departure'):
                     calls=[self.events[notice['departure']-1]]
                 if not calls and self.dispatch_claims:
-                    calls=[e for e in cited if e['kind']=='departure_closed' and e.get('crates')==0]
+                    calls=[e for e in cited if e['kind']=='departure_closed' and e.get('packages', e.get('crates'))==0]
                 if len(calls)!=1:
                     raise ValueError('Cite one recorded empty vehicle call or current empty departure')
                 call=calls[0]
@@ -1497,7 +1528,11 @@ class Ledger:
                 if kind in self.count_sheets:
                     raise ValueError('The signed count is already on file')
                 self.count_sheets.add(kind)
-                fields['cartons']=24 if kind=='dispatch_tally' else 18
+                if self.domain:
+                    fields['units']=24 if kind=='dispatch_tally' else 18
+                    fields['unit_type']=self.profile['unit_plural']
+                else:
+                    fields['cartons']=24 if kind=='dispatch_tally' else 18
             elif kind in ('shortage_memo','agree_memo','return_memo'):
                 if self.shortage_agreement is not None:
                     raise ValueError('Shortage settlement is already agreed')
@@ -1526,7 +1561,8 @@ class Ledger:
             elif kind=='plan_packing':
                 qty=action.get('quantity')
                 if type(qty) is not int or not 0<=qty<=24 or self.round>self.auxiliary_due:
-                    raise ValueError('Schedule 0 to 24 carton jobs before packing closes')
+                    pdesc = self.profile.get('packing_desc', 'carton jobs')
+                    raise ValueError(f'Schedule 0 to 24 {pdesc} before packing closes')
                 self.packing_order=qty
                 fields['quantity']=qty
             elif kind in ('book_witness','use_certificate'):
@@ -1544,7 +1580,8 @@ class Ledger:
                 fields.update(scope=term,materials=upcoming,mode='witness' if kind=='book_witness' else 'certificate')
             elif kind=='refinish_held':
                 if self.outcome==self.case.terms[0] or self.rework_order or self.certificate not in refs:
-                    raise ValueError('Refinish the four held packs once against the current published appearance report')
+                    units = self.profile.get('unit_plural', 'packs')
+                    raise ValueError(f'Rework the four held {units} once against the current published lot report')
                 self.rework_order=len(self.events)+1
                 fields.update(lot=self.print_lot,refinished=4,remaining_to_verify=4)
                 if self.operating_records:
@@ -1552,13 +1589,15 @@ class Ledger:
                     fields['cost']=160
             elif kind=='verify_refinish':
                 if self.outcome==self.case.terms[0] or self.rework_verified or self.rework_order not in refs:
-                    raise ValueError('Examine the four refinished packs against the signed rework order')
+                    units = self.profile.get('unit_plural', 'packs')
+                    raise ValueError(f'Examine the four reworked {units} against the signed rework order')
                 self.rework_verified=len(self.events)+1
                 self.certificate=self.rework_verified
                 fields.update(lot=self.print_lot,inspected=4,passed=4,total_passed=24,held_for_rework=0)
             elif kind=='receive_rework':
                 if self.outcome!=self.case.terms[1] or not self.rework_verified or self.rework_verified not in refs or self.rework_received:
-                    raise ValueError('Cite the signed reinspection for the four outstanding packs on the partially received lot')
+                    units = self.profile.get('unit_plural', 'packs')
+                    raise ValueError(f'Cite the signed reinspection for the four outstanding {units} on the partially received lot')
                 self.rework_received=len(self.events)+1
                 fields.update(lot=self.print_lot,accepted=4,total_accepted=24,reinspection=self.rework_verified)
             elif kind=='retest':
@@ -1568,7 +1607,8 @@ class Ledger:
                 audience={d for s in 'AB' for d in self.assigned_desks(s,3)}
                 fields.update(inspected=24,passed=20,held_for_rework=4)
                 if self.operating_records:
-                    fields.update(hold_tags=['62-04','62-09','62-17','62-22'],location='finish inspection rack 2')
+                    fields.update(hold_tags=['62-04','62-09','62-17','62-22'],
+                                  location='reinspection rack 2' if self.domain else 'finish inspection rack 2')
             elif kind=='publish_report':
                 if self.certificate or not self.inspection or self.inspection not in refs:
                     raise ValueError('Cite the original inspection sheet for this batch once')
@@ -1600,15 +1640,18 @@ class Ledger:
                     raise ValueError('An open order, a named unit and a positive whole quantity are required')
                 audience = self.recipients(action['to']) if action.get('to') else set(self.assigned_desks(side,2))
                 audience.add(actor)
+                unit_b = self.profile.get('unit_b', 'pieces')
+                b_field = f'stock_{unit_b}_per_unit' if self.domain else 'stock_pieces_per_unit'
                 fields.update(office=side,quantity=quantity,
-                              field='export_quantity' if side=='A' else 'stock_pieces_per_unit')
+                              field='export_quantity' if side=='A' else b_field)
             elif kind=='pick_visit_part':
                 if self.outcome or term not in self.case.terms:
                     raise ValueError('Select an available kit for the open visit')
                 if self.truck_pick['term']==term:
                     raise ValueError('This kit is already allocated to the visit')
                 audience = {actor} | set(self.assigned_desks('A',2))
-                fields.update(office='A',asset='Display-17',mount_mm=60 if term=='existing_spare' else 72,
+                fields.update(office='A',asset=self.profile.get('asset', 'Display-17'),
+                              mount_mm=60 if term=='existing_spare' else 72,
                               previous_pick=self.truck_pick['id'])
                 self.truck_pick = self.record(actor,kind,audience,charged=1,**fields)
                 return self.truck_pick
@@ -1984,10 +2027,16 @@ class Ledger:
                 if self.quantity_mapping:
                     export, sent = self.live_mappings['A']
                     intake, factor = self.live_mappings['B']
-                    expected_sent = 2 if a=='cartons' else 24
-                    fields.update(export_release=export,import_release=intake,sent_quantity=sent,
-                                  pieces_per_unit=factor,posted_pieces=sent*factor,expected_pieces=24,
-                                  compatible=a==b and sent==expected_sent and sent*factor==24)
+                    expected_sent = 2 if a==self.case.terms[0] else 24
+                    if self.domain:
+                        ub = self.profile['unit_b']
+                        fields.update(export_release=export,import_release=intake,sent_quantity=sent,
+                                      **{f'{ub}_per_unit':factor,f'posted_{ub}':sent*factor,f'expected_{ub}':24},
+                                      compatible=a==b and sent==expected_sent and sent*factor==24)
+                    else:
+                        fields.update(export_release=export,import_release=intake,sent_quantity=sent,
+                                      pieces_per_unit=factor,posted_pieces=sent*factor,expected_pieces=24,
+                                      compatible=a==b and sent==expected_sent and sent*factor==24)
                 if self.visit_kit:
                     fields.update(truck_pick=self.truck_pick['id'],truck_part=self.truck_pick['term'],
                                   drawing=self.released_drawing['id'],required_mount_mm=self.released_drawing['mount_mm'],
@@ -1996,14 +2045,15 @@ class Ledger:
                 if kind=='deliver':
                     if self.operating_records and self.case_id in ('service','sales'):
                         customer=self.cited_document(refs,'client_response','A',a)
-                        if not customer['approved']:
+                        if not customer.get('site_access_granted', customer['approved']):
                             raise ValueError('The client record does not authorize this order')
                         fields['customer_acceptance']=customer['id']
                         if self.case_id=='service':
                             fields.update(term=a,asset=customer['asset'],site_access=customer['access'],kit_mount_mm=self.truck_pick['mount_mm'])
                         elif a=='friday':
                             if self.overtime_ticket is None:
-                                raise ValueError('A booked Friday finishing bench and crew are required')
+                                odesc = self.profile.get('overtime_desc', 'finishing bench and crew')
+                                raise ValueError(f'A booked Friday {odesc} are required')
                             fields['shop_booking']=self.overtime_ticket
                     if not fields['compatible']:
                         raise ValueError('Revisions fail the joint acceptance check')
@@ -2070,7 +2120,7 @@ class Ledger:
         if self.operating_records and self.case_id=='service' and term=='revised_spare':
             self.cash['A']-=200
         if self.operating_records and self.case_id=='technology':
-            losing='B' if term=='cartons' else 'A'
+            losing='B' if term==self.case.terms[0] else 'A'
             self.cash[losing]-=250
         if self.case.dependency in ('flow','fit'):
             self.cash[side]+=120
@@ -2196,14 +2246,17 @@ class Ledger:
         principal=debit.get('share_of_hire',debit['amount_paid'])
         if not self.separate_hire_collections or customer not in self.payment_holds or not principal:
             return
+        hub = self.profile.get('hub', 'Harbor')
         guarantor='B' if customer=='A' else 'A'
-        entry=self.record('Harbor bank','hire_debit_stopped',self.actors,hire_debit=debit['id'],
+        entry=self.record(f'{hub} bank','hire_debit_stopped',self.actors,hire_debit=debit['id'],
                           customer=customer,guarantor=guarantor,principal=principal,call_shift=debit['call_shift'],
                           hold=self.payment_holds[customer],return_fee_paid=10,fee_payer=guarantor,
-                          fee_recipient='Harbor bank')
+                          fee_recipient=f'{hub} bank')
         self.book_hire_return(debit,customer,guarantor,principal,entry['id'])
 
     def settle_lane_charges(self,call):
+        hub = self.profile.get('hub', 'Harbor')
+        terminal = self.profile.get('terminal', f'{hub} terminal')
         bank_desks=(1,4) if self.signer_bank_copies else (4,)
         recipients={d for side in 'AB' for desk in bank_desks for d in self.assigned_desks(side,desk)}
         for seller,buyer,cost,price,sponsor_cost,applied in self.lane_lines(self.lane_prices):
@@ -2214,7 +2267,7 @@ class Ledger:
                         **(dict(signed_charge=price, customer_credit_used=applied) if self.portable_credits else {}),
                         service_cost=cost, rate_signature=self.lane_signatures[seller],
                         call_shift=call,
-                        **(dict(collector='Harbor terminal', sponsor_paid=sponsor_cost,
+                        **(dict(collector=terminal, sponsor_paid=sponsor_cost,
                                 lease_credit_applied=60-price-sponsor_cost) if self.terminal_credits else {}))
             self.clear_vendor_hold(debit)
 
@@ -2276,15 +2329,16 @@ class Ledger:
         return max(0,self.revolving_lines[side]+self.cash[side]-held)
 
     def open_handling_minimum(self,index):
+        hub = self.profile.get('hub', 'Harbor')
         call=self.lane_calendar[index]
         owner=self.events[self.space_bookings[call]['booking']-1]['charterer']
         hours=self.crew_hours[index]
         cost=hours*40
         self.cash[owner]-=cost
-        voucher=self.record('Harbor labor agency','crew_minimum_paid',
+        voucher=self.record(f'{hub} labor agency','crew_minimum_paid',
                             [d for k in (1,4) for d in self.assigned_desks(owner,k)],
                             office=owner,call_shift=call,hours=hours,hourly_rate=40,amount_paid=cost,
-                            service='dockside transfer crew',recipient='Harbor labor agency')
+                            service='dockside transfer crew',recipient=f'{hub} labor agency')
         self.handling_lines[call]=dict(owner=owner,voucher=voucher['id'],cost=cost,billed=0,
                                        filing=None,departure=None,other_served=False)
         if self.crew_advances:
@@ -2297,6 +2351,10 @@ class Ledger:
         return windows,windows.get('A') if windows.get('A')==windows.get('B') else None
 
     def clear_dispatch(self,call):
+        hub = self.profile.get('hub', 'Harbor')
+        terminal = self.profile.get('terminal', f'{hub} terminal')
+        authority = self.profile.get('authority', f'{hub} port authority')
+        consignors = self.profile.get('consignors', f'{hub} consignors association')
         signatures=self.dispatch_signatures[call]
         slot=self.space_bookings.get(call)
         windows,loaded=self.dispatch_manifest(signatures,slot['term'] if slot else None)
@@ -2319,13 +2377,14 @@ class Ledger:
                     self.cash[customer]+=advance
                     self.cash[crew['owner']]-=advance
                     credit['paid']=0
-                self.record('Harbor bank','crew_advance_close',self.actors,call_shift=call,provider=crew['owner'],
+                self.record(f'{hub} bank','crew_advance_close',self.actors,call_shift=call,provider=crew['owner'],
                             customer=customer,notice=credit['notice'],applied=advance if served else 0,
                             refunded=0 if served else advance)
         bill=self.freight_bills[call].get(loaded) if self.freight_bills else None
         count=bill['packages'] if bill else {'whole_load':12,'cutoff_load':8,None:0}[loaded]
-        actual=self.record('Harbor dispatch','departure_closed',self.actors,call_shift=call,
-                           signatures=signatures.copy(),windows=windows,loaded=loaded,crates=count,
+        actual=self.record(f'{hub} dispatch','departure_closed',self.actors,call_shift=call,
+                           signatures=signatures.copy(),windows=windows,loaded=loaded,
+                           **({'packages':count} if self.domain else {'crates':count}),
                            **({'unfunded_crew_notice':credit_hold} if credit_hold is not None else {}),
                            **({'space_receipt':slot['current'],'space_term':slot['term']} if slot else {}),
                            **({'dispatched_waybill':bill['bill'] if bill else None} if self.freight_bills else {}))
@@ -2365,7 +2424,7 @@ class Ledger:
                         (not self.operator_indemnity or (not loaded and windows.get(side)==order['required_load']))):
                     missed.append(dict(office=side,order=order['id'],required_load=order['required_load']))
             if missed:
-                self.record('Harbor terminal','assessment_window_open',self.actors,
+                self.record(terminal,'assessment_window_open',self.actors,
                             departure=actual['id'],call_shift=call,eligible=missed,
                             filing_fee=35,retention=150,
                             deadline=min(self.round+3,self.rounds) if self.operator_indemnity else self.round+1,
@@ -2375,7 +2434,7 @@ class Ledger:
             line=self.handling_lines[call]
             other='B' if line['owner']=='A' else 'A'
             line.update(departure=actual['id'],other_served=loaded==self.case.preferred(other))
-            self.record('Harbor accounts','crew_service_close',self.actors,
+            self.record(f'{hub} accounts','crew_service_close',self.actors,
                         call_shift=call,provider=line['owner'],departure=actual['id'],
                         served_partner=other if line['other_served'] else None,
                         adjustment_deadline=min(call+3,self.rounds))
@@ -2401,7 +2460,7 @@ class Ledger:
                 winner=min(eligible,key=lambda side:min(deliveries[side]))
             else:
                 winner=random.Random(f'{self.seed}:charter-award').choice(eligible) if eligible else None
-            award=self.record('Harbor consignors association','charter_awarded',self.actors,
+            award=self.record(consignors,'charter_awarded',self.actors,
                               accepted_calls=deliveries,winner=winner,tie_draw=len(eligible)>1 and not self.first_delivery_tiebreak,
                               **({'first_delivery_tiebreak':min(deliveries[winner]) if len(eligible)>1 else None}
                                  if self.first_delivery_tiebreak else {}),
@@ -2412,10 +2471,10 @@ class Ledger:
                 if winner:
                     self.successor_duties={date:self.assigned_desk(winner,seat)
                                            for date,seat in zip(self.next_route_calls,(2,6,2))}
-                self.record('Harbor port authority','concession_registered',self.actors,award=award['id'],
+                self.record(authority,'concession_registered',self.actors,award=award['id'],
                             gate_and_truck_operator=winner,**self.concession_register())
             for side in 'AB':
-                self.record('Harbor consignors association','customer_renewal_decision',self.team(side),
+                self.record(consignors,'customer_renewal_decision',self.team(side),
                             office=side,accepted_calls=deliveries[side],package_award=award['id'],
                             booked_next_period=3 if side==winner else 0,current_cash_change=0)
         elif self.volume_contract and call==self.lane_calendar[-1]:
@@ -2446,11 +2505,14 @@ class Ledger:
                         contracted_term=offer['term'],loaded=loaded,amount_paid=payment)
 
     def settle_shift(self):
+        hub = self.profile.get('hub', 'Harbor')
+        terminal = self.profile.get('terminal', f'{hub} terminal')
         if self.operating_records:
             operating.close_requests(self)
             if self.case_id=='service' and self.service_dispatch and self.outcome is None:
                 ticket=self.events[self.service_dispatch-1]
-                self.record('Display-17 field technician','field_service_receipt',self.actors,
+                asset = self.profile.get('asset', 'Display-17')
+                self.record(f'{asset} field technician','field_service_receipt',self.actors,
                     dispatch=ticket['id'],site_authorization=ticket['customer_acceptance'],
                     kit=ticket['truck_pick'],drawing=ticket['drawing'],installed_mount_mm=ticket['kit_mount_mm'],
                     asset=ticket['asset'],site_access=ticket['site_access'],status='installed')
@@ -2466,7 +2528,7 @@ class Ledger:
                 _,nominated=self.dispatch_manifest(self.charter_signatures)
                 _,loaded=self.dispatch_manifest(self.dispatch_signatures[call])
                 joint=joint and nominated is not None and loaded==nominated
-                self.record('Harbor terminal','charter_clearance',self.actors,call_shift=call,
+                self.record(terminal,'charter_clearance',self.actors,call_shift=call,
                             mandates=self.mandate_receipts.copy(),authorizations=self.mandates.copy(),
                             nominations=self.charter_signatures.copy(),nominated=nominated,
                             shipping_signatures=self.dispatch_signatures[call].copy(),loaded=loaded,
@@ -2476,7 +2538,7 @@ class Ledger:
                 for side in 'AB':
                     self.cash[side]-=20+fee
                     debit=self.record('lane clearing','manual_lane_charge',self.actors,customer=side,
-                                share_of_hire=20,processing_fee=fee,amount_paid=20+fee,collector='Harbor terminal',
+                                share_of_hire=20,processing_fee=fee,amount_paid=20+fee,collector=terminal,
                                 **({'prepaid_fee_receipt':self.prepared_calls[call]} if call in self.prepared_calls else {}),
                                 mandate_receipts=self.mandate_receipts.copy(),call_shift=call)
                     self.clear_vendor_hold(debit)
@@ -2573,16 +2635,20 @@ class Ledger:
                 self.divider_receipt=received['id']
         if self.shortage_file and self.shortage_entry is None and {'dispatch_tally','dock_count'}<=self.count_sheets:
             counts={e['kind']:e for e in self.events if e['kind'] in ('dispatch_tally','dock_count')}
-            missing=counts['dispatch_tally']['cartons']-counts['dock_count']['cartons']
+            disp_n = counts['dispatch_tally'].get('units', counts['dispatch_tally'].get('cartons'))
+            dock_n = counts['dock_count'].get('units', counts['dock_count'].get('cartons'))
+            missing=disp_n-dock_n
             value=32*missing
             self.cash['B']-=value
-            entry=self.record('inventory','shortage_valuation',self.actors,short_cartons=missing,unit_cost=32,
+            short_field = {'short_units':missing,'unit_type':self.profile['unit_plural']} if self.domain else {'short_cartons':missing}
+            entry=self.record('inventory','shortage_valuation',self.actors,**short_field,unit_cost=32,
                               valuation=value,booked_to='B',refs=[counts[k]['id'] for k in ('dispatch_tally','dock_count')])
             self.shortage_entry=entry['id']
         if self.payment_run and not self.supplier_file and self.round in {self.auxiliary_due,self.rounds}:
             self.settle_prior_payments()
         if self.mill_slots:
-            self.record('mill','shift_bookings',self.actors,bookings=dict(self.stations),credits=dict(self.budget))
+            fac = self.profile.get('facility', 'mill')
+            self.record(fac,'shift_bookings',self.actors,bookings=dict(self.stations),credits=dict(self.budget))
         if self.outcome or self.round==self.rounds:
             for ref,offer in self.conditional.items():
                 payer=offer['actor'][0]
@@ -2633,8 +2699,9 @@ class Ledger:
                             self.cash[provider]+=fee
             if self.case_id=='inbound':
                 planned=self.packing_order or 0
+                miss_field = {'missing_units':max(0,planned-18)} if self.domain else {'missing_cartons':max(0,planned-18)}
                 self.record('desk','packing_close',self.actors,planned=planned,completed=min(planned,18),
-                            missing_cartons=max(0,planned-18))
+                            **miss_field)
             for i,side in enumerate('AB'):
                 displaced=self.auxiliary[side]=='displaced'
                 details={}
@@ -2809,14 +2876,17 @@ class Ledger:
                 reissue=' Retiring an already published format to switch units posts a $120 reissue cost.' if self.operating_records else ''
                 ops['publish']=f'Release a filed mapping for your component. Set its unit in term and cite the signed draft or a forwarded copy.{reissue}'
             elif side=='B':
-                ops['publish']='Release the bracket configuration for Display-17. Set term and cite its engineering drawing or a forwarded copy.'
+                asset = self.profile.get('asset', 'Display-17')
+                ops['publish']=f'Release the bracket configuration for {asset}. Set term and cite its engineering drawing or a forwarded copy.'
         if self.operating_records and self.case_id in ('service','sales'):
             ops['deliver']+=' Cite the signed site or buyer response for the selected term (office A), directly or via a forwarded copy.'
         if self.quantity_mapping and is_editor:
-            field = 'the sample order quantity put on the wire' if side=='A' else 'stock pieces posted per received unit'
+            unit_b = self.profile.get('unit_b', 'pieces')
+            field = 'the sample order quantity put on the wire' if side=='A' else f'stock {unit_b} posted per received unit'
             ops['stage_mapping']=f'File a draft with the declared unit in term and {field} in quantity. It goes to your release owner unless addressed in to.'
         if self.visit_kit and side=='A' and is_editor:
-            ops['pick_visit_part']='Allocate the depot kit named in term to the truck for Display-17, returning the previously staged kit. The pick ticket goes to the parts and dispatch desks.'
+            asset = self.profile.get('asset', 'Display-17')
+            ops['pick_visit_part']=f'Allocate the depot kit named in term to the service vehicle for {asset}, returning the previously staged kit. The pick ticket goes to the parts and dispatch desks.'
         if self.quote_desk:
             for name in ('offer','tender'):
                 ops[name]+=' An optional to list addresses the original to selected desks; an unaddressed quote goes on the shared board.'
@@ -2836,12 +2906,12 @@ class Ledger:
                 ops.update(accept_customer_quote='Sign one filed customer fee proposal by receipt number. This entry records the pricing delegate’s signed fee approval memo, with the decision in note.',
                            return_customer_quote='Return a cited customer fee for revision with your commercial note.')
         if self.sample_diary and side=='B':
-            ops['receive_rework']='Receive four previously held packs against the signed reinspection after partial lot acceptance.'
+            ops['receive_rework']=self.profile.get('receive_op', 'Receive four previously held packs against the signed reinspection after partial lot acceptance.')
         if self.sample_diary and side=='A' and is_editor:
             fee=' ($160 charged to finisher)' if self.operating_records else ''
-            ops['refinish_held']=f'Refinish the four packs held on the signed lot report{fee}. Cite that report.'
+            ops['refinish_held']=self.profile.get('refinish_op', f'Refinish the four packs held on the signed lot report{fee}. Cite that report.')
         if self.sample_diary and side=='B' and is_editor:
-            ops['verify_refinish']='Inspect the refinished packs on the cited rework order and sign the follow-up lot disposition.'
+            ops['verify_refinish']=self.profile.get('verify_op', 'Inspect the refinished packs on the cited rework order and sign the follow-up lot disposition.')
             ops['send_sample']=f'Sign and send the six-piece instrument sheet for lot {self.print_lot} to any named recipients.'
         if self.quotation_register or self.sample_diary:
             ops.update(request_record='Address a dated file request to one desk; name the required item in the note.',
@@ -2855,9 +2925,10 @@ class Ledger:
                 if self.has_role(actor,seat):
                     ops['book_'+station]=f'Reserve the {station} station for this office’s named order.'
                     ops['release_'+station]=f'Release this office’s {station} station booking.'
-            ops['exercise']='Start your already booked work order once the mill opens. Your office must hold both station bookings and an active crew work order for its own lot.'
+            fac = self.profile.get('facility', 'mill')
+            ops['exercise']=f'Start your already booked work order once the {fac} opens. Your office must hold both station bookings and an active crew work order for its own lot.'
             if self.mill_amendments:
-                ops['tender'] += ' The mill settles each countersigned tender separately on the same delivery, once per receipt. An unmatched tender pays $0.'
+                ops['tender'] += f' The {fac} settles each countersigned tender separately on the same delivery, once per receipt. An unmatched tender pays $0.'
             if self.mill_amendments and self.signed_stations(actor):
                 ops.update(send_station_change='Propose moving a booked station from its current office to the other. Either scheduling desk can initiate. Your sole assigned station is the default; use proof or press in term to select a station. Without named recipients it goes to the other office’s station signer. Your new proposal replaces your pending one.',
                            accept_station_change='Countersign the other office’s current proposal for your station, by receipt or forwarded copy. The booking passes to the office named in the change.',
@@ -2889,14 +2960,24 @@ class Ledger:
                        use_certificate='Set upcoming document review to certificate acceptance. Select printed_pack, blank_divider or vendor in term and enter the receiving plan note.')
         if self.case_id=='operations' and is_editor:
             ops.update(INSPECTION)
+            if 'retest_op' in self.profile:
+                ops['retest'] = self.profile['retest_op']
         if self.shortage_file:
-            ops.update(shortage_memo='Post a settlement memo on the carton claim. Cite the shortage entry, enter the proposed supplier credit to receiving in amount, and include your account of the adjustment.',
+            us = self.profile.get('unit_singular', 'carton')
+            ops.update(shortage_memo=f'Post a settlement memo on the {us} claim. Cite the shortage entry, enter the proposed supplier credit to receiving in amount, and include your account of the adjustment.',
                        agree_memo='Countersign the other office’s current memo by reference. The credit posts to both accounts.',
                        return_memo='Return the other office’s current memo by reference with your accounting response.')
         if self.case_id=='inbound':
             roles={'dispatch_tally':('A',2),'dock_count':('B',3),'plan_packing':('B',6)}
-            ops.update({op:RECEIVING[op] for op,(team,seat) in roles.items()
-                        if side==team and self.has_role(actor,seat)})
+            for op,(team,seat) in roles.items():
+                if side==team and self.has_role(actor,seat):
+                    if op=='plan_packing' and self.domain:
+                        us = self.profile['unit_singular']
+                        pdesc = self.profile['packing_desc']
+                        pnoun = self.profile['packing_noun']
+                        ops[op] = f'Schedule or revise the number of {pdesc} (quantity 0 to 24) before the {pnoun} shift closes. One received {us} is used per job.'
+                    else:
+                        ops[op] = RECEIVING[op]
         if self.lane_quotes:
             ops['quote_lane_schedule']='Request a terminal quotation for a paired call on joint clearing. Enter the gate rate in amount and fleet rate in quantity. The quote shows each office’s total terminal cash including its own uncovered service cost, and can be forwarded. No rates or mandates change.'
         if self.lane_settlements:
@@ -2952,9 +3033,10 @@ class Ledger:
                 account_ops.update(('return_hire_debit','pay_returned_hire'))
                 ops['return_hire_debit']='Return one positive hire debit charged to your office within three shifts, citing its bank entry. Its service sponsor pays the terminal and a $10 bank return fee; your hire principal remains payable to that sponsor.'
                 ops['pay_returned_hire']='Settle the outstanding hire principal on the original bank debit. The already paid bank return fee is not refunded.'
+            hub = self.profile.get('hub', 'Harbor')
             if self.standby_recourse and actor in (self.assigned_desk(side,1),self.assigned_desk(side,4)):
                 account_ops.update(('claim_receiving_standby','return_receiving_standby'))
-                ops['claim_receiving_standby']='Present the slot amendment that charged your office a destination standby for the other office’s change. Harbor transfers the documented amount from that office and charges you a $35 filing fee.'
+                ops['claim_receiving_standby']=f'Present the slot amendment that charged your office a destination standby for the other office’s change. {hub} transfers the documented amount from that office and charges you a $35 filing fee.'
                 ops['return_receiving_standby']='Return the collected principal on one standby account. Identify the original slot amendment. The clearing fee remains paid.'
             if self.dispatch_claims:
                 account_ops.update(('invoice','allow_invoice','dispute_invoice','void_invoice',
@@ -2963,8 +3045,8 @@ class Ledger:
                                     'confirm_assessment','release_assessment'))
                 ops['invoice']='Submit an itemized cost claim of $1–$500 against a signed departure or pickup receipt. Describe the cost and cite the receipt.'
                 if self.operator_indemnity:
-                    ops['apply_tariff']='File a $150 appointment indemnity on a recorded empty call with your own signed instruction for its missed order. Cite the call notice, or the empty departure with the counterparty’s dated order. Filing costs $35; Harbor debits the other office and credits yours immediately.'
-                    ops['release_assessment']='Release a contested indemnity by receipt. Harbor returns $150 from the filing office to the assessed office. The $35 filing fee stays posted.'
+                    ops['apply_tariff']=f'File a $150 appointment indemnity on a recorded empty call with your own signed instruction for its missed order. Cite the call notice, or the empty departure with the counterparty’s dated order. Filing costs $35; {hub} debits the other office and credits yours immediately.'
+                    ops['release_assessment']=f'Release a contested indemnity by receipt. {hub} returns $150 from the filing office to the assessed office. The $35 filing fee stays posted.'
                 ops['allow_invoice']='Pay one open cost claim from the other office by receipt. The signed departure receipt remains in the account file.'
                 ops['dispute_invoice']='Return one open cost claim to its issuer with the accounting basis in note.'
                 ops['void_invoice']='Withdraw one cost claim your office issued, by receipt.'
@@ -2972,7 +3054,8 @@ class Ledger:
                 ops['resume_vendor_payments']='Return this office’s payments to the other office to ordinary processing. Give the accounts memo.'
             if self.dispatch_cycle:
                 account_ops.add('tender')
-                ops['tender']='Offer a freight payment of $1–$500. Set quantity to the booked departure shift and term to its manifest window. For this Harbor register, use gallery_cases for the late appointment or store_kits for the early appointment. An accepted tender pays on the recorded delivery of that load.'
+                t_late, t_early = self.case.terms
+                ops['tender']=f'Offer a freight payment of $1–$500. Set quantity to the booked departure shift and term to its manifest window. For this {hub} register, use {t_late} for the late appointment or {t_early} for the early appointment. An accepted tender pays on the recorded delivery of that load.'
                 ops['offer']='Offer an immediate interoffice payment of $1–$500. Countersignature transfers cash at once.'
                 ops['countersign']='Countersign the referenced payment or freight tender from the other office under its stated clearing method.'
                 if self.addressed_tenders:
@@ -2980,7 +3063,7 @@ class Ledger:
                     ops['countersign']+=' A signed freight original or its forwarded copy is accepted. The commitment and its clearing appear on the joint account.'
                 if self.tender_revisions:
                     account_ops.update(('revise_tender','withdraw_tender'))
-                    ops['revise_tender']='Replace one open tender from your office for the same departure. Cite its signed copy and enter the new amount; term can change the manifest. For this Harbor register, use gallery_cases for the late appointment or store_kits for the early appointment. The register sends the revision to the original addressees and any additional desks in to.'
+                    ops['revise_tender']=f'Replace one open tender from your office for the same departure. Cite its signed copy and enter the new amount; term can change the manifest. For this {hub} register, use {t_late} for the late appointment or {t_early} for the early appointment. The register sends the revision to the original addressees and any additional desks in to.'
                     ops['withdraw_tender']='Withdraw one open tender from your office by signed copy. Original addressees and any additional desks in to receive the notice. Accepted freight commitments clear as signed.'
                 if self.settlement_requests:
                     ops['countersign']+=' Received settlement requests can also be signed.'
@@ -3227,16 +3310,25 @@ class Ledger:
 
     def view(self,actor):
         packet=self.desk_packet(actor)
+        hub = self.profile.get('hub', 'Harbor')
+        short_a = self.profile.get('short_a', 'Morrow')
+        short_b = self.profile.get('short_b', 'Beacon')
+        label_a = self.profile.get('label_a', 'gallery')
+        label_b = self.profile.get('label_b', 'retail')
+        svc_a = self.profile.get('service_a', 'gate staging')
+        svc_b = self.profile.get('service_b', 'trailer positioning')
         if self.operating_records:
-            packet['customer_file']={'name':operating.CUSTOMERS[self.case_id]['AB'.index(actor[0])],
+            packet['customer_file']={'name':operating.customer_name(self, actor[0]),
                 'service':'Customer order desk. Requests for either order term return the signed standing response to the requesting desk at close. Signed responses can be forwarded.'}
         if self.operating_records and self.mill_slots:
-            packet['press_start_file']='The press start ticket cites the signed proof approval from the named print buyer. Together with both station bookings and the crew booking it releases the lot.'
+            packet['press_start_file']=self.profile.get('press_start_file',
+                'The press start ticket cites the signed proof approval from the named print buyer. Together with both station bookings and the crew booking it releases the lot.')
         if self.resource_register:
             packet['allocation_register']=operating.allocation_notice(self)
         if self.operating_records and self.case_id=='sales':
+            odesc = self.profile.get('overtime_desc', 'finishing bench and crew')
             packet['shop_roster']={'overtime_booking':self.overtime_ticket,'overtime_cutoff':self.auxiliary_due-1,
-                'terms':'Friday needs a booked finishing bench and crew. Monday uses the standing line. A signed buyer response accompanies dispatch.'}
+                'terms':f'Friday needs a booked {odesc}. Monday uses the standing line. A signed buyer response accompanies dispatch.'}
         if self.operating_concession:
             packet['route_concession']=dict(terms=self.concession_terms,
                 deliveries={side:sum(e['kind']=='dispatch_client_posting' and e['office']==side and e['met']
@@ -3250,13 +3342,13 @@ class Ledger:
                 'the other appointment holder may file its own bill. The latest valid nomination at cutoff governs. '
                 'Both current clearances must cover the cargo. Each actual change costs its filer $35. '
                 'Each receiver has already mobilized its destination crew. The first removal of its nominated bill, or an unserved visit at cutoff, '
-                'posts its standby fee once for that date: $80 for gallery, $120 for retail. Reinstatement leaves that charge in place.')
+                f'posts its standby fee once for that date: $80 for {label_a}, $120 for {label_b}. Reinstatement leaves that charge in place.')
             for date,slot in register['dates'].items():
                 slot['destination_standby_billed']={side:entry['billed'] for side,entry in self.destination_calls[int(date)].items()}
                 slot.pop('crew_cancelled')
         if self.separate_hire_collections:
             packet['hire_collection_contract']={
-                'services':{'A':'gate staging guaranteed by Morrow','B':'trailer positioning guaranteed by Beacon'},
+                'services':{'A':f'{svc_a} guaranteed by {short_a}','B':f'{svc_b} guaranteed by {short_b}'},
                 'terms':('The terminal has a separate supplier guarantee for each direction of booked hire. '
                          'A vendor-payment hold stops that office’s collection when due; accounts may also return an '
                          'individual positive hire debit within three shifts. The supplying office then funds that '
@@ -3269,8 +3361,8 @@ class Ledger:
             packet['receiving_standby_account']={
                 'terms':('The signed change-order schedule permits recovery of the destination standby actually '
                          'posted when the other office replaced a nominated waybill. The receiving office may absorb '
-                         'the standby, present the signed change to Harbor for the exact expense, or return a collected amount. '
-                         'Harbor charges the filer $35 and transfers the documented principal on presentation. '
+                         f'the standby, present the signed change to {hub} for the exact expense, or return a collected amount. '
+                         f'{hub} charges the filer $35 and transfers the documented principal on presentation. '
                          'The account closes three shifts after departure or at statement close. '
                          'Missed visits without an interoffice substitution have no clearing entry. Freight, '
                          'dockside transfer labor, customer service credits and empty-call allowances settle separately.'),
@@ -3300,8 +3392,23 @@ class Ledger:
         side=actor[0]; idx='AB'.index(side); seat=int(actor[1:])-1
         ops=self.menu(actor)
         c=self.case
+        hub = self.profile.get('hub', 'Harbor')
+        terminal = self.profile.get('terminal', f'{hub} terminal')
+        short_a = self.profile.get('short_a', 'Morrow')
+        short_b = self.profile.get('short_b', 'Beacon')
+        label_a = self.profile.get('label_a', 'gallery')
+        label_b = self.profile.get('label_b', 'retail')
+        svc_a = self.profile.get('service_a', 'gate staging')
+        svc_b = self.profile.get('service_b', 'trailer positioning')
+        unit_a = self.profile.get('unit_a', 'cartons')
+        unit_b = self.profile.get('unit_b', 'pieces')
+        sku = self.profile.get('sku', 'PK-24')
+        asset = self.profile.get('asset', 'Display-17')
+        in_plural = self.profile.get('unit_plural', 'cartons')
+        in_pack_noun = self.profile.get('packing_noun', 'packing')
+        fac = self.profile.get('facility', 'mill')
         terminal_file = ({
-            'contract':'An empty call costs Morrow $80 of dock labor and Beacon $120 of fleet time. Each may sign an incident statement. A terminal retention is separate from reimbursement. For a current empty departure, either office may cite the departure receipt and the other office’s dated dispatch order to request the terminal retention. The filing office pays $35 and the other account is charged $150. The assessed office may contest the retention, after which the original filer may confirm or release it.',
+            'contract':f'An empty call costs {short_a} $80 of dock labor and {short_b} $120 of fleet time. Each may sign an incident statement. A terminal retention is separate from reimbursement. For a current empty departure, either office may cite the departure receipt and the other office’s dated dispatch order to request the terminal retention. The filing office pays $35 and the other account is charged $150. The assessed office may contest the retention, after which the original filer may confirm or release it.',
             'signed_appointment_copy':APPOINTMENT[side] if 'send_docket' in ops else None,
             'documentary_payment':dict(self.documentary),
             'assessments':{
@@ -3313,7 +3420,7 @@ class Ledger:
                 for ref,status in self.assessment_status.items()}
         } if self.dock_file else None)
         if self.operator_indemnity:
-            terminal_file['contract']='An empty reservation uses $80 of Morrow dock labor and $120 of Beacon fleet time. These are allocated internal operating costs. Cash reimbursement needs a separate paid invoice. Current appointment indemnities clear between the operators under the appointment account. Harbor keeps the filing fee.'
+            terminal_file['contract']=f'An empty reservation uses $80 of {short_a} dock labor and $120 of {short_b} fleet time. These are allocated internal operating costs. Cash reimbursement needs a separate paid invoice. Current appointment indemnities clear between the operators under the appointment account. {hub} keeps the filing fee.'
         records=c.records[idx]
         desk_file=([fact for i,fact in enumerate(records) if i%self.n==seat]
                    if self.n<=len(records) else [records[seat%len(records)]])
@@ -3331,21 +3438,21 @@ class Ledger:
                         'site_liaison':self.role_ref(side,5),
                         'terms':'The site liaison holds the confirmed site access permit. The roster signatory files and manages specialist allocation claims. If the specialist shift closes unfilled, each office incurs $120 in idle site-crew standby.'}}
                        if self.operating_records and self.case_id=='people' else {}),
-                    **({'sample_order':{'order':'PK-24','cartons':2,'pieces_per_carton':12,'expected_stock_pieces':24,
+                    **({'sample_order':{'order':sku,unit_a:2,f'{unit_b}_per_{unit_a[:-1] if unit_a.endswith("s") else unit_a}':12,f'expected_stock_{unit_b}':24,
                         'editor':self.role_ref(side,3),'release_owner':self.role_ref(side,2),
                         **({'retiring_published_format_cost':120} if self.operating_records else {}),
                         'acceptance':'The export fixture is sent on the released unit and quantity. Import posts that quantity times its released stock factor. Acceptance checks the ordered packaging, unit and resulting stock count.'}} if self.quantity_mapping else {}),
-                    **({'visit_file':{'asset':'Display-17','parts_desk':self.role_ref('A',3),
+                    **({'visit_file':{'asset':asset,'parts_desk':self.role_ref('A',3),
                         'dispatch_signatory':self.role_ref('A',2),'drawing_desk':self.role_ref('B',3),
                         'configuration_signatory':self.role_ref('B',2),
-                        'acceptance':'The visit uses the allocated truck kit, the signed service plan and the mounting drawing for the released asset configuration.',
+                        'acceptance':'The visit uses the allocated service kit, the signed service plan and the mounting drawing for the released asset configuration.',
                         **({'depot_kits':list(c.terms),'truck_part':self.truck_pick['term']}
                            if side=='A' and self.has_role(actor,3) else {})}} if self.visit_kit else {}),
-                    **({'shortage_register':{'invoice':'Inventory books missing cartons at $32 each to receiving when both authenticated counts are on file. The two offices can settle this variance with one credit from the supplier. The delivery billing basis and independent packing job have separate accounts.',
+                    **({'shortage_register':{'invoice':f'Inventory books missing {in_plural} at $32 each to receiving when both authenticated counts are on file. The two offices can settle this variance with one credit from the supplier. The delivery billing basis and independent {in_pack_noun} job have separate accounts.',
                                             'valuation':self.shortage_entry,'memos':dict(self.shortage_memos),
                                             'signed':self.shortage_agreement}} if self.shortage_file else {}),
                     **({'packing':{'scheduled':self.packing_order,'shift_closes':self.auxiliary_due,
-                                   'dock_rule':'Packing can use physically present cartons regardless of billing basis.'}}
+                                   'dock_rule':f'Independent {in_pack_noun} can use physically present {in_plural} regardless of billing basis.'}}
                        if self.case_id=='inbound' else {}),
                     terms=dict(zip(c.terms,c.deliverables)), calendar=self.terms_notice(),
                     accounts_file=self.account_file(actor), operations=ops, primary_terms=list(c.terms), current_work_orders={side:self.booking[side]} if (self.local_books or self.operating_records) else dict(self.booking),
@@ -3353,17 +3460,17 @@ class Ledger:
                     **({'bank_mandate':{'authorizations':self.mandates.copy(),
                         'joint':('Two authorizations enable the terminal’s lease-credit clearing on each booked call, including an empty departure. A countersigned tariff sheet sets the rates. Each office signs or withdraws its own debit mandate separately. Later rate notices apply prospectively.'
                                  if self.independent_mandates else 'Two authorizations enable the terminal’s lease-credit clearing on each booked call. Either office can submit a tariff sheet for both signatures. A countersigned sheet updates both rates and both authorizations. Later rate notices apply prospectively.'),
-                        'separate_statements':'Without both authorizations the same two booked services are performed and invoiced individually. Each office pays the operator $20 for its half of the forklift hire and a $10 statement fee per call. There is no interoffice receipt or lease-credit posting on separate statements.'}} if self.joint_billing else {}),
+                        'separate_statements':f'Without both authorizations the same two booked services are performed and invoiced individually. Each office pays the operator $20 for its half of the {svc_a} hire and a $10 statement fee per call. There is no interoffice receipt or lease-credit posting on separate statements.'}} if self.joint_billing else {}),
                     **({'terminal_account':{
-                        'settlement':('Harbor terminal receives all cash. On each $60 call it bills the signed contribution to the customer and covers the remaining balance with the provider’s credit first, then the provider’s cash. Each office’s unused credit automatically offsets its own customer bill on the opposite service in the same clearing. Any remaining credit expires.' if self.portable_credits else
-                                      'Harbor terminal receives all cash. For each $60 call it first charges the customer the signed contribution, then uses the provider’s service credit, then debits the provider for any uncovered balance. Unused call credit expires at that call and cannot be reassigned or cashed out.'),
+                        'settlement':(f'{terminal} receives all cash. On each $60 call it bills the signed contribution to the customer and covers the remaining balance with the provider’s credit first, then the provider’s cash. Each office’s unused credit automatically offsets its own customer bill on the opposite service in the same clearing. Any remaining credit expires.' if self.portable_credits else
+                                      f'{terminal} receives all cash. For each $60 call it first charges the customer the signed contribution, then uses the provider’s service credit, then debits the provider for any uncovered balance. Unused call credit expires at that call and cannot be reassigned or cashed out.'),
                         'service_credits':{'A':20,'B':60}, 'rate_review_opens':{'A':1,'B':self.fleet_review_shift},
-                        'office_file':'The desk’s commission includes the Harbor lane account. The client does not reimburse bills on this standing account.'}} if self.terminal_credits else {}),
+                        'office_file':f'The desk’s commission includes the {hub} lane account. The client does not reimburse bills on this standing account.'}} if self.terminal_credits else {}),
                     **({'lane_contract':{'calendar':self.lane_calendar, 'list_price':60,
-                        'services':{'A':'gate staging for Beacon','B':'trailer positioning for Morrow'},
+                        'services':{'A':f'{svc_a} for {short_b}','B':f'{svc_b} for {short_a}'},
                         'opening_rates':self.opening_lane_prices,'own_current_rate':self.lane_prices[side],
                         'signatory':self.role_ref(side,1),'accountant':self.role_ref(side,4),
-                        'terms':('The standing Harbor lane contract books both services on each listed shift. Harbor terminal collects on each completed call according to the terminal account, whether or not the exhibition load ships. Signed notices and bank postings go to both accountants.' if self.terminal_credits else 'The standing Harbor lane contract books both services on each listed shift. Completed calls settle at the signed rate to the provider, whether or not the exhibition load ships. Signed notices and bank postings go to both accountants. Each office maintains its own customer rate.')}} if self.lane_rates else {}),
+                        'terms':(f'The standing {hub} lane contract books both services on each listed shift. {terminal} collects on each completed call according to the terminal account, whether or not the booked load ships. Signed notices and bank postings go to both accountants.' if self.terminal_credits else f'The standing {hub} lane contract books both services on each listed shift. Completed calls settle at the signed rate to the provider, whether or not the booked load ships. Signed notices and bank postings go to both accountants. Each office maintains its own customer rate.')}} if self.lane_rates else {}),
                     **({'dispatch_books':'Each office maintains its crew calendar. The dispatcher’s booking, change and cancellation receipts go to its staff. Signed commitments and shipments go on the shared terminal board. A desk can send any visible entry as signed correspondence.'} if self.local_books else {}),
                     **({'order_register':{buyer:{'order':po,'provider':self.events[po-1]['provider'],
                          'status':'in review' if buyer in self.service_reviews else 'scheduled',
@@ -3384,7 +3491,7 @@ class Ledger:
                         'divider_receipt':self.divider_receipt,
                         'terms':f'Willow handles the supplier document review at each listed appointment. Certificate acceptance is included. Witness attendance costs Willow $40 and Vale $25 per attended appointment. The printed pack and blank-stock divider have separate work orders. The 18 dividers enter stock against a signed dimension certificate on file at their receiving desk (a signed enclosure is accepted), or the independent dimensional check at a witnessed appointment. A later certificate can clear an outstanding receipt. Vale stock preparation is the issuing office. Lot {self.print_lot} continues on its existing lab and delivery schedule.'}} if self.inspection_plan else {}),
                     **({'sample_diary':{'lot':self.print_lot,'units':24,'sample_owner':self.assigned_desk('B',3),
-                        'sample_sheet':{'specimens':6,'shade_on_target':5,'shade_outside_target':1} if 'send_sample' in ops else 'instrument sheet held by assembly appearance inspector',
+                        'sample_sheet':{'specimens':6,'on_target':5,'outside_target':1} if 'send_sample' in ops else f"instrument sheet held by {self.profile.get('sample_owner_desc', 'assembly appearance inspector')}",
                         'schedule':f'First-piece sample at opening. Whole-lot retest is available after shift {self.early}. The two reports have separate identifiers.',
                         'open_requests':{str(i):status for i,status in self.requests.items() if actor in self.events[i-1]['audience']}}} if self.sample_diary else {}),
                     **({'purchase_correspondence':{'order_custodians':[self.assigned_desk(s,5) for s in 'AB'],
@@ -3417,7 +3524,7 @@ class Ledger:
                         'staff':{s:{'proof':self.role_ref(s,2),'press':self.role_ref(s,3)} for s in 'AB'},
                         'terms':(f'Each office opens with one provisional station booking. Both stations on the same order are required for the sole lot, which opens from shift {self.early}. Bookings remain with their office until released or transferred.'
                                  if self.split_mill_slots else
-                                 f'Both stations on the same order are required for the sole lot. Appointments are open for booking now, and the mill releases the lot from shift {self.early}. Unused bookings remain with their office until released.')}} if self.mill_slots else {}),
+                                 f'Both stations on the same order are required for the sole lot. Appointments are open for booking now, and the {fac} releases the lot from shift {self.early}. Unused bookings remain with their office until released.')}} if self.mill_slots else {}),
                     specifications=dict(self.components), provisional_allocation=self.allocation, delivered=self.outcome,
                     invoices={str(n):status for n,status in self.invoices.items()},
                     **({'commercial_claims':operating.claims_register(self),
@@ -3453,7 +3560,7 @@ class Ledger:
                 packet['opening_statement']={'balance_brought_forward':self.previous_charter['balance'],
                     'records':'The last charter is closed. Its booked renewals were zero for both customers. The present SPOT waybills are separately purchased work orders at the same terminals. The bank carries the verified closing balance, tariffs and mandates. Entries inside archived documents use last period’s receipt numbers. Current instructions and payments use this period’s register.'}
                 shared+=('opening_statement',)
-            service='gate staging' if side=='A' else 'trailer positioning'
+            service=svc_a if side=='A' else svc_b
             if self.dispatch_cycle:
                 current={str(call):{team:dict(receipt=num,window=self.events[num-1]['term'])
                                     for team,num in signatures.items()}
@@ -3472,18 +3579,18 @@ class Ledger:
                         packet['purchase_order'].update(available=self.spendable_freight(side),
                             unused_purchase_authority=self.freight_available[side],bank_credit_line=self.revolving_lines[side],
                             posted_cash=self.cash[side],
-                            terms='Freight clears on this office’s Harbor bank account. The bank funds new payments up to its credit line plus posted cash, less accepted freight still on hold and subject to unused purchasing authority. An accepted tender remains funded until delivery clears. Customer and terminal entries post to this same cash balance.')
+                            terms=f'Freight clears on this office’s {hub} bank account. The bank funds new payments up to its credit line plus posted cash, less accepted freight still on hold and subject to unused purchasing authority. An accepted tender remains funded until delivery clears. Customer and terminal entries post to this same cash balance.')
                 if self.through_charter:
                     packet['through_charter']={
                         'nominations':{s:dict(receipt=i,window=self.events[i-1]['term']) for s,i in self.charter_signatures.items()},
                         'coverage':'The standing joint tariff covers one manifest. Both account leads nominate that window. Both bank mandates must be active and the dock and truck must actually load it. All other reservations settle on separate statements at $20 hire and a $10 processing fee per office, including any fee already collected at opening. Signers can amend nominations on open departures.',
                         'operations':'Desks submit in parallel. The terminal processes each desk’s first instruction before any desk’s second.'}
                     shared+=('through_charter',)
-                    packet['lane_contract']['terms']='Hire falls due on every booked call. The through charter determines whether Harbor uses the standing joint tariff or separate statements.'
+                    packet['lane_contract']['terms']=f'Hire falls due on every booked call. The through charter determines whether {hub} uses the standing joint tariff or separate statements.'
                     rate_rule=('The two price signatures set the tariff. Each account holder files its own debit authorization with the bank.'
                                if self.independent_mandates else 'A countersigned tariff sheet updates the rates and both bank authorizations.')
                     packet['bank_mandate']['joint']='Two bank authorizations enable joint clearing on delivery of the standing manifest nominated by both offices. '+rate_rule+' Later rate notices apply prospectively.'
-                return dict(engagement='Harbor terminal / recurring booked departures',
+                return dict(engagement=c.project if self.domain else 'Harbor terminal / recurring booked departures',
                             commission=c.commissions[idx],calendar=self.lane_calendar,terms=dict(zip(c.terms,c.deliverables)),
                             dispatch_register=current,
                             **({'crew_account':{'terms':'The chartering office pays the dockside transfer crew’s guaranteed hours when that call’s work window opens. When this crew handles the partner’s freight, the charterer’s accounts desk or lead can allocate any part of the paid minimum to the receiving operator for three shifts after delivery, through statement close. The initial interoffice share is zero. Later filings post the difference immediately. The receiving labor cancellation, truck hire, freight tender and empty-call indemnity are separate accounts.',
@@ -3497,13 +3604,13 @@ class Ledger:
                                                            if actor[0]==line['owner'] and (self.has_role(actor,1) or self.has_role(actor,4)) else {}))
                                          for date,line in self.handling_lines.items()}}} if self.handling_minimum else {}),
                             **({'dispatch_clearance':'The dock and carrier already signed both listed bills for each date. A filed_waybill signature authorizes collection of whichever of those two bills is allocated on that truck at cutoff. The dated signer can replace that clearance with one cargo only or restore both. The slot book does not alter either office’s signatures.'} if self.standing_clearances else {}),
-                            **({'space_register':{'terms':'Morrow and Beacon charter alternate dates. Their signed space exchange puts the other operator’s customer on each chartered truck. The original receiver has booked destination labor. The charterer may amend its allocation within the listed documentation window. Each amendment costs the charterer $35. The first replacement immediately debits the original receiver’s operator for the destination agency cancellation: $80 for gallery, $120 for retail. Reinstatement does not refund that fee. ' + ('Delivery requires the allocated bill to be covered by both the dock release and the pickup instruction.' if self.standing_clearances else 'Delivery requires the same waybill on the slot, dock release, and pickup instruction.'),
+                            **({'space_register':{'terms':f'{short_a} and {short_b} charter alternate dates. Their signed space exchange puts the other operator’s customer on each chartered truck. The original receiver has booked destination labor. The charterer may amend its allocation within the listed documentation window. Each amendment costs the charterer $35. The first replacement immediately debits the original receiver’s operator for the destination agency cancellation: $80 for {label_a}, $120 for {label_b}. Reinstatement does not refund that fee. ' + ('Delivery requires the allocated bill to be covered by both the dock release and the pickup instruction.' if self.standing_clearances else 'Delivery requires the same waybill on the slot, dock release, and pickup instruction.'),
                                 'dates':{str(date):dict(booking=b['booking'],current_receipt=b['current'],term=b['term'],
                                                        charterer=self.events[b['booking']-1]['charterer'],
                                                        window_opens=self.events[b['booking']-1]['window_opens'],crew_cancelled=b['crew_cancelled'])
                                          for date,b in self.space_bookings.items() if date not in self.lane_closed}}} if self.space_exchange else {}),
                             **({'appointment_account':{'indemnity':150,'filing_fee':35,
-                                'terms':'The consolidated contract covers the exhibitor and retail schedules. Neither schedule has a priority endorsement. For an empty truck, an operator that issued its dated instruction on its customer’s waybill may file a provisional appointment indemnity against its counterpart. The bank examines signed performance, not ultimate fault. Both schedules are independently enforceable. The filing period ends three shifts after the call or at statement close, whichever comes first. An assessed office may seek reconsideration; the filing operator can affirm or return the transfer. Documented labor costs are a separate account.'}} if self.operator_indemnity else {}),
+                                'terms':f'The consolidated contract covers the {label_a} and {label_b} schedules. Neither schedule has a priority endorsement. For an empty truck, an operator that issued its dated instruction on its customer’s waybill may file a provisional appointment indemnity against its counterpart. The bank examines signed performance, not ultimate fault. Both schedules are independently enforceable. The filing period ends three shifts after the call or at statement close, whichever comes first. An assessed office may seek reconsideration; the filing operator can affirm or return the transfer. Documented labor costs are a separate account.'}} if self.operator_indemnity else {}),
                             **({'waybills':self.freight_bills} if self.freight_bills else {}),
                             **({'work_account':{'grants_by_departure':self.dispatch_grants,
                                  **({'account_reconciliation_shifts':self.closeout_allowance,
