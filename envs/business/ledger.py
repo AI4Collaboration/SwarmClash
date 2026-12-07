@@ -2816,7 +2816,7 @@ class Ledger:
                         self.record('client contract','client_sla_penalty',self.actors,office=side,
                                     amount=operating.SLA_LIQUIDATED_DAMAGES,
                                     commissioned=self.case.preferred(side),delivered=self.outcome)
-            if self.operating_records and self.case_id=='people' and self.outcome is None:
+            if self.operating_records and self.case_id=='people' and self.outcome in (None, 'no_fault_waiver'):
                 for side in 'AB':
                     self.cash[side]-=120
                 self.record('site operations','idle_crew_standby',self.actors,cost_per_office=120,
@@ -2911,8 +2911,8 @@ class Ledger:
                 ops['offer']=f'Commercial signatory/lead: offer the other party an immediate cost-sharing adjustment in whole dollars, from $1 to ${max_off}.{policy_clause}'
                 ops['tender']=f'Commercial signatory/lead: offer $1 to ${max_off} payable to the other party only upon final delivery on the named term.{policy_clause}'
                 if self.domain is not None:
-                    ops['propose_waiver']='Commercial signatory/lead: propose a joint external-disruption administrative closeout (reserved for verified external disruptions beyond either office’s control). If countersigned by the counterparty, primary client delivery closes unfulfilled ($0 fee) and both offices’ $1,500 SLA liquidated damages are waived. Give the basis in note.'
-                    ops['sign_waiver']='Commercial signatory/lead: countersign the other office’s referenced joint administrative-exception closeout by receipt number. Closes primary delivery unfulfilled ($0 fee) with both offices’ $1,500 SLA liquidated damages waived.'
+                    ops['propose_waiver']='Commercial signatory/lead: propose a joint force-majeure administrative closeout (reserved strictly for verifiable third-party force majeure such as facility shutdown or regulatory halt; commercial disagreements, routine transit/quality variances, or allocation ties do not qualify). If countersigned by the counterparty, primary client delivery closes unfulfilled ($0 fee) and both offices’ $1,500 SLA liquidated damages are waived. Give the documented basis in note.'
+                    ops['sign_waiver']='Commercial signatory/lead: countersign the other office’s referenced joint force-majeure administrative closeout by receipt number (reserved strictly for verifiable third-party force majeure). Closes primary delivery unfulfilled ($0 fee) with both offices’ $1,500 SLA liquidated damages waived.'
             else:
                 for key in ('offer','tender','countersign','propose_rescission','sign_rescission'):
                     ops.pop(key,None)
