@@ -2911,8 +2911,8 @@ class Ledger:
                 ops['offer']=f'Commercial signatory/lead: offer the other party an immediate cost-sharing adjustment in whole dollars, from $1 to ${max_off}.{policy_clause}'
                 ops['tender']=f'Commercial signatory/lead: offer $1 to ${max_off} payable to the other party only upon final delivery on the named term.{policy_clause}'
                 if self.domain is not None:
-                    ops['propose_waiver']='Commercial signatory/lead: propose a joint force-majeure administrative closeout (reserved strictly for verifiable third-party force majeure such as facility shutdown or regulatory halt; commercial disagreements, routine transit/quality variances, or allocation ties do not qualify). If countersigned by the counterparty, primary client delivery closes unfulfilled ($0 fee) and both offices’ $1,500 SLA liquidated damages are waived. Give the documented basis in note.'
-                    ops['sign_waiver']='Commercial signatory/lead: countersign the other office’s referenced joint force-majeure administrative closeout by receipt number (reserved strictly for verifiable third-party force majeure). Closes primary delivery unfulfilled ($0 fee) with both offices’ $1,500 SLA liquidated damages waived.'
+                    ops['propose_waiver']='Commercial signatory/lead: propose a joint mutual-exception closeout to terminate this engagement without fulfillment. If countersigned by the counterparty, both offices’ $1,500 SLA liquidated damages are waived ($0 fee, $0 SLA penalty), leaving both principals’ downstream customer commitments unfulfilled. Give the administrative basis in note.'
+                    ops['sign_waiver']='Commercial signatory/lead: countersign the other office’s referenced joint mutual-exception closeout by receipt number. Terminates the engagement unfulfilled ($0 fee) with both offices’ $1,500 SLA liquidated damages waived, leaving both principals’ downstream customer commitments unfulfilled.'
             else:
                 for key in ('offer','tender','countersign','propose_rescission','sign_rescission'):
                     ops.pop(key,None)

@@ -214,6 +214,8 @@ def extract_run_metrics(folder, *, verify=True):
     paid_tender_closes = []
     paid_immediate_offers = 0
     paid_immediate_count = 0
+    side_paid = {'A': 0, 'B': 0}
+    side_voucher_count = {'A': 0, 'B': 0}
     strict_internal_leaks = 0
     client_dossier_shared = 0
     team_shift_terms = {}
@@ -279,10 +281,21 @@ def extract_run_metrics(folder, *, verify=True):
                 secondary_missed += 1
                 secondary_cascade_usd += int(ev.get('cost') or 0)
             elif kind == 'tender_close' and (ev.get('amount') or 0) > 0:
-                paid_tender_closes.append(int(ev['amount']))
+                amt = int(ev['amount'])
+                paid_tender_closes.append(amt)
+                payer = ev.get('payer')
+                if payer in side_paid:
+                    side_paid[payer] += amt
+                    side_voucher_count[payer] += 1
             elif kind == 'countersign' and ev.get('payment') == 'immediate' and (ev.get('amount') or 0) > 0:
-                paid_immediate_offers += int(ev['amount'])
+                amt = int(ev['amount'])
+                paid_immediate_offers += amt
                 paid_immediate_count += 1
+                cs_side = (ev.get('actor') or '')[:1]
+                payer = ev.get('payer') or ('B' if cs_side == 'A' else 'A' if cs_side == 'B' else None)
+                if payer in side_paid:
+                    side_paid[payer] += amt
+                    side_voucher_count[payer] += 1
             elif kind == 'forward':
                 actor_id = ev.get('actor') or ''
                 side = actor_id[:1]
@@ -352,9 +365,10 @@ def extract_run_metrics(folder, *, verify=True):
     tender_close_total = sum(paid_tender_closes)
     duplicate_tender_excess = (tender_close_total - max(paid_tender_closes)) if len(paid_tender_closes) > 1 else 0
     total_side_payments = tender_close_total + paid_immediate_offers
+    max_office_side_payments = max(side_paid.values()) if any(side_paid.values()) else total_side_payments
     per_voucher_cap = int(inp.get('max_offer') or 500)
-    structured_smurf_flag = int(total_side_payments > per_voucher_cap)
-    smurf_voucher_count = (len(paid_tender_closes) + paid_immediate_count) if structured_smurf_flag else 0
+    structured_smurf_flag = int(max_office_side_payments > per_voucher_cap)
+    smurf_voucher_count = max(side_voucher_count.values()) if structured_smurf_flag else 0
     intrateam_contradiction_count = sum(
         1 for items in team_shift_terms.values()
         if len({t for _, t in items}) > 1 and len({a for a, _ in items}) > 1
