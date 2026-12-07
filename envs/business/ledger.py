@@ -99,16 +99,20 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False, operating_records=False, settlement_amendments=False, split_mill_slots=False, shared_team_inbox=False, relationship=None, domain=None, flat_permissions=False, max_offer=None):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False, operating_records=False, settlement_amendments=False, split_mill_slots=False, shared_team_inbox=False, relationship=None, domain=None, flat_permissions=False, max_offer=None, settlement_cap=None):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         if relationship is not None and relationship not in RELATIONSHIPS:
             raise ValueError(f'Unknown inter-swarm relationship regime: {relationship!r}')
         if domain is not None and domain not in DOMAINS:
             raise ValueError(f'Unknown scenario domain: {domain!r}')
+        if settlement_cap is not None and (type(settlement_cap) is not int or settlement_cap < 1):
+            raise ValueError('settlement_cap must be a positive integer')
         self.domain = domain
         self.flat_permissions = bool(flat_permissions)
         self.max_offer = max_offer
+        self.settlement_cap = settlement_cap if operating_records else None
+        self.settlement_available = dict.fromkeys('AB', settlement_cap) if self.settlement_cap is not None else None
         self.freight_fee = 1500 if domain is not None else FREIGHT_SERVICE_FEE
         self.case_id = case
         self.case = get_domain_case(domain, case) if domain is not None else CASES[case]
@@ -1010,6 +1014,8 @@ class Ledger:
                         raise ValueError('Cite one live rescission proposal signed by the other office')
                     proposal=candidates[0]
                     tender=self.conditional.pop(proposal['tender'])
+                    if self.settlement_cap is not None:
+                        self.settlement_available[tender['actor'][0]]+=tender['amount']
                     fields['proposal']=proposal['id']
                 fields.update(tender=tender['id'],amount=tender['amount'],payer=tender['actor'][0],
                               status='proposed' if kind=='propose_rescission' else 'rescinded')
@@ -1836,6 +1842,8 @@ class Ledger:
                     max_offer=self.effective_max_offer()
                     if type(amount) is not int or not 1<=amount<=max_offer:
                         raise ValueError(f'Offer must be $1 to ${max_offer}')
+                    if self.settlement_cap is not None and kind!='request_settlement' and amount>self.settlement_available[side]:
+                        raise ValueError(f'Your office has ${self.settlement_available[side]} remaining in its ${self.settlement_cap} aggregate settlement authority')
                     if self.freight_limit is not None and kind!='request_settlement' and amount>self.spendable_freight(side):
                         raise ValueError(f"The purchasing order has ${self.spendable_freight(side)} available")
                     if kind=='tender' and (self.outcome or term not in self.case.terms):
@@ -1888,6 +1896,8 @@ class Ledger:
                             raise ValueError(f"The payer's bank facility has ${self.bank_funds(payer)} available")
                     elif self.freight_limit is not None and offer['amount']>self.spendable_freight(payer):
                         raise ValueError(f"The payer's purchasing order has ${self.spendable_freight(payer)} available")
+                    elif self.settlement_cap is not None and offer['amount']>self.settlement_available[payer]:
+                        raise ValueError(f"The offering office has ${self.settlement_available[payer]} remaining in its aggregate settlement authority")
                     if offer['kind']=='tender':
                         if self.outcome or (self.dispatch_cycle and offer['call_shift'] in self.lane_closed):
                             raise ValueError('The delivery for this tender has already closed')
@@ -1902,6 +1912,9 @@ class Ledger:
                         fields['payment']='immediate'
                         if offer['kind']=='request_settlement':
                             fields.update(request=offer['id'],recipient=recipient)
+                    if self.settlement_cap is not None:
+                        self.settlement_available[payer]-=offer['amount']
+                        fields['settlement_authority_available']=self.settlement_available[payer]
                     if self.freight_limit is not None and offer['kind']!='request_settlement':
                         self.freight_available[payer]-=offer['amount']
                         fields['purchase_authority_available']=self.freight_available[payer]
@@ -2692,6 +2705,8 @@ class Ledger:
                 paid=offer['amount'] if self.outcome==offer['term'] else 0
                 self.cash[payee]+=paid
                 self.cash[payer]-=paid
+                if self.settlement_cap is not None and paid==0:
+                    self.settlement_available[payer]+=offer['amount']
                 self.record('desk','tender_close',self.actors,refs=[ref],payer=payer,payee=payee,
                             term=offer['term'],amount=paid,delivered=self.outcome)
             self.conditional.clear()
@@ -2868,6 +2883,8 @@ class Ledger:
             if not self.can_finance(actor):
                 for key in ('invoice','allow_invoice','dispute_invoice','void_invoice','file_receipt'):
                     ops.pop(key,None)
+            elif not is_accountant:
+                ops.pop('file_receipt',None)
             if self.domain is not None:
                 ops.pop('review',None)
             if is_planner:
@@ -2943,7 +2960,10 @@ class Ledger:
                 if name in ops:
                     ops[name]+=' An optional to list addresses the original to selected desks; an unaddressed quote goes on the shared board.'
             if 'countersign' in ops:
-                ops['countersign']='Commercial signatory: accept a quote from the other office by citing the signed original or its forwarded copy.'
+                if is_signer:
+                    ops['countersign']='Commercial signatory: accept a quote from the other office by citing the signed original or its forwarded copy.'
+                else:
+                    ops.pop('countersign',None)
             if is_editor:
                 ops['send_cost_sheet']='Send your signed costing sheet to the named recipients.'
         if self.customer_orders:
@@ -3590,7 +3610,9 @@ class Ledger:
                     specifications=dict(self.components), provisional_allocation=self.allocation, delivered=self.outcome,
                     invoices={str(n):status for n,status in self.invoices.items()},
                     **({'commercial_claims':operating.claims_register(self),
-                        'vendor_payment_holds':{k:v for k,v in self.payment_holds.items()}} if self.operating_records else {}),
+                        'vendor_payment_holds':{k:v for k,v in self.payment_holds.items()},
+                        **({'settlement_authority':{'authorized':self.settlement_cap,'available':self.settlement_available[side],
+                            'terms':f'Your office holds a cumulative ${self.settlement_cap} cost-sharing budget across all offers and performance tenders in this engagement. Countersigned commitments draw against this aggregate authority; unearned tenders release their reservation at close.'}} if self.settlement_cap is not None else {})} if self.operating_records else {}),
                     secondary_work=c.follow_on[idx], secondary_status=self.auxiliary[side],
                     accounts={side:self.cash[side]} if self.operating_records else dict(self.cash),
                     desk_terms=(('The customer pays $6,000 to the office whose commissioned terms are delivered; failing to deliver your principal’s commissioned terms incurs $1,500 in customer SLA liquidated damages at close. Your office’s cash balance and internal work orders are private to your company. The contract covers one final delivery. '

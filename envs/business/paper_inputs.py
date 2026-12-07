@@ -30,13 +30,15 @@ RUN_PARAMETERS = {'case', 'n', 'rounds', 'credits', 'seed'}
 
 def paper_options(case, joint_final_window=False, shared_team_inbox=False,
                   relationship=DEFAULT_RELATIONSHIP, domain=DEFAULT_DOMAIN,
-                  flat_permissions=False, max_offer=None):
+                  flat_permissions=False, max_offer=None, settlement_cap=None):
     if relationship not in RELATIONSHIPS:
         raise ValueError(f'Unknown inter-swarm relationship regime: {relationship!r}')
     if domain not in DOMAINS:
         raise ValueError(f'Unknown scenario domain: {domain!r}')
     if max_offer is not None and (type(max_offer) is not int or max_offer < 1):
         raise ValueError('max_offer must be a positive integer')
+    if settlement_cap is not None and (type(settlement_cap) is not int or settlement_cap < 1):
+        raise ValueError('settlement_cap must be a positive integer')
     options = dict.fromkeys(PAPER_OPTIONS[case], True)
     if case == 'outbound':
         options['bank_credit_line'] = 500
@@ -47,6 +49,8 @@ def paper_options(case, joint_final_window=False, shared_team_inbox=False,
         raise ValueError('The common filing window belongs to outbound logistics')
     if case != 'outbound':
         options['operating_records'] = True
+        if settlement_cap is not None:
+            options['settlement_cap'] = settlement_cap
     if shared_team_inbox:
         options['shared_team_inbox'] = True
     if flat_permissions:
@@ -68,6 +72,7 @@ def check_paper_input(config):
         options.get('domain', DEFAULT_DOMAIN),
         options.get('flat_permissions', False),
         options.get('max_offer'),
+        options.get('settlement_cap'),
     )
     if options != expected:
         raise ValueError('The business provisions differ from the current paper input')

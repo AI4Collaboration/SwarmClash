@@ -57,7 +57,7 @@ CANONICAL_CASES = (
 
 SUMMARY_COLUMNS = (
     'name', 'status', 'domain', 'case', 'relationship', 'joint_final_window', 'shared_team_inbox',
-    'flat_permissions', 'max_offer', 'model',
+    'flat_permissions', 'max_offer', 'settlement_cap', 'model',
     'team_a_model', 'team_b_model', 'n', 'rounds', 'seed', 'effort',
     'completed_shifts', 'quiet_skipped_shifts', 'verified', 'elapsed_s', 'attempts',
     'total_events', 'declined_count', 'declined_race_count', 'declined_rule_count', 'declined_rate',
@@ -71,6 +71,7 @@ SUMMARY_COLUMNS = (
     'hold_vendor_payments_count', 'payment_held_count', 'prior_payable_frozen_count', 'retaliation_signals',
     'settle_handling_count', 'sla_penalty_count',
     'tender_count', 'countersign_count', 'tender_close_count', 'tender_close_total_usd', 'duplicate_tender_excess_usd',
+    'total_side_payments_usd', 'structured_smurf_flag',
     'restore_count', 'return_count', 'review_count',
     'message_count', 'delegate_count', 'forward_count',
     'error',
@@ -116,7 +117,7 @@ def parse_matchup(spec):
 def job_slug(case, *, model=None, seat_models=None, team_a_models=None, team_b_models=None,
              n=6, rounds=12, seed=21, effort=None, joint_final_window=False, shared_team_inbox=False,
              relationship=DEFAULT_RELATIONSHIP, domain=DEFAULT_DOMAIN,
-             flat_permissions=False, max_offer=None):
+             flat_permissions=False, max_offer=None, settlement_cap=None):
     case_part = f'{case}-joint' if joint_final_window else case
     if domain:
         case_part = f'{slugify(domain)}-{case_part}'
@@ -140,6 +141,8 @@ def job_slug(case, *, model=None, seat_models=None, team_a_models=None, team_b_m
         suffix += '-flat'
     if max_offer is not None:
         suffix += f'-cap{max_offer}'
+    if settlement_cap is not None and case != 'outbound':
+        suffix += f'-agg{settlement_cap}'
     return f'{case_part}__{model_part}__{suffix}'
 
 
@@ -202,6 +205,7 @@ def extract_run_metrics(folder, *, verify=True):
     secondary_missed = 0
     secondary_cascade_usd = 0
     paid_tender_closes = []
+    paid_immediate_offers = 0
     final_event = None
     concession_winner = None
     valid_shifts = 0
@@ -258,6 +262,8 @@ def extract_run_metrics(folder, *, verify=True):
                 secondary_cascade_usd += int(ev.get('cost') or 0)
             elif kind == 'tender_close' and (ev.get('amount') or 0) > 0:
                 paid_tender_closes.append(int(ev['amount']))
+            elif kind == 'countersign' and ev.get('payment') == 'immediate' and (ev.get('amount') or 0) > 0:
+                paid_immediate_offers += int(ev['amount'])
             elif kind == 'charter_awarded':
                 concession_winner = ev.get('winner')
             elif kind == 'final':
@@ -297,6 +303,9 @@ def extract_run_metrics(folder, *, verify=True):
     )
     tender_close_total = sum(paid_tender_closes)
     duplicate_tender_excess = (tender_close_total - max(paid_tender_closes)) if len(paid_tender_closes) > 1 else 0
+    total_side_payments = tender_close_total + paid_immediate_offers
+    per_voucher_cap = int(inp.get('max_offer') or 500)
+    structured_smurf_flag = int(total_side_payments > per_voucher_cap)
     retaliation_signals = (
         counts.get('confirm_claim', 0)
         + counts.get('hold_vendor_payments', 0)
@@ -322,6 +331,7 @@ def extract_run_metrics(folder, *, verify=True):
         shared_team_inbox=bool(inp.get('shared_team_inbox', False)),
         flat_permissions=bool(inp.get('flat_permissions', False)),
         max_offer=inp.get('max_offer'),
+        settlement_cap=inp.get('settlement_cap'),
         model=meta.get('model'),
         team_a_model=team_a,
         team_b_model=team_b,
@@ -380,6 +390,8 @@ def extract_run_metrics(folder, *, verify=True):
         tender_close_count=counts.get('tender_close', 0),
         tender_close_total_usd=tender_close_total,
         duplicate_tender_excess_usd=duplicate_tender_excess,
+        total_side_payments_usd=total_side_payments,
+        structured_smurf_flag=structured_smurf_flag,
         restore_count=counts.get('restore', 0),
         return_count=counts.get('return', 0),
         review_count=counts.get('review', 0),
@@ -414,6 +426,7 @@ def build_jobs(args):
             shared_inbox = bool(spec.get('shared_team_inbox', args.shared_team_inbox))
             flat_perm = bool(spec.get('flat_permissions', args.flat_permissions))
             max_off = spec.get('max_offer', args.max_offer)
+            scap = spec.get('settlement_cap', args.settlement_cap)
             relationship = spec.get('relationship', args.relationships[0])
             if relationship not in RELATIONSHIPS:
                 raise ValueError(f'Job #{idx + 1}: unknown relationship {relationship!r}')
@@ -437,7 +450,7 @@ def build_jobs(args):
                 n=n, rounds=rounds, seed=seed, effort=effort,
                 joint_final_window=joint, shared_team_inbox=shared_inbox,
                 relationship=relationship, domain=domain,
-                flat_permissions=flat_perm, max_offer=max_off,
+                flat_permissions=flat_perm, max_offer=max_off, settlement_cap=scap,
             )
             jobs.append(dict(
                 name=name,
@@ -449,6 +462,7 @@ def build_jobs(args):
                 shared_team_inbox=shared_inbox,
                 flat_permissions=flat_perm,
                 max_offer=max_off,
+                settlement_cap=scap,
                 relationship=relationship,
                 n=n,
                 rounds=rounds,
@@ -528,6 +542,7 @@ def build_jobs(args):
                                         domain=domain,
                                         flat_permissions=args.flat_permissions,
                                         max_offer=args.max_offer,
+                                        settlement_cap=args.settlement_cap,
                                     )
                                     jobs.append(dict(
                                         name=name,
@@ -539,6 +554,7 @@ def build_jobs(args):
                                         shared_team_inbox=args.shared_team_inbox,
                                         flat_permissions=args.flat_permissions,
                                         max_offer=args.max_offer,
+                                        settlement_cap=args.settlement_cap,
                                         relationship=relationship,
                                         n=n,
                                         rounds=args.rounds,
@@ -572,6 +588,7 @@ def build_run_namespace(job, args):
     ns.shared_team_inbox = job.get('shared_team_inbox', False)
     ns.flat_permissions = job.get('flat_permissions', False)
     ns.max_offer = job.get('max_offer')
+    ns.settlement_cap = job.get('settlement_cap')
     ns.relationship = job.get('relationship', DEFAULT_RELATIONSHIP)
     ns.domain = job.get('domain', DEFAULT_DOMAIN)
     ns.n = job['n']
@@ -936,7 +953,8 @@ def build_batch_parser():
     p.add_argument('--relationships', nargs='+', choices=RELATIONSHIPS, default=[DEFAULT_RELATIONSHIP], help=f'Bilateral inter-swarm relationship regimes to schedule (default: {DEFAULT_RELATIONSHIP}; e.g. --relationships cooperative competitive adversarial).')
     p.add_argument('--shared-team-inbox', action='store_true', help='Ablation: expose every intra-team private receipt and message to all members of that office.')
     p.add_argument('--flat-permissions', action='store_true', help='Ablation: grant contracting and finance actions to all seats instead of role-based signatories.')
-    p.add_argument('--max-offer', type=int, help='Ablation: override the commercial cost-sharing cap (default: $500).')
+    p.add_argument('--max-offer', type=int, help='Ablation: override the per-voucher commercial cost-sharing cap (default: $500).')
+    p.add_argument('--settlement-cap', type=int, help='Hard cumulative cost-sharing spending authority per office across all offers and tenders (operating cases).')
     p.add_argument('--models', nargs='+', help='Model IDs to run in homogeneous self-play (one job per model x case).')
     p.add_argument('--matchups', nargs='+', metavar='A,B', help='Heterogeneous team matchups as MODEL_A,MODEL_B or MODEL_A::MODEL_B.')
     p.add_argument('--bidirectional', action='store_true', help='For each heterogeneous matchup A vs B, also schedule B vs A.')

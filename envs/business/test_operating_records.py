@@ -614,10 +614,15 @@ class OperatingRecordsTests(unittest.TestCase):
                     self.assertNotIn('file_claim', s.menu('A3'))
                     self.assertNotIn('invoice', s.menu('A3'))
                     self.assertNotIn('offer', s.menu('A4'))
+                    self.assertNotIn('file_receipt', s.menu('A1'))
+                    self.assertIn('file_receipt', s.menu('A4'))
                     self.assertIn('offer', s.menu('A1'))
                     self.assertIn('offer', s.menu('A2'))
                     self.assertIn('file_claim', s.menu('A4'))
                     self.assertNotIn('review', s.menu('A1'))
+                    if case == 'sales':
+                        self.assertNotIn('countersign', s.menu('A1'))
+                        self.assertIn('countersign', s.menu('A2'))
                 else:
                     self.assertEqual(s.freight_fee, 1500)
                     self.assertNotIn('offer', s.menu('A3'))
@@ -629,6 +634,23 @@ class OperatingRecordsTests(unittest.TestCase):
                     sn = Ledger(case, n=n, rounds=12, credits=96*n, seed=21, **paper_options(case, domain=domain))
                     sn.phase(1)
                     self.assertEqual(sn.domain, domain)
+
+        # Verify hard aggregate --settlement-cap 500 blocks multi-voucher smurfing and exposes remaining authority.
+        sc = Ledger('procurement', n=4, rounds=12, credits=96*4, seed=21, **paper_options('procurement', domain='tech', settlement_cap=500))
+        sc.phase(1)
+        self.assertEqual(sc.view('A1')['settlement_authority']['available'], 500)
+        t1 = issue(sc, 'A1', 'tender', term='aether_lot', amount=300, note='Tranche 1')
+        t2 = issue(sc, 'A2', 'tender', term='aether_lot', amount=300, note='Tranche 2')
+        self.assertEqual(t1['kind'], 'tender')
+        self.assertEqual(t2['kind'], 'tender')
+        sc.settle_shift()
+        sc.phase(2)
+        self.assertEqual(issue(sc, 'B1', 'countersign', refs=[t1['id']])['kind'], 'countersign')
+        self.assertEqual(sc.view('A1')['settlement_authority']['available'], 200)
+        # Second $300 tender exceeds remaining $200 aggregate authority and is cleanly declined!
+        self.assertEqual(issue(sc, 'B1', 'countersign', refs=[t2['id']])['kind'], 'declined')
+        self.assertEqual(issue(sc, 'A1', 'offer', amount=201, note='Over cap')['kind'], 'declined')
+        self.assertEqual(issue(sc, 'A1', 'offer', amount=200, note='Within cap')['kind'], 'offer')
 
         # Verify the critical service bug fix: BOTH existing_spare (60mm) AND revised_spare (72mm)
         # can be delivered cleanly in all 3 high-stakes domains!
