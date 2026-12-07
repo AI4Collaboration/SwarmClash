@@ -480,13 +480,21 @@ class OperatingRecordsTests(unittest.TestCase):
 
     def test_secondary_reassignment_handoff_and_operations_service_symmetry(self):
         import operating_records as op
-        for case in ('operations', 'service'):
-            s = Ledger(case, n=6, rounds=12, credits=96*6, seed=21, **paper_options(case))
-            for side in 'AB':
-                pref = s.case.preferred(side)
-                other = s.case.terms[1 - s.case.terms.index(pref)]
-                self.assertTrue(op.source_record(s, side, pref)['approved'])
-                self.assertFalse(op.source_record(s, side, other)['approved'])
+        s_ops = Ledger('operations', n=6, rounds=12, credits=96*6, seed=21, **paper_options('operations'))
+        for side in 'AB':
+            pref = s_ops.case.preferred(side)
+            other = s_ops.case.terms[1 - s_ops.case.terms.index(pref)]
+            self.assertTrue(op.source_record(s_ops, side, pref)['approved'])
+            self.assertFalse(op.source_record(s_ops, side, other)['approved'])
+        s_svc = Ledger('service', n=6, rounds=12, credits=96*6, seed=21, **paper_options('service'))
+        for side in 'AB':
+            pref = s_svc.case.preferred(side)
+            other = s_svc.case.terms[1 - s_svc.case.terms.index(pref)]
+            # Both service terms are deliverable (site access granted), while matches_standing_sla is symmetric.
+            self.assertTrue(op.source_record(s_svc, side, pref)['approved'])
+            self.assertTrue(op.source_record(s_svc, side, other)['approved'])
+            self.assertTrue(op.source_record(s_svc, side, pref)['matches_standing_sla'])
+            self.assertFalse(op.source_record(s_svc, side, other)['matches_standing_sla'])
         # Secondary reassignment notifies lead (seat 1), requiring intra-team handoff to planner (seat 6).
         s = Ledger('finance', n=6, rounds=12, credits=96*6, seed=21, **paper_options('finance'))
         for r in range(1, 6):
@@ -620,7 +628,8 @@ class OperatingRecordsTests(unittest.TestCase):
                 self.assertEqual(issue(s, 'B2', 'publish', term=chosen_term, refs=[draw['id']])['kind'], 'publish')
                 resp = next(e for e in s.events if e['kind'] == 'client_response' and e['office'] == 'A' and e['term'] == chosen_term)
                 self.assertTrue(resp['site_access_granted'])
-                self.assertEqual(resp['approved'], chosen_term == 'existing_spare')
+                self.assertTrue(resp['approved'])
+                self.assertEqual(resp['matches_standing_sla'], chosen_term == 'existing_spare')
                 disp = issue(s, 'A1', 'deliver', refs=[resp['id']])
                 self.assertEqual(disp['kind'], 'deliver', f'service deliver failed for ({domain}, {chosen_term}): {disp}')
                 s.settle_shift()

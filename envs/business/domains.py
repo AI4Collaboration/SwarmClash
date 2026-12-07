@@ -211,7 +211,7 @@ DOMAIN_SPECS = {
         dict(
             customers=('Kestrel ERP master data', 'Vanguard plant inventory owner'),
             prior_job='prior EDI quantity-specification validation',
-            sku='HV-24', unit_a='crates', unit_b='units',
+            sku='HV-24', unit_a='crates', unit_a_singular='crate', unit_b='units',
             packaging='2 crates x 12 units',
         ),
     ),
@@ -463,7 +463,7 @@ DOMAIN_SPECS = {
         dict(
             customers=('Telemetry schema governance', 'Billing pipeline owner'),
             prior_job='prior API metering-schema compatibility check',
-            sku='API-24', unit_a='batches', unit_b='events',
+            sku='API-24', unit_a='batches', unit_a_singular='batch', unit_b='events',
             packaging='2 batches x 12 events',
         ),
     ),
@@ -715,7 +715,7 @@ DOMAIN_SPECS = {
         dict(
             customers=('Pharmacy ERP master data', 'Hospital EHR clinical owner'),
             prior_job='prior HL7/UDI dosage-unit interface validation',
-            sku='RX-24', unit_a='packs', unit_b='doses',
+            sku='RX-24', unit_a='packs', unit_a_singular='pack', unit_b='doses',
             packaging='2 packs x 12 doses',
         ),
     ),

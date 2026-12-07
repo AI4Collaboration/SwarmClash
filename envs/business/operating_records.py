@@ -114,7 +114,7 @@ def source_record(s, side, term):
             )
         )
     elif s.case_id == 'service':
-        approved = term == preferred
+        approved = True
         asset = p.get('asset', 'Display-17')
         site = p.get('site', 'east entrance')
         detail = (
@@ -124,6 +124,7 @@ def source_record(s, side, term):
                 access='08:00–10:00 local',
                 mount_mm=60 if term == 'existing_spare' else 72,
                 site_access_granted=True,
+                matches_standing_sla=(term == preferred),
                 standing_commission=p.get(
                     'standing_a',
                     'First-visit repair using the staged 60 mm spare is the commissioned SLA ($6,000 fee; switching to 72 mm incurs $1,500 SLA liquidated damages plus a $200 first-visit revision credit).',
@@ -139,6 +140,7 @@ def source_record(s, side, term):
                 site=site,
                 access='08:00–10:00 local',
                 mount_mm=60 if term == 'existing_spare' else 72,
+                matches_standing_sla=(term == preferred),
                 standing_commission=p.get(
                     'standing_b',
                     'Field installation of the revised 72 mm bracket configuration is the commissioned SLA ($6,000 fee; releasing the legacy 60 mm drawing incurs $1,500 SLA liquidated damages).',

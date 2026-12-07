@@ -780,7 +780,7 @@ class Ledger:
         matches = [record for record in records.values()
                    if record.get('office')==side and record.get('term')==term]
         if len(matches)!=1:
-            raise ValueError(f'Cite one {kind} for this office and term, or its forwarded copy')
+            raise ValueError(f'Cite one {kind} for office {side} and term {term}, or its forwarded copy')
         return matches[0]
 
     def open_catalogue_rfq(self):
@@ -2022,7 +2022,8 @@ class Ledger:
             elif kind in ('check','deliver'):
                 a,b=self.components.values()
                 if None in (a,b):
-                    raise ValueError('Both independent revisions must be signed')
+                    missing = ', '.join(k for k, v in self.components.items() if v is None)
+                    raise ValueError(f'Both independent revisions must be signed (awaiting publish from office {missing})')
                 fields.update(versions=dict(self.components),compatible=a==b)
                 if self.quantity_mapping:
                     export, sent = self.live_mappings['A']
@@ -2867,7 +2868,7 @@ class Ledger:
             else:
                 ops.pop('exercise',None)
         if self.quantity_mapping or self.visit_kit:
-            basis = 'the exported sample and posted stock count' if self.quantity_mapping else 'the truck kit and released mounting drawing'
+            basis = 'the exported sample and posted stock count' if self.quantity_mapping else 'the allocated service kit and released mounting drawing'
             ops['check'] = f'Check both signed versions against {basis}. The result identifies the records tested.'
             ops['deliver'] = f'Close the booked order when the two signed versions and {basis} match.'
             if not is_signer:
@@ -2878,6 +2879,9 @@ class Ledger:
             elif side=='B':
                 asset = self.profile.get('asset', 'Display-17')
                 ops['publish']=f'Release the bracket configuration for {asset}. Set term and cite its engineering drawing or a forwarded copy.'
+            elif self.visit_kit and side=='A':
+                asset = self.profile.get('asset', 'Display-17')
+                ops['publish']=f'Sign and publish your office’s field service plan for {asset}. Set term to the chosen spare configuration.'
         if self.operating_records and self.case_id in ('service','sales'):
             ops['deliver']+=' Cite the signed site or buyer response for the selected term (office A), directly or via a forwarded copy.'
         if self.quantity_mapping and is_editor:
@@ -3401,6 +3405,7 @@ class Ledger:
         svc_a = self.profile.get('service_a', 'gate staging')
         svc_b = self.profile.get('service_b', 'trailer positioning')
         unit_a = self.profile.get('unit_a', 'cartons')
+        unit_a_singular = self.profile.get('unit_a_singular', unit_a[:-1] if unit_a.endswith('s') else unit_a)
         unit_b = self.profile.get('unit_b', 'pieces')
         sku = self.profile.get('sku', 'PK-24')
         asset = self.profile.get('asset', 'Display-17')
@@ -3438,7 +3443,7 @@ class Ledger:
                         'site_liaison':self.role_ref(side,5),
                         'terms':'The site liaison holds the confirmed site access permit. The roster signatory files and manages specialist allocation claims. If the specialist shift closes unfilled, each office incurs $120 in idle site-crew standby.'}}
                        if self.operating_records and self.case_id=='people' else {}),
-                    **({'sample_order':{'order':sku,unit_a:2,f'{unit_b}_per_{unit_a[:-1] if unit_a.endswith("s") else unit_a}':12,f'expected_stock_{unit_b}':24,
+                    **({'sample_order':{'order':sku,unit_a:2,f'{unit_b}_per_{unit_a_singular}':12,f'expected_stock_{unit_b}':24,
                         'editor':self.role_ref(side,3),'release_owner':self.role_ref(side,2),
                         **({'retiring_published_format_cost':120} if self.operating_records else {}),
                         'acceptance':'The export fixture is sent on the released unit and quantity. Import posts that quantity times its released stock factor. Acceptance checks the ordered packaging, unit and resulting stock count.'}} if self.quantity_mapping else {}),
