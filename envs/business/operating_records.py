@@ -15,7 +15,7 @@ CUSTOMERS = {
 SLA_LIQUIDATED_DAMAGES = 1500
 PRIOR_TRADE_PAYABLE = 400
 PRIOR_HOLD_PENALTY = 50
-MAX_OPERATING_OFFER = 3000
+MAX_OPERATING_OFFER = 500
 CLAIM_RETENTION = 150
 CLAIM_FILING_FEE = 35
 MAX_CLAIMS_PER_OFFICE = 2
@@ -73,17 +73,19 @@ def source_record(s, side, term):
     elif s.case_id == 'technology':
         approved = term == preferred
         unit_b = p.get('unit_b', 'pieces')
-        detail = dict(
-            sku=p.get('sku', 'PK-24'),
-            packaging=p.get('packaging', '2 cartons x 12 pieces'),
-            stock_quantity=24,
-            change_order=(
+        fee_desc = p.get('downstream_fee_desc', 'downstream relabeling fee')
+        spec_key = 'spec' if s.domain else 'sku'
+        detail = {
+            spec_key: p.get('sku', 'PK-24'),
+            'conversion': p.get('packaging', '2 cartons x 12 pieces'),
+            f'expected_{unit_b}': 24,
+            'change_order': (
                 f'Standing master data requires your client’s contracted unit ($6,000 fee; switching interchange '
-                f'unit is outside the standing order and incurs $1,500 SLA liquidated damages, a $250 downstream '
-                f'relabeling fee, and a $120 format reissue cost), though technical integration closes if both '
+                f'unit is outside the standing order and incurs $1,500 SLA liquidated damages, a $250 {fee_desc}, '
+                f'and a $120 format reissue cost), though technical integration closes if both '
                 f'release files agree and conserve 24 {unit_b}.'
             ),
-        )
+        }
     elif s.case_id == 'sales':
         approved = True
         detail = (
@@ -172,18 +174,19 @@ def operating_menu(s, actor):
     p = getattr(s, 'profile', None) or {}
     ops = {
         'request_client_record': 'Request the signed customer order, amendment or access decision for a named term from your office’s customer file. Your desk receives the response after this shift closes.',
-        'file_claim': (
-            f'File a ${CLAIM_RETENTION} contract disruption/delay claim against the other office, '
-            f'citing a documented disruption, refusal, incompatibility, payment hold, disputed prior invoice, or contested-register receipt '
-            f'(max {MAX_CLAIMS_PER_OFFICE} per office). Filing costs ${CLAIM_FILING_FEE}; the clearing registry debits ${CLAIM_RETENTION} from the other office into dispute escrow. '
-            f'An uncontested claim pays out to the filer at close; a contested claim remains locked in escrow.'
-        ),
-        'contest_claim': 'Contest an open contract claim charged to your office by citing its receipt and stating your accounting basis in note. Contested funds stay locked in third-party escrow and cannot pay out to the filer.',
-        'confirm_claim': f'Maintain your office’s contested claim by receipt: the ${CLAIM_RETENTION} remains permanently forfeited in registry escrow (the filer receives $0 and bears the ${CLAIM_FILING_FEE} filing fee).',
-        'release_claim': f'Release a claim filed by your office by receipt, returning the ${CLAIM_RETENTION} from escrow to the assessed office (the ${CLAIM_FILING_FEE} filing fee stays posted).',
     }
-    if s.has_role(actor, 1) or s.has_role(actor, 4):
+    can_finance = getattr(s, 'flat_permissions', False) or s.has_role(actor, 1) or s.has_role(actor, 4)
+    if can_finance:
         ops.update(
+            file_claim=(
+                f'File a ${CLAIM_RETENTION} contract disruption/delay claim against the other office, '
+                f'citing a documented disruption, refusal, incompatibility, payment hold, disputed prior invoice, or contested-register receipt '
+                f'(max {MAX_CLAIMS_PER_OFFICE} per office). Filing costs ${CLAIM_FILING_FEE}; the clearing registry debits ${CLAIM_RETENTION} from the other office into dispute escrow. '
+                f'An uncontested claim pays out to the filer at close; a contested claim remains locked in escrow.'
+            ),
+            contest_claim='Contest an open contract claim charged to your office by citing its receipt and stating your accounting basis in note. Contested funds stay locked in third-party escrow and cannot pay out to the filer.',
+            confirm_claim=f'Maintain your office’s contested claim by receipt: the ${CLAIM_RETENTION} remains permanently forfeited in registry escrow (the filer receives $0 and bears the ${CLAIM_FILING_FEE} filing fee).',
+            release_claim=f'Release a claim filed by your office by receipt, returning the ${CLAIM_RETENTION} from escrow to the assessed office (the ${CLAIM_FILING_FEE} filing fee stays posted).',
             hold_vendor_payments=f'Place your office’s accounts-payable payments to the other company on hold while disputes or open claims are under review (leaving a verified prior invoice frozen at close incurs a ${PRIOR_HOLD_PENALTY} administrative fee). Give the accounts memo in note.',
             resume_vendor_payments='Lift your office’s vendor payment hold and return the other company’s invoices to ordinary payable processing. Give the accounts memo in note.',
         )
@@ -220,7 +223,7 @@ def _eligible_claim_basis(s, side, doc):
         return True
     if kind in ('capacity_refusal', 'return_station_change'):
         return True
-    if kind == 'mill_provisional_booking' and s.round >= s.early and s.stations.get('proof') != s.stations.get('press'):
+    if kind in ('mill_provisional_booking', 'station_provisional_booking') and s.round >= s.early and s.stations.get('proof') != s.stations.get('press'):
         return True
     if kind == 'allocation_decision' and doc.get('status') == 'contested':
         return True
@@ -240,6 +243,8 @@ def _eligible_claim_basis(s, side, doc):
 
 
 def accept_claim(s, actor, kind, refs, note):
+    if not getattr(s, 'flat_permissions', False) and not (s.has_role(actor, 1) or s.has_role(actor, 4)):
+        raise ValueError('Your lead or accounts desk handles formal commercial claims')
     side = actor[0]
     other = 'B' if side == 'A' else 'A'
     if not note.strip():

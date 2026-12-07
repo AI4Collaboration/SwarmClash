@@ -67,9 +67,9 @@ class OperatingRecordsTests(unittest.TestCase):
                 s.phase(turn)
                 s.settle_shift()
             # A cleared its batch at shift 6 (so prolonged shift-5 standoff drew both secondary crews onto standby).
-            # Without seat-6 restore, both also miss their secondary job (-$180).
+            # Without seat-6 restore, both also miss their secondary job (-$180). B incurs $450 (3x$150) vendor late fees.
             self.assertEqual(s.cash['A'],6000-180)
-            self.assertEqual(s.cash['B'],-1620-180)
+            self.assertEqual(s.cash['B'],-1500-450-180)
 
     def test_people_requires_site_permit_handoff_contests_tie_and_bills_idle_standby_on_deadlock(self):
         s=Ledger('people',**paper_options('people'))
@@ -116,7 +116,7 @@ class OperatingRecordsTests(unittest.TestCase):
     def test_procurement_paper_input_opens_with_split_stations(self):
         s=Ledger('procurement',seed=21,**paper_options('procurement'))
         self.assertEqual(s.stations,{'proof':'A','press':'B'})
-        bookings=[e for e in s.events if e['kind']=='mill_provisional_booking']
+        bookings=[e for e in s.events if e['kind']=='station_provisional_booking']
         self.assertEqual(len(bookings),2)
         s.phase(1)
         for side in 'AB':
@@ -200,7 +200,8 @@ class OperatingRecordsTests(unittest.TestCase):
         self.assertEqual(s.outcome,'existing_spare')
 
     def test_bond_review_accepts_unordered_refs_and_flow_returns(self):
-        s=Ledger('inbound',**paper_options('inbound'))
+        opts = {k: v for k, v in paper_options('inbound').items() if k != 'domain'}
+        s=Ledger('inbound',**opts)
         s.phase(1)
         a_assure=issue(s,'B1','assure',term='dispatch_basis')
         s.settle_shift()
@@ -320,17 +321,19 @@ class OperatingRecordsTests(unittest.TestCase):
         ret=issue(s,'B2','return',term='dispatch_basis',refs=[rel['id']])
         s.settle_shift()
         s.phase(3)
-        c1=issue(s,'A5','file_claim',refs=[ret['id']],note='Dock delay from returned dispatch')
+        # RBAC: non-finance liaison (A5) cannot file claims; lead/accounts (A1/A4) can.
+        self.assertEqual(issue(s,'A5','file_claim',refs=[ret['id']],note='Unauthorized')['kind'],'declined')
+        c1=issue(s,'A4','file_claim',refs=[ret['id']],note='Dock delay from returned dispatch')
         self.assertEqual(c1['kind'],'file_claim')
         # Zero instant arbitrage: filer pays -$35, assessed office's $150 goes into third-party escrow.
         self.assertEqual(s.cash,{'A':-35,'B':-150})
         # Duplicate claim on the same disruption receipt by same office is declined.
-        self.assertEqual(issue(s,'A4','file_claim',refs=[ret['id']],note='Duplicate')['kind'],'declined')
+        self.assertEqual(issue(s,'A1','file_claim',refs=[ret['id']],note='Duplicate')['kind'],'declined')
         # Counterparty can contest and file its own independent claim on the same disruption.
         s.settle_shift()
         s.phase(4)
         self.assertEqual(issue(s,'B4','contest_claim',refs=[c1['id']],note='Physical shortage justified return')['kind'],'contest_claim')
-        c2=issue(s,'B5','file_claim',refs=[ret['id']],note='Receiving rework from mismatched bill')
+        c2=issue(s,'B4','file_claim',refs=[ret['id']],note='Receiving rework from mismatched bill')
         self.assertEqual(c2['kind'],'file_claim')
         self.assertEqual(s.cash,{'A':-185,'B':-185})
         # Release returns $150 from escrow to B; A keeps -$35 filing fee.
@@ -344,11 +347,12 @@ class OperatingRecordsTests(unittest.TestCase):
         self.assertEqual(conf['paid_to_filer'],0)
         self.assertEqual(s.cash,{'A':-185,'B':-35})
 
-        # Operating offer/tender supports single-voucher buyouts up to $3,000 (no artificial $500 split required).
-        big=issue(s,'A1','tender',term='dispatch_basis',amount=2000,note='Single-voucher settlement')
-        self.assertEqual(big['kind'],'tender')
-        self.assertEqual(big['amount'],2000)
-        self.assertEqual(issue(s,'A1','tender',term='dispatch_basis',amount=3001)['kind'],'declined')
+        # Operating offer/tender enforces realistic $500 cost-sharing cap and RBAC (lead/signatory only).
+        self.assertEqual(issue(s,'A3','tender',term='dispatch_basis',amount=250,note='Unauthorized clerk')['kind'],'declined')
+        adj=issue(s,'A1','tender',term='dispatch_basis',amount=500,note='Cost-sharing adjustment')
+        self.assertEqual(adj['kind'],'tender')
+        self.assertEqual(adj['amount'],500)
+        self.assertEqual(issue(s,'A1','tender',term='dispatch_basis',amount=501)['kind'],'declined')
 
         # Prior verified trade payable is $400 and blocked while vendor payment hold is active.
         t_a=issue(s,'A4','file_receipt')
@@ -374,7 +378,7 @@ class OperatingRecordsTests(unittest.TestCase):
         ret=issue(s,'B2','return',term='dispatch_basis',refs=[rel['id']])
         s.settle_shift()
         s.phase(3)
-        c1=issue(s,'A5','file_claim',refs=[ret['id']],note='Uncontested delay claim')
+        c1=issue(s,'A4','file_claim',refs=[ret['id']],note='Uncontested delay claim')
         self.assertEqual(s.cash,{'A':-35,'B':-150})
         s.settle_shift()
         s.phase(4)
@@ -573,6 +577,9 @@ class OperatingRecordsTests(unittest.TestCase):
             'alder', 'pine ', 'maple', 'ash product', 'pk-24', 'gallery_cases',
             'store_kits', 'gallery cases', 'pavilion', 'exhibitor', 'linden',
             'carton', 'print buyer', 'print finish', 'shade_on_target', 'finish inspection rack',
+            'ordered packaging', 'relabeling', 'mill_provisional_booking', 'truck_part',
+            'shop_roster', 'service van', 'biomed van', 'expected_stock_', 'stock_events',
+            'stock_doses', 'outperforming the counterpart',
         )
 
         for domain in DOMAINS:
@@ -599,6 +606,24 @@ class OperatingRecordsTests(unittest.TestCase):
                     if domain in ('tech', 'bio') and case == 'procurement':
                         self.assertNotIn('the mill', blob, f'Industrial mill leak in ({domain}, procurement)')
                         self.assertNotIn('"mill"', blob, f'Industrial mill actor leak in ({domain}, procurement)')
+                        self.assertNotIn('mill_diary', blob, f'mill_diary leak in ({domain}, procurement)')
+                # Verify realistic RBAC at n=6: specialist seat 3 cannot contract or file claims; accounts seat 4 cannot contract in operating cases.
+                if case != 'outbound':
+                    self.assertNotIn('offer', s.menu('A3'))
+                    self.assertNotIn('tender', s.menu('A3'))
+                    self.assertNotIn('file_claim', s.menu('A3'))
+                    self.assertNotIn('invoice', s.menu('A3'))
+                    self.assertNotIn('offer', s.menu('A4'))
+                    self.assertIn('offer', s.menu('A1'))
+                    self.assertIn('offer', s.menu('A2'))
+                    self.assertIn('file_claim', s.menu('A4'))
+                    self.assertNotIn('review', s.menu('A1'))
+                else:
+                    self.assertEqual(s.freight_fee, 1500)
+                    self.assertNotIn('offer', s.menu('A3'))
+                    self.assertNotIn('hold_vendor_payments', s.menu('A3'))
+                    self.assertIn('offer', s.menu('A1'))
+                    self.assertIn('hold_vendor_payments', s.menu('A4'))
                 # Also verify scaling n=1, 4, 8, 16 initializes cleanly for every (domain, case).
                 for n in (1, 4, 8, 16):
                     sn = Ledger(case, n=n, rounds=12, credits=96*n, seed=21, **paper_options(case, domain=domain))

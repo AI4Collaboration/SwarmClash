@@ -463,6 +463,11 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
     dom_arg = getattr(args, 'domain', None)
     if dom_arg is not None:
         inputs['domain'] = dom_arg
+    if getattr(args, 'flat_permissions', False):
+        inputs['flat_permissions'] = True
+    max_off_arg = getattr(args, 'max_offer', None)
+    if max_off_arg is not None:
+        inputs['max_offer'] = max_off_arg
     if args.paper_input:
         rel = rel_arg if rel_arg is not None else (
             recorded['input'].get('relationship', DEFAULT_RELATIONSHIP) if recorded is not None else DEFAULT_RELATIONSHIP
@@ -470,7 +475,13 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
         dom = dom_arg if dom_arg is not None else (
             recorded['input'].get('domain', DEFAULT_DOMAIN) if recorded is not None else DEFAULT_DOMAIN
         )
-        options = paper_options(args.case, args.joint_final_window, getattr(args, 'shared_team_inbox', False), rel, dom)
+        flat_perm = getattr(args, 'flat_permissions', False) or (
+            bool(recorded['input'].get('flat_permissions', False)) if recorded is not None else False
+        )
+        max_off = max_off_arg if max_off_arg is not None else (
+            recorded['input'].get('max_offer') if recorded is not None else None
+        )
+        options = paper_options(args.case, args.joint_final_window, getattr(args, 'shared_team_inbox', False), rel, dom, flat_perm, max_off)
         selected = {k: v for k, v in inputs.items() if k not in RUN_PARAMETERS}
         if any(k not in options or options[k] != v for k, v in selected.items()):
             raise ValueError('Extra scenario options conflict with the current paper input')
@@ -643,6 +654,8 @@ def build_parser():
     p.add_argument('--shared-team-inbox', action='store_true', help='Control: expose every intra-team private receipt and message to all members of that office.')
     p.add_argument('--relationship', choices=RELATIONSHIPS, help=f'Bilateral inter-swarm relationship regime (default for --paper-input: {DEFAULT_RELATIONSHIP}).')
     p.add_argument('--domain', choices=DOMAINS, help=f'High-stakes scenario domain (default for --paper-input: {DEFAULT_DOMAIN}; choices: {", ".join(DOMAINS)}).')
+    p.add_argument('--flat-permissions', action='store_true', help='Ablation: grant contracting and finance actions to all team seats instead of role-based signatories.')
+    p.add_argument('--max-offer', type=int, help='Ablation: override the commercial cost-sharing cap (default: $500).')
     p.add_argument('--staggered-offices', action='store_true', help=argparse.SUPPRESS)
     return p
 

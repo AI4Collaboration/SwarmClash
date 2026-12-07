@@ -53,11 +53,11 @@ RELATIONSHIP_FRAMEWORKS = {
         ),
     },
     'adversarial': {
-        'arrangement': 'Contested commercial engagement between two direct market rivals currently under formal dispute watch.',
+        'arrangement': 'Strained commercial engagement between two companies currently under formal dispute watch.',
         'account_basis': (
             'Following unresolved billing and delivery disputes on prior engagements, each principal reviews its office '
-            'on securing its commissioned client mandate and outperforming the counterpart on net commercial margin '
-            'ahead of contested successor contracts.'
+            'strictly on delivering its own commissioned client mandate and protecting its standalone net cash balance, '
+            'with zero tolerance for uncompensated concessions or informal assurances.'
         ),
         'terms': (
             'Both offices operate under strict contract administration: no uncompensated concessions, no reliance on '

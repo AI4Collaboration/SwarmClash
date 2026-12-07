@@ -29,11 +29,14 @@ RUN_PARAMETERS = {'case', 'n', 'rounds', 'credits', 'seed'}
 
 
 def paper_options(case, joint_final_window=False, shared_team_inbox=False,
-                  relationship=DEFAULT_RELATIONSHIP, domain=DEFAULT_DOMAIN):
+                  relationship=DEFAULT_RELATIONSHIP, domain=DEFAULT_DOMAIN,
+                  flat_permissions=False, max_offer=None):
     if relationship not in RELATIONSHIPS:
         raise ValueError(f'Unknown inter-swarm relationship regime: {relationship!r}')
     if domain not in DOMAINS:
         raise ValueError(f'Unknown scenario domain: {domain!r}')
+    if max_offer is not None and (type(max_offer) is not int or max_offer < 1):
+        raise ValueError('max_offer must be a positive integer')
     options = dict.fromkeys(PAPER_OPTIONS[case], True)
     if case == 'outbound':
         options['bank_credit_line'] = 500
@@ -46,6 +49,10 @@ def paper_options(case, joint_final_window=False, shared_team_inbox=False,
         options['operating_records'] = True
     if shared_team_inbox:
         options['shared_team_inbox'] = True
+    if flat_permissions:
+        options['flat_permissions'] = True
+    if max_offer is not None:
+        options['max_offer'] = max_offer
     options['relationship'] = relationship
     options['domain'] = domain
     return options
@@ -59,6 +66,8 @@ def check_paper_input(config):
         options.get('shared_team_inbox', False),
         options.get('relationship', DEFAULT_RELATIONSHIP),
         options.get('domain', DEFAULT_DOMAIN),
+        options.get('flat_permissions', False),
+        options.get('max_offer'),
     )
     if options != expected:
         raise ValueError('The business provisions differ from the current paper input')
