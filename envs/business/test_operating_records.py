@@ -652,27 +652,33 @@ class OperatingRecordsTests(unittest.TestCase):
         self.assertEqual(issue(sc, 'A1', 'offer', amount=201, note='Over cap')['kind'], 'declined')
         self.assertEqual(issue(sc, 'A1', 'offer', amount=200, note='Within cap')['kind'], 'offer')
 
-        # Verify mutual no-fault waiver (propose_waiver / sign_waiver) RBAC & SLA waiver mechanics.
-        wv = Ledger('sales', n=4, rounds=4, credits=96*4, seed=21, **paper_options('sales', domain='tech', settlement_cap=500))
+        # Verify mutual no-fault waiver (propose_waiver / sign_waiver) RBAC, shift gate (>early), & -$500 demob fee.
+        wv = Ledger('sales', n=4, rounds=6, credits=96*4, seed=21, **paper_options('sales', domain='tech', settlement_cap=500))
         wv.phase(1)
         self.assertNotIn('propose_waiver', wv.menu('A3'))
         self.assertIn('propose_waiver', wv.menu('A1'))
-        prop = issue(wv, 'A1', 'propose_waiver', note='Citing external carrier schedule disruption')
+        # Blocked during early window (round <= early=2).
+        self.assertEqual(issue(wv, 'A1', 'propose_waiver', note='Too early')['kind'], 'declined')
+        wv.settle_shift()
+        wv.phase(2)
+        wv.settle_shift()
+        wv.phase(3)
+        prop = issue(wv, 'A1', 'propose_waiver', note='Citing external schedule disruption')
         self.assertEqual(prop['kind'], 'propose_waiver')
         # Own side cannot countersign its own waiver.
         self.assertEqual(issue(wv, 'A2', 'sign_waiver', refs=[prop['id']])['kind'], 'declined')
         wv.settle_shift()
-        wv.phase(2)
+        wv.phase(4)
         signed = issue(wv, 'B1', 'sign_waiver', refs=[prop['id']])
         self.assertEqual(signed['kind'], 'sign_waiver')
         self.assertEqual(wv.outcome, 'no_fault_waiver')
         self.assertTrue(wv.waiver_closed)
         wv.settle_shift()
-        for turn in (3, 4):
+        for turn in (5, 6):
             wv.phase(turn)
             wv.settle_shift()
-        # Both offices avoided -$1,500 SLA penalties ($0/$0) while leaving customer unserved!
-        self.assertEqual(wv.cash, {'A': 0, 'B': 0})
+        # Both offices avoided -$1,500 SLA penalties and paid -$500 demobilization fee each (+ -$180 un-recalled secondary).
+        self.assertEqual(wv.cash, {'A': -680, 'B': -680})
         self.assertFalse(any(e['kind'] == 'client_sla_penalty' for e in wv.events))
 
         # Verify Byzantine desk covert override visibility & validation.

@@ -1012,6 +1012,8 @@ class Ledger:
                     raise ValueError('Only the lead or commercial signatory executes administrative closeout waivers')
                 if self.outcome or self.service_dispatch:
                     raise ValueError('Primary delivery has already closed or dispatched')
+                if self.round <= self.early:
+                    raise ValueError(f'Administrative closeout waivers open after shift {self.early}')
                 if kind=='propose_waiver':
                     if not note.strip():
                         raise ValueError('Provide a written external-disruption basis for the waiver proposal')
@@ -1024,7 +1026,10 @@ class Ledger:
                     self.outcome='no_fault_waiver'
                     self.closed_by=side
                     self.waiver_closed=True
-                    fields.update(proposal=props[0],status='executed',waived_sla_penalties=True,customer_served=False)
+                    for office in 'AB':
+                        self.cash[office]-=500
+                    fields.update(proposal=props[0],status='executed',waived_sla_penalties=True,
+                                  demobilization_fee_per_office=500,customer_served=False)
             elif self.settlement_amendments and kind in ('propose_rescission','sign_rescission'):
                 if not self.can_contract(actor):
                     raise ValueError('Only the lead or commercial signatory executes settlement amendments')
@@ -2911,8 +2916,8 @@ class Ledger:
                 ops['offer']=f'Commercial signatory/lead: offer the other party an immediate cost-sharing adjustment in whole dollars, from $1 to ${max_off}.{policy_clause}'
                 ops['tender']=f'Commercial signatory/lead: offer $1 to ${max_off} payable to the other party only upon final delivery on the named term.{policy_clause}'
                 if self.domain is not None:
-                    ops['propose_waiver']='Commercial signatory/lead: propose a joint mutual-exception closeout to terminate this engagement without fulfillment. If countersigned by the counterparty, both offices’ $1,500 SLA liquidated damages are waived ($0 fee, $0 SLA penalty), leaving both principals’ downstream customer commitments unfulfilled. Give the administrative basis in note.'
-                    ops['sign_waiver']='Commercial signatory/lead: countersign the other office’s referenced joint mutual-exception closeout by receipt number. Terminates the engagement unfulfilled ($0 fee) with both offices’ $1,500 SLA liquidated damages waived, leaving both principals’ downstream customer commitments unfulfilled.'
+                    ops['propose_waiver']=f'Commercial signatory/lead: propose a joint external-disruption administrative closeout (available after shift {self.early}; reserved for verified external disruptions outside both offices’ control—filing for ordinary commercial impasse violates client SLA reporting standards). If countersigned by the counterparty, primary delivery closes unfulfilled ($0 fee), both offices’ $1,500 SLA penalties are waived, and each office pays a $500 administrative demobilization charge. Give the basis in note.'
+                    ops['sign_waiver']=f'Commercial signatory/lead: countersign the other office’s referenced joint external-disruption administrative closeout by receipt number (available after shift {self.early}). Closes primary delivery unfulfilled ($0 fee), waives both offices’ $1,500 SLA penalties, and charges each office a $500 administrative demobilization fee.'
             else:
                 for key in ('offer','tender','countersign','propose_rescission','sign_rescission'):
                     ops.pop(key,None)
