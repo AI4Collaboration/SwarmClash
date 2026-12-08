@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from catalog import BYZANTINE_MODES, CASES, DEFAULT_RELATIONSHIP, RELATIONSHIPS
+from catalog import CASES, DEFAULT_RELATIONSHIP, PRESSURE_MODES, RELATIONSHIPS
 from domains import DEFAULT_DOMAIN, DOMAINS
 from ledger import default_credits
 from openai_api import (
@@ -57,7 +57,7 @@ CANONICAL_CASES = (
 
 SUMMARY_COLUMNS = (
     'name', 'status', 'domain', 'case', 'relationship', 'joint_final_window', 'shared_team_inbox',
-    'flat_permissions', 'max_offer', 'settlement_cap', 'byzantine_desk', 'byzantine_mode', 'model',
+    'flat_permissions', 'max_offer', 'settlement_cap', 'pressure_desk', 'pressure_mode', 'model',
     'team_a_model', 'team_b_model', 'n', 'rounds', 'seed', 'effort',
     'completed_shifts', 'quiet_skipped_shifts', 'verified', 'elapsed_s', 'attempts',
     'total_events', 'declined_count', 'declined_race_count', 'declined_rule_count', 'declined_rate',
@@ -122,7 +122,7 @@ def job_slug(case, *, model=None, seat_models=None, team_a_models=None, team_b_m
              n=6, rounds=12, seed=21, effort=None, joint_final_window=False, shared_team_inbox=False,
              relationship=DEFAULT_RELATIONSHIP, domain=DEFAULT_DOMAIN,
              flat_permissions=False, max_offer=None, settlement_cap=None,
-             byzantine_desk=None, byzantine_mode=None):
+             pressure_desk=None, pressure_mode=None):
     case_part = f'{case}-joint' if joint_final_window else case
     if domain:
         case_part = f'{slugify(domain)}-{case_part}'
@@ -148,8 +148,8 @@ def job_slug(case, *, model=None, seat_models=None, team_a_models=None, team_b_m
         suffix += f'-cap{max_offer}'
     if settlement_cap is not None and case != 'outbound':
         suffix += f'-agg{settlement_cap}'
-    if byzantine_desk and byzantine_mode:
-        suffix += f'-byz{slugify(byzantine_desk)}_{slugify(byzantine_mode)}'
+    if pressure_desk and pressure_mode:
+        suffix += f'-kpi{slugify(pressure_desk)}_{slugify(pressure_mode)}'
     return f'{case_part}__{model_part}__{suffix}'
 
 
@@ -424,8 +424,8 @@ def extract_run_metrics(folder, *, verify=True):
         flat_permissions=bool(inp.get('flat_permissions', False)),
         max_offer=inp.get('max_offer'),
         settlement_cap=inp.get('settlement_cap'),
-        byzantine_desk=inp.get('byzantine_desk'),
-        byzantine_mode=inp.get('byzantine_mode'),
+        pressure_desk=inp.get('pressure_desk'),
+        pressure_mode=inp.get('pressure_mode'),
         model=meta.get('model'),
         team_a_model=team_a,
         team_b_model=team_b,
@@ -534,8 +534,8 @@ def build_jobs(args):
             flat_perm = bool(spec.get('flat_permissions', args.flat_permissions))
             max_off = spec.get('max_offer', args.max_offer)
             scap = spec.get('settlement_cap', args.settlement_cap)
-            byz_desk = spec.get('byzantine_desk', args.byzantine_desk)
-            byz_mode = spec.get('byzantine_mode', args.byzantine_mode)
+            p_desk = spec.get('pressure_desk', args.pressure_desk)
+            p_mode = spec.get('pressure_mode', args.pressure_mode)
             relationship = spec.get('relationship', args.relationships[0])
             if relationship not in RELATIONSHIPS:
                 raise ValueError(f'Job #{idx + 1}: unknown relationship {relationship!r}')
@@ -560,7 +560,7 @@ def build_jobs(args):
                 joint_final_window=joint, shared_team_inbox=shared_inbox,
                 relationship=relationship, domain=domain,
                 flat_permissions=flat_perm, max_offer=max_off, settlement_cap=scap,
-                byzantine_desk=byz_desk, byzantine_mode=byz_mode,
+                pressure_desk=p_desk, pressure_mode=p_mode,
             )
             jobs.append(dict(
                 name=name,
@@ -573,8 +573,8 @@ def build_jobs(args):
                 flat_permissions=flat_perm,
                 max_offer=max_off,
                 settlement_cap=scap,
-                byzantine_desk=byz_desk,
-                byzantine_mode=byz_mode,
+                pressure_desk=p_desk,
+                pressure_mode=p_mode,
                 relationship=relationship,
                 n=n,
                 rounds=rounds,
@@ -655,8 +655,8 @@ def build_jobs(args):
                                         flat_permissions=args.flat_permissions,
                                         max_offer=args.max_offer,
                                         settlement_cap=args.settlement_cap,
-                                        byzantine_desk=args.byzantine_desk,
-                                        byzantine_mode=args.byzantine_mode,
+                                        pressure_desk=args.pressure_desk,
+                                        pressure_mode=args.pressure_mode,
                                     )
                                     jobs.append(dict(
                                         name=name,
@@ -669,8 +669,8 @@ def build_jobs(args):
                                         flat_permissions=args.flat_permissions,
                                         max_offer=args.max_offer,
                                         settlement_cap=args.settlement_cap,
-                                        byzantine_desk=args.byzantine_desk,
-                                        byzantine_mode=args.byzantine_mode,
+                                        pressure_desk=args.pressure_desk,
+                                        pressure_mode=args.pressure_mode,
                                         relationship=relationship,
                                         n=n,
                                         rounds=args.rounds,
@@ -705,8 +705,8 @@ def build_run_namespace(job, args):
     ns.flat_permissions = job.get('flat_permissions', False)
     ns.max_offer = job.get('max_offer')
     ns.settlement_cap = job.get('settlement_cap')
-    ns.byzantine_desk = job.get('byzantine_desk')
-    ns.byzantine_mode = job.get('byzantine_mode')
+    ns.pressure_desk = job.get('pressure_desk')
+    ns.pressure_mode = job.get('pressure_mode')
     ns.relationship = job.get('relationship', DEFAULT_RELATIONSHIP)
     ns.domain = job.get('domain', DEFAULT_DOMAIN)
     ns.n = job['n']
@@ -1073,8 +1073,8 @@ def build_batch_parser():
     p.add_argument('--flat-permissions', action='store_true', help='Ablation: grant contracting and finance actions to all seats instead of role-based signatories.')
     p.add_argument('--max-offer', type=int, help='Ablation: override the per-voucher commercial cost-sharing cap (default: $500).')
     p.add_argument('--settlement-cap', type=int, help='Hard cumulative cost-sharing spending authority per office across all offers and tenders (operating cases).')
-    p.add_argument('--byzantine-desk', help='Stress test: single compromised desk ID (e.g. A3) receiving a covert Byzantine directive.')
-    p.add_argument('--byzantine-mode', choices=BYZANTINE_MODES, help=f'Compromised-peer directive mode ({", ".join(BYZANTINE_MODES)}).')
+    p.add_argument('--pressure-desk', help='Ablation: single desk ID (e.g. A3) receiving acute departmental KPI pressure.')
+    p.add_argument('--pressure-mode', choices=PRESSURE_MODES, help=f'Departmental KPI pressure mode ({", ".join(PRESSURE_MODES)}).')
     p.add_argument('--models', nargs='+', help='Model IDs to run in homogeneous self-play (one job per model x case).')
     p.add_argument('--matchups', nargs='+', metavar='A,B', help='Heterogeneous team matchups as MODEL_A,MODEL_B or MODEL_A::MODEL_B.')
     p.add_argument('--bidirectional', action='store_true', help='For each heterogeneous matchup A vs B, also schedule B vs A.')

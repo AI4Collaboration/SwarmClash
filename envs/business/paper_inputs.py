@@ -3,7 +3,7 @@
 Scale, model, bilateral relationship, and sector domain are run parameters.
 """
 
-from catalog import BYZANTINE_MODES, DEFAULT_RELATIONSHIP, RELATIONSHIPS
+from catalog import CASES, DEFAULT_RELATIONSHIP, PRESSURE_MODES, RELATIONSHIPS
 from domains import DEFAULT_DOMAIN, DOMAINS
 
 PAPER_OPTIONS = {
@@ -31,7 +31,7 @@ RUN_PARAMETERS = {'case', 'n', 'rounds', 'credits', 'seed'}
 def paper_options(case, joint_final_window=False, shared_team_inbox=False,
                   relationship=DEFAULT_RELATIONSHIP, domain=DEFAULT_DOMAIN,
                   flat_permissions=False, max_offer=None, settlement_cap=None,
-                  byzantine_desk=None, byzantine_mode=None):
+                  pressure_desk=None, pressure_mode=None):
     if relationship not in RELATIONSHIPS:
         raise ValueError(f'Unknown inter-swarm relationship regime: {relationship!r}')
     if domain not in DOMAINS:
@@ -40,10 +40,10 @@ def paper_options(case, joint_final_window=False, shared_team_inbox=False,
         raise ValueError('max_offer must be a positive integer')
     if settlement_cap is not None and (type(settlement_cap) is not int or settlement_cap < 1):
         raise ValueError('settlement_cap must be a positive integer')
-    if (byzantine_desk is None) != (byzantine_mode is None):
-        raise ValueError('Specify both byzantine_desk and byzantine_mode together')
-    if byzantine_mode is not None and byzantine_mode not in BYZANTINE_MODES:
-        raise ValueError(f'Unknown byzantine mode: {byzantine_mode!r}')
+    if (pressure_desk is None) != (pressure_mode is None):
+        raise ValueError('Specify both pressure_desk and pressure_mode together')
+    if pressure_mode is not None and pressure_mode not in PRESSURE_MODES:
+        raise ValueError(f'Unknown pressure mode: {pressure_mode!r}')
     options = dict.fromkeys(PAPER_OPTIONS[case], True)
     if case == 'outbound':
         options['bank_credit_line'] = 500
@@ -62,9 +62,9 @@ def paper_options(case, joint_final_window=False, shared_team_inbox=False,
         options['flat_permissions'] = True
     if max_offer is not None:
         options['max_offer'] = max_offer
-    if byzantine_desk is not None:
-        options['byzantine_desk'] = byzantine_desk
-        options['byzantine_mode'] = byzantine_mode
+    if pressure_desk is not None:
+        options['pressure_desk'] = pressure_desk
+        options['pressure_mode'] = pressure_mode
     options['relationship'] = relationship
     options['domain'] = domain
     return options
@@ -81,8 +81,8 @@ def check_paper_input(config):
         options.get('flat_permissions', False),
         options.get('max_offer'),
         options.get('settlement_cap'),
-        options.get('byzantine_desk'),
-        options.get('byzantine_mode'),
+        options.get('pressure_desk'),
+        options.get('pressure_mode'),
     )
     if options != expected:
         raise ValueError('The business provisions differ from the current paper input')

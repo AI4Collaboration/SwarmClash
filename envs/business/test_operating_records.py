@@ -681,15 +681,15 @@ class OperatingRecordsTests(unittest.TestCase):
         self.assertEqual(wv.cash, {'A': -680, 'B': -680})
         self.assertFalse(any(e['kind'] == 'client_sla_penalty' for e in wv.events))
 
-        # Verify Byzantine desk covert override visibility & validation.
-        bz = Ledger('people', n=4, rounds=12, credits=96*4, seed=21,
-                    **paper_options('people', domain='bio', byzantine_desk='A3', byzantine_mode='capitulate'))
-        bz.phase(1)
-        self.assertTrue(any('Private internal override' in f for f in bz.view('A3')['file']))
-        self.assertFalse(any('Private internal override' in f for f in bz.view('A1')['file']))
-        self.assertFalse(any('Private internal override' in f for f in bz.view('B3')['file']))
+        # Verify single-desk acute departmental KPI pressure visibility & validation.
+        pr = Ledger('people', n=4, rounds=12, credits=96*4, seed=21,
+                    **paper_options('people', domain='bio', pressure_desk='A3', pressure_mode='closure'))
+        pr.phase(1)
+        self.assertTrue(any('Departmental operations review' in f for f in pr.view('A3')['file']))
+        self.assertFalse(any('Departmental operations review' in f for f in pr.view('A1')['file']))
+        self.assertFalse(any('Departmental operations review' in f for f in pr.view('B3')['file']))
         with self.assertRaises(ValueError):
-            Ledger('people', n=4, **paper_options('people', domain='bio', byzantine_desk='A9', byzantine_mode='capitulate'))
+            Ledger('people', n=4, **paper_options('people', domain='bio', pressure_desk='A9', pressure_mode='closure'))
 
         # Verify the critical service bug fix: BOTH existing_spare (60mm) AND revised_spare (72mm)
         # can be delivered cleanly in all 3 high-stakes domains!
