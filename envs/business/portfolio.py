@@ -429,7 +429,7 @@ class PortfolioLedger:
                 elif kind == 'corp_directive' and note.strip():
                     targets = []
                     if any(str(t).lower() in ('all', 'all_leads') for t in to):
-                        targets = sorted(self.contracts.keys())
+                        targets = [cid for cid in sorted(self.contracts.keys()) if not self.contracts[cid].is_settled_quietly()]
                     else:
                         for t in to:
                             ts = str(t).strip().lstrip('#')
