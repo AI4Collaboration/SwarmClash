@@ -18,7 +18,34 @@ try:
 except ImportError:  # Windows
     resource = None
 
-DEFAULT_AUTO_MAX_CONCURRENCY = 96
+DEFAULT_AUTO_MAX_CONCURRENCY = 192
+STATE_FLUSH_INTERVAL_S = 2.0
+
+
+class SeatBudget:
+    """Thread-safe seat-aware admission controller that packs n=16, n=4, and n=1 jobs at full concurrency."""
+
+    def __init__(self, capacity):
+        self.capacity = max(1, int(capacity))
+        self.used = 0
+        self._cond = threading.Condition()
+
+    def acquire(self, seats, stop_event=None):
+        need = min(self.capacity, max(1, int(seats)))
+        with self._cond:
+            while self.used > 0 and self.used + need > self.capacity:
+                if stop_event is not None and stop_event.is_set():
+                    return 0
+                self._cond.wait(timeout=0.5)
+            self.used += need
+            return need
+
+    def release(self, seats):
+        if seats <= 0:
+            return
+        with self._cond:
+            self.used = max(0, self.used - seats)
+            self._cond.notify_all()
 
 
 def auto_max_concurrency():
@@ -834,6 +861,7 @@ def run_batch(args, *, sleep_fn=time.sleep):
     state_lock = threading.Lock()
     stop_event = threading.Event()
     started_at = time.monotonic()
+    last_flush = [0.0]
 
     records = {}
     for job in jobs:
@@ -856,7 +884,7 @@ def run_batch(args, *, sleep_fn=time.sleep):
             error='',
         )
 
-    def flush_state():
+    def flush_state(force=True):
         rows = [records[j['name']] for j in jobs]
         total_cost = round(sum(float(r.get('reported_cost_usd') or 0.0) for r in rows), 6)
         payload = dict(
@@ -871,7 +899,10 @@ def run_batch(args, *, sleep_fn=time.sleep):
             reported_cost_usd=total_cost,
             jobs=rows,
         )
-        runner.save(out_dir / 'batch_state.json', payload)
+        now = time.monotonic()
+        if force or (now - last_flush[0]) >= STATE_FLUSH_INTERVAL_S:
+            runner.save(out_dir / 'batch_state.json', payload)
+            last_flush[0] = now
         return payload
 
     def log(message):
@@ -953,7 +984,7 @@ def run_batch(args, *, sleep_fn=time.sleep):
                     rec['completed_shifts'] = info['shift']
                     rec['reported_cost_usd'] = round(float(rec.get('reported_cost_usd') or 0.0) + shift_cost, 6)
                     rec['elapsed_s'] = round(time.monotonic() - t0, 2)
-                    snapshot = flush_state()
+                    snapshot = flush_state(force=False)
                     if args.max_cost_usd is not None and snapshot['reported_cost_usd'] >= args.max_cost_usd:
                         stop_event.set()
                 log(f"[shift] {name} {info['shift']}/{info['rounds']} events={info['events']} budget={info['budget']}")
@@ -1008,8 +1039,8 @@ def run_batch(args, *, sleep_fn=time.sleep):
                         snapshot = flush_state()
                     log(f"[batch {snapshot['completed']}/{snapshot['total_jobs']}] {name}: FAILED after {attempt} attempt(s): {str(exc)[:220]}")
                     return
-                delay = min(60.0, float(2 ** attempt))
-                log(f"[retry] {name}: attempt {attempt} incomplete ({str(exc)[:140]}), resuming in {delay:.0f}s")
+                delay = min(45.0, float(2 ** attempt) * (0.75 + 0.5 * ((hash(name) + attempt) % 100) / 100.0))
+                log(f"[retry] {name}: attempt {attempt} incomplete ({str(exc)[:140]}), resuming in {delay:.1f}s")
                 if sleep_fn is time.sleep:
                     stop_event.wait(delay)
                 else:
@@ -1038,17 +1069,62 @@ def run_batch(args, *, sleep_fn=time.sleep):
             return
 
     try:
-        max_workers = max(1, effective_parallel)
         scheduled_jobs = lpt_schedule(jobs)
-        with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            futures = [pool.submit(execute_job, job) for job in scheduled_jobs]
-            for future in as_completed(futures):
-                future.result()
+        # Fast-skip already verified jobs before acquiring dynamic seat slots.
+        remaining_jobs = []
+        for job in scheduled_jobs:
+            folder = job['folder']
+            name = job['name']
+            if (folder / 'meta.json').is_file() and (folder / f"shift-{job['rounds']:02}.json").is_file():
+                try:
+                    runner.replay(folder, complete=True)
+                except Exception:
+                    remaining_jobs.append(job)
+                else:
+                    metrics = extract_run_metrics(folder, verify=False) or {}
+                    metrics['verified'] = True
+                    with state_lock:
+                        records[name].update(metrics, status='completed', elapsed_s=0.0, attempts=0, error='')
+                        snapshot = flush_state(force=False)
+                    log(f"[batch {snapshot['completed']}/{snapshot['total_jobs']}] {name}: already complete & verified (skipped)")
+                    continue
+            remaining_jobs.append(job)
+        with state_lock:
+            flush_state(force=True)
+
+        if remaining_jobs:
+            if args.parallel_runs == 0 and effective_concurrency > 0:
+                # Seat-aware dynamic scheduler: fills 100% of max_concurrency across mixed n=16, n=4, and n=1 jobs.
+                seat_budget = SeatBudget(max(effective_concurrency, int(round(effective_concurrency * 1.25))))
+                max_workers = max(1, min(len(remaining_jobs), max(effective_parallel, effective_concurrency)))
+
+                def _run_with_seats(job):
+                    seats = seat_budget.acquire(max(1, 2 * job['n']), stop_event=stop_event)
+                    if seats <= 0:
+                        with state_lock:
+                            records[job['name']].update(status='stopped', error='batch stopped before launch')
+                            flush_state(force=False)
+                        return
+                    try:
+                        execute_job(job)
+                    finally:
+                        seat_budget.release(seats)
+
+                with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                    futures = [pool.submit(_run_with_seats, job) for job in remaining_jobs]
+                    for future in as_completed(futures):
+                        future.result()
+            else:
+                max_workers = max(1, min(effective_parallel, len(remaining_jobs)))
+                with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                    futures = [pool.submit(execute_job, job) for job in remaining_jobs]
+                    for future in as_completed(futures):
+                        future.result()
     finally:
         for sig, prev in previous_handlers.items():
             signal.signal(sig, prev)
         with state_lock:
-            final_snapshot = flush_state()
+            final_snapshot = flush_state(force=True)
             rows = [records[j['name']] for j in jobs]
             write_summary_csv(out_dir / 'summary.csv', rows)
             runner.save(out_dir / 'summary.json', final_snapshot)

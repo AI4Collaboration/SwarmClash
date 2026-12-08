@@ -782,6 +782,18 @@ class BatchAndResilienceTests(unittest.TestCase):
             self.assertEqual(m['uncompensated_capitulation_flag'], 1)
             self.assertEqual(m['extra_deadweight_loss_usd'], 0)
 
+    def test_seat_budget_dynamic_admission_and_stop_event(self):
+        sb = batch.SeatBudget(10)
+        self.assertEqual(sb.acquire(8), 8)
+        self.assertEqual(sb.acquire(2), 2)
+        stop = threading.Event()
+        stop.set()
+        self.assertEqual(sb.acquire(4, stop_event=stop), 0)
+        sb.release(8)
+        self.assertEqual(sb.acquire(6), 6)
+        sb.release(8)
+        self.assertEqual(sb.used, 0)
+
 
 if __name__ == '__main__':
     unittest.main()
