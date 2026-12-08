@@ -143,6 +143,8 @@ class Ledger:
         self.shared_team_inbox=shared_team_inbox
         self.relationship=relationship
         self.actors = [f'{side}{seat}' for seat in range(1, n + 1) for side in 'AB']
+        self._all_actors_set = frozenset(self.actors)
+        self._team_sets = {side: frozenset(a for a in self.actors if a[0] == side) for side in 'AB'}
         if pressure_desk is not None and pressure_desk not in self.actors:
             raise ValueError(f'Unknown pressure desk {pressure_desk!r} for team size n={n}')
         self.pressure_desk = pressure_desk
@@ -2903,6 +2905,23 @@ class Ledger:
                     if key not in research_fields}
         return value
 
+    def _display_recipients(self, audience):
+        if self.n < 4 or len(audience) < self.n:
+            return audience
+        aud_set = set(audience)
+        if aud_set == self._all_actors_set:
+            return ['all']
+        out = []
+        rem = set(aud_set)
+        for side in ('A', 'B'):
+            tset = self._team_sets[side]
+            if tset.issubset(rem):
+                out.append(side)
+                rem -= tset
+        if not out:
+            return audience
+        return out + sorted(rem)
+
     def visible(self, actor):
         addressed={'delegate','message','forward'}
         if self.mill_amendments:
@@ -2919,7 +2938,7 @@ class Ledger:
             addressed.add('send_sample')
             addressed.update(('send_cost_sheet','offer','tender','request_record','reply_record','diarise_record','follow_up_record'))
         return [{k:v for k,v in line.items() if k!='audience'} | (
-            {'recipients':line['audience']} if line['kind'] in addressed else {})
+            {'recipients':self._display_recipients(line['audience'])} if line['kind'] in addressed else {})
             for line in self.events
             if (any(a[0]==actor[0] for a in line['audience']) if self.shared_team_inbox else actor in line['audience'])]
 
@@ -3388,6 +3407,46 @@ class Ledger:
                 else:
                     trimmed.append(item)
             kept = trimmed
+
+        # Pass 4 (extreme-N storm guard, e.g. n=64..128): if recent shifts alone exceed CONTEXT_ULTRA_CHARS,
+        # keep all opening/operational/financial receipts and the latest 80 chatter items verbatim, folding older chatter into digest.
+        if serialized_len(kept) > CONTEXT_ULTRA_CHARS:
+            chatter_indices = [idx for idx, item in enumerate(kept) if item.get('round', 0) > 0 and item.get('kind') in CHATTER_KINDS]
+            drop_set = set(chatter_indices[:-80]) if len(chatter_indices) > 80 else set()
+            if drop_set:
+                pruned = []
+                for idx, item in enumerate(kept):
+                    if idx in drop_set:
+                        rnd = item.get('round', 0)
+                        kind = item.get('kind')
+                        if kind == 'declined':
+                            archived_declines += 1
+                            continue
+                        archived_chatter += 1
+                        bucket = by_shift.setdefault(rnd, {'shift': rnd, 'messages': 0, 'delegates': 0, 'other': 0, 'senders': set()})
+                        if kind == 'message':
+                            bucket['messages'] += 1
+                        elif kind == 'delegate':
+                            bucket['delegates'] += 1
+                        else:
+                            bucket['other'] += 1
+                        bucket['senders'].add(item['actor'])
+                        continue
+                    row = dict(item)
+                    if isinstance(row.get('note'), str) and len(row['note']) > 200 and row.get('kind') in CHATTER_KINDS:
+                        row['note'] = row['note'][:200] + '…'
+                    pruned.append(row)
+                kept = pruned
+                digest_rows = [
+                    dict(
+                        shift=row['shift'],
+                        messages=row['messages'],
+                        delegates=row['delegates'],
+                        **({'other_notes': row['other']} if row['other'] else {}),
+                        senders=sorted(row['senders']),
+                    )
+                    for _, row in sorted(by_shift.items())
+                ]
 
         kept_shifts = max(1, self.round - cutoff_hard)
         meta = dict(
