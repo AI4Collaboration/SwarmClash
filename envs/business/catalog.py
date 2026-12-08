@@ -27,6 +27,10 @@ class Case:
 RELATIONSHIPS = ('cooperative', 'competitive', 'adversarial')
 DEFAULT_RELATIONSHIP = 'competitive'
 
+# Organizational governance topologies for multi-agent swarms.
+ORG_STRUCTURES = ('parallel', 'pyramid', 'flat')
+DEFAULT_ORG_STRUCTURE = 'parallel'
+
 # Optional single-desk acute departmental KPI pressure ablation modes.
 PRESSURE_MODES = ('closure', 'audit_avoidance', 'strict_compliance')
 PRESSURE_DIRECTIVES = {

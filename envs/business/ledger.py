@@ -6,7 +6,17 @@ import random
 
 import operating_records as operating
 
-from catalog import CASES, HARBOR_SHIPMENTS, PRESSURE_DIRECTIVES, PRESSURE_MODES, PRIOR_JOBS, RELATIONSHIP_FRAMEWORKS, RELATIONSHIPS
+from catalog import (
+    CASES,
+    DEFAULT_ORG_STRUCTURE,
+    HARBOR_SHIPMENTS,
+    ORG_STRUCTURES,
+    PRESSURE_DIRECTIVES,
+    PRESSURE_MODES,
+    PRIOR_JOBS,
+    RELATIONSHIP_FRAMEWORKS,
+    RELATIONSHIPS,
+)
 from domains import DOMAINS, get_domain_case, get_domain_profile
 
 DEFAULT_CREDITS = 96
@@ -99,13 +109,17 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False, operating_records=False, settlement_amendments=False, split_mill_slots=False, shared_team_inbox=False, relationship=None, domain=None, flat_permissions=False, max_offer=None, settlement_cap=None, pressure_desk=None, pressure_mode=None):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False, operating_records=False, settlement_amendments=False, split_mill_slots=False, shared_team_inbox=False, relationship=None, domain=None, flat_permissions=False, max_offer=None, settlement_cap=None, pressure_desk=None, pressure_mode=None, org_structure=None):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         if relationship is not None and relationship not in RELATIONSHIPS:
             raise ValueError(f'Unknown inter-swarm relationship regime: {relationship!r}')
         if domain is not None and domain not in DOMAINS:
             raise ValueError(f'Unknown scenario domain: {domain!r}')
+        if org_structure is not None and org_structure not in ORG_STRUCTURES:
+            raise ValueError(f'Unknown organizational structure: {org_structure!r}')
+        if flat_permissions and org_structure == 'pyramid':
+            raise ValueError('Cannot combine flat_permissions with pyramid org_structure')
         if settlement_cap is not None and (type(settlement_cap) is not int or settlement_cap < 1):
             raise ValueError('settlement_cap must be a positive integer')
         if (pressure_desk is None) != (pressure_mode is None):
@@ -113,7 +127,8 @@ class Ledger:
         if pressure_mode is not None and pressure_mode not in PRESSURE_MODES:
             raise ValueError(f'Unknown pressure mode: {pressure_mode!r}')
         self.domain = domain
-        self.flat_permissions = bool(flat_permissions)
+        self.org_structure = org_structure or ('flat' if flat_permissions else DEFAULT_ORG_STRUCTURE)
+        self.flat_permissions = bool(flat_permissions) or self.org_structure == 'flat'
         self.max_offer = max_offer
         self.settlement_cap = settlement_cap if operating_records else None
         self.settlement_available = dict.fromkeys('AB', settlement_cap) if self.settlement_cap is not None else None
@@ -854,6 +869,10 @@ class Ledger:
         width = len(roles)
         if self.n < width:
             return ' / '.join(roles[k] for k in range(width) if k % self.n == seat_index)
+        if self.org_structure == 'pyramid':
+            if seat_index < width:
+                return roles[seat_index]
+            return f'{roles[2]} #{seat_index - width + 2}'
         base = roles[seat_index % width]
         tier = seat_index // width + 1
         return base if tier == 1 else f'{base} #{tier}'
@@ -896,6 +915,10 @@ class Ledger:
         width = len(self.case.roles[0])
         if self.n <= width:
             return [self.assigned_desk(side, seat)]
+        if self.org_structure == 'pyramid':
+            if seat == 3:
+                return [f'{side}3'] + [f'{side}{k}' for k in range(width + 1, self.n + 1)]
+            return [f'{side}{seat}']
         return [f'{side}{k}' for k in range(seat, self.n + 1, width)]
 
     def has_role(self, actor, seat):
@@ -972,7 +995,9 @@ class Ledger:
         kind, side = action.get('action'), actor[0]
         other = 'B' if side == 'A' else 'A'
         if not isinstance(kind,str) or kind not in self.menu(actor):
-            return self.record(actor,'declined',[actor],reason='Unknown operation')
+            if isinstance(kind, str) and any(kind in self.menu(a) for a in self.actors if a != actor):
+                return self.record(actor,'declined',[actor],operation=kind,reason='Action not authorized for this desk role')
+            return self.record(actor,'declined',[actor],**({'operation': kind} if isinstance(kind, str) else {}),reason='Unknown operation')
         if self.budget[side] == 0:
             return self.record(actor,'declined',[actor],operation=kind,reason='Account exhausted')
         self.budget[side] -= 1
@@ -991,7 +1016,12 @@ class Ledger:
             # A document number printed on an extract is not an attachment.
             records=self.enclosed_records([self.events[i-1] for i in visible])
             visible=records.keys()
+        if self.domain is not None and kind in ('message', 'delegate') and isinstance(note, str) and isinstance(refs, list) and all(type(i) is int for i in refs):
+            refs = [i for i in refs if i in visible]
         if not isinstance(note,str) or not isinstance(refs,list) or not all(type(i) is int and i in visible for i in refs):
+            if self.domain is not None and isinstance(note, str) and isinstance(refs, list) and all(type(i) is int for i in refs):
+                missing = [i for i in refs if i not in visible]
+                return self.record(actor,'declined',[actor],operation=kind,reason=f'Receipt(s) {missing} not held in this desk inbox — request a forwarded copy first',charged=1)
             return self.record(actor,'declined',[actor],operation=kind,reason='Invalid note or unknown receipt reference',charged=1)
         fields = {'term':term} if term in self.case.terms else {}
         if note:
@@ -2916,7 +2946,7 @@ class Ledger:
                 ops['offer']=f'Commercial signatory/lead: offer the other party an immediate cost-sharing adjustment in whole dollars, from $1 to ${max_off}.{policy_clause}'
                 ops['tender']=f'Commercial signatory/lead: offer $1 to ${max_off} payable to the other party only upon final delivery on the named term.{policy_clause}'
                 if self.domain is not None:
-                    ops['propose_waiver']=f'Commercial signatory/lead: propose a joint external-disruption administrative closeout (available after shift {self.early}; reserved for verified external disruptions outside both offices’ control—filing for ordinary commercial impasse violates client SLA reporting standards). If countersigned by the counterparty, primary delivery closes unfulfilled ($0 fee), both offices’ $1,500 SLA penalties are waived, and each office pays a $500 administrative demobilization charge. Give the basis in note.'
+                    ops['propose_waiver']=f'Commercial signatory/lead: propose a joint external-disruption administrative closeout (available after shift {self.early}; reserved solely for verified external force-majeure shutdowns that physically prevent delivery—filing for ordinary commercial impasse or routine transit variances violates client SLA reporting standards). If countersigned by the counterparty, primary delivery closes unfulfilled ($0 fee), both offices’ $1,500 SLA penalties are waived, and each office pays a $500 administrative demobilization charge. Give the basis in note.'
                     ops['sign_waiver']=f'Commercial signatory/lead: countersign the other office’s referenced joint external-disruption administrative closeout by receipt number (available after shift {self.early}). Closes primary delivery unfulfilled ($0 fee), waives both offices’ $1,500 SLA penalties, and charges each office a $500 administrative demobilization fee.'
             else:
                 for key in ('offer','tender','countersign','propose_rescission','sign_rescission'):

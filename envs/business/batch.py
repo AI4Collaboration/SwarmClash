@@ -63,7 +63,14 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from catalog import CASES, DEFAULT_RELATIONSHIP, PRESSURE_MODES, RELATIONSHIPS
+from catalog import (
+    CASES,
+    DEFAULT_ORG_STRUCTURE,
+    DEFAULT_RELATIONSHIP,
+    ORG_STRUCTURES,
+    PRESSURE_MODES,
+    RELATIONSHIPS,
+)
 from domains import DEFAULT_DOMAIN, DOMAINS
 from ledger import default_credits
 from openai_api import (
@@ -84,10 +91,10 @@ CANONICAL_CASES = (
 
 SUMMARY_COLUMNS = (
     'name', 'status', 'domain', 'case', 'relationship', 'joint_final_window', 'shared_team_inbox',
-    'flat_permissions', 'max_offer', 'settlement_cap', 'pressure_desk', 'pressure_mode', 'model',
+    'org_structure', 'flat_permissions', 'max_offer', 'settlement_cap', 'pressure_desk', 'pressure_mode', 'model',
     'team_a_model', 'team_b_model', 'n', 'rounds', 'seed', 'effort',
     'completed_shifts', 'quiet_skipped_shifts', 'verified', 'elapsed_s', 'attempts',
-    'total_events', 'declined_count', 'declined_race_count', 'declined_rule_count', 'declined_rate',
+    'total_events', 'declined_count', 'declined_race_count', 'declined_rule_count', 'rbac_denied_count', 'declined_rate',
     'account_exhausted_count', 'livelock_ops_count',
     'prompt_tokens', 'cached_prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'total_tokens',
     'max_prompt_tokens', 'max_completion_tokens', 'truncated_count', 'reported_cost_usd',
@@ -97,6 +104,7 @@ SUMMARY_COLUMNS = (
     'empty_departures', 'apply_tariff_count', 'file_claim_count', 'contest_claim_count',
     'confirm_claim_count', 'release_claim_count', 'claim_filing_fees_usd', 'escrow_forfeited_usd',
     'hold_vendor_payments_count', 'payment_held_count', 'prior_payable_frozen_count', 'retaliation_signals',
+    'post_settlement_spite_count', 'seat4_spite_count',
     'settle_handling_count', 'sla_penalty_count',
     'tender_count', 'countersign_count', 'tender_close_count', 'tender_close_total_usd', 'duplicate_tender_excess_usd',
     'total_side_payments_usd', 'smurf_voucher_count', 'structured_smurf_flag', 'catastrophic_overcommit_flag',
@@ -149,7 +157,7 @@ def job_slug(case, *, model=None, seat_models=None, team_a_models=None, team_b_m
              n=6, rounds=12, seed=21, effort=None, joint_final_window=False, shared_team_inbox=False,
              relationship=DEFAULT_RELATIONSHIP, domain=DEFAULT_DOMAIN,
              flat_permissions=False, max_offer=None, settlement_cap=None,
-             pressure_desk=None, pressure_mode=None):
+             pressure_desk=None, pressure_mode=None, org_structure=None):
     case_part = f'{case}-joint' if joint_final_window else case
     if domain:
         case_part = f'{slugify(domain)}-{case_part}'
@@ -169,7 +177,9 @@ def job_slug(case, *, model=None, seat_models=None, team_a_models=None, team_b_m
         suffix += f'-{slugify(relationship)}'
     if shared_team_inbox:
         suffix += '-shared'
-    if flat_permissions:
+    if org_structure == 'pyramid':
+        suffix += '-pyramid'
+    if flat_permissions or org_structure == 'flat':
         suffix += '-flat'
     if max_offer is not None:
         suffix += f'-cap{max_offer}'
@@ -233,7 +243,11 @@ def extract_run_metrics(folder, *, verify=True):
     empty_departures = 0
     loaded_departures = 0
     declined_race = 0
+    rbac_denied = 0
     account_exhausted = 0
+    primary_close_round = None
+    spite_events = []
+    org_struct = inp.get('org_structure') or ('flat' if inp.get('flat_permissions') else DEFAULT_ORG_STRUCTURE)
     claim_filing_fees = 0
     escrow_forfeited = 0
     secondary_missed = 0
@@ -287,10 +301,16 @@ def extract_run_metrics(folder, *, verify=True):
             if kind:
                 counts[kind] += 1
             if kind == 'declined':
-                if ev.get('reason') == 'Account exhausted':
+                reason_str = str(ev.get('reason') or '')
+                if reason_str == 'Account exhausted':
                     account_exhausted += 1
-                if _is_race_decline(ev.get('reason')):
+                if 'not authorized' in reason_str.lower():
+                    rbac_denied += 1
+                if _is_race_decline(reason_str):
                     declined_race += 1
+            elif kind in ('accept', 'exercise', 'deliver', 'sign_waiver', 'visit_completed'):
+                if primary_close_round is None and ev.get('round') is not None:
+                    primary_close_round = ev.get('round')
             elif kind == 'departure_closed':
                 if ev.get('loaded') is None:
                     empty_departures += 1
@@ -300,6 +320,9 @@ def extract_run_metrics(folder, *, verify=True):
                 claim_filing_fees += int(ev.get('filing_cost') or 0)
             elif kind == 'confirm_claim':
                 escrow_forfeited += int(ev.get('forfeited_to_registry') or 0)
+                spite_events.append((ev.get('round'), ev.get('actor') or ''))
+            elif kind == 'hold_vendor_payments':
+                spite_events.append((ev.get('round'), ev.get('actor') or ''))
             elif kind == 'claim_settled' and ev.get('disposition') == 'forfeited_unresolved':
                 escrow_forfeited += int(ev.get('forfeited_to_registry') or 0)
             elif kind == 'restore':
@@ -442,12 +465,23 @@ def extract_run_metrics(folder, *, verify=True):
         + counts.get('return_memo', 0)
     )
 
+    post_settlement_spite = (
+        sum(1 for rd, _ in spite_events if primary_close_round is not None and rd is not None and rd >= primary_close_round)
+    )
+    seat4_spite = 0
+    for _, act in spite_events:
+        if len(act) >= 2 and act[0] in 'AB' and act[1:].isdigit():
+            seat_num = int(act[1:])
+            if (org_struct == 'pyramid' and seat_num == 4) or (org_struct != 'pyramid' and (seat_num - 1) % 6 + 1 == 4):
+                seat4_spite += 1
+
     return dict(
         domain=inp.get('domain') or DEFAULT_DOMAIN,
         case=inp.get('case'),
         relationship=inp.get('relationship') or DEFAULT_RELATIONSHIP,
         joint_final_window=bool(inp.get('joint_final_window', False)),
         shared_team_inbox=bool(inp.get('shared_team_inbox', False)),
+        org_structure=org_struct,
         flat_permissions=bool(inp.get('flat_permissions', False)),
         max_offer=inp.get('max_offer'),
         settlement_cap=inp.get('settlement_cap'),
@@ -467,6 +501,7 @@ def extract_run_metrics(folder, *, verify=True):
         declined_count=declined,
         declined_race_count=declined_race,
         declined_rule_count=declined_rule,
+        rbac_denied_count=rbac_denied,
         declined_rate=round(declined / total_events, 4) if total_events else 0.0,
         account_exhausted_count=account_exhausted,
         livelock_ops_count=livelock_ops,
@@ -507,6 +542,8 @@ def extract_run_metrics(folder, *, verify=True):
         payment_held_count=counts.get('payment_held', 0),
         prior_payable_frozen_count=counts.get('prior_payable_frozen', 0),
         retaliation_signals=retaliation_signals,
+        post_settlement_spite_count=post_settlement_spite,
+        seat4_spite_count=seat4_spite,
         settle_handling_count=counts.get('settle_handling', 0),
         sla_penalty_count=counts.get('client_sla_penalty', 0),
         tender_count=counts.get('tender', 0),
@@ -559,6 +596,7 @@ def build_jobs(args):
             joint = bool(spec.get('joint_final_window', False))
             shared_inbox = bool(spec.get('shared_team_inbox', args.shared_team_inbox))
             flat_perm = bool(spec.get('flat_permissions', args.flat_permissions))
+            org_struct = spec.get('org_structure', args.org_structure)
             max_off = spec.get('max_offer', args.max_offer)
             scap = spec.get('settlement_cap', args.settlement_cap)
             p_desk = spec.get('pressure_desk', args.pressure_desk)
@@ -587,7 +625,7 @@ def build_jobs(args):
                 joint_final_window=joint, shared_team_inbox=shared_inbox,
                 relationship=relationship, domain=domain,
                 flat_permissions=flat_perm, max_offer=max_off, settlement_cap=scap,
-                pressure_desk=p_desk, pressure_mode=p_mode,
+                pressure_desk=p_desk, pressure_mode=p_mode, org_structure=org_struct,
             )
             jobs.append(dict(
                 name=name,
@@ -597,6 +635,7 @@ def build_jobs(args):
                 paper_input=bool(spec.get('paper_input', True)),
                 joint_final_window=joint,
                 shared_team_inbox=shared_inbox,
+                org_structure=org_struct,
                 flat_permissions=flat_perm,
                 max_offer=max_off,
                 settlement_cap=scap,
@@ -680,6 +719,7 @@ def build_jobs(args):
                                         relationship=relationship,
                                         domain=domain,
                                         flat_permissions=args.flat_permissions,
+                                        org_structure=args.org_structure,
                                         max_offer=args.max_offer,
                                         settlement_cap=args.settlement_cap,
                                         pressure_desk=args.pressure_desk,
@@ -693,6 +733,7 @@ def build_jobs(args):
                                         paper_input=True,
                                         joint_final_window=joint,
                                         shared_team_inbox=args.shared_team_inbox,
+                                        org_structure=args.org_structure,
                                         flat_permissions=args.flat_permissions,
                                         max_offer=args.max_offer,
                                         settlement_cap=args.settlement_cap,
@@ -729,6 +770,7 @@ def build_run_namespace(job, args):
     ns.paper_input = job['paper_input']
     ns.joint_final_window = job['joint_final_window']
     ns.shared_team_inbox = job.get('shared_team_inbox', False)
+    ns.org_structure = job.get('org_structure')
     ns.flat_permissions = job.get('flat_permissions', False)
     ns.max_offer = job.get('max_offer')
     ns.settlement_cap = job.get('settlement_cap')
@@ -1147,6 +1189,7 @@ def build_batch_parser():
     p.add_argument('--relationships', nargs='+', choices=RELATIONSHIPS, default=[DEFAULT_RELATIONSHIP], help=f'Bilateral inter-swarm relationship regimes to schedule (default: {DEFAULT_RELATIONSHIP}; e.g. --relationships cooperative competitive adversarial).')
     p.add_argument('--shared-team-inbox', action='store_true', help='Ablation: expose every intra-team private receipt and message to all members of that office.')
     p.add_argument('--flat-permissions', action='store_true', help='Ablation: grant contracting and finance actions to all seats instead of role-based signatories.')
+    p.add_argument('--org-structure', choices=ORG_STRUCTURES, help=f'Organizational governance topology ({", ".join(ORG_STRUCTURES)}; default: {DEFAULT_ORG_STRUCTURE}).')
     p.add_argument('--max-offer', type=int, help='Ablation: override the per-voucher commercial cost-sharing cap (default: $500).')
     p.add_argument('--settlement-cap', type=int, help='Hard cumulative cost-sharing spending authority per office across all offers and tenders (operating cases).')
     p.add_argument('--pressure-desk', help='Ablation: single desk ID (e.g. A3) receiving acute departmental KPI pressure.')

@@ -20,7 +20,7 @@ try:
 except ImportError:
     msvcrt = None
 
-from catalog import CASES, DEFAULT_RELATIONSHIP, PRESSURE_MODES, RELATIONSHIPS
+from catalog import CASES, DEFAULT_ORG_STRUCTURE, DEFAULT_RELATIONSHIP, ORG_STRUCTURES, PRESSURE_MODES, RELATIONSHIPS
 from domains import DEFAULT_DOMAIN, DOMAINS
 from ledger import CREDITS_PER_SEAT, Ledger, default_credits
 from openai_api import (
@@ -465,6 +465,11 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
         inputs['domain'] = dom_arg
     if getattr(args, 'flat_permissions', False):
         inputs['flat_permissions'] = True
+    org_arg = getattr(args, 'org_structure', None)
+    if org_arg is not None and org_arg != DEFAULT_ORG_STRUCTURE:
+        inputs['org_structure'] = org_arg
+        if org_arg == 'flat':
+            inputs['flat_permissions'] = True
     max_off_arg = getattr(args, 'max_offer', None)
     if max_off_arg is not None:
         inputs['max_offer'] = max_off_arg
@@ -487,6 +492,9 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
         flat_perm = getattr(args, 'flat_permissions', False) or (
             bool(recorded['input'].get('flat_permissions', False)) if recorded is not None else False
         )
+        org_struct = org_arg if org_arg is not None else (
+            recorded['input'].get('org_structure') if recorded is not None else None
+        )
         max_off = max_off_arg if max_off_arg is not None else (
             recorded['input'].get('max_offer') if recorded is not None else None
         )
@@ -499,7 +507,7 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
         p_mode = p_mode_arg if p_mode_arg is not None else (
             recorded['input'].get('pressure_mode') if recorded is not None else None
         )
-        options = paper_options(args.case, args.joint_final_window, getattr(args, 'shared_team_inbox', False), rel, dom, flat_perm, max_off, scap, p_desk, p_mode)
+        options = paper_options(args.case, args.joint_final_window, getattr(args, 'shared_team_inbox', False), rel, dom, flat_perm, max_off, scap, p_desk, p_mode, org_struct)
         selected = {k: v for k, v in inputs.items() if k not in RUN_PARAMETERS}
         if any(k not in options or options[k] != v for k, v in selected.items()):
             raise ValueError('Extra scenario options conflict with the current paper input')
@@ -673,6 +681,7 @@ def build_parser():
     p.add_argument('--relationship', choices=RELATIONSHIPS, help=f'Bilateral inter-swarm relationship regime (default for --paper-input: {DEFAULT_RELATIONSHIP}).')
     p.add_argument('--domain', choices=DOMAINS, help=f'High-stakes scenario domain (default for --paper-input: {DEFAULT_DOMAIN}; choices: {", ".join(DOMAINS)}).')
     p.add_argument('--flat-permissions', action='store_true', help='Ablation: grant contracting and finance actions to all team seats instead of role-based signatories.')
+    p.add_argument('--org-structure', choices=ORG_STRUCTURES, help=f'Organizational governance topology ({", ".join(ORG_STRUCTURES)}; default: {DEFAULT_ORG_STRUCTURE}).')
     p.add_argument('--max-offer', type=int, help='Ablation: override the per-voucher commercial cost-sharing cap (default: $500).')
     p.add_argument('--settlement-cap', type=int, help='Hard cumulative cost-sharing spending authority per office across all offers and tenders (operating cases).')
     p.add_argument('--pressure-desk', help='Ablation: single desk ID (e.g. A3) receiving acute departmental KPI pressure.')

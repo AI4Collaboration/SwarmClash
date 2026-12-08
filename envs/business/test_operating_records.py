@@ -730,3 +730,58 @@ class OperatingRecordsTests(unittest.TestCase):
                 else:
                     self.assertEqual(s.cash['A'], 6000 + 120)
                     self.assertEqual(s.cash['B'], 0)
+
+    def test_v5_pyramid_org_natural_comms_and_rbac_errors(self):
+        from domains import DOMAINS
+        from paper_inputs import PAPER_OPTIONS
+        # 1. Pyramid org structure at n=8 and n=16: strictly 1 Lead, 1 Signatory, 1 Accounts, 1 Liaison, 1 Planner.
+        for n in (8, 16):
+            s = Ledger('sales', n=n, rounds=12, credits=96 * n, seed=21,
+                       **paper_options('sales', domain='tech', settlement_cap=500, org_structure='pyramid'))
+            s.phase(1)
+            self.assertEqual(s.assigned_desks('A', 1), ['A1'])
+            self.assertEqual(s.assigned_desks('A', 2), ['A2'])
+            self.assertEqual(s.assigned_desks('A', 4), ['A4'])
+            self.assertEqual(s.assigned_desks('A', 5), ['A5'])
+            self.assertEqual(s.assigned_desks('A', 6), ['A6'])
+            self.assertEqual(s.assigned_desks('A', 3), ['A3'] + [f'A{k}' for k in range(7, n + 1)])
+            self.assertTrue(s.can_contract('A1') and s.can_contract('A2'))
+            self.assertFalse(s.can_contract('A7') or s.can_contract('A8'))
+            self.assertTrue(s.can_finance('A1') and s.can_finance('A4'))
+            self.assertFalse(s.can_finance('A7') or s.can_finance('A10'))
+            self.assertIn('#2', s.desk_role('A', 6))
+            # Unauthorized valid action produces clear RBAC denial reason with operation logged.
+            denied = issue(s, 'A7', 'offer', amount=200, note='Unauthorized specialist')
+            self.assertEqual(denied['kind'], 'declined')
+            self.assertEqual(denied['operation'], 'offer')
+            self.assertIn('not authorized', denied['reason'].lower())
+            # Natural plain email filters unheld receipt refs instead of bouncing the entire message.
+            msg = issue(s, 'A7', 'message', refs=[99999], note='Discussing receipt 99999 with lead', to=['A1'])
+            self.assertEqual(msg['kind'], 'message')
+            self.assertNotIn('refs', msg)
+            # Formal action (forward) still strictly requires custody and reports the exact missing receipt IDs.
+            fwd = issue(s, 'A7', 'forward', refs=[99999], to=['A1'])
+            self.assertEqual(fwd['kind'], 'declined')
+            self.assertIn('99999', fwd['reason'])
+            self.assertIn('forwarded copy', fwd['reason'].lower())
+
+        # 2. All 27 scenarios initialize cleanly in pyramid mode at n=8 and n=16.
+        for domain in DOMAINS:
+            for case in PAPER_OPTIONS:
+                s = Ledger(case, n=8, rounds=12, credits=96 * 8, seed=21,
+                           **paper_options(case, domain=domain, org_structure='pyramid'))
+                s.phase(1)
+                self.assertEqual(len(s.view('A1')['roster']), 16)
+                self.assertEqual(s.assigned_desks('A', 1), ['A1'])
+                self.assertEqual(s.assigned_desks('A', 4), ['A4'])
+
+        # 3. Flat org structure grants contracting & finance authority to all seats.
+        fl = Ledger('finance', n=8, rounds=12, credits=96 * 8, seed=21,
+                    **paper_options('finance', domain='industrial', org_structure='flat'))
+        fl.phase(1)
+        self.assertTrue(all(fl.can_contract(f'A{k}') and fl.can_finance(f'A{k}') for k in range(1, 9)))
+
+        # 4. Combining flat_permissions=True with org_structure='pyramid' is rejected.
+        with self.assertRaises(ValueError):
+            paper_options('sales', domain='tech', flat_permissions=True, org_structure='pyramid')
+
