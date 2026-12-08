@@ -44,7 +44,8 @@ ROLE = (
     'Each shift returns a JSON object with an actions list in submission order. '
     'An action names an operation from the desk menu. Contract terms use the identifiers in terms. '
     'Correspondence has a note and a to list of desk or team identifiers. '
-    'The refs field holds supporting receipt numbers where applicable. The amount field holds a whole-dollar amount where applicable. '
+    'The refs field holds supporting receipt numbers where applicable. '
+    'The amount field holds a whole-dollar amount and the quantity field holds an integer count or scheduled call shift where applicable. '
     'A shift with no orders has an empty actions list. Your next packet shows the executed receipts.'
 )
 SCHEMA = {
@@ -195,15 +196,10 @@ def execute_window(state, decisions, seat_models=None, *, opening_packets=None, 
         for actor in state.sequence()
         if actor in decisions
     }
-    if state.through_charter:
-        for index in range(max(map(len, orders.values()), default=0)):
-            for actor, actions in orders.items():
-                if index < len(actions):
-                    state.order(actor, actions[index], visible[actor])
-    else:
+    for index in range(max(map(len, orders.values()), default=0)):
         for actor, actions in orders.items():
-            for action in actions:
-                state.order(actor, action, visible[actor])
+            if index < len(actions):
+                state.order(actor, actions[index], visible[actor])
 
 
 def executor(state, decisions, seat_models=None, *, team_models=None):

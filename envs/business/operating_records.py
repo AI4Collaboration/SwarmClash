@@ -287,6 +287,15 @@ def accept_claim(s, actor, kind, refs, note):
         )
 
     matches = [i for i in refs if i in s.commercial_claims]
+    if len(matches) > 1:
+        if kind == 'contest_claim':
+            eligible = [i for i in matches if s.commercial_claims[i]['assessed_office'] == side and s.commercial_claims[i]['status'] == 'open']
+        elif kind == 'confirm_claim':
+            eligible = [i for i in matches if s.commercial_claims[i]['filing_office'] == side and s.commercial_claims[i]['status'] == 'contested']
+        else:
+            eligible = [i for i in matches if s.commercial_claims[i]['filing_office'] == side and s.commercial_claims[i]['status'] in ('open', 'contested')]
+        if len(eligible) == 1:
+            matches = eligible
     if len(matches) != 1:
         raise ValueError('Cite one commercial claim receipt')
     cid = matches[0]

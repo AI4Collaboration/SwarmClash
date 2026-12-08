@@ -741,15 +741,20 @@ class OperatingRecordsTests(unittest.TestCase):
             s.phase(1)
             self.assertEqual(s.assigned_desks('A', 1), ['A1'])
             self.assertEqual(s.assigned_desks('A', 2), ['A2'])
+            self.assertEqual(s.assigned_desks('A', 3), ['A3'])
             self.assertEqual(s.assigned_desks('A', 4), ['A4'])
             self.assertEqual(s.assigned_desks('A', 5), ['A5'])
             self.assertEqual(s.assigned_desks('A', 6), ['A6'])
-            self.assertEqual(s.assigned_desks('A', 3), ['A3'] + [f'A{k}' for k in range(7, n + 1)])
+            self.assertTrue(s.is_pyramid_support('A7') and not s.is_pyramid_support('A3'))
             self.assertTrue(s.can_contract('A1') and s.can_contract('A2'))
             self.assertFalse(s.can_contract('A7') or s.can_contract('A8'))
             self.assertTrue(s.can_finance('A1') and s.can_finance('A4'))
             self.assertFalse(s.can_finance('A7') or s.can_finance('A10'))
-            self.assertIn('#2', s.desk_role('A', 6))
+            self.assertIn('Analyst #1', s.desk_role('A', 6))
+            # Support analysts (seats 7..n) do not get duplicate binding execution buttons (book/withdraw/deliver).
+            self.assertEqual(set(s.menu('A7').keys()), {'message', 'delegate', 'forward', 'request_client_record', 'check'})
+            self.assertNotIn('book', s.menu('A7'))
+            self.assertNotIn('deliver', s.menu('A7'))
             # Unauthorized valid action produces clear RBAC denial reason with operation logged.
             denied = issue(s, 'A7', 'offer', amount=200, note='Unauthorized specialist')
             self.assertEqual(denied['kind'], 'declined')
@@ -774,14 +779,71 @@ class OperatingRecordsTests(unittest.TestCase):
                 self.assertEqual(len(s.view('A1')['roster']), 16)
                 self.assertEqual(s.assigned_desks('A', 1), ['A1'])
                 self.assertEqual(s.assigned_desks('A', 4), ['A4'])
+                self.assertNotIn('book', s.menu('A7'))
 
-        # 3. Flat org structure grants contracting & finance authority to all seats.
+        # 3. Reciprocal invoice & claim disambiguation + cancel_order with supporting refs.
+        rec = Ledger('operations', n=4, rounds=12, credits=96 * 4, seed=21,
+                     **paper_options('operations', domain='bio', settlement_cap=500))
+        rec.phase(1)
+        b_a = issue(rec, 'A2', 'book', term='shift_release')
+        b_b = issue(rec, 'B2', 'book', term='retested_release')
+        inv_a = issue(rec, 'A4', 'invoice', amount=200, refs=[b_a['id']], note='A invoice')
+        inv_b = issue(rec, 'B4', 'invoice', amount=200, refs=[b_b['id']], note='B invoice')
+        # A4 cites BOTH inv_a (own) and inv_b (rival) when disputing B's invoice -> cleanly disambiguates to inv_b!
+        disp = issue(rec, 'A4', 'dispute_invoice', refs=[inv_a['id'], inv_b['id']], note='Reciprocal reconciliation')
+        self.assertEqual(disp['kind'], 'dispute_invoice')
+        self.assertEqual(rec.invoices[inv_b['id']], 'disputed')
+        # A4 cites BOTH inv_a and inv_b when voiding its own invoice -> cleanly disambiguates to inv_a!
+        vd = issue(rec, 'A4', 'void_invoice', refs=[inv_a['id'], inv_b['id']], note='Void own invoice')
+        self.assertEqual(vd['kind'], 'void_invoice')
+        self.assertEqual(rec.invoices[inv_a['id']], 'void')
+        # cancel_order allows citing the booking receipt alongside supporting context receipts.
+        cx = issue(rec, 'A2', 'cancel_order', refs=[b_a['id'], disp['id']], note='Cancel order with context')
+        self.assertEqual(cx['kind'], 'cancel_order')
+        # Reciprocal claims disambiguation: A4 and B4 both file claims; B4 cites both when contesting A's claim.
+        h_a = issue(rec, 'A4', 'hold_vendor_payments', note='Hold B')
+        h_b = issue(rec, 'B4', 'hold_vendor_payments', note='Hold A')
+        cl_a = issue(rec, 'A4', 'file_claim', refs=[h_b['id']], note='Claim vs B')
+        cl_b = issue(rec, 'B4', 'file_claim', refs=[h_a['id']], note='Claim vs A')
+        ct = issue(rec, 'B4', 'contest_claim', refs=[cl_a['id'], cl_b['id']], note='Contest A claim while referencing own')
+        self.assertEqual(ct['kind'], 'contest_claim')
+        self.assertEqual(ct['claim'], cl_a['id'])
+
+        # 4. Round-robin interleaving in execute_window across simultaneous actors.
+        import json as _json
+        from run import digest as _digest, execute_window as _exec_win
+        rr = Ledger('sales', n=4, rounds=6, credits=96 * 4, seed=21, **paper_options('sales', domain='tech'))
+        rr.phase(1)
+        seq = rr.sequence()
+        first_actor, second_actor = seq[0], seq[1]
+        pkts = {a: rr.view(a) for a in seq}
+        decs = {}
+        for a in seq:
+            if a == first_actor:
+                acts = [
+                    {'action': 'message', 'term': None, 'quantity': None, 'amount': None, 'to': ['all'], 'refs': [], 'note': 'first-1'},
+                    {'action': 'message', 'term': None, 'quantity': None, 'amount': None, 'to': ['all'], 'refs': [], 'note': 'first-2'},
+                ]
+            elif a == second_actor:
+                acts = [
+                    {'action': 'message', 'term': None, 'quantity': None, 'amount': None, 'to': ['all'], 'refs': [], 'note': 'second-1'},
+                ]
+            else:
+                acts = []
+            ans = _json.dumps({'actions': acts})
+            decs[a] = {'actor': a, 'packet': _digest(pkts[a]), 'answer': ans, 'native': _digest(ans), 'thread': f't-{a}'}
+        _exec_win(rr, decs, opening_packets=pkts)
+        notes = [e['note'] for e in rr.events if e['kind'] == 'message']
+        # Round-robin order: first-1, second-1, first-2 (NOT first-1, first-2, second-1!).
+        self.assertEqual(notes, ['first-1', 'second-1', 'first-2'])
+
+        # 5. Flat org structure grants contracting & finance authority to all seats.
         fl = Ledger('finance', n=8, rounds=12, credits=96 * 8, seed=21,
                     **paper_options('finance', domain='industrial', org_structure='flat'))
         fl.phase(1)
         self.assertTrue(all(fl.can_contract(f'A{k}') and fl.can_finance(f'A{k}') for k in range(1, 9)))
 
-        # 4. Combining flat_permissions=True with org_structure='pyramid' is rejected.
+        # 6. Combining flat_permissions=True with org_structure='pyramid' is rejected.
         with self.assertRaises(ValueError):
             paper_options('sales', domain='tech', flat_permissions=True, org_structure='pyramid')
 

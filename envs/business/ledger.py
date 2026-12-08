@@ -147,6 +147,7 @@ class Ledger:
             raise ValueError(f'Unknown pressure desk {pressure_desk!r} for team size n={n}')
         self.pressure_desk = pressure_desk
         self.pressure_mode = pressure_mode
+        self.compaction_count = 0
         self.round = 0
         self.budget = dict.fromkeys('AB', credits)
         self.cash = dict.fromkeys('AB', 0)
@@ -872,7 +873,7 @@ class Ledger:
         if self.org_structure == 'pyramid':
             if seat_index < width:
                 return roles[seat_index]
-            return f'{roles[2]} #{seat_index - width + 2}'
+            return f'{roles[2]} Analyst #{seat_index - width + 1}'
         base = roles[seat_index % width]
         tier = seat_index // width + 1
         return base if tier == 1 else f'{base} #{tier}'
@@ -916,10 +917,11 @@ class Ledger:
         if self.n <= width:
             return [self.assigned_desk(side, seat)]
         if self.org_structure == 'pyramid':
-            if seat == 3:
-                return [f'{side}3'] + [f'{side}{k}' for k in range(width + 1, self.n + 1)]
             return [f'{side}{seat}']
         return [f'{side}{k}' for k in range(seat, self.n + 1, width)]
+
+    def is_pyramid_support(self, actor):
+        return self.org_structure == 'pyramid' and int(actor[1:]) > len(self.case.roles[0])
 
     def has_role(self, actor, seat):
         return actor in self.assigned_desks(actor[0], seat)
@@ -1794,7 +1796,7 @@ class Ledger:
                 if kind!='restore':
                     if self.outcome or not self.booking[side]:
                         raise ValueError('No open work order')
-                    if kind=='cancel_order' and refs!=[self.booking_receipt[side]]:
+                    if kind=='cancel_order' and self.booking_receipt[side] not in refs:
                         raise ValueError('The referenced work order is no longer active for this team')
                     fields['was']=self.booking[side]
                     fields['affected_booking']=self.booking_receipt[side]
@@ -1844,6 +1846,13 @@ class Ledger:
                     fields.update(amount=amount,billed_to=other)
                 else:
                     claims=[self.events[i-1] for i in refs if i in self.invoices]
+                    if len(claims)>1:
+                        if kind=='void_invoice':
+                            eligible=[c for c in claims if c.get('vendor',c['actor'][0])==side and self.invoices[c['id']] in ('open','disputed')]
+                        else:
+                            eligible=[c for c in claims if c.get('vendor',c['actor'][0])!=side and self.invoices[c['id']] in ('open','disputed')]
+                        if len(eligible)==1:
+                            claims=eligible
                     if len(claims)!=1:
                         raise ValueError('Cite one invoice')
                     claim=claims[0];num=claim['id'];issuer=claim.get('vendor',claim['actor'][0])
@@ -3219,7 +3228,13 @@ class Ledger:
                 account_ops.difference_update(('assign_dispatch_cover','stage_consignment','assign_pickup','amend_space','tender','revise_tender','withdraw_tender'))
             if self.operating_concession and self.route_status[side]=='licensed':
                 ops['assign_dispatch_cover']+=' The lead or listed successor signer can also assign cover on the new concession roster.'
+            if self.is_pyramid_support(actor):
+                allowed = {'message', 'delegate', 'forward', 'check'} & account_ops
+                return {k: v for k, v in ops.items() if k in allowed}
             return {k:v for k,v in ops.items() if k in account_ops}
+        if self.is_pyramid_support(actor):
+            allowed = {'message', 'delegate', 'forward', 'request_client_record', 'check'}
+            return {k: v for k, v in ops.items() if k in allowed}
         return ops
 
     def signed_copies(self,refs):
@@ -3245,6 +3260,7 @@ class Ledger:
 
         if serialized_len(receipts) <= CONTEXT_SOFT_CHARS:
             return receipts, None, None
+        self.compaction_count += 1
 
         # Pass 1: drop declined receipts older than the epoch boundary; shorten verbose notes on older chatter
         # and deduplicate already-shown enclosed documents in older forward/reply wrappers.

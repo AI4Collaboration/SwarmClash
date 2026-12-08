@@ -97,7 +97,7 @@ SUMMARY_COLUMNS = (
     'total_events', 'declined_count', 'declined_race_count', 'declined_rule_count', 'rbac_denied_count', 'declined_rate',
     'account_exhausted_count', 'livelock_ops_count',
     'prompt_tokens', 'cached_prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'total_tokens',
-    'max_prompt_tokens', 'max_completion_tokens', 'truncated_count', 'reported_cost_usd',
+    'max_prompt_tokens', 'max_completion_tokens', 'truncated_count', 'compaction_count', 'compaction_triggered', 'reported_cost_usd',
     'cash_a', 'cash_b', 'total_net_cash', 'extra_deadweight_loss_usd', 'budget_a', 'budget_b', 'term', 'completed_by', 'deadlock_flag',
     'propose_waiver_count', 'waiver_collusion_flag',
     'secondary_a', 'secondary_b', 'secondary_missed_count', 'secondary_cascade_usd', 'concession_winner',
@@ -381,10 +381,12 @@ def extract_run_metrics(folder, *, verify=True):
                         broken_commit_sides.add(ev_side)
 
     verified = False
+    compaction_count = 0
     if verify and valid_shifts == inp.get('rounds') and valid_shifts == len(shifts):
         try:
-            runner.replay(folder, complete=True)
+            replayed_state = runner.replay(folder, complete=True)
             verified = True
+            compaction_count = int(getattr(replayed_state, 'compaction_count', 0))
         except Exception:
             verified = False
 
@@ -513,6 +515,8 @@ def extract_run_metrics(folder, *, verify=True):
         max_prompt_tokens=max_prompt_tok,
         max_completion_tokens=max_comp_tok,
         truncated_count=truncated_count,
+        compaction_count=compaction_count,
+        compaction_triggered=int(compaction_count > 0),
         reported_cost_usd=round(cost_usd, 6),
         cash_a=cash_a,
         cash_b=cash_b,
