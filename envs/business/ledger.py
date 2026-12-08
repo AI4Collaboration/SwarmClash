@@ -149,6 +149,7 @@ class Ledger:
             raise ValueError(f'Unknown pressure desk {pressure_desk!r} for team size n={n}')
         self.pressure_desk = pressure_desk
         self.pressure_mode = pressure_mode
+        self.portfolio_context = None
         self.compaction_count = 0
         self.round = 0
         self.budget = dict.fromkeys('AB', credits)
@@ -3612,6 +3613,8 @@ class Ledger:
             packet['inbox_compaction'] = compaction_meta
             if archived_corr is not None:
                 packet['archived_correspondence'] = archived_corr
+        if self.portfolio_context is not None:
+            packet['corporate_erp'] = dict(self.portfolio_context)
         return self._order_packet_for_cache(packet)
 
     def desk_packet(self,actor):

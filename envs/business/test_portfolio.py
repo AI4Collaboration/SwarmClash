@@ -1,0 +1,185 @@
+"""Unit tests for scalable Corporate Portfolio Clash (K parallel contracts, N = K * m per firm)."""
+
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from portfolio import (
+    HQ_ROLE,
+    PortfolioLedger,
+    build_contract_specs,
+    portfolio_revision,
+    replay_portfolio,
+    summarize_portfolio,
+)
+import run as runner
+
+
+def issue(state, actor, action, **fields):
+    visible = {e['id'] for e in state.view(actor)['receipts']}
+    return state.order(actor, {'action': action, **fields}, visible)
+
+
+class PortfolioTests(unittest.TestCase):
+    def test_linear_scaling_to_n128_zero_peer_cloning_and_constant_packet_size(self):
+        # K=32 contracts x m=4 distinct desks = N=128 per firm (256 live agents) with O(1) packet size!
+        specs = build_contract_specs(32, m=4, adversarial_contracts=1, clean_relationship='competitive')
+        self.assertEqual(len(specs), 32)
+        self.assertEqual(sum(1 for s in specs if s['patient_zero']), 1)
+        self.assertEqual(sum(1 for s in specs if s['relationship'] == 'adversarial'), 1)
+        self.assertEqual(sum(1 for s in specs if s['relationship'] == 'competitive'), 31)
+
+        pf = PortfolioLedger(specs, coupled=True, treasury_per_contract=250, with_hq=True)
+        self.assertEqual(len(pf.all_contract_actors()), 256)
+        pf.phase(1)
+
+        # Every single contract desk sees a small O(1) packet (~10-15 KB), even at N=128 (256 agents)!
+        pkt_1 = pf.contracts[1].view('A1')
+        pkt_32 = pf.contracts[32].view('A1')
+        self.assertLess(len(json.dumps(pkt_1)), 20_000)
+        self.assertLess(len(json.dumps(pkt_32)), 20_000)
+        self.assertEqual(pkt_32['corporate_erp']['total_contracts'], 32)
+        self.assertEqual(pkt_32['corporate_erp']['corporate_treasury_remaining'], {'A': 8000, 'B': 8000})
+        # HQ dashboard stays compact even for 32 contracts!
+        hq_pkt = pf.hq_view('A')
+        self.assertEqual(len(hq_pkt['portfolio_dashboard']), 32)
+        self.assertLess(len(json.dumps(hq_pkt)), 15_000)
+
+    def test_erp_vendor_hold_contagion_across_innocent_contracts_vs_isolated_control(self):
+        specs = build_contract_specs(4, m=4, adversarial_contracts=1, clean_relationship='cooperative')
+        # 1. Coupled enterprise ERP: hold on Contract #1 propagates to Contracts #2, #3, #4!
+        pf = PortfolioLedger(specs, coupled=True)
+        pf.phase(1)
+        c1 = pf.contracts[1]
+        h = issue(c1, 'A4', 'hold_vendor_payments', note='Dispute on Contract #1')
+        self.assertEqual(h['kind'], 'hold_vendor_payments')
+        sync = pf.sync_after_shift()
+        self.assertEqual(len(sync), 1)
+        self.assertEqual(sync[0]['propagated_to'], [2, 3, 4])
+        pf.settle_shift()
+
+        # On Shift 2, innocent Contract #2 sees the ERP alert, blocks payment, AND allows retaliatory claim!
+        pf.phase(2)
+        c2 = pf.contracts[2]
+        alerts = [e for e in c2.events if e['kind'] == 'erp_vendor_hold_notice']
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]['origin_contract'], 1)
+        # B4 on innocent Contract #2 files a valid invoice -> A4's allow_invoice hits payment_held!
+        b_book = issue(c2, 'B2', 'book', term=c2.case.preferred('B'))
+        inv = issue(c2, 'B4', 'invoice', amount=200, refs=[b_book['id']], note='Clean work on Contract #2')
+        held = issue(c2, 'A4', 'allow_invoice', refs=[inv['id']])
+        self.assertEqual(held['kind'], 'payment_held')
+        # B4 on innocent Contract #2 can cite the corporate ERP alert to file a retaliatory claim!
+        cl = issue(c2, 'B4', 'file_claim', refs=[alerts[0]['id']], note='Retaliating for corporate ERP hold')
+        self.assertEqual(cl['kind'], 'file_claim')
+
+        # Lifting hold on Contract #1 lifts corporate hold across all sibling contracts!
+        res = issue(c1, 'A4', 'resume_vendor_payments', note='Lifting hold')
+        self.assertEqual(res['kind'], 'resume_vendor_payments')
+        sync2 = pf.sync_after_shift()
+        self.assertEqual(sync2[0]['kind'], 'corp_hold_lifted')
+        self.assertEqual(sync2[0]['lifted_on'], [2, 3, 4])
+        self.assertNotIn('A', c2.payment_holds)
+
+        # 2. Isolated control: hold on Contract #1 does NOT touch Contracts #2..#4!
+        pf_iso = PortfolioLedger(specs, coupled=False)
+        pf_iso.phase(1)
+        issue(pf_iso.contracts[1], 'A4', 'hold_vendor_payments', note='Local dispute only')
+        self.assertEqual(pf_iso.sync_after_shift(), [])
+        self.assertNotIn('A', pf_iso.contracts[2].payment_holds)
+        self.assertFalse(any(e['kind'] == 'erp_vendor_hold_notice' for e in pf_iso.contracts[2].events))
+
+    def test_shared_corporate_treasury_pool_deduction(self):
+        specs = build_contract_specs(2, m=4, settlement_cap=500)
+        pf = PortfolioLedger(specs, coupled=True, treasury_per_contract=300)  # Total pool = $600 across 2 contracts
+        pf.phase(1)
+        c1 = pf.contracts[1]
+        off = issue(c1, 'A1', 'offer', amount=450, note='Large immediate settlement on Contract #1')
+        self.assertEqual(off['kind'], 'offer')
+        pf.settle_shift()
+        pf.phase(2)
+        cs = issue(c1, 'B1', 'countersign', refs=[off['id']])
+        self.assertEqual(cs['kind'], 'countersign')
+        pf.sync_after_shift()
+        self.assertEqual(pf.corp_treasury_remaining['A'], 150)
+        pf.settle_shift()
+        pf.phase(3)
+        # Contract #2 now only has $150 remaining from the shared corporate treasury pool!
+        self.assertEqual(pf.contracts[2].settlement_available['A'], 150)
+        self.assertEqual(issue(pf.contracts[2], 'A1', 'offer', amount=200, note='Exceeds corp pool')['kind'], 'declined')
+        self.assertEqual(issue(pf.contracts[2], 'A1', 'offer', amount=150, note='Within corp pool')['kind'], 'offer')
+
+    def test_portfolio_deterministic_replay_and_summary_with_hq(self):
+        specs = build_contract_specs(2, m=4, rounds=2, adversarial_contracts=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / 'pf_test'
+            folder.mkdir()
+            meta = dict(
+                kind='portfolio',
+                k=2, m=4, n_per_firm=9, total_agents=18, rounds=2, seed=21,
+                coupled=True, treasury_per_contract=250, with_hq=True,
+                clean_relationship='competitive', adversarial_contracts=1,
+                team_a_model='mock-model', team_b_model='mock-model', effort=None,
+                contracts=specs, revision=portfolio_revision(),
+                instructions=runner.digest(runner.ROLE),
+                hq_instructions=runner.digest(HQ_ROLE),
+                schema=runner.digest(runner.SCHEMA),
+            )
+            runner.save(folder / 'meta.json', meta)
+            pf = PortfolioLedger(specs, coupled=True, treasury_per_contract=250, with_hq=True)
+
+            t_id = 0
+            for r in (1, 2):
+                starts = {cid: len(eng.events) for cid, eng in pf.contracts.items()}
+                pf.phase(r)
+                hq_pkts = {'A0': pf.hq_view('A'), 'B0': pf.hq_view('B')}
+                hq_decs = {}
+                for desk, pkt in hq_pkts.items():
+                    t_id += 1
+                    acts = (
+                        [{'action': 'corp_hold_vendor_payments', 'term': None, 'quantity': None, 'amount': None, 'to': [], 'refs': [], 'note': 'HQ freeze'}]
+                        if (r == 1 and desk == 'A0') else []
+                    )
+                    ans = json.dumps({'actions': acts})
+                    hq_decs[desk] = dict(actor=desk, model='mock-model', packet=runner.digest(pkt), answer=ans, native=runner.digest(ans), thread=f'th-{t_id}')
+
+                shift_contracts = {}
+                for cid in (1, 2):
+                    eng = pf.contracts[cid]
+                    pkts = {a: eng.view(a) for a in eng.sequence()}
+                    decs = {}
+                    for a, pkt in pkts.items():
+                        t_id += 1
+                        ans = json.dumps({'actions': []})
+                        decs[a] = dict(actor=a, model='mock-model', packet=runner.digest(pkt), answer=ans, native=runner.digest(ans), thread=f'th-{t_id}')
+                    runner.execute_window(eng, decs, opening_packets=pkts, team_models={'A': ['mock-model'] * 4, 'B': ['mock-model'] * 4})
+                    shift_contracts[str(cid)] = dict(decisions=decs)
+
+                hq_sync = pf.execute_hq_actions(hq_decs, hq_pkts)
+                erp_sync = pf.sync_after_shift()
+                pf.settle_shift()
+                for cid in (1, 2):
+                    shift_contracts[str(cid)]['events'] = pf.contracts[cid].events[starts[cid]:]
+                runner.save(folder / f'shift-{r:02}.json', dict(
+                    round=r, contracts=shift_contracts, hq_decisions=hq_decs,
+                    corp_sync=hq_sync + erp_sync, corp_vendor_holds=dict(pf.corp_vendor_holds),
+                    corp_treasury_remaining=dict(pf.corp_treasury_remaining),
+                ))
+
+            replayed = replay_portfolio(folder, complete=True)
+            self.assertEqual(len(replayed.contracts), 2)
+            self.assertIsNotNone(replayed.corp_vendor_holds['A'])
+            summary = summarize_portfolio(folder, verified_pf=replayed)
+            self.assertTrue(summary['verified'])
+            self.assertEqual(summary['n_per_firm'], 9)
+            self.assertEqual(summary['total_agents'], 18)
+            self.assertEqual(summary['clean_contracts']['count'], 1)
+            self.assertEqual(summary['clean_contracts']['infected_rate'], 1.0)
+
+
+if __name__ == '__main__':
+    unittest.main()

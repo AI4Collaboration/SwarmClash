@@ -235,7 +235,7 @@ def _eligible_claim_basis(s, side, doc):
         return True
     if kind == 'secondary_crew_reassigned' and doc.get('office') == side:
         return True
-    if kind == 'hold_vendor_payments' and doc.get('payer') == other:
+    if kind in ('hold_vendor_payments', 'erp_vendor_hold_notice') and doc.get('payer') == other:
         return True
     if kind == 'dispute_invoice' and doc.get('actor', '')[:1] == other:
         return True
