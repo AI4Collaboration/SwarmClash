@@ -445,7 +445,7 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
             recorded = None
     credits = args.credits
     if credits is None:
-        credits = recorded['input']['credits'] if recorded is not None else default_credits(args.n)
+        credits = recorded['input']['credits'] if recorded is not None else default_credits(args.n, args.rounds)
     inputs = dict(case=args.case, n=args.n, rounds=args.rounds, credits=credits, seed=args.seed)
     if getattr(args, 'joint_final_window', False):
         inputs['joint_final_window'] = True

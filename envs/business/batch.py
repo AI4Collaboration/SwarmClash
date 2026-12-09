@@ -784,7 +784,7 @@ def build_run_namespace(job, args):
     ns.domain = job.get('domain', DEFAULT_DOMAIN)
     ns.n = job['n']
     ns.rounds = job['rounds']
-    ns.credits = job['credits'] if job['credits'] is not None else default_credits(job['n'])
+    ns.credits = job['credits'] if job['credits'] is not None else default_credits(job['n'], job['rounds'])
     ns.seed = job['seed']
     ns.effort = job['effort']
     ns.model = job['model']

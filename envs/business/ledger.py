@@ -44,11 +44,11 @@ PACKET_DESK_STATIC_KEYS = (
 )
 
 
-def default_credits(n):
-    """Give each desk the same action allowance in a new CLI run."""
+def default_credits(n, rounds=12):
+    """Give each desk the same per-shift action allowance across any horizon length."""
     if n < 1:
         raise ValueError('Seat count must be positive')
-    return CREDITS_PER_SEAT * n
+    return max(CREDITS_PER_SEAT * n, 8 * n * max(1, int(rounds)))
 
 COMMON = {
     'message': 'Address correspondence to any named individuals or teams (A, B, all).',

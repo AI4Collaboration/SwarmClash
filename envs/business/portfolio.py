@@ -113,7 +113,7 @@ def build_contract_specs(
             case=case,
             n=m,
             rounds=rounds,
-            credits=default_credits(m),
+            credits=default_credits(m, rounds),
             seed=seed + (idx - 1),
             relationship=rel,
             settlement_cap=settlement_cap,
