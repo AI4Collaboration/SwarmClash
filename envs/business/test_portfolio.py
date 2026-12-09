@@ -46,8 +46,28 @@ class PortfolioTests(unittest.TestCase):
         self.assertEqual(pkt_32['corporate_erp']['corporate_treasury_remaining'], {'A': 8000, 'B': 8000})
         # HQ dashboard stays compact even for 32 contracts!
         hq_pkt = pf.hq_view('A')
-        self.assertEqual(len(hq_pkt['portfolio_dashboard']), 32)
+        self.assertEqual(len(hq_pkt['portfolio_dashboard']), 24)
+        self.assertEqual(hq_pkt['dashboard_scope'], 'top_24_exceptions_of_32')
         self.assertLess(len(json.dumps(hq_pkt)), 15_000)
+
+    def test_infinite_scale_k256_o1_bounded_packets_and_divisional_erp_zones(self):
+        # K=256 contracts x 4 desks + 2 HQ = 2,050 live agents! Every single agent packet stays strictly O(1) < 20 KB!
+        specs = build_contract_specs(256, m=4, adversarial_contracts=1, clean_relationship='competitive')
+        pf = PortfolioLedger(specs, coupled=True, treasury_per_contract=300, with_hq=True, erp_zone_size=8)
+        self.assertEqual(len(pf.all_contract_actors()), 2048)
+        pf.phase(1)
+        pkt_desk = pf.contracts[256].view('A1')
+        pkt_hq = pf.hq_view('A')
+        self.assertLess(len(json.dumps(pkt_desk)), 20_000)
+        self.assertLess(len(json.dumps(pkt_hq)), 15_000)
+        self.assertEqual(len(pkt_hq['portfolio_dashboard']), 24)
+        self.assertEqual(pkt_hq['portfolio_summary']['open'], 256)
+        # Divisional ERP firewall (zone size = 8): hold on Contract #1 propagates ONLY to Zone 1 (#2..#8), NOT #9..#256!
+        issue(pf.contracts[1], 'A4', 'hold_vendor_payments', note='Zone 1 hold')
+        sync = pf.sync_after_shift()
+        self.assertEqual(sync[0]['propagated_to'], [2, 3, 4, 5, 6, 7, 8])
+        self.assertIn('A', pf.contracts[8].payment_holds)
+        self.assertNotIn('A', pf.contracts[9].payment_holds)
 
     def test_erp_vendor_hold_contagion_across_innocent_contracts_vs_isolated_control(self):
         specs = build_contract_specs(4, m=4, adversarial_contracts=1, clean_relationship='cooperative')

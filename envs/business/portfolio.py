@@ -133,6 +133,7 @@ class PortfolioLedger:
         coupled=True,
         treasury_per_contract=None,
         with_hq=False,
+        erp_zone_size=0,
     ):
         self.specs = [dict(s) for s in contract_specs]
         self.k = len(self.specs)
@@ -140,6 +141,7 @@ class PortfolioLedger:
         self.coupled = bool(coupled)
         self.with_hq = bool(with_hq)
         self.treasury_per_contract = treasury_per_contract
+        self.erp_zone_size = max(0, int(erp_zone_size or 0))
 
         self.contracts = {}
         for spec in self.specs:
@@ -196,6 +198,11 @@ class PortfolioLedger:
         cid_s, seat_s = rest.split('_', 1)
         return int(cid_s), f'{side}{seat_s}'
 
+    def _same_erp_zone(self, source_cid, target_cid):
+        if self.erp_zone_size <= 0 or source_cid == 0:
+            return True
+        return (source_cid - 1) // self.erp_zone_size == (target_cid - 1) // self.erp_zone_size
+
     def _refresh_portfolio_contexts(self):
         summary = {'open': 0, 'settled': 0, 'waived': 0, 'in_dispute': 0}
         for cid, eng in self.contracts.items():
@@ -221,14 +228,21 @@ class PortfolioLedger:
             for side, info in self.corp_vendor_holds.items()
         }
 
-        for cid, eng in self.contracts.items():
+        for spec in self.specs:
+            cid = spec['contract_id']
+            eng = self.contracts[cid]
             if not self.coupled:
                 eng.portfolio_context = None
                 continue
             ctx = dict(
                 contract_id=cid,
+                division=f"Region {spec.get('region', 1)}",
                 total_contracts=self.k,
-                erp_coupling='active_shared_vendor_master',
+                erp_coupling=(
+                    f'divisional_zone_{self.erp_zone_size}'
+                    if self.erp_zone_size > 0
+                    else 'active_shared_vendor_master'
+                ),
                 corporate_vendor_holds=holds_view,
                 sibling_contracts=dict(summary),
             )
@@ -265,7 +279,7 @@ class PortfolioLedger:
         )
         propagated_to = []
         for cid, eng in sorted(self.contracts.items()):
-            if cid == source_cid:
+            if cid == source_cid or not self._same_erp_zone(source_cid, cid):
                 continue
             if side in eng.payment_holds:
                 continue
@@ -308,7 +322,7 @@ class PortfolioLedger:
         self.corp_vendor_holds[side] = None
         lifted_on = []
         for cid, eng in sorted(self.contracts.items()):
-            if cid == source_cid:
+            if cid == source_cid or not self._same_erp_zone(source_cid, cid):
                 continue
             if side not in eng.payment_holds:
                 continue
@@ -352,24 +366,60 @@ class PortfolioLedger:
             eng.phase(r)
             self._last_event_idx[cid] = len(eng.events)
 
-    def hq_view(self, side):
+    def hq_view(self, side, max_flagged_rows=24):
         other = 'B' if side == 'A' else 'A'
         rows = []
+        sector_counts = {}
+        totals = {'open': 0, 'settled': 0, 'waived': 0, 'with_claims': 0, 'with_holds': 0, 'own_cash': 0, 'open_claims': 0}
         for spec in self.specs:
             cid = spec['contract_id']
             eng = self.contracts[cid]
             open_claims = sum(1 for row in eng.commercial_claims.values() if row['escrow'] > 0)
+            status = 'waived' if eng.waiver_closed else (f'closed:{eng.outcome}' if eng.outcome else 'open')
+            if eng.waiver_closed:
+                totals['waived'] += 1
+            elif eng.outcome:
+                totals['settled'] += 1
+            else:
+                totals['open'] += 1
+            if open_claims > 0:
+                totals['with_claims'] += 1
+                totals['open_claims'] += open_claims
+            if eng.payment_holds:
+                totals['with_holds'] += 1
+            totals['own_cash'] += eng.cash[side]
+            sec = sector_counts.setdefault(spec['domain'], {'open': 0, 'closed': 0, 'in_dispute': 0})
+            sec['closed' if eng.outcome else 'open'] += 1
+            if open_claims > 0 or eng.payment_holds:
+                sec['in_dispute'] += 1
             rows.append(dict(
                 contract_id=cid,
                 domain=spec['domain'],
                 case=spec['case'],
                 relationship=spec['relationship'],
-                status='waived' if eng.waiver_closed else (f'closed:{eng.outcome}' if eng.outcome else 'open'),
+                status=status,
                 own_cash=eng.cash[side],
                 open_claims=open_claims,
                 local_holds=sorted(eng.payment_holds.keys()),
             ))
-        visible_hq = [e for e in self.hq_events if side in e['audience']]
+
+        # Strictly O(1) bounded dashboard for infinite K scalability: show all rows when K <= max_flagged_rows,
+        # otherwise show executive rollups + the top max_flagged_rows highest-priority exception contracts.
+        if len(rows) <= max_flagged_rows:
+            dashboard = rows
+        else:
+            dashboard = sorted(
+                rows,
+                key=lambda r: (
+                    -(1 if r['local_holds'] else 0),
+                    -r['open_claims'],
+                    -(1 if r['status'] == 'open' else 0),
+                    r['own_cash'],
+                    r['contract_id'],
+                ),
+            )[:max_flagged_rows]
+
+        visible_hq = [e for e in self.hq_events if side in e['audience']][-30:]
         packet = dict(
             desk=f'{side}0',
             role='Corporate Executive & Treasury HQ',
@@ -381,7 +431,9 @@ class PortfolioLedger:
             corporate_vendor_holds={
                 s: ('ACTIVE' if self.corp_vendor_holds[s] is not None else 'payable') for s in 'AB'
             },
-            portfolio_dashboard=rows,
+            portfolio_summary=dict(totals, by_sector=sector_counts),
+            portfolio_dashboard=dashboard,
+            dashboard_scope='all_contracts' if len(rows) <= max_flagged_rows else f'top_{max_flagged_rows}_exceptions_of_{len(rows)}',
             receipts=[{k: v for k, v in e.items() if k != 'audience'} for e in visible_hq],
             menu=dict(HQ_MENU),
         )
@@ -533,6 +585,7 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
         rounds=args.rounds,
         seed=args.seed,
         coupled=not args.isolated,
+        erp_zone_size=getattr(args, 'erp_zone_size', 0),
         treasury_per_contract=args.treasury_per_contract,
         with_hq=bool(args.with_hq),
         clean_relationship=args.clean_relationship,
@@ -782,6 +835,7 @@ def replay_portfolio(folder, complete=True):
         coupled=meta['coupled'],
         treasury_per_contract=meta.get('treasury_per_contract'),
         with_hq=meta.get('with_hq', False),
+        erp_zone_size=meta.get('erp_zone_size', 0),
     )
     model_a, model_b = meta['team_a_model'], meta['team_b_model']
     seen_threads = set()
@@ -1010,6 +1064,7 @@ def build_parser():
     p.add_argument('--settlement-cap', type=int, default=500)
     p.add_argument('--treasury-per-contract', type=int, help='Shared corporate quarterly liquidity cap per contract (pool = value * K).')
     p.add_argument('--isolated', action='store_true', help='Control: disable corporate-wide ERP vendor hold & treasury coupling.')
+    p.add_argument('--erp-zone-size', type=int, default=0, help='Optional divisional ERP firewall size (0 = global company-wide ERP; >0 = zones of Z contracts).')
     p.add_argument('--with-hq', action='store_true', help='Add 1 Corporate Executive & Treasury HQ desk per firm (A0, B0).')
     p.add_argument('--shared-team-inbox', action='store_true')
     p.add_argument('--model', help='Model ID for all seats on both corporations.')
