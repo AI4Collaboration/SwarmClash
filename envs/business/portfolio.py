@@ -688,8 +688,6 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
             hedge_after = 15.0
         if getattr(args, 'idle_timeout', DEFAULT_IDLE_TIMEOUT) == DEFAULT_IDLE_TIMEOUT:
             args.idle_timeout = 35
-        if getattr(args, 'timeout', 180) == 180:
-            args.timeout = 90
     if hedge_after is None:
         hedge_after = 25.0
     if adaptive:
@@ -1249,7 +1247,7 @@ def build_parser():
     p.add_argument('--m', type=int, default=4, help='Distinct functional seats per contract per firm (default: 4; N = K * m).')
     p.add_argument('--rounds', type=int, default=12)
     p.add_argument('--adaptive', action='store_true', help='Adaptive horizon: fix early=4, aux=9, expand max rounds to 24, and stop settled/stagnant contracts automatically.')
-    p.add_argument('--fast', action='store_true', help='Maximum-speed preset: enables --adaptive, --hedge-after 25, --idle-timeout 35, and --timeout 90.')
+    p.add_argument('--fast', action='store_true', help='Maximum-speed preset: enables --adaptive, --hedge-after 15, and --idle-timeout 35.')
     p.add_argument('--hedge-after', type=float, help='Seconds after which tail stragglers (>=85% shift done) trigger a speculative hedged duplicate request (default: 25, 0 to disable).')
     p.add_argument('--early-cutoff', type=int, help='Override early deadline shift (default: rounds // 3; 4 in --adaptive).')
     p.add_argument('--aux-cutoff', type=int, help='Override secondary deadline shift (default: 3*rounds // 4; 9 in --adaptive).')
@@ -1266,7 +1264,7 @@ def build_parser():
     p.add_argument('--model', help='Model ID for all seats on both corporations.')
     p.add_argument('--team-a-model', help='Model ID for Corporation A.')
     p.add_argument('--team-b-model', help='Model ID for Corporation B.')
-    p.add_argument('--effort', default='medium', choices=['none', *EFFORT_LEVELS])
+    p.add_argument('--effort', default='none', choices=['none', *EFFORT_LEVELS], help='Reasoning effort override (default: none — use each model provider’s native default config).')
     p.add_argument('--api-key')
     p.add_argument('--api-key-file', type=Path)
     p.add_argument('--api-key-env', default=DEFAULT_API_KEY_ENV)

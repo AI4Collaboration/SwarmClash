@@ -154,7 +154,7 @@ class OpenAICompatibleRunnerTests(unittest.TestCase):
             meta = run.read(folder / 'meta.json')
             self.assertEqual(meta['model'], 'vendor/test-model')
             self.assertEqual(meta['seat_models'], ['vendor/test-model', 'vendor/test-model'])
-            self.assertEqual(meta['effort'], 'medium')
+            self.assertIsNone(meta['effort'])
             self.assertNotIn('service_tier', meta)
 
             # Re-running run.main() on a completed folder makes 0 new HTTP requests and succeeds.

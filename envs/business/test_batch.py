@@ -436,7 +436,7 @@ class BatchAndResilienceTests(unittest.TestCase):
             out_dir = Path(tmp) / 'auto-max'
             parser = batch.build_batch_parser()
             # No --effort, --parallel-runs, --workers, or --max-concurrency specified:
-            # defaults must use effort=medium and automatically maximize concurrency across all jobs & seats.
+            # defaults must omit reasoning_effort (use model provider default config) and automatically maximize concurrency across all jobs & seats.
             args = parser.parse_args([
                 '--out-dir', str(out_dir),
                 '--cases', 'finance', 'people', 'inbound',
@@ -448,12 +448,12 @@ class BatchAndResilienceTests(unittest.TestCase):
             with redirect_stdout(StringIO()):
                 rc = batch.run_batch(args)
             self.assertEqual(rc, 0)
-            self.assertEqual(seen_efforts, {'medium'})
+            self.assertEqual(seen_efforts, {None})
             # 3 runs x 4 seats = 12 concurrent requests possible with default unlimited auto-max.
             self.assertGreaterEqual(peak, 6)
             state = run.read(out_dir / 'batch_state.json')
             self.assertEqual(state['completed'], 3)
-            self.assertTrue(all(j['effort'] == 'medium' and j['verified'] for j in state['jobs']))
+            self.assertTrue(all(j['effort'] is None and j['verified'] for j in state['jobs']))
 
     def test_ssl_error_retry_stop_event_abort_and_generic_extra_inputs_fallback(self):
         import ssl

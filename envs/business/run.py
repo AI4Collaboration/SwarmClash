@@ -519,7 +519,7 @@ def run(args, folder, *, concurrency_limiter=None, on_shift=None, quiet=False, s
     elif recorded is not None:
         effort = recorded.get('effort')
     else:
-        effort = 'medium'
+        effort = None
     meta = dict(
         input=inputs,
         model=None,
@@ -653,7 +653,7 @@ def build_parser():
     p.add_argument('--rounds', type=int, default=12, help='Shifts per run (default: 12).')
     p.add_argument('--credits', type=int, help=f'Shared credits per team (new runs: {CREDITS_PER_SEAT} per seat; resumes: recorded budget).')
     p.add_argument('--seed', type=int, default=21)
-    p.add_argument('--effort', choices=['none', *EFFORT_LEVELS], help='Reasoning effort (default: medium; unsupported models auto-strip it; pass none to omit).')
+    p.add_argument('--effort', choices=['none', *EFFORT_LEVELS], help='Reasoning effort override (default: none — use each model provider’s native default config).')
     p.add_argument('--model', help='Model ID for all seats on both sides (falls back to OPENAI_MODEL).')
     p.add_argument('--seat-models', nargs='+', help='Models in seat order on both sides (one ID fills all seats).')
     p.add_argument('--team-a-models', nargs='+', help='Model(s) for team A (one ID for the whole team or one per seat). Pair with --team-b-models.')

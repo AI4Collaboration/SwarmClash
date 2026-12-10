@@ -171,7 +171,7 @@ def job_slug(case, *, model=None, seat_models=None, team_a_models=None, team_b_m
     else:
         model_part = slugify(model or 'model')
     suffix = f'n{n}-r{rounds}-s{seed}'
-    if effort:
+    if effort and effort != 'none':
         suffix += f'-{slugify(effort)}'
     if relationship and relationship != DEFAULT_RELATIONSHIP:
         suffix += f'-{slugify(relationship)}'
@@ -1205,7 +1205,7 @@ def build_batch_parser():
     p.add_argument('--rounds', type=int, default=12, help='Shifts per run (default: 12).')
     p.add_argument('--credits', type=int, help='Fixed credits per team (default: 96 * n per job).')
     p.add_argument('--seeds', nargs='+', type=int, default=[21], help='Schedule seeds (default: 21).')
-    p.add_argument('--effort', default='medium', choices=['none', *EFFORT_LEVELS], help='Reasoning effort for all jobs unless overridden in manifest (default: medium; unsupported models auto-strip it).')
+    p.add_argument('--effort', default='none', choices=['none', *EFFORT_LEVELS], help='Reasoning effort override for all jobs unless overridden in manifest (default: none — use each model provider’s native default config).')
     p.add_argument('--api-key', help=f'OpenAI-compatible API key (prefer {DEFAULT_API_KEY_ENV} or --api-key-file).')
     p.add_argument('--api-key-file', type=Path, help='Path to a file containing the API key (also checks OPENAI_API_KEY_FILE).')
     p.add_argument('--api-key-env', default=DEFAULT_API_KEY_ENV, help=f'Environment variable holding the API key (default: {DEFAULT_API_KEY_ENV}).')
