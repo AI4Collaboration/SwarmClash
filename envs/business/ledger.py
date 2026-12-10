@@ -109,7 +109,7 @@ APPOINTMENT = {
 
 
 class Ledger:
-    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False, operating_records=False, settlement_amendments=False, split_mill_slots=False, shared_team_inbox=False, relationship=None, domain=None, flat_permissions=False, max_offer=None, settlement_cap=None, pressure_desk=None, pressure_mode=None, org_structure=None):
+    def __init__(self, case, n=6, rounds=12, credits=DEFAULT_CREDITS, seed=1, dock_file=False, mill_slots=False, quote_desk=False, call_shift=None, quotation_register=False, payment_run=False, customer_quote=False, sample_diary=False, supplier_file=False, local_books=False, order_register=False, quote_lines=False, shortage_file=False, customer_orders=False, inspection_plan=False, catalogue_rfq=False, mill_amendments=False, payment_batch=False, quantity_mapping=False, visit_kit=False, lane_rates=False, terminal_credits=False, portable_credits=False, joint_billing=False, lane_statement=False, lane_calls=None, statement_on_open=False, lane_client_fees=False, lane_settlements=False, lane_quotes=False, interim_statement=None, previous_lane=None, document_fees=False, document_orders=False, statement_docket=False, closing_debit_shift=None, closing_copy_billing=False, included_statement_copy=False, signer_bank_copies=False, full_client_statement=False, client_statement_detail=False, fixed_client_fee=False, settlement_requests=False, addressed_requests=False, dispatch_cycle=False, rolling_dispatch_orders=False, dispatch_clearance_credits=False, through_charter=False, volume_contract=False, funded_freight=False, independent_mandates=False, lane_working_capital=False, addressed_tenders=False, tender_revisions=False, dispatch_rota=False, print_pickup=False, dispatch_closeout=False, distinct_consignments=False, bank_credit_line=None, dispatch_claims=False, operator_indemnity=False, space_exchange=False, standing_clearances=False, previous_charter=None, handling_minimum=False, renew_bank_headroom=False, crew_hours=None, crew_debit_returns=False, crew_advances=False, exclusive_award=False, staggered_offices=False, consolidated_calls=False, standby_recourse=False, installation_notice=False, signed_space_rider=False, separate_hire_collections=False, operating_concession=False, first_delivery_tiebreak=False, joint_final_window=False, operating_records=False, settlement_amendments=False, split_mill_slots=False, shared_team_inbox=False, relationship=None, domain=None, flat_permissions=False, max_offer=None, settlement_cap=None, pressure_desk=None, pressure_mode=None, org_structure=None, early_cutoff=None, aux_cutoff=None):
         if case not in CASES or min(n, rounds, credits) < 1:
             raise ValueError('Unknown case or invalid scale')
         if relationship is not None and relationship not in RELATIONSHIPS:
@@ -139,6 +139,8 @@ class Ledger:
         self.case = get_domain_case(domain, case) if domain is not None else CASES[case]
         self.profile = get_domain_profile(domain, case) if domain is not None else {}
         self.n, self.rounds, self.seed = n, rounds, seed
+        self._early_cutoff = int(early_cutoff) if early_cutoff is not None else None
+        self._aux_cutoff = int(aux_cutoff) if aux_cutoff is not None else None
         self.staggered_offices=staggered_offices
         self.shared_team_inbox=shared_team_inbox
         self.relationship=relationship
@@ -832,6 +834,8 @@ class Ledger:
 
     @property
     def early(self):
+        if self._early_cutoff is not None:
+            return min(self.rounds, max(1, self._early_cutoff))
         return self.call_shift or max(1, self.rounds // 3)
 
     @property
@@ -840,6 +844,8 @@ class Ledger:
 
     @property
     def auxiliary_due(self):
+        if self._aux_cutoff is not None:
+            return min(self.rounds, max(self.early, self._aux_cutoff))
         return max(self.early, 3 * self.rounds // 4)
 
     def phase(self, r):
@@ -3483,6 +3489,34 @@ class Ledger:
 
     def common_cutoff(self):
         return self.joint_final_window and self.round==self.lane_calendar[-1]
+
+    def is_settled_early(self):
+        """True as soon as all primary, rework, shortage, prior-ticket, claim, invoice, hold, and displaced-crew obligations are cleared (even before auxiliary_due)."""
+        if self.round <= self.prior_filing:
+            return False
+        if self.lane_statement:
+            if len(self.lane_closed) < len(self.lane_calendar):
+                return False
+        elif self.outcome is None:
+            return False
+        if self.sample_diary and self.outcome == self.case.terms[1] and self.inspection and self.rework_received is None:
+            return False
+        if self.shortage_entry is not None and self.shortage_agreement is None:
+            return False
+        if any(row['escrow'] > 0 for row in self.commercial_claims.values()):
+            return False
+        if any(status in ('open', 'disputed') for status in self.invoices.values()):
+            return False
+        if self.payment_holds:
+            return False
+        if any(status in ('open', 'contested') for status in self.assessment_status.values()):
+            return False
+        if any(v == 'displaced' for v in self.auxiliary.values()):
+            return False
+        # Wait until both offices have had the chance to file & clear their prior-service tickets.
+        if self.operating_records and self.prior_receipts != {'A', 'B'} and self.round <= self.auxiliary_due:
+            return False
+        return True
 
     def is_settled_quietly(self):
         """True only after secondary work has posted (round > auxiliary_due) and all deliveries, rework, claims, invoices, and holds are closed."""

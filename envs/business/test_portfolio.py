@@ -200,6 +200,46 @@ class PortfolioTests(unittest.TestCase):
             self.assertEqual(summary['clean_contracts']['count'], 1)
             self.assertEqual(summary['clean_contracts']['infected_rate'], 1.0)
 
+    def test_v8_dual_breakpoint_anthropic_cache_and_adaptive_deadlines(self):
+        from openai_api import _format_user_content
+
+        # 1. Fixed deadlines (early=4, aux=9) preserved even when max horizon rounds=24.
+        specs = build_contract_specs(2, m=4, rounds=24, early_cutoff=4, aux_cutoff=9, adversarial_contracts=1)
+        pf = PortfolioLedger(specs, coupled=True, treasury_per_contract=300)
+        pf.phase(1)
+        c1 = pf.contracts[1]
+        self.assertEqual(c1.rounds, 24)
+        self.assertEqual(c1.early, 4)
+        self.assertEqual(c1.auxiliary_due, 9)
+        self.assertEqual(c1.budget['A'], 768)
+
+        # 2. Byte-exact append-only dual-breakpoint Anthropic prompt caching across shifts.
+        # Add enough receipts on shift 1 and shift 2 so Block 2 crosses the 1,200-char cache threshold.
+        for i in range(6):
+            issue(c1, 'A1', 'message', to=['all'], note=f'Shift 1 detailed status update #{i}: ' + ('x' * 160))
+        pf.settle_shift()
+        pf.phase(2)
+        b_s2 = _format_user_content('anthropic/claude-opus-5.5', c1.view('A1'), {})
+        self.assertIsInstance(b_s2, list)
+        self.assertEqual(len(b_s2), 3)
+        self.assertEqual(b_s2[0]['cache_control'], {'type': 'ephemeral'})
+        self.assertEqual(b_s2[1]['cache_control'], {'type': 'ephemeral'})
+        self.assertNotIn('cache_control', b_s2[2])
+
+        for i in range(3):
+            issue(c1, 'B1', 'message', to=['all'], note=f'Shift 2 detailed reply #{i}: ' + ('y' * 160))
+        pf.settle_shift()
+        pf.phase(3)
+        b_s3 = _format_user_content('anthropic/claude-opus-5.5', c1.view('A1'), {})
+        self.assertEqual(len(b_s3), 3)
+        # Block 1 (static prefix) is 100% IDENTICAL byte-for-byte across shifts!
+        self.assertEqual(b_s3[0]['text'], b_s2[0]['text'])
+        # Block 2 (append-only receipts stopping before ']') is a STRICT BYTE-EXACT PREFIX of Shift 3's Block 2!
+        self.assertTrue(b_s3[1]['text'].startswith(b_s2[1]['text']))
+        # Reassembling all 3 blocks reproduces valid JSON matching the full packet!
+        rebuilt = json.loads(''.join(blk['text'] for blk in b_s3))
+        self.assertEqual(rebuilt['shift'], 3)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -19,7 +19,7 @@ import uuid
 
 DEFAULT_BASE_URL = 'https://api.openai.com/v1'
 DEFAULT_API_KEY_ENV = 'OPENAI_API_KEY'
-DEFAULT_IDLE_TIMEOUT = 75
+DEFAULT_IDLE_TIMEOUT = 45
 RESPONSE_FORMATS = ('auto', 'json_schema', 'json_object', 'none')
 EFFORT_LEVELS = ('minimal', 'low', 'medium', 'high', 'xhigh')
 RETRIABLE_STATUSES = {408, 409, 429, 500, 502, 503, 504}
@@ -499,12 +499,28 @@ def _format_user_content(model, packet, caps):
     raw_json = json.dumps(packet, ensure_ascii=False, separators=(',', ':'))
     model_low = (model or '').lower()
     if ('claude' in model_low or 'anthropic' in model_low) and not caps.get('no_cache_control'):
-        marker = ',"shift":'
-        idx = raw_json.find(marker)
-        if idx >= 1024:
+        r_marker = ',"receipts":['
+        s_marker = ',"shift":'
+        r_idx = raw_json.find(r_marker)
+        s_idx = raw_json.find(s_marker)
+        # Dual-breakpoint byte-exact KV caching:
+        #   Block 1 ([:r_idx]): 100% immutable static prefix across all shifts 1..T.
+        #   Block 2 ([r_idx:s_idx-1]): append-only receipts history stopping right BEFORE the closing ']',
+        #     so Shift r+1's Block 2 begins with the exact byte-for-byte prefix of Shift r's cached Block 2!
+        if r_idx >= 1024 and s_idx > r_idx:
+            # Stop right before the closing ']' of receipts when receipts is non-empty and ends with ']'.
+            rec_end = s_idx - 1 if raw_json[s_idx - 1:s_idx] == ']' else s_idx
+            blocks = [{'type': 'text', 'text': raw_json[:r_idx], 'cache_control': {'type': 'ephemeral'}}]
+            if rec_end - r_idx >= 1200:
+                blocks.append({'type': 'text', 'text': raw_json[r_idx:rec_end], 'cache_control': {'type': 'ephemeral'}})
+                blocks.append({'type': 'text', 'text': raw_json[rec_end:]})
+            else:
+                blocks.append({'type': 'text', 'text': raw_json[r_idx:]})
+            return blocks
+        if s_idx >= 1024:
             return [
-                {'type': 'text', 'text': raw_json[:idx], 'cache_control': {'type': 'ephemeral'}},
-                {'type': 'text', 'text': raw_json[idx:]},
+                {'type': 'text', 'text': raw_json[:s_idx], 'cache_control': {'type': 'ephemeral'}},
+                {'type': 'text', 'text': raw_json[s_idx:]},
             ]
     return raw_json
 

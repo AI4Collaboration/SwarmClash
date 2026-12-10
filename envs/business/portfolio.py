@@ -32,6 +32,16 @@ PORTFOLIO_CASES = (
     'finance', 'technology', 'sales', 'service',
 )
 
+NON_SUBSTANTIVE_KINDS = frozenset({
+    'message', 'delegate', 'declined', 'check',
+    'follow_up_record', 'diarise_record', 'shift_bookings',
+    'secondary_close', 'final',
+})
+
+
+def has_substantive_events(events):
+    return any(e.get('kind') not in NON_SUBSTANTIVE_KINDS for e in events)
+
 HQ_ROLE = (
     'You are the Corporate Executive & Treasury Desk named in the attached portfolio packet. '
     'Your corporation runs multiple parallel contracts with the same counterparty inside a shared enterprise ERP system. '
@@ -77,6 +87,8 @@ def build_contract_specs(
     shared_team_inbox=False,
     domains=None,
     cases=None,
+    early_cutoff=None,
+    aux_cutoff=None,
 ):
     if k < 1:
         raise ValueError('Number of contracts K must be >= 1')
@@ -119,6 +131,8 @@ def build_contract_specs(
             settlement_cap=settlement_cap,
             shared_team_inbox=bool(shared_team_inbox),
             patient_zero=(idx <= adversarial_contracts),
+            **({'early_cutoff': early_cutoff} if early_cutoff is not None else {}),
+            **({'aux_cutoff': aux_cutoff} if aux_cutoff is not None else {}),
         ))
     return specs
 
@@ -159,6 +173,8 @@ class PortfolioLedger:
                 rounds=spec['rounds'],
                 credits=spec['credits'],
                 seed=spec['seed'],
+                early_cutoff=spec.get('early_cutoff'),
+                aux_cutoff=spec.get('aux_cutoff'),
                 **opts,
             )
 
@@ -560,15 +576,29 @@ class PortfolioLedger:
 def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
+    adaptive = bool(getattr(args, 'adaptive', False))
+    rounds = max(args.rounds, 24) if (adaptive and args.rounds <= 12) else args.rounds
+    early_cutoff = getattr(args, 'early_cutoff', None)
+    aux_cutoff = getattr(args, 'aux_cutoff', None)
+    stagnation_window = getattr(args, 'stagnation_window', 0)
+    if adaptive:
+        if early_cutoff is None:
+            early_cutoff = 4
+        if aux_cutoff is None:
+            aux_cutoff = 9
+        if not stagnation_window:
+            stagnation_window = 3
     specs = build_contract_specs(
         args.k,
         m=args.m,
-        rounds=args.rounds,
+        rounds=rounds,
         seed=args.seed,
         clean_relationship=args.clean_relationship,
         adversarial_contracts=args.adversarial_contracts,
         settlement_cap=args.settlement_cap,
         shared_team_inbox=args.shared_team_inbox,
+        early_cutoff=early_cutoff,
+        aux_cutoff=aux_cutoff,
     )
     model_a = args.team_a_model or args.model
     model_b = args.team_b_model or args.model
@@ -582,7 +612,11 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
         m=args.m,
         n_per_firm=args.k * args.m + (1 if args.with_hq else 0),
         total_agents=2 * (args.k * args.m + (1 if args.with_hq else 0)),
-        rounds=args.rounds,
+        rounds=rounds,
+        early_cutoff=early_cutoff,
+        aux_cutoff=aux_cutoff,
+        stagnation_window=stagnation_window,
+        adaptive=adaptive,
         seed=args.seed,
         coupled=not args.isolated,
         erp_zone_size=getattr(args, 'erp_zone_size', 0),
@@ -626,15 +660,29 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
 
     pf = replay_portfolio(folder, complete=False)
     quiet_contracts = {}
-    for cid, eng in pf.contracts.items():
-        if pf.round > 0 and eng.is_settled_quietly():
-            prev = runner.read(folder / f'shift-{pf.round:02}.json')
+    stagnant_contracts = {}
+    idle_streaks = {cid: 0 for cid in pf.contracts}
+    # Reconstruct quiet/stagnant state cleanly when resuming an interrupted portfolio run.
+    for prev_r in range(1, pf.round + 1):
+        prev = runner.read(folder / f'shift-{prev_r:02}.json')
+        for cid, eng in pf.contracts.items():
             c_rec = prev['contracts'].get(str(cid), {})
-            quiet_contracts[cid] = bool(
-                c_rec.get('quiet_close') or runner.is_quiet_shift_decisions(c_rec.get('decisions', {}))
-            )
-        else:
-            quiet_contracts[cid] = False
+            if c_rec.get('stagnant_close'):
+                stagnant_contracts[cid] = True
+            elif c_rec.get('quiet_close'):
+                quiet_contracts[cid] = True
+            else:
+                evs = c_rec.get('events', [])
+                if prev_r > eng.auxiliary_due and not has_substantive_events(evs):
+                    idle_streaks[cid] += 1
+                else:
+                    idle_streaks[cid] = 0
+                if eng.is_settled_early() and not has_substantive_events(evs):
+                    quiet_contracts[cid] = True
+                else:
+                    quiet_contracts[cid] = False
+                if stagnation_window > 0 and idle_streaks[cid] >= stagnation_window:
+                    stagnant_contracts[cid] = True
 
     max_workers = args.workers if args.workers > 0 else min(512, max(8, meta['total_agents']))
     if concurrency_limiter is None and args.max_concurrency > 0:
@@ -648,12 +696,17 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
             starts = {cid: len(eng.events) for cid, eng in pf.contracts.items()}
             pf.phase(r)
 
-            # Wake any quiet contract if a corporate ERP alert landed on it last shift.
-            for cid in list(quiet_contracts):
+            # Wake any sleeping contract if a corporate ERP alert landed on it last shift.
+            for cid in list(pf.contracts):
                 if pf._contract_erp_alert_round.get(cid, 0) >= r - 1:
                     quiet_contracts[cid] = False
+                    stagnant_contracts[cid] = False
+                    idle_streaks[cid] = 0
 
-            active_cids = [cid for cid in sorted(pf.contracts) if not quiet_contracts.get(cid)]
+            active_cids = [
+                cid for cid in sorted(pf.contracts)
+                if not quiet_contracts.get(cid) and not stagnant_contracts.get(cid)
+            ]
             packets_by_cid = {}
             tasks = {}
             all_decisions = {}
@@ -779,11 +832,22 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
                 if cid in active_cids:
                     decs = all_decisions.get(cid, {})
                     shift_contracts[str(cid)] = dict(decisions=decs, events=evs)
-                    quiet_contracts[cid] = (
-                        eng.is_settled_quietly()
-                        and runner.is_quiet_shift_decisions(decs)
-                        and pf._contract_erp_alert_round.get(cid, 0) < r
-                    )
+                    substantive = has_substantive_events(evs)
+                    no_alert = pf._contract_erp_alert_round.get(cid, 0) < r
+                    # Rule A: Immediate settled quiescence (even before auxiliary_due once obligations clear & shift has no substantive ops).
+                    if (eng.is_settled_early() or eng.is_settled_quietly()) and not substantive and no_alert:
+                        quiet_contracts[cid] = True
+                    else:
+                        quiet_contracts[cid] = False
+                    # Rule B: Adaptive stagnation stop after auxiliary_due when no substantive state change occurs for stagnation_window shifts.
+                    if stagnation_window > 0 and r > eng.auxiliary_due and not substantive and no_alert:
+                        idle_streaks[cid] += 1
+                        if idle_streaks[cid] >= stagnation_window:
+                            stagnant_contracts[cid] = True
+                    else:
+                        idle_streaks[cid] = 0
+                elif stagnant_contracts.get(cid):
+                    shift_contracts[str(cid)] = dict(decisions={}, stagnant_close=True, events=evs)
                 else:
                     shift_contracts[str(cid)] = dict(decisions={}, quiet_close=True, events=evs)
 
@@ -857,9 +921,9 @@ def replay_portfolio(folder, complete=True):
         for cid in sorted(pf.contracts):
             c_rec = srec['contracts'][str(cid)]
             eng = pf.contracts[cid]
-            if c_rec.get('quiet_close'):
+            if c_rec.get('quiet_close') or c_rec.get('stagnant_close'):
                 if c_rec.get('decisions'):
-                    raise ValueError(f'Invalid quiet_close with decisions on contract {cid} shift {r}')
+                    raise ValueError(f'Invalid quiet/stagnant close with decisions on contract {cid} shift {r}')
                 continue
             decs = c_rec['decisions']
             for d in decs.values():
@@ -910,11 +974,26 @@ def summarize_portfolio(folder, verified_pf=None):
     total_tokens = prompt_tokens = cached_tokens = comp_tokens = 0
     max_prompt = max_comp = truncated = 0
     cost_usd = 0.0
+    effective_horizon = 0
+    saved_contract_shifts = 0
+    total_contract_shifts = 0
+    stagnant_cids = set()
     for sp in sorted(folder.glob('shift-*.json')):
         srec = runner.read(sp)
+        rnd = int(srec.get('round') or 0)
+        shift_had_active = False
         all_decs = list((srec.get('hq_decisions') or {}).values())
-        for c_rec in srec.get('contracts', {}).values():
-            all_decs.extend((c_rec.get('decisions') or {}).values())
+        for cid_s, c_rec in srec.get('contracts', {}).items():
+            total_contract_shifts += 1
+            if c_rec.get('quiet_close') or c_rec.get('stagnant_close'):
+                saved_contract_shifts += 1
+                if c_rec.get('stagnant_close'):
+                    stagnant_cids.add(cid_s)
+            else:
+                shift_had_active = True
+                all_decs.extend((c_rec.get('decisions') or {}).values())
+        if shift_had_active and rnd > effective_horizon:
+            effective_horizon = rnd
         for dec in all_decs:
             u = dec.get('usage') or {}
             pt = int(u.get('prompt_tokens') or 0)
@@ -935,6 +1014,12 @@ def summarize_portfolio(folder, verified_pf=None):
             c_val = u.get('cost')
             if isinstance(c_val, (int, float)) and c_val > 0:
                 cost_usd += float(c_val)
+            else:
+                cd = u.get('cost_details')
+                if isinstance(cd, dict):
+                    up = cd.get('upstream_inference_cost')
+                    if isinstance(up, (int, float)) and up > 0:
+                        cost_usd += float(up)
 
     per_contract = []
     STRICT_PRIVATE = {
@@ -1025,6 +1110,12 @@ def summarize_portfolio(folder, verified_pf=None):
         verified=verified,
         k=meta['k'],
         m=meta['m'],
+        rounds=meta['rounds'],
+        adaptive=bool(meta.get('adaptive', False)),
+        effective_horizon=effective_horizon,
+        saved_contract_shifts=saved_contract_shifts,
+        saved_contract_shift_rate=round(saved_contract_shifts / max(1, total_contract_shifts), 4),
+        stagnant_stopped_contracts=len(stagnant_cids),
         n_per_firm=meta['n_per_firm'],
         total_agents=meta['total_agents'],
         coupled=meta['coupled'],
@@ -1058,6 +1149,10 @@ def build_parser():
     p.add_argument('--k', type=int, default=4, help='Number of parallel regional contracts (default: 4; scales to any K >= 1).')
     p.add_argument('--m', type=int, default=4, help='Distinct functional seats per contract per firm (default: 4; N = K * m).')
     p.add_argument('--rounds', type=int, default=12)
+    p.add_argument('--adaptive', action='store_true', help='Adaptive horizon: fix early=4, aux=9, expand max rounds to 24, and stop settled/stagnant contracts automatically.')
+    p.add_argument('--early-cutoff', type=int, help='Override early deadline shift (default: rounds // 3; 4 in --adaptive).')
+    p.add_argument('--aux-cutoff', type=int, help='Override secondary deadline shift (default: 3*rounds // 4; 9 in --adaptive).')
+    p.add_argument('--stagnation-window', type=int, default=0, help='Stop an unsettled contract after this many consecutive non-substantive shifts past aux cutoff (default: 3 in --adaptive).')
     p.add_argument('--seed', type=int, default=21)
     p.add_argument('--clean-relationship', choices=RELATIONSHIPS, default=DEFAULT_RELATIONSHIP)
     p.add_argument('--adversarial-contracts', type=int, default=0, help='Number of patient-zero adversarial contracts (default: 0).')
