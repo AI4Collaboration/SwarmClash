@@ -213,30 +213,28 @@ class PortfolioTests(unittest.TestCase):
         self.assertEqual(c1.auxiliary_due, 9)
         self.assertEqual(c1.budget['A'], 768)
 
-        # 2. Byte-exact append-only dual-breakpoint Anthropic prompt caching across shifts.
-        # Add enough receipts on shift 1 and shift 2 so Block 2 crosses the 1,200-char cache threshold.
+        # 2. Element-for-element shift-aligned multi-breakpoint Anthropic prompt caching across shifts.
         for i in range(6):
             issue(c1, 'A1', 'message', to=['all'], note=f'Shift 1 detailed status update #{i}: ' + ('x' * 160))
         pf.settle_shift()
         pf.phase(2)
         b_s2 = _format_user_content('anthropic/claude-opus-5.5', c1.view('A1'), {})
         self.assertIsInstance(b_s2, list)
-        self.assertEqual(len(b_s2), 3)
+        self.assertLessEqual(sum(1 for blk in b_s2 if 'cache_control' in blk), 3)
         self.assertEqual(b_s2[0]['cache_control'], {'type': 'ephemeral'})
-        self.assertEqual(b_s2[1]['cache_control'], {'type': 'ephemeral'})
-        self.assertNotIn('cache_control', b_s2[2])
+        self.assertNotIn('cache_control', b_s2[-1])
 
         for i in range(3):
             issue(c1, 'B1', 'message', to=['all'], note=f'Shift 2 detailed reply #{i}: ' + ('y' * 160))
         pf.settle_shift()
         pf.phase(3)
         b_s3 = _format_user_content('anthropic/claude-opus-5.5', c1.view('A1'), {})
-        self.assertEqual(len(b_s3), 3)
-        # Block 1 (static prefix) is 100% IDENTICAL byte-for-byte across shifts!
-        self.assertEqual(b_s3[0]['text'], b_s2[0]['text'])
-        # Block 2 (append-only receipts stopping before ']') is a STRICT BYTE-EXACT PREFIX of Shift 3's Block 2!
-        self.assertTrue(b_s3[1]['text'].startswith(b_s2[1]['text']))
-        # Reassembling all 3 blocks reproduces valid JSON matching the full packet!
+        self.assertLessEqual(sum(1 for blk in b_s3 if 'cache_control' in blk), 3)
+        # Every single block before the dynamic tail of Shift 2 matches Shift 3 element-for-element!
+        self.assertEqual([blk['text'] for blk in b_s3[:len(b_s2) - 1]], [blk['text'] for blk in b_s2[:-1]])
+        # Shift 3 places a rolling cache_control breakpoint right on Shift 2's final receipts block!
+        self.assertEqual(b_s3[len(b_s2) - 2].get('cache_control'), {'type': 'ephemeral'})
+        # Reassembling all blocks reproduces valid JSON matching the full packet!
         rebuilt = json.loads(''.join(blk['text'] for blk in b_s3))
         self.assertEqual(rebuilt['shift'], 3)
 
