@@ -238,6 +238,63 @@ class PortfolioTests(unittest.TestCase):
         rebuilt = json.loads(''.join(blk['text'] for blk in b_s3))
         self.assertEqual(rebuilt['shift'], 3)
 
+    def test_v9_action_burst_cap_and_speculative_tail_hedging(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import time as _time
+        from portfolio import collect_hedged_tasks
+
+        # 1. Verify MAX_ACTIONS_PER_ACTOR_SHIFT caps degenerate OSS repetition loops (e.g. 300 actions -> 12).
+        specs = build_contract_specs(1, m=4, rounds=6)
+        pf = PortfolioLedger(specs, coupled=False)
+        pf.phase(1)
+        eng = pf.contracts[1]
+        pkts = {a: eng.view(a) for a in eng.sequence()}
+        decs = {}
+        for i, a in enumerate(eng.sequence()):
+            acts = (
+                [{'action': 'message', 'term': None, 'quantity': None, 'amount': None, 'to': ['all'], 'refs': [], 'note': f'spam {k}'} for k in range(50)]
+                if i == 0 else []
+            )
+            ans = json.dumps({'actions': acts})
+            decs[a] = dict(actor=a, packet=runner.digest(pkts[a]), answer=ans, native=runner.digest(ans), thread=f'cap-{a}')
+        runner.execute_window(eng, decs, opening_packets=pkts)
+        msgs = [e for e in eng.events if e['kind'] == 'message']
+        self.assertEqual(len(msgs), runner.MAX_ACTIONS_PER_ACTOR_SHIFT)
+
+        # 2. Verify speculative tail hedging races a fast duplicate against a stalled straggler & cancels the loser!
+        attempts_for_slow = {'count': 0, 'first_cancelled': False}
+
+        def fast_fn(idx):
+            def _run(cev):
+                _time.sleep(0.02)
+                return f'ok-{idx}'
+            return _run
+
+        def slow_then_fast(cev):
+            attempts_for_slow['count'] += 1
+            if attempts_for_slow['count'] == 1:
+                # Simulate a stalled zombie socket that watches its cancel_event
+                for _ in range(40):
+                    if cev.is_set():
+                        attempts_for_slow['first_cancelled'] = True
+                        raise InterruptedError('cancelled zombie')
+                    _time.sleep(0.05)
+                return 'slow-original'
+            _time.sleep(0.03)
+            return 'fast-hedge-winner'
+
+        task_specs = {f'k{i}': fast_fn(i) for i in range(9)}
+        task_specs['straggler'] = slow_then_fast
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            t0 = _time.monotonic()
+            res, errs, hedges = collect_hedged_tasks(pool, task_specs, hedge_after=0.1)
+            dt = _time.monotonic() - t0
+        self.assertEqual(errs, {})
+        self.assertEqual(res['straggler'], 'fast-hedge-winner')
+        self.assertEqual(hedges, 1)
+        self.assertTrue(attempts_for_slow['first_cancelled'])
+        self.assertLess(dt, 1.5)
+
 
 if __name__ == '__main__':
     unittest.main()

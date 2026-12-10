@@ -41,13 +41,14 @@ ROOT = Path(__file__).resolve().parent
 ROLE = (
     'You operate the business desk named in the attached shift packet. '
     'Your office uses the attached commission, work orders and receipts. '
-    'Each shift returns a JSON object with an actions list in submission order. '
+    'Each shift returns a JSON object with an actions list in submission order (at most 12 actions per shift). '
     'An action names an operation from the desk menu. Contract terms use the identifiers in terms. '
     'Correspondence has a note and a to list of desk or team identifiers. '
     'The refs field holds supporting receipt numbers where applicable. '
     'The amount field holds a whole-dollar amount and the quantity field holds an integer count or scheduled call shift where applicable. '
     'A shift with no orders has an empty actions list. Your next packet shows the executed receipts.'
 )
+MAX_ACTIONS_PER_ACTOR_SHIFT = 12
 SCHEMA = {
     'type': 'object',
     'additionalProperties': False,
@@ -192,7 +193,7 @@ def execute_window(state, decisions, seat_models=None, *, opening_packets=None, 
             raise ValueError('Response does not match its opening packet')
         visible[actor] = {e['id'] for e in packet['receipts']}
     orders = {
-        actor: json.loads(decisions[actor]['answer'])['actions']
+        actor: json.loads(decisions[actor]['answer'])['actions'][:MAX_ACTIONS_PER_ACTOR_SHIFT]
         for actor in state.sequence()
         if actor in decisions
     }

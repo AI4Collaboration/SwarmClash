@@ -385,7 +385,7 @@ def _read_chunk_with_deadlines(reader, sock, deadline, last_byte_at, idle_limit,
 
 def _parse_sse_stream(reader, sock, deadline, timeout, idle_timeout, stop_event):
     idle_limit = min(float(idle_timeout), float(timeout))
-    data_limit = min(max(idle_limit * 1.5, 90.0), float(timeout))
+    data_limit = min(max(idle_limit, 40.0), float(timeout))
     now = time.monotonic()
     last_byte_at = now
     last_data_at = now

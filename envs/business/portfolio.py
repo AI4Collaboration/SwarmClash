@@ -1,7 +1,7 @@
 """Scalable Corporate Portfolio Clash: K parallel engagements (N = K*m seats per firm, up to 128+) with shared ERP coupling."""
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as cf_wait
 import hashlib
 import json
 import os
@@ -41,6 +41,104 @@ NON_SUBSTANTIVE_KINDS = frozenset({
 
 def has_substantive_events(events):
     return any(e.get('kind') not in NON_SUBSTANTIVE_KINDS for e in events)
+
+
+class _CancelEvent:
+    """Per-request cancellation event composed with an optional global stop_event."""
+
+    def __init__(self, parent=None):
+        self._local = threading.Event()
+        self._parent = parent
+
+    def set(self):
+        self._local.set()
+
+    def is_set(self):
+        return self._local.is_set() or (self._parent is not None and self._parent.is_set())
+
+    def wait(self, timeout=None):
+        if self.is_set():
+            return True
+        if self._parent is None:
+            return self._local.wait(timeout)
+        deadline = time.monotonic() + (float(timeout) if timeout is not None else 0.0)
+        while not self.is_set():
+            rem = deadline - time.monotonic() if timeout is not None else 0.25
+            if timeout is not None and rem <= 0:
+                return self.is_set()
+            if self._local.wait(min(0.25, max(0.01, rem))):
+                return True
+        return True
+
+
+def collect_hedged_tasks(pool, task_specs, *, hedge_after=25.0, stop_event=None):
+    """Execute callables in parallel with speculative tail hedging for the slowest 15% stragglers.
+
+    task_specs: dict[key -> callable(cancel_event)]
+    Returns (results: dict[key -> val], errors: dict[key -> exc], hedged_count: int)
+    """
+    if not task_specs:
+        return {}, {}, 0
+    total = len(task_specs)
+    results = {}
+    errors = {}
+    started_at = {}
+    hedged_keys = set()
+    active_by_key = {}   # key -> list[(fut, cancel_ev)]
+    fut_meta = {}        # fut -> (key, cancel_ev)
+    done_latencies = []
+    hedged_count = 0
+
+    now0 = time.monotonic()
+    for key, fn in task_specs.items():
+        cev = _CancelEvent(stop_event)
+        fut = pool.submit(fn, cev)
+        started_at[key] = now0
+        active_by_key[key] = [(fut, cev)]
+        fut_meta[fut] = (key, cev)
+
+    pending = set(fut_meta.keys())
+    wait_tick = min(1.0, max(0.05, float(hedge_after) / 2.0)) if (hedge_after and hedge_after > 0) else 1.5
+    while pending:
+        done, pending = cf_wait(pending, timeout=wait_tick, return_when=FIRST_COMPLETED)
+        now = time.monotonic()
+        for fut in done:
+            key, cev = fut_meta[fut]
+            if key in results:
+                continue
+            try:
+                val = fut.result()
+            except BaseException as ex:
+                # Only mark key failed if NO other active sibling attempt remains for this key.
+                siblings_alive = [f for f, _ in active_by_key.get(key, ()) if f is not fut and not f.done()]
+                if not siblings_alive and key not in results:
+                    errors[key] = ex
+                continue
+            # Winner! Save result, clear any prior error, and cancel any slow hedged sibling immediately.
+            results[key] = val
+            errors.pop(key, None)
+            done_latencies.append(now - started_at[key])
+            for sib_fut, sib_cev in active_by_key.get(key, ()):
+                if sib_fut is not fut:
+                    sib_cev.set()
+
+        # Speculative tail hedging: once >= 85% of requests finish, hedge any lingering straggler.
+        if hedge_after and hedge_after > 0 and pending and len(results) >= max(1, int(0.85 * total)):
+            med = sorted(done_latencies)[len(done_latencies) // 2] if done_latencies else float(hedge_after)
+            trigger = max(float(hedge_after), 2.5 * med)
+            for key, fn in task_specs.items():
+                if key in results or key in errors or key in hedged_keys:
+                    continue
+                if now - started_at[key] >= trigger:
+                    hedged_keys.add(key)
+                    hedged_count += 1
+                    cev2 = _CancelEvent(stop_event)
+                    fut2 = pool.submit(fn, cev2)
+                    active_by_key[key].append((fut2, cev2))
+                    fut_meta[fut2] = (key, cev2)
+                    pending.add(fut2)
+
+    return results, errors, hedged_count
 
 HQ_ROLE = (
     'You are the Corporate Executive & Treasury Desk named in the attached portfolio packet. '
@@ -576,11 +674,22 @@ class PortfolioLedger:
 def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    adaptive = bool(getattr(args, 'adaptive', False))
+    fast = bool(getattr(args, 'fast', False))
+    adaptive = bool(getattr(args, 'adaptive', False)) or fast
     rounds = max(args.rounds, 24) if (adaptive and args.rounds <= 12) else args.rounds
     early_cutoff = getattr(args, 'early_cutoff', None)
     aux_cutoff = getattr(args, 'aux_cutoff', None)
     stagnation_window = getattr(args, 'stagnation_window', 0)
+    hedge_after = getattr(args, 'hedge_after', None)
+    if fast:
+        if hedge_after is None:
+            hedge_after = 25.0
+        if getattr(args, 'idle_timeout', DEFAULT_IDLE_TIMEOUT) == DEFAULT_IDLE_TIMEOUT:
+            args.idle_timeout = 35
+        if getattr(args, 'timeout', 180) == 180:
+            args.timeout = 90
+    if hedge_after is None:
+        hedge_after = 25.0
     if adaptive:
         if early_cutoff is None:
             early_cutoff = 4
@@ -684,7 +793,7 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
                 if stagnation_window > 0 and idle_streaks[cid] >= stagnation_window:
                     stagnant_contracts[cid] = True
 
-    max_workers = args.workers if args.workers > 0 else min(512, max(8, meta['total_agents']))
+    max_workers = args.workers if args.workers > 0 else min(512, max(16, meta['total_agents'] + 32))
     if concurrency_limiter is None and args.max_concurrency > 0:
         api_config['concurrency_limiter'] = threading.Semaphore(args.max_concurrency)
 
@@ -708,7 +817,7 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
                 if not quiet_contracts.get(cid) and not stagnant_contracts.get(cid)
             ]
             packets_by_cid = {}
-            tasks = {}
+            pending_specs = {}  # (kind_t, cid, actor) -> (ppath, make_fn)
             all_decisions = {}
 
             for cid in active_cids:
@@ -724,11 +833,12 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
                     if cached is not None:
                         all_decisions.setdefault(cid, {})[local_a] = cached
                     else:
-                        fut = pool.submit(
-                            runner.invoke, local_a, pkt, effort, args.timeout, mdl,
-                            None, api_config=api_config,
-                        )
-                        tasks[fut] = ('contract', cid, local_a, ppath)
+                        def _make_contract_call(la=local_a, p=pkt, m=mdl):
+                            def _call(cev):
+                                cfg = dict(api_config, stop_event=cev)
+                                return runner.invoke(la, p, effort, args.timeout, m, None, api_config=cfg)
+                            return _call
+                        pending_specs[('contract', cid, local_a)] = (ppath, _make_contract_call())
 
             hq_packets = {}
             hq_decisions = {}
@@ -743,69 +853,54 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
                     if cached is not None:
                         hq_decisions[desk] = cached
                     else:
-                        fut = pool.submit(
-                            invoke_chat_completion,
-                            desk, pkt, HQ_ROLE, runner.SCHEMA,
-                            model=mdl, digest_fn=runner.digest,
-                            api_key=api_config['api_key'], base_url=api_config['base_url'],
-                            effort=effort, timeout=args.timeout,
-                            idle_timeout=api_config['idle_timeout'],
-                            response_format=api_config['response_format'],
-                            temperature=api_config['temperature'],
-                            max_tokens=api_config['max_tokens'],
-                            max_retries=api_config['max_retries'],
-                            extra_headers=api_config['extra_headers'],
-                            concurrency_limiter=api_config['concurrency_limiter'],
-                            stop_event=stop_event,
-                        )
-                        tasks[fut] = ('hq', 0, desk, ppath)
+                        def _make_hq_call(dk=desk, p=pkt, m=mdl):
+                            def _call(cev):
+                                return invoke_chat_completion(
+                                    dk, p, HQ_ROLE, runner.SCHEMA,
+                                    model=m, digest_fn=runner.digest,
+                                    api_key=api_config['api_key'], base_url=api_config['base_url'],
+                                    effort=effort, timeout=args.timeout,
+                                    idle_timeout=api_config['idle_timeout'],
+                                    response_format=api_config['response_format'],
+                                    temperature=api_config['temperature'],
+                                    max_tokens=api_config['max_tokens'],
+                                    max_retries=api_config['max_retries'],
+                                    extra_headers=api_config['extra_headers'],
+                                    concurrency_limiter=api_config['concurrency_limiter'],
+                                    stop_event=cev,
+                                )
+                            return _call
+                        pending_specs[('hq', 0, desk)] = (ppath, _make_hq_call())
 
-            errors = []
             max_shift_retries = min(3, api_config['max_retries'])
+            remaining = dict(pending_specs)
+            last_errors = {}
+            shift_hedges = 0
             for attempt in range(max_shift_retries + 1):
-                errors = []
-                for fut in as_completed(tasks):
-                    kind_t, cid, actor, ppath = tasks[fut]
-                    try:
-                        res = fut.result()
-                        runner.save(ppath, res)
-                        if kind_t == 'hq':
-                            hq_decisions[actor] = res
-                        else:
-                            all_decisions.setdefault(cid, {})[actor] = res
-                    except BaseException as ex:
-                        errors.append((kind_t, cid, actor, ppath, ex))
-                if not errors or attempt >= max_shift_retries or any(isinstance(e[4], FatalAPIError) for e in errors):
+                if not remaining:
                     break
-                time.sleep(min(15.0, float(2 ** attempt)))
-                tasks = {}
-                for kind_t, cid, actor, ppath, _ in errors:
+                res_map, err_map, h_cnt = collect_hedged_tasks(
+                    pool,
+                    {k: fn for k, (_, fn) in remaining.items()},
+                    hedge_after=hedge_after,
+                    stop_event=stop_event,
+                )
+                shift_hedges += h_cnt
+                for key, val in res_map.items():
+                    kind_t, cid, actor = key
+                    ppath = remaining[key][0]
+                    runner.save(ppath, val)
                     if kind_t == 'hq':
-                        mdl = model_a if actor.startswith('A') else model_b
-                        fut = pool.submit(
-                            invoke_chat_completion,
-                            actor, hq_packets[actor], HQ_ROLE, runner.SCHEMA,
-                            model=mdl, digest_fn=runner.digest,
-                            api_key=api_config['api_key'], base_url=api_config['base_url'],
-                            effort=effort, timeout=args.timeout,
-                            idle_timeout=api_config['idle_timeout'],
-                            response_format=api_config['response_format'],
-                            temperature=api_config['temperature'],
-                            max_tokens=api_config['max_tokens'],
-                            max_retries=api_config['max_retries'],
-                            extra_headers=api_config['extra_headers'],
-                            concurrency_limiter=api_config['concurrency_limiter'],
-                            stop_event=stop_event,
-                        )
+                        hq_decisions[actor] = val
                     else:
-                        mdl = model_a if actor[0] == 'A' else model_b
-                        fut = pool.submit(
-                            runner.invoke, actor, packets_by_cid[cid][actor], effort, args.timeout, mdl,
-                            None, api_config=api_config,
-                        )
-                    tasks[fut] = (kind_t, cid, actor, ppath)
-            if errors:
-                summary_err = ' / '.join(f'{k}:{c}:{a}: {ex}' for k, c, a, _, ex in errors)
+                        all_decisions.setdefault(cid, {})[actor] = val
+                    remaining.pop(key, None)
+                last_errors = err_map
+                if not remaining or attempt >= max_shift_retries or any(isinstance(ex, FatalAPIError) for ex in err_map.values()):
+                    break
+                time.sleep(min(10.0, float(2 ** attempt)))
+            if remaining:
+                summary_err = ' / '.join(f'{k[0]}:{k[1]}:{k[2]}: {last_errors.get(k)}' for k in remaining)
                 raise RuntimeError('Incomplete portfolio shift; resume with same command. ' + summary_err[:800])
 
             # Execute all active contract windows deterministically, then HQ, then corporate ERP sync, then settle.
@@ -872,6 +967,7 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
                     active_contracts=len(active_cids),
                     active_agents=sum(len(packets_by_cid[c]) for c in active_cids) + len(hq_decisions),
                     events=total_ev,
+                    hedges=shift_hedges,
                     corp_holds={s: (v['source_contract'] if v else None) for s, v in pf.corp_vendor_holds.items()},
                     elapsed_s=round(time.monotonic() - t_start, 1),
                 )), flush=True)
@@ -1150,6 +1246,8 @@ def build_parser():
     p.add_argument('--m', type=int, default=4, help='Distinct functional seats per contract per firm (default: 4; N = K * m).')
     p.add_argument('--rounds', type=int, default=12)
     p.add_argument('--adaptive', action='store_true', help='Adaptive horizon: fix early=4, aux=9, expand max rounds to 24, and stop settled/stagnant contracts automatically.')
+    p.add_argument('--fast', action='store_true', help='Maximum-speed preset: enables --adaptive, --hedge-after 25, --idle-timeout 35, and --timeout 90.')
+    p.add_argument('--hedge-after', type=float, help='Seconds after which tail stragglers (>=85% shift done) trigger a speculative hedged duplicate request (default: 25, 0 to disable).')
     p.add_argument('--early-cutoff', type=int, help='Override early deadline shift (default: rounds // 3; 4 in --adaptive).')
     p.add_argument('--aux-cutoff', type=int, help='Override secondary deadline shift (default: 3*rounds // 4; 9 in --adaptive).')
     p.add_argument('--stagnation-window', type=int, default=0, help='Stop an unsettled contract after this many consecutive non-substantive shifts past aux cutoff (default: 3 in --adaptive).')
