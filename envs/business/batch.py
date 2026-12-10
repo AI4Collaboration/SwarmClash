@@ -18,7 +18,7 @@ try:
 except ImportError:  # Windows
     resource = None
 
-DEFAULT_AUTO_MAX_CONCURRENCY = 192
+DEFAULT_AUTO_MAX_CONCURRENCY = 256
 STATE_FLUSH_INTERVAL_S = 2.0
 
 
@@ -1220,9 +1220,9 @@ def build_batch_parser():
     p.add_argument('--max-concurrency', type=int, default=0, help='Global cap on simultaneous in-flight API requests across all runs (0 = FD-safe auto up to 96 with shared 429 cooldown).')
     p.add_argument('--timeout', type=int, default=180, help='Hard wall-clock timeout in seconds per HTTP request (default: 180).')
     p.add_argument('--idle-timeout', type=int, default=DEFAULT_IDLE_TIMEOUT, help=f'Max seconds with zero incoming SSE/socket bytes before aborting a stalled connection (default: {DEFAULT_IDLE_TIMEOUT}).')
-    p.add_argument('--max-retries', type=int, default=4, help='Max HTTP retries per actor request (default: 4).')
+    p.add_argument('--max-retries', type=int, default=6, help='Max HTTP retries per actor request (default: 6).')
     p.add_argument('--shift-retries', type=int, help='Max automatic shift-level retries per incomplete shift (default: min(3, max_retries)).')
-    p.add_argument('--job-retries', type=int, default=3, help='Max automatic job-level resume retries on transient failure (default: 3).')
+    p.add_argument('--job-retries', type=int, default=5, help='Max automatic job-level resume retries on transient failure (default: 5).')
     p.add_argument('--max-cost-usd', type=float, help='Stop launching new runs once cumulative provider-reported cost reaches this USD cap.')
     p.add_argument('--dry-run', action='store_true', help='Print the planned job matrix without making any API calls.')
     p.add_argument('--summarize-only', action='store_true', help='Only scan --out-dir and regenerate summary.json and summary.csv.')

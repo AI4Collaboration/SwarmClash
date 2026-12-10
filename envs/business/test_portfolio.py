@@ -374,6 +374,48 @@ class PortfolioTests(unittest.TestCase):
         ]))
         self.assertTrue(has_progress_events([{'kind': 'message'}, {'kind': 'tender'}]))
 
+    def test_one_command_suite_presets_and_seat_budget(self):
+        from portfolio import _SeatBudget, build_suite_jobs, build_parser, run_portfolio_manifest
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        # 1. Verify core (4/model), scale (8/model), and full (12/model + bidirectional pairs) presets.
+        c1 = build_suite_jobs('core', ['vendor/model-a'])
+        self.assertEqual(len(c1), 4)
+        self.assertTrue(all(j['fast'] and j['effort'] == 'none' for j in c1))
+
+        s2 = build_suite_jobs('scale', ['vendor/model-a', 'vendor/model-b'])
+        self.assertEqual(len(s2), 16)  # 2 models x (4 core + 4 scale)
+
+        f2 = build_suite_jobs('full', ['vendor/model-a', 'vendor/model-b'])
+        # 2 models x (4 core + 4 scale + 4 multi-seed) + 2 bidirectional cross-model = 26 portfolios
+        self.assertEqual(len(f2), 26)
+        self.assertEqual(sum(1 for j in f2 if 'team_a_model' in j), 2)
+
+        # 2. Verify --suite --dry-run CLI plans cleanly without requiring any API key!
+        with tempfile.TemporaryDirectory() as tmp:
+            args = build_parser().parse_args([
+                tmp, '--suite', 'full', '--models', 'm/one', 'm/two', '--dry-run',
+            ])
+            buf = StringIO()
+            with redirect_stdout(buf):
+                plan = run_portfolio_manifest(args, entries_override=f2)
+            self.assertEqual(plan['total_portfolios'], 26)
+            self.assertGreaterEqual(plan['max_concurrency'], 16)
+            self.assertTrue((Path(tmp) / 'suite_manifest.json').exists())
+
+        # 3. Verify SeatBudget dynamic admission and release.
+        sb = _SeatBudget(256)
+        g1 = sb.acquire(128)
+        g2 = sb.acquire(128)
+        self.assertEqual((g1, g2, sb.used), (128, 128, 256))
+        sb.release(g1)
+        g3 = sb.acquire(32)
+        self.assertEqual((g3, sb.used), (32, 160))
+        sb.release(g2)
+        sb.release(g3)
+        self.assertEqual(sb.used, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

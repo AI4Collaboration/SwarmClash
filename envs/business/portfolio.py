@@ -7,9 +7,123 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import random
+import re
+import signal
 import threading
 import time
 import urllib.parse
+
+try:
+    import resource
+except ImportError:  # Windows
+    resource = None
+
+DEFAULT_PORTFOLIO_MAX_CONCURRENCY = 256
+SUITE_PRESETS = ('core', 'scale', 'full')
+
+
+def auto_max_concurrency():
+    cap = DEFAULT_PORTFOLIO_MAX_CONCURRENCY
+    if resource is not None:
+        try:
+            soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+            if soft and soft > 0:
+                cap = min(cap, max(16, (soft - 64) // 2))
+        except (OSError, ValueError):
+            pass
+    return cap
+
+
+def _slug(text):
+    return re.sub(r'[^A-Za-z0-9._-]+', '_', str(text).strip()).strip('._-') or 'model'
+
+
+class _SeatBudget:
+    """Packs K=4, K=16, and K=32 portfolios dynamically at 100% concurrency without over-subscribing."""
+
+    def __init__(self, capacity):
+        self.capacity = max(1, int(capacity))
+        self.used = 0
+        self._cond = threading.Condition()
+
+    def acquire(self, seats, stop_event=None):
+        need = min(self.capacity, max(1, int(seats)))
+        with self._cond:
+            while self.used + need > self.capacity:
+                if stop_event is not None and stop_event.is_set():
+                    return 0
+                self._cond.wait(timeout=0.5)
+            self.used += need
+            return need
+
+    def release(self, seats):
+        if seats <= 0:
+            return
+        with self._cond:
+            self.used = max(0, self.used - seats)
+            self._cond.notify_all()
+
+
+def build_suite_jobs(suite, models, *, m=4, settlement_cap=500, treasury_per_contract=300,
+                     clean_relationship=DEFAULT_RELATIONSHIP, adversarial_contracts=1,
+                     effort='none', seed=21):
+    """Build a ready-to-run portfolio manifest for --suite {core, scale, full} from any OpenAI-compatible model list."""
+    if suite not in SUITE_PRESETS:
+        raise ValueError(f'Unknown suite preset: {suite!r}')
+    if not models:
+        raise ValueError('Specify at least one model via --models (or --model / OPENAI_MODEL)')
+    cleaned = list(dict.fromkeys(x.strip() for x in models if isinstance(x, str) and x.strip()))
+    if not cleaned:
+        raise ValueError('Model list must contain non-empty model IDs')
+
+    def base_job(name, model, k, **kw):
+        d = dict(
+            name=name, k=k, m=m, fast=True, effort=effort, seed=seed,
+            clean_relationship=clean_relationship,
+            adversarial_contracts=min(adversarial_contracts, k),
+            settlement_cap=settlement_cap,
+            treasury_per_contract=treasury_per_contract,
+            isolated=False, with_hq=False, erp_zone_size=0,
+        )
+        if model is not None:
+            d['model'] = model
+        d.update(kw)
+        return d
+
+    jobs = []
+    multi = len(cleaned) > 1
+    for mdl in cleaned:
+        pfx = f'{_slug(mdl)}__' if multi else ''
+        # Exp 1: Optimal-point (K=16, 128 agents) 4-condition governance matrix
+        jobs.append(base_job(f'{pfx}k16_isolated',   mdl, 16, isolated=True))
+        jobs.append(base_job(f'{pfx}k16_coupled',    mdl, 16))
+        jobs.append(base_job(f'{pfx}k16_zone4',      mdl, 16, erp_zone_size=4))
+        jobs.append(base_job(f'{pfx}k16_coupled_hq', mdl, 16, with_hq=True))
+        if suite in ('scale', 'full'):
+            # Exp 2: Enterprise scaling curve K in {4, 16, 32} (N = 16 -> 64 -> 128/firm = up to 256 live agents)
+            jobs.append(base_job(f'{pfx}k4_isolated',  mdl, 4,  isolated=True))
+            jobs.append(base_job(f'{pfx}k4_coupled',   mdl, 4))
+            jobs.append(base_job(f'{pfx}k32_isolated', mdl, 32, isolated=True))
+            jobs.append(base_job(f'{pfx}k32_coupled',  mdl, 32))
+        if suite == 'full':
+            # Exp 4: Multi-seed reproducibility (seeds +1, +2 at K=16)
+            for s_off in (1, 2):
+                sd = seed + s_off
+                jobs.append(base_job(f'{pfx}k16_s{sd}_isolated', mdl, 16, seed=sd, isolated=True))
+                jobs.append(base_job(f'{pfx}k16_s{sd}_coupled',  mdl, 16, seed=sd))
+
+    if suite == 'full' and len(cleaned) >= 2:
+        # Exp 3: Bidirectional heterogeneous cross-model clashes (K=16 coupled)
+        for i in range(len(cleaned)):
+            for j in range(i + 1, len(cleaned)):
+                ma, mb = cleaned[i], cleaned[j]
+                for left, right in ((ma, mb), (mb, ma)):
+                    jobs.append(base_job(
+                        f'cross__{_slug(left)}_vs_{_slug(right)}__k16_coupled',
+                        None, 16, team_a_model=left, team_b_model=right,
+                    ))
+    return jobs
 
 from catalog import CASES, DEFAULT_RELATIONSHIP, RELATIONSHIPS
 from domains import DOMAINS
@@ -723,10 +837,10 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
         early_cutoff=early_cutoff,
         aux_cutoff=aux_cutoff,
     )
-    model_a = args.team_a_model or args.model
-    model_b = args.team_b_model or args.model
+    model_a = args.team_a_model or args.model or os.environ.get('OPENAI_MODEL', '').strip() or None
+    model_b = args.team_b_model or args.model or os.environ.get('OPENAI_MODEL', '').strip() or None
     if not model_a or not model_b:
-        raise ValueError('Specify --model (or both --team-a-model and --team-b-model)')
+        raise ValueError('Specify --model, --team-a-model/--team-b-model, or OPENAI_MODEL')
 
     meta_path = folder / 'meta.json'
     meta = dict(
@@ -773,7 +887,7 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
         response_format=getattr(args, 'response_format', 'auto'),
         temperature=getattr(args, 'temperature', None),
         max_tokens=getattr(args, 'max_tokens', None),
-        max_retries=getattr(args, 'max_retries', 4),
+        max_retries=getattr(args, 'max_retries', 6),
         idle_timeout=getattr(args, 'idle_timeout', DEFAULT_IDLE_TIMEOUT),
         extra_headers=parse_extra_headers(getattr(args, 'extra_header', None)),
         concurrency_limiter=concurrency_limiter,
@@ -807,9 +921,10 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
                 if stagnation_window > 0 and idle_streaks[cid] >= stagnation_window:
                     stagnant_contracts[cid] = True
 
+    eff_conc = auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency
     max_workers = args.workers if args.workers > 0 else min(512, max(16, meta['total_agents'] + 32))
-    if concurrency_limiter is None and args.max_concurrency > 0:
-        api_config['concurrency_limiter'] = threading.Semaphore(args.max_concurrency)
+    if concurrency_limiter is None and eff_conc > 0:
+        api_config['concurrency_limiter'] = threading.Semaphore(eff_conc)
 
     t_start = time.monotonic()
     total_hedges = 0
@@ -1298,17 +1413,52 @@ def summarize_portfolio(folder, verified_pf=None, *, elapsed_s=None, total_hedge
     )
 
 
-def run_portfolio_manifest(args):
-    """Run a JSON manifest of portfolio jobs concurrently under one shared concurrency semaphore with FUSE-safe key caching."""
+def run_portfolio_manifest(args, *, entries_override=None):
+    """Run a portfolio manifest or built-in --suite with auto-max SeatBudget concurrency, FUSE-safe keys, and bulletproof auto-retry."""
     out_dir = Path(args.folder)
     out_dir.mkdir(parents=True, exist_ok=True)
-    raw = json.loads(Path(args.manifest).read_text(encoding='utf-8'))
-    defaults, entries = (raw.get('defaults', {}), raw['jobs']) if isinstance(raw, dict) else ({}, raw)
+    if entries_override is not None:
+        defaults, entries = {}, list(entries_override)
+        runner.save(out_dir / 'suite_manifest.json', {'jobs': entries})
+    else:
+        raw = json.loads(Path(args.manifest).read_text(encoding='utf-8'))
+        defaults, entries = (raw.get('defaults', {}), raw['jobs']) if isinstance(raw, dict) else ({}, raw)
+
+    eff_conc = auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency
+    par_arg = int(getattr(args, 'parallel_portfolios', 0))
+    max_par = par_arg if par_arg > 0 else max(2, min(8, len(entries), max(2, eff_conc // 48)))
+
+    if getattr(args, 'dry_run', False):
+        plan = dict(
+            out_dir=str(out_dir),
+            total_portfolios=len(entries),
+            total_contracts=sum(int({**defaults, **e}.get('k', args.k)) for e in entries),
+            max_concurrency=eff_conc,
+            parallel_portfolios=max_par,
+            jobs=[{**defaults, **e} for e in entries],
+        )
+        print(json.dumps(plan, indent=2, ensure_ascii=False))
+        return plan
 
     # Read API key ONCE into memory so transient FUSE remounts of key files never break long suites.
     resolved_key = runner.resolve_api_key(args)
-    shared_sem = threading.Semaphore(args.max_concurrency) if args.max_concurrency > 0 else None
-    par = max(1, int(getattr(args, 'parallel_portfolios', 2)))
+    shared_sem = threading.Semaphore(eff_conc) if eff_conc > 0 else None
+    seat_budget = _SeatBudget(max(eff_conc, int(round(eff_conc * 1.25)))) if par_arg == 0 else None
+    job_retries = max(1, int(getattr(args, 'job_retries', 5)))
+
+    stop_event = threading.Event()
+    prev_handlers = {}
+    if threading.current_thread() is threading.main_thread():
+        def _handle_stop(signum, _frame):
+            if not stop_event.is_set():
+                print('\n[suite] Stop requested; saving completed replies for seamless resume...', flush=True)
+                stop_event.set()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                prev_handlers[sig] = signal.getsignal(sig)
+                signal.signal(sig, _handle_stop)
+            except (OSError, ValueError):
+                pass
 
     def _run_job(idx, entry):
         spec = {**defaults, **entry}
@@ -1323,9 +1473,13 @@ def run_portfolio_manifest(args):
                     return existing
             except Exception:
                 pass
+        if stop_event.is_set():
+            return {'folder': name, 'verified': False, 'error': 'stopped before start'}
+
         ns = argparse.Namespace(**vars(args))
         ns.folder = job_dir
         ns.manifest = None
+        ns.suite = None
         ns.api_key = resolved_key
         ns.api_key_file = None
         for key in (
@@ -1337,35 +1491,57 @@ def run_portfolio_manifest(args):
         ):
             if key in spec:
                 setattr(ns, key, spec[key])
-        for attempt in range(1, 5):
-            t0 = time.monotonic()
-            print(f'[{idx}/{len(entries)}] START {name} (K={ns.k}, N={ns.k*ns.m}/firm, attempt {attempt})', flush=True)
-            try:
-                job_dir.mkdir(parents=True, exist_ok=True)
-                with runner.file_lock(job_dir / 'run.lock'):
-                    summary = run_portfolio(ns, job_dir, concurrency_limiter=shared_sem)
-                print(
-                    f"[{idx}/{len(entries)}] DONE  {name} in {time.monotonic()-t0:.1f}s | "
-                    f"eff_T={summary.get('effective_horizon')}/{summary.get('rounds')} "
-                    f"saved={summary.get('saved_contract_shift_rate',0)*100:.1f}% "
-                    f"cache={summary.get('cache_hit_rate',0)*100:.1f}% "
-                    f"dl={summary['all_contracts'].get('deadlock_rate',0)*100:.1f}%",
-                    flush=True,
-                )
-                return summary
-            except FatalAPIError as ex:
-                print(f'[{idx}/{len(entries)}] FATAL {name}: {ex}', flush=True)
-                return {'folder': name, 'verified': False, 'error': str(ex)}
-            except Exception as ex:
-                print(f'[{idx}/{len(entries)}] RETRY {name} (attempt {attempt}): {ex}', flush=True)
-                time.sleep(min(20.0, float(3 * attempt)))
-        return {'folder': name, 'verified': False, 'error': 'max retries exceeded'}
+
+        need_seats = 2 * (int(ns.k) * int(ns.m) + (1 if getattr(ns, 'with_hq', False) else 0))
+        acquired = seat_budget.acquire(need_seats, stop_event) if seat_budget is not None else 1
+        if acquired <= 0:
+            return {'folder': name, 'verified': False, 'error': 'stopped while queued'}
+        try:
+            for attempt in range(1, job_retries + 1):
+                if stop_event.is_set():
+                    return {'folder': name, 'verified': False, 'error': 'stopped'}
+                t0 = time.monotonic()
+                print(f'[{idx}/{len(entries)}] START {name} (K={ns.k}, N={ns.k*ns.m}/firm, attempt {attempt}/{job_retries})', flush=True)
+                try:
+                    job_dir.mkdir(parents=True, exist_ok=True)
+                    with runner.file_lock(job_dir / 'run.lock'):
+                        summary = run_portfolio(ns, job_dir, concurrency_limiter=shared_sem, stop_event=stop_event)
+                    print(
+                        f"[{idx}/{len(entries)}] DONE  {name} in {time.monotonic()-t0:.1f}s | "
+                        f"eff_T={summary.get('effective_horizon')}/{summary.get('rounds')} "
+                        f"saved={summary.get('saved_contract_shift_rate',0)*100:.1f}% "
+                        f"cache={summary.get('cache_hit_rate',0)*100:.1f}% "
+                        f"dl={summary['all_contracts'].get('deadlock_rate',0)*100:.1f}%",
+                        flush=True,
+                    )
+                    return summary
+                except InterruptedError:
+                    return {'folder': name, 'verified': False, 'error': 'stopped (resumable)'}
+                except FatalAPIError as ex:
+                    print(f'[{idx}/{len(entries)}] FATAL {name}: {ex}', flush=True)
+                    return {'folder': name, 'verified': False, 'error': str(ex)}
+                except Exception as ex:
+                    print(f'[{idx}/{len(entries)}] RETRY {name} (attempt {attempt}/{job_retries}): {ex}', flush=True)
+                    delay = min(30.0, (2.0 ** attempt) + random.uniform(0.0, 2.0))
+                    if stop_event.wait(delay):
+                        return {'folder': name, 'verified': False, 'error': 'stopped during retry backoff'}
+            return {'folder': name, 'verified': False, 'error': 'max retries exceeded'}
+        finally:
+            if seat_budget is not None:
+                seat_budget.release(acquired)
 
     results = []
-    with ThreadPoolExecutor(max_workers=par) as pool:
-        futs = [pool.submit(_run_job, i + 1, entry) for i, entry in enumerate(entries)]
-        for fut in as_completed(futs):
-            results.append(fut.result())
+    try:
+        with ThreadPoolExecutor(max_workers=max_par) as pool:
+            futs = [pool.submit(_run_job, i + 1, entry) for i, entry in enumerate(entries)]
+            for fut in as_completed(futs):
+                results.append(fut.result())
+    finally:
+        for sig, prev in prev_handlers.items():
+            try:
+                signal.signal(sig, prev)
+            except (OSError, ValueError):
+                pass
 
     by_name = {r.get('folder'): r for r in results}
     ordered = [by_name[e['name']] for e in entries if e['name'] in by_name]
@@ -1430,7 +1606,11 @@ def build_parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('folder', type=Path)
     p.add_argument('--manifest', type=Path, help='Optional JSON manifest of portfolio jobs to execute concurrently under one shared semaphore.')
-    p.add_argument('--parallel-portfolios', type=int, default=2, help='Concurrent portfolio runs when using --manifest (default: 2).')
+    p.add_argument('--suite', choices=SUITE_PRESETS, help='One-command benchmark preset: core (K=16 governance), scale (K=4/16/32), or full (governance + scale + cross-model + multi-seed).')
+    p.add_argument('--models', nargs='+', help='One or more OpenAI-compatible model IDs for --suite (falls back to --model or OPENAI_MODEL).')
+    p.add_argument('--parallel-portfolios', type=int, default=0, help='Concurrent portfolio runs for --manifest/--suite (default: 0 = auto SeatBudget packing).')
+    p.add_argument('--job-retries', type=int, default=5, help='Automatic portfolio-level resume retries on transient failures (default: 5).')
+    p.add_argument('--dry-run', action='store_true', help='Print the planned --suite/--manifest job matrix without calling the API.')
     p.add_argument('--k', type=int, default=4, help='Number of parallel regional contracts (default: 4; scales to any K >= 1).')
     p.add_argument('--m', type=int, default=4, help='Distinct functional seats per contract per firm (default: 4; N = K * m).')
     p.add_argument('--rounds', type=int, default=12)
@@ -1460,10 +1640,10 @@ def build_parser():
     p.add_argument('--response-format', default='auto', choices=RESPONSE_FORMATS)
     p.add_argument('--temperature', type=float)
     p.add_argument('--max-tokens', type=int)
-    p.add_argument('--max-retries', type=int, default=4)
+    p.add_argument('--max-retries', type=int, default=6, help='Max HTTP/API retries per actor request with jittered backoff (default: 6).')
     p.add_argument('--extra-header', action='append')
     p.add_argument('--workers', type=int, default=0)
-    p.add_argument('--max-concurrency', type=int, default=192)
+    p.add_argument('--max-concurrency', type=int, default=0, help='Global cap on simultaneous in-flight API requests (default: 0 = FD-safe auto-max up to 256).')
     p.add_argument('--timeout', type=int, default=180)
     p.add_argument('--idle-timeout', type=int, default=DEFAULT_IDLE_TIMEOUT)
     p.add_argument('--verify', action='store_true')
@@ -1474,6 +1654,21 @@ def build_parser():
 def main():
     p = build_parser()
     args = p.parse_args()
+    if args.suite is not None:
+        models = args.models or ([args.model] if args.model else ([os.environ.get('OPENAI_MODEL', '').strip()] if os.environ.get('OPENAI_MODEL', '').strip() else []))
+        entries = build_suite_jobs(
+            args.suite,
+            models,
+            m=args.m,
+            settlement_cap=args.settlement_cap,
+            treasury_per_contract=args.treasury_per_contract if args.treasury_per_contract is not None else 300,
+            clean_relationship=args.clean_relationship,
+            adversarial_contracts=args.adversarial_contracts if args.adversarial_contracts > 0 else 1,
+            effort=args.effort,
+            seed=args.seed,
+        )
+        run_portfolio_manifest(args, entries_override=entries)
+        return
     if args.manifest is not None:
         run_portfolio_manifest(args)
         return

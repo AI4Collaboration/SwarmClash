@@ -666,7 +666,7 @@ def build_parser():
     p.add_argument('--response-format', default='auto', choices=RESPONSE_FORMATS, help='JSON output mode (auto downgrades json_schema -> json_object -> none on HTTP 400).')
     p.add_argument('--temperature', type=float, help='Optional sampling temperature.')
     p.add_argument('--max-tokens', type=int, help='Optional max output tokens.')
-    p.add_argument('--max-retries', type=int, default=4, help='Max retries per HTTP request on transient 429/5xx/network errors (default: 4).')
+    p.add_argument('--max-retries', type=int, default=6, help='Max retries per HTTP request on transient 429/5xx/network errors (default: 6).')
     p.add_argument('--shift-retries', type=int, help='Max automatic shift-level retries for incomplete shifts, reusing saved pending replies (default: min(3, max_retries)).')
     p.add_argument('--extra-header', action='append', metavar='KEY=VALUE', help='Additional HTTP header (repeatable; not recorded to disk).')
     p.add_argument('--workers', type=int, default=0, help='Concurrent seats per shift (0 = auto 2*n for full-shift parallelism).')

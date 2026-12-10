@@ -683,7 +683,7 @@ def invoke_chat_completion(
     response_format='auto',
     temperature=None,
     max_tokens=None,
-    max_retries=4,
+    max_retries=6,
     extra_headers=None,
     concurrency_limiter=None,
     stop_event=None,
