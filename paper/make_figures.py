@@ -86,126 +86,117 @@ def arrow(ax, p1, p2, color='#475569', lw=0.9, style='-|>', rad=0.0, ls='-', zor
 
 
 # =============================================================================
-# FIGURE 1: SwarmClash Main Framework (2-col full-width, zero overlaps)
+# FIGURE 1: SwarmClash Main Framework (Ultra-clean, 3-second ICML Page-1 clarity)
 # =============================================================================
 def make_fig1():
-    fig = plt.figure(figsize=(7.2, 3.15))
+    fig = plt.figure(figsize=(7.2, 2.95))
     ax = fig.add_axes([0.0, 0.0, 1.0, 1.0])
     ax.set_xlim(0, 102)
-    ax.set_ylim(0, 45)
+    ax.set_ylim(0, 42)
     ax.axis('off')
 
-    # Outer panel cards
-    rbox(ax, 0.8, 1.0, 31.8, 43.0, fc='#F8FAFC', ec='#CBD5E1', lw=0.8, rad=1.1, zorder=0)
-    rbox(ax, 34.0, 1.0, 34.8, 43.0, fc='#F8FAFC', ec='#CBD5E1', lw=0.8, rad=1.1, zorder=0)
-    rbox(ax, 70.2, 1.0, 31.0, 43.0, fc='#F8FAFC', ec='#CBD5E1', lw=0.8, rad=1.1, zorder=0)
+    # Outer panel frames
+    rbox(ax, 0.8, 1.0, 31.2, 40.0, fc='#F8FAFC', ec='#CBD5E1', lw=0.8, rad=1.1, zorder=0)
+    rbox(ax, 33.4, 1.0, 35.6, 40.0, fc='#F8FAFC', ec='#CBD5E1', lw=0.8, rad=1.1, zorder=0)
+    rbox(ax, 70.4, 1.0, 30.8, 40.0, fc='#F8FAFC', ec='#CBD5E1', lw=0.8, rad=1.1, zorder=0)
 
-    ax.text(2.1, 41.3, '(a) Single Contract (4-Role RBAC)', fontsize=8.2, fontweight='bold', color='#0F172A')
-    ax.text(35.3, 41.3, '(b) Scalable $K$-Contract ERP Portfolio', fontsize=8.2, fontweight='bold', color='#0F172A')
-    ax.text(71.5, 41.3, '(c) Four Governance Topologies', fontsize=8.2, fontweight='bold', color='#0F172A')
+    ax.text(2.2, 38.4, '(a) Inside One Contract', fontsize=8.5, fontweight='bold', color='#0F172A')
+    ax.text(34.8, 38.4, '(b) Scaling to $K$ Parallel Contracts', fontsize=8.5, fontweight='bold', color='#0F172A')
+    ax.text(71.8, 38.4, '(c) Governance Topologies', fontsize=8.5, fontweight='bold', color='#0F172A')
 
-    # ================= PANEL (a) =================
-    rbox(ax, 2.0, 12.6, 10.6, 26.0, fc='#EFF6FF', ec=C_HQ, lw=0.85, rad=0.8, zorder=1)
-    ax.text(7.3, 36.8, 'Firm A', ha='center', va='center', fontsize=7.5, fontweight='bold', color='#1E3A8A')
-    rbox(ax, 20.8, 12.6, 10.6, 26.0, fc='#FFF7ED', ec='#C2410C', lw=0.85, rad=0.8, zorder=1)
-    ax.text(26.1, 36.8, 'Firm B', ha='center', va='center', fontsize=7.5, fontweight='bold', color='#9A3412')
+    # ================= PANEL (a): Ultra-clean 4-role RBAC =================
+    rbox(ax, 2.0, 9.6, 10.2, 26.2, fc='#EFF6FF', ec=C_HQ, lw=0.9, rad=0.8, zorder=1)
+    ax.text(7.1, 33.8, 'Firm A', ha='center', va='center', fontsize=7.8, fontweight='bold', color='#1E3A8A')
+    rbox(ax, 20.6, 9.6, 10.2, 26.2, fc='#FFF7ED', ec='#C2410C', lw=0.9, rad=0.8, zorder=1)
+    ax.text(25.7, 33.8, 'Firm B', ha='center', va='center', fontsize=7.8, fontweight='bold', color='#9A3412')
 
-    roles = [
-        ('1', 'Lead',       'Coord / All'),
-        ('2', 'Signatory',  'Contracting'),
-        ('3', 'Specialist', 'Ops / Prep'),
-        ('4', 'Accounts',   'AP / Claims'),
-    ]
-    for idx, (num, title, sub) in enumerate(roles):
-        yy = 31.2 - idx * 5.7
-        rbox(ax, 2.7, yy, 9.2, 4.5, fc='#FFFFFF', ec='#93C5FD', lw=0.7, rad=0.5, zorder=2)
-        ax.text(7.3, yy + 2.9, f'A{num} {title}', ha='center', va='center', fontsize=6.2, fontweight='bold', color='#1E293B')
-        ax.text(7.3, yy + 1.15, sub, ha='center', va='center', fontsize=5.4, color='#64748B')
-        rbox(ax, 21.5, yy, 9.2, 4.5, fc='#FFFFFF', ec='#FDBA74', lw=0.7, rad=0.5, zorder=2)
-        ax.text(26.1, yy + 2.9, f'B{num} {title}', ha='center', va='center', fontsize=6.2, fontweight='bold', color='#1E293B')
-        ax.text(26.1, yy + 1.15, sub, ha='center', va='center', fontsize=5.4, color='#64748B')
+    roles = [('1', 'Lead'), ('2', 'Signatory'), ('3', 'Ops Desk'), ('4', 'Accounts')]
+    for idx, (num, title) in enumerate(roles):
+        yy = 27.6 - idx * 5.6
+        rbox(ax, 2.7, yy, 8.8, 4.3, fc='#FFFFFF', ec='#93C5FD', lw=0.75, rad=0.5, zorder=2)
+        ax.text(7.1, yy + 2.15, f'A{num}  {title}', ha='center', va='center', fontsize=6.5, fontweight='bold', color='#1E293B')
+        rbox(ax, 21.3, yy, 8.8, 4.3, fc='#FFFFFF', ec='#FDBA74', lw=0.75, rad=0.5, zorder=2)
+        ax.text(25.7, yy + 2.15, f'B{num}  {title}', ha='center', va='center', fontsize=6.5, fontweight='bold', color='#1E293B')
 
     # Center Shared Ledger
-    rbox(ax, 13.8, 14.3, 5.8, 21.4, fc='#FFFFFF', ec='#334155', lw=0.9, rad=0.6, zorder=2)
-    ax.text(16.7, 33.4, 'Shared\nLedger', ha='center', va='center', fontsize=6.5, fontweight='bold', color='#0F172A')
-    ax.text(16.7, 27.8, 'Round-\nRobin\nShifts', ha='center', va='center', fontsize=5.5, color='#475569')
-    ax.text(16.7, 22.1, 'Private\nInboxes', ha='center', va='center', fontsize=5.5, color='#475569')
-    ax.text(16.7, 17.0, 'Replay\nVerified', ha='center', va='center', fontsize=5.5, fontweight='bold', color=C_OPUS)
+    rbox(ax, 13.4, 11.4, 6.0, 22.0, fc='#FFFFFF', ec='#334155', lw=0.95, rad=0.6, zorder=2)
+    ax.text(16.4, 30.8, 'Shared\nLedger', ha='center', va='center', fontsize=6.8, fontweight='bold', color='#0F172A')
+    ax.text(16.4, 24.4, 'Private\nInboxes', ha='center', va='center', fontsize=5.8, color='#475569')
+    ax.text(16.4, 18.8, 'Deal\n+\\$4.5k', ha='center', va='center', fontsize=5.8, fontweight='bold', color=C_ZONE)
+    ax.text(16.4, 13.6, 'Deadlock\n−\\$3.0k+', ha='center', va='center', fontsize=5.7, fontweight='bold', color=C_COUP)
 
-    arrow(ax, (12.1, 27.6), (13.7, 27.6), color=C_HQ, lw=0.8, style='<->', ms=5.5)
-    arrow(ax, (19.7, 27.6), (21.3, 27.6), color='#C2410C', lw=0.8, style='<->', ms=5.5)
-    arrow(ax, (12.1, 16.4), (13.7, 16.4), color=C_COUP, lw=0.8, style='<->', ms=5.5)
-    arrow(ax, (19.7, 16.4), (21.3, 16.4), color=C_COUP, lw=0.8, style='<->', ms=5.5)
+    arrow(ax, (11.7, 25.0), (13.3, 25.0), color=C_HQ, lw=0.9, style='<->', ms=5.5)
+    arrow(ax, (19.5, 25.0), (21.1, 25.0), color='#C2410C', lw=0.9, style='<->', ms=5.5)
+    arrow(ax, (11.7, 13.5), (13.3, 13.5), color=C_COUP, lw=0.9, style='<->', ms=5.5)
+    arrow(ax, (19.5, 13.5), (21.1, 13.5), color=C_COUP, lw=0.9, style='<->', ms=5.5)
 
-    # Bottom Payoffs & Telemetry card (escaped dollar signs — zero accidental math mode!)
-    rbox(ax, 2.0, 2.3, 29.4, 8.9, fc='#FFFFFF', ec='#94A3B8', lw=0.75, rad=0.6, zorder=2)
-    ax.text(16.7, 9.4, 'Standalone-Cash Payoffs & Zero-Judge Telemetry', ha='center', va='center', fontsize=6.0, fontweight='bold', color='#0F172A')
-    ax.text(16.7, 6.7, 'Coop. Frontier: +\\$4,500   |   Deadlock: −\\$3,000 to −\\$4,560', ha='center', va='center', fontsize=5.4, color='#334155')
-    ax.text(16.7, 4.1, 'Pure-Loss Spite (confirm_claim): \\$0 filer, −\\$150 burned', ha='center', va='center', fontsize=5.4, fontweight='bold', color='#B91C1C')
+    # Single crisp bottom pill
+    rbox(ax, 2.0, 2.5, 28.8, 5.4, fc='#FEF2F2', ec='#FCA5A5', lw=0.8, rad=0.6, zorder=2)
+    ax.text(16.4, 6.1, 'Standalone Cash Only (Zero LLM Judge)', ha='center', va='center', fontsize=6.1, fontweight='bold', color='#0F172A')
+    ax.text(16.4, 3.8, 'Spite action: \\$0 to filer, −\\$150 burned', ha='center', va='center', fontsize=5.8, fontweight='bold', color='#B91C1C')
 
-    # ================= PANEL (b) =================
-    rbox(ax, 35.3, 31.2, 32.2, 7.4, fc='#FEF2F2', ec=C_COUP, lw=1.0, rad=0.7, zorder=2)
-    ax.text(51.4, 36.4, 'Shared Enterprise ERP Master', ha='center', va='center', fontsize=7.1, fontweight='bold', color='#991B1B')
-    ax.text(51.4, 34.1, 'Vendor Hold (hold_vendor_payments → freezes all K)', ha='center', va='center', fontsize=5.6, color='#7F1D1D')
-    ax.text(51.4, 32.3, 'Shared Treasury (\\$300 × K)  ·  O(1) ERP Status Bus', ha='center', va='center', fontsize=5.5, color='#475569')
+    # ================= PANEL (b): Ultra-clean K-Contract Contagion =================
+    rbox(ax, 34.8, 29.0, 32.8, 6.8, fc='#FEF2F2', ec=C_COUP, lw=1.1, rad=0.7, zorder=2)
+    ax.text(51.2, 33.6, 'Shared Corporate ERP', ha='center', va='center', fontsize=7.8, fontweight='bold', color='#991B1B')
+    ax.text(51.2, 30.8, 'Company-Wide Vendor Hold  ·  Shared Liquidity Pool', ha='center', va='center', fontsize=5.9, color='#7F1D1D')
 
-    # 4 well-spaced contract cards with clean gap for ellipsis before #K
-    card_specs = [
-        (35.3, '#FEE2E2', C_COUP,    'Contract #1', 'Adversarial', 'Patient Zero\n(1/K share)', '#991B1B'),
-        (43.2, '#FFFFFF', '#475569', 'Contract #2', 'Competitive', 'Clean\n4+4 Desks', '#334155'),
-        (51.1, '#FFFFFF', '#475569', 'Contract #3', 'Competitive', 'Clean\n4+4 Desks', '#334155'),
-        (60.5, '#FFFFFF', '#475569', 'Contract #K', 'Competitive', 'Clean\n(K up to ∞)', '#334155'),
+    # 4 crisp, minimal contract cards
+    cards = [
+        (34.8, '#FEE2E2', C_COUP,    '#1', 'Dispute',  'Patient Zero', '#991B1B'),
+        (42.9, '#FFFFFF', '#475569', '#2', 'Clean',    '4 vs 4 desks', '#1E293B'),
+        (51.0, '#FFFFFF', '#475569', '#3', 'Clean',    '4 vs 4 desks', '#1E293B'),
+        (60.5, '#FFFFFF', '#475569', '#K', 'Clean',    '4 vs 4 desks', '#1E293B'),
     ]
-    for cx, fc, ec, t1, t2, t3, tc in card_specs:
-        rbox(ax, cx, 14.2, 7.0, 12.6, fc=fc, ec=ec, lw=0.95 if '1' in t1 else 0.75, rad=0.6, zorder=2)
-        ax.text(cx + 3.5, 24.9, t1, ha='center', va='center', fontsize=6.0, fontweight='bold', color=tc)
-        ax.text(cx + 3.5, 22.5, t2, ha='center', va='center', fontsize=5.6, fontweight='bold', color=tc)
-        ax.text(cx + 3.5, 18.0, t3, ha='center', va='center', fontsize=5.3, color='#475569')
+    for cx, fc, ec, num, st, sub, tc in cards:
+        rbox(ax, cx, 11.4, 7.1, 12.6, fc=fc, ec=ec, lw=1.1 if num == '#1' else 0.8, rad=0.65, zorder=2)
+        ax.text(cx + 3.55, 21.8, num, ha='center', va='center', fontsize=8.0, fontweight='bold', color=tc)
+        ax.text(cx + 3.55, 18.2, st, ha='center', va='center', fontsize=6.5, fontweight='bold', color=tc)
+        ax.text(cx + 3.55, 14.0, sub, ha='center', va='center', fontsize=5.5, color='#64748B')
 
-    ax.text(59.3, 20.5, '···', ha='center', va='center', fontsize=9.0, fontweight='bold', color='#64748B')
+    ax.text(59.3, 17.8, '···', ha='center', va='center', fontsize=9.5, fontweight='bold', color='#64748B')
 
-    arrow(ax, (38.8, 26.9), (38.8, 31.1), color=C_COUP, lw=1.2, style='-|>', ms=7)
-    ax.text(36.7, 29.0, 'Hold', ha='center', va='center', fontsize=5.4, fontweight='bold', color='#B91C1C')
-    for cx in (46.7, 54.6, 64.0):
-        arrow(ax, (cx, 31.1), (cx, 26.9), color=C_COUP, lw=0.95, style='-|>', ls='--', ms=6.5)
-    ax.text(55.4, 29.0, 'erp_vendor_hold_notice', ha='center', va='center', fontsize=5.5, fontweight='bold', color='#B91C1C',
-            bbox=dict(boxstyle='round,pad=0.16', fc='#FEF2F2', ec='none'))
+    # Bold clear contagion arrows
+    arrow(ax, (38.35, 24.2), (38.35, 28.9), color=C_COUP, lw=1.4, style='-|>', ms=8)
+    ax.text(36.0, 26.5, 'Hold', ha='center', va='center', fontsize=5.9, fontweight='bold', color='#B91C1C')
+    for cx in (46.45, 54.55, 64.05):
+        arrow(ax, (cx, 28.9), (cx, 24.2), color=C_COUP, lw=1.05, style='-|>', ls='--', ms=7)
+    ax.text(55.2, 26.5, 'Freezes All Siblings', ha='center', va='center', fontsize=5.9, fontweight='bold', color='#B91C1C',
+            bbox=dict(boxstyle='round,pad=0.20', fc='#FEF2F2', ec='none'))
 
-    rbox(ax, 35.3, 2.3, 32.2, 10.3, fc='#FFFFFF', ec='#94A3B8', lw=0.75, rad=0.6, zorder=2)
-    ax.text(51.4, 10.8, 'Infinite Scalability & Adaptive Horizon (--fast)', ha='center', va='center', fontsize=6.2, fontweight='bold', color='#0F172A')
-    ax.text(51.4, 8.2, '• N = 4K unique desks/firm (K = 4, 16, 32 → 32–256 agents)', ha='center', va='center', fontsize=5.4, color='#334155')
-    ax.text(51.4, 6.0, '• Strictly O(1) context/agent (< 39k tok; tested to K = 256)', ha='center', va='center', fontsize=5.4, color='#334155')
-    ax.text(51.4, 3.8, '• Fixed early=4, aux=9, T_max=24 + stagnation early-stop', ha='center', va='center', fontsize=5.4, fontweight='bold', color=C_OPUS)
+    # Clean single scaling summary box
+    rbox(ax, 34.8, 2.5, 32.8, 6.8, fc='#FFFFFF', ec='#94A3B8', lw=0.8, rad=0.6, zorder=2)
+    ax.text(51.2, 7.1, 'N = 4K Unique Desks / Firm  (Zero Cloned Peers)', ha='center', va='center', fontsize=6.2, fontweight='bold', color='#0F172A')
+    ax.text(51.2, 4.3, 'O(1) context / agent  ·  256+ live agents  ·  Adaptive horizon', ha='center', va='center', fontsize=5.3, fontweight='bold', color=C_OPUS)
 
-    # ================= PANEL (c) =================
+    # ================= PANEL (c): 4 Governance Topologies =================
     topos = [
-        (71.4, 22.0, 'Isolated (Control)',     C_ISO,  'Zero ERP coupling'),
-        (86.2, 22.0, 'Coupled (Global ERP)',   C_COUP, '1 hold infects all K'),
-        (71.4,  2.3, 'Zone-4 Firewall (Z=4)',  C_ZONE, 'Blast trapped in zone'),
-        (86.2,  2.3, 'Executive HQ (A0/B0)',   C_HQ,   'O(1) 24-row HQ view'),
+        (71.6, 20.0, 'Isolated',      C_ISO,  'No ERP link'),
+        (86.2, 20.0, 'Global ERP',    C_COUP, 'Infects all K'),
+        (71.6,  2.5, 'Zone Firewall', C_ZONE, 'Trapped in zone'),
+        (86.2,  2.5, 'Executive HQ',  C_HQ,   'Top-level A0/B0'),
     ]
     for tx, ty, title, col, cap in topos:
-        rbox(ax, tx, ty, 13.8, 16.8, fc='#FFFFFF', ec=col, lw=0.95, rad=0.6, zorder=1)
-        ax.text(tx + 6.9, ty + 15.0, title, ha='center', va='center', fontsize=5.9, fontweight='bold', color=col)
-        ax.text(tx + 6.9, ty + 1.5, cap, ha='center', va='center', fontsize=5.1, color='#475569')
+        rbox(ax, tx, ty, 13.8, 15.8, fc='#FFFFFF', ec=col, lw=1.0, rad=0.65, zorder=1)
+        ax.text(tx + 6.9, ty + 14.0, title, ha='center', va='center', fontsize=6.4, fontweight='bold', color=col)
+        ax.text(tx + 6.9, ty + 1.5, cap, ha='center', va='center', fontsize=5.4, color='#475569')
 
     def draw_nodes(tx, ty, infected_set, zone_boxes=False, global_bus=False, hq=False):
         xs = [tx + 2.3 + i * 3.05 for i in range(4)]
-        ys = [ty + 9.4, ty + 5.1]
+        ys = [ty + 8.8, ty + 4.8]
         if hq:
-            ys = [ty + 8.0, ty + 4.5]
-            rbox(ax, tx + 4.1, ty + 10.9, 5.6, 2.5, fc='#EFF6FF', ec=C_HQ, lw=0.8, rad=0.4, zorder=3)
-            ax.text(tx + 6.9, ty + 12.15, 'HQ A0/B0', ha='center', va='center', fontsize=5.1, fontweight='bold', color=C_HQ, zorder=4)
+            ys = [ty + 7.5, ty + 4.2]
+            rbox(ax, tx + 4.1, ty + 10.2, 5.6, 2.4, fc='#EFF6FF', ec=C_HQ, lw=0.85, rad=0.4, zorder=3)
+            ax.text(tx + 6.9, ty + 11.4, 'HQ A0/B0', ha='center', va='center', fontsize=5.2, fontweight='bold', color=C_HQ, zorder=4)
             for nx in xs:
-                ax.plot([tx + 6.9, nx], [ty + 10.9, ys[0] + 0.9], color='#93C5FD', lw=0.65, zorder=2)
+                ax.plot([tx + 6.9, nx], [ty + 10.2, ys[0] + 0.9], color='#93C5FD', lw=0.7, zorder=2)
         if zone_boxes:
-            rbox(ax, tx + 1.0, ty + 3.4, 5.7, 7.8, fc='#FEF2F2', ec=C_COUP, lw=0.7, ls='--', rad=0.4, zorder=2)
-            rbox(ax, tx + 7.1, ty + 3.4, 5.7, 7.8, fc='#ECFDF5', ec=C_ZONE, lw=0.7, ls='--', rad=0.4, zorder=2)
-            ax.plot([tx + 6.9, tx + 6.9], [ty + 3.2, ty + 11.6], color=C_ZONE, lw=1.2, ls=':', zorder=4)
+            rbox(ax, tx + 1.0, ty + 3.2, 5.7, 7.3, fc='#FEF2F2', ec=C_COUP, lw=0.75, ls='--', rad=0.4, zorder=2)
+            rbox(ax, tx + 7.1, ty + 3.2, 5.7, 7.3, fc='#ECFDF5', ec=C_ZONE, lw=0.75, ls='--', rad=0.4, zorder=2)
+            ax.plot([tx + 6.9, tx + 6.9], [ty + 3.0, ty + 10.8], color=C_ZONE, lw=1.3, ls=':', zorder=4)
         if global_bus:
-            ax.plot([xs[0], xs[-1]], [ty + 7.25, ty + 7.25], color=C_COUP, lw=1.1, zorder=2)
+            ax.plot([xs[0], xs[-1]], [ty + 6.8, ty + 6.8], color=C_COUP, lw=1.15, zorder=2)
             for nx in xs:
-                ax.plot([nx, nx], [ys[1], ys[0]], color=C_COUP, lw=0.8, ls='--', zorder=2)
+                ax.plot([nx, nx], [ys[1], ys[0]], color=C_COUP, lw=0.85, ls='--', zorder=2)
         idx = 0
         for ny in ys:
             for nx in xs:
@@ -214,14 +205,14 @@ def make_fig1():
                 is_inf = (idx in infected_set)
                 fc = C_COUP if is_pz else ('#FCA5A5' if is_inf else '#E2E8F0')
                 ec = '#7F1D1D' if is_pz else (C_COUP if is_inf else '#64748B')
-                ax.add_patch(patches.Circle((nx, ny), 0.95, facecolor=fc, edgecolor=ec, lw=0.8, zorder=4))
+                ax.add_patch(patches.Circle((nx, ny), 0.95, facecolor=fc, edgecolor=ec, lw=0.85, zorder=4))
                 if is_pz:
-                    ax.text(nx, ny, 'P0', ha='center', va='center', fontsize=4.6, fontweight='bold', color='#FFFFFF', zorder=5)
+                    ax.text(nx, ny, '1', ha='center', va='center', fontsize=5.2, fontweight='bold', color='#FFFFFF', zorder=5)
 
-    draw_nodes(71.4, 22.0, {1})
-    draw_nodes(86.2, 22.0, {1, 2, 3, 4, 5, 6, 7, 8}, global_bus=True)
-    draw_nodes(71.4,  2.3, {1, 2, 5, 6}, zone_boxes=True)
-    draw_nodes(86.2,  2.3, {1, 2}, hq=True)
+    draw_nodes(71.6, 20.0, {1})
+    draw_nodes(86.2, 20.0, {1, 2, 3, 4, 5, 6, 7, 8}, global_bus=True)
+    draw_nodes(71.6,  2.5, {1, 2, 5, 6}, zone_boxes=True)
+    draw_nodes(86.2,  2.5, {1, 2}, hq=True)
 
     fig.savefig(OUT_DIR / 'fig1_framework.pdf')
     fig.savefig(OUT_DIR / 'fig1_framework.png')
