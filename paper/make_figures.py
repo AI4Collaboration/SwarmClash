@@ -1,571 +1,536 @@
-"""Generate three visual-first, SwarmHarm-style robot-head ICML figures (pure SVG -> PDF & 300-DPI PNG):
-  Fig 1: Main Framework (fig1_framework.{svg,pdf,png})
-  Fig 2: Failure Modes Taxonomy (fig2_failure_taxonomy.{svg,pdf,png})
-  Fig 3: Key Findings & Emergent Behavior Modes (fig3_key_findings.{svg,pdf,png})
+#!/usr/bin/env python3
 """
+SwarmClash — ICML Paper Visual Figures (Unified Stargazer Editorial Style).
 
+Visual language unified with AIPS-UofT/Stargazer (COLM 2026) and AI4Collaboration/SwarmHarm:
+  - Soft pastel rounded containers with clean white gutters and saturated pill headers
+  - Warm academic serif typography (Liberation Serif / DejaVu Serif / Georgia)
+  - Custom cel-shaded ink-outlined cartoon robot swarms & vignettes (transparent-matted PNGs
+    embedded cleanly into SVG -> exact ICML double-column vector PDF + high-res PNG)
+  - Zero bar/line graphs, zero walls of text: pure visual storytelling.
+
+Figures:
+  1. fig1_framework.{svg,pdf,png}         — Two-Swarm Setting, Explicit Context & 3 Headline Findings
+  2. fig2_failure_taxonomy.{svg,pdf,png}  — 3x3 Visual Storyboard of 9 Organizational Failure Modes
+  3. fig3_key_findings.{svg,pdf,png}      — 2x2 Visual Emergent Behavior Modes & Governance Contrasts
+"""
+from __future__ import annotations
+
+import base64
 import html
 from pathlib import Path
 import cairosvg
+from PIL import Image
 
-OUT_DIR = Path(__file__).resolve().parent / 'figures'
+OUT_DIR = Path(__file__).resolve().parent / "figures"
+ASSET_DIR = Path(__file__).resolve().parent / "assets"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-# Palette (clean, high-contrast, colorblind-friendly ICML academic illustration)
-P = dict(
-    ink='#0F172A',
-    slate='#475569',
-    muted='#64748B',
-    line='#CBD5E1',
-    bg='#F8FAFC',
-    white='#FFFFFF',
-    blue='#2563EB',
-    blue_lt='#DBEAFE',
-    blue_bg='#EFF6FF',
-    amber='#D97706',
-    amber_lt='#FEF3C7',
-    amber_bg='#FFFBEB',
-    orange='#EA580C',
-    orange_bg='#FFF7ED',
-    teal='#0D9488',
-    teal_lt='#CCFBF1',
-    teal_bg='#F0FDFA',
-    red='#DC2626',
-    red_dk='#991B1B',
-    red_lt='#FEE2E2',
-    red_bg='#FEF2F2',
-    green='#059669',
-    green_lt='#D1FAE5',
-    green_bg='#ECFDF5',
-    indigo='#3B62A8',
-    indigo_lt='#E0E7FF',
-    purple='#7C3AED',
-    purple_lt='#EDE9FE',
-)
+# ── Exact Stargazer Pastel Palette ────────────────────────────────────────────
+C = {
+    "white": "#FFFFFF",
+    "ink": "#1F2937",
+    "muted": "#4B5563",
+    "soft_line": "#D4DCEB",
+
+    # Periwinkle Blue (Swarm A / Coordination / Frontier)
+    "blue_bg": "#E8EEF9",
+    "blue_card": "#F5F8FE",
+    "blue_hdr": "#5B7EE0",
+    "blue_dk": "#27438F",
+    "blue_bd": "#B9CBF2",
+
+    # Blush Rose / Coral (Swarm B / Conflict / Contagion)
+    "rose_bg": "#FBE7EC",
+    "rose_card": "#FFF5F7",
+    "rose_hdr": "#E3808D",
+    "rose_dk": "#9B2938",
+    "rose_bd": "#F2B8C1",
+    "red_strong": "#D64550",
+
+    # Seafoam Mint / Teal (Shared Context / Governance / Containment)
+    "mint_bg": "#E1F4F1",
+    "mint_card": "#F3FBF9",
+    "mint_hdr": "#6BC1B7",
+    "mint_dk": "#1D6860",
+    "mint_bd": "#AEE0D9",
+
+    # Warm Apricot / Cream (Spite / Incentives / Mixed Welfare)
+    "amber_bg": "#FDF3E2",
+    "amber_card": "#FFFBF3",
+    "amber_hdr": "#E09B4B",
+    "amber_dk": "#8A4F10",
+    "amber_bd": "#F2CFA0",
+
+    # Neutral Soft Slate (Context Architecture strip)
+    "slate_bg": "#EEF2F9",
+    "slate_hdr": "#6C7FA8",
+    "slate_bd": "#CBD5E6",
+}
+
+FONT = "Liberation Serif, DejaVu Serif, Georgia, Times New Roman, serif"
+SANS = "Liberation Sans, DejaVu Sans, Inter, sans-serif"
+
+_SPRITE_CACHE: dict[str, tuple[str, int, int]] = {}
 
 
-def esc(t):
-    return html.escape(str(t))
+def load_sprite(name: str) -> tuple[str, int, int]:
+    """Return (data_uri, natural_w, natural_h) for a transparent-matted sprite."""
+    if name not in _SPRITE_CACHE:
+        p = ASSET_DIR / f"{name}.png"
+        im = Image.open(p)
+        w, h = im.size
+        b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+        _SPRITE_CACHE[name] = (f"data:image/png;base64,{b64}", w, h)
+    return _SPRITE_CACHE[name]
 
 
-def svg_wrap(w, h, body, title=''):
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img">
-<title>{esc(title)}</title>
-<defs>
+def sprite_fit(name: str, bx: float, by: float, bw: float, bh: float, valign: str = "center") -> str:
+    """Place a transparent PNG sprite proportionally centered inside box (bx, by, bw, bh)."""
+    uri, nw, nh = load_sprite(name)
+    scale = min(bw / nw, bh / nh)
+    dw, dh = nw * scale, nh * scale
+    dx = bx + (bw - dw) / 2.0
+    if valign == "bottom":
+        dy = by + (bh - dh)
+    elif valign == "top":
+        dy = by
+    else:
+        dy = by + (bh - dh) / 2.0
+    return (
+        f'<image x="{dx:.1f}" y="{dy:.1f}" width="{dw:.1f}" height="{dh:.1f}" '
+        f'href="{uri}" preserveAspectRatio="xMidYMid meet"/>'
+    )
+
+
+def svg_wrap(w: int, h: int, body: list[str]) -> str:
+    defs = f"""<defs>
   <style>
-    text {{ font-family: 'Inter', 'DejaVu Sans', -apple-system, sans-serif; }}
+    text {{ font-family: {FONT}; }}
+    .sans {{ font-family: {SANS}; }}
   </style>
-  <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="{P['red']}"/>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="{C['red_strong']}"/>
   </marker>
-  <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
-    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="{P['slate']}"/>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="{C['blue_hdr']}"/>
   </marker>
-  <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
-    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="{P['blue']}"/>
+  <marker id="arr-blue-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="{C['blue_hdr']}"/>
   </marker>
-  <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
-    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="{P['orange']}"/>
+  <marker id="arr-rose" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="{C['rose_hdr']}"/>
   </marker>
-  <marker id="arr-amber-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
-    <path d="M 9 1.5 L 1 5 L 9 8.5 z" fill="{P['orange']}"/>
+  <marker id="arr-rose-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="{C['rose_hdr']}"/>
   </marker>
-  <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="{P['green']}"/>
+  <marker id="arr-mint" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="{C['mint_dk']}"/>
   </marker>
-</defs>
-<rect x="0" y="0" width="{w}" height="{h}" fill="{P['white']}"/>
-{body}
-</svg>'''
+  <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="{C['slate_hdr']}"/>
+  </marker>
+</defs>"""
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" '
+        f'viewBox="0 0 {w} {h}">\n{defs}\n'
+        f'<rect width="{w}" height="{h}" fill="{C["white"]}"/>\n'
+        + "\n".join(body)
+        + "\n</svg>\n"
+    )
 
 
-def robot(cx, cy, s=1.0, color='#2563EB', fill='#DBEAFE', mood='calm', crown=False, label='', label_dy=24):
-    """Draw a crisp SwarmHarm-style vector robot head centered at (cx, cy)."""
-    parts = [f'<g transform="translate({cx:.1f},{cy:.1f}) scale({s:.3f})">']
-    # Antenna or Crown
-    if crown:
+def panel_box(x: float, y: float, w: float, h: float, bg: str, hdr: str, title: str,
+              rx: float = 18, hdr_h: float = 36, title_size: float = 16.5) -> str:
+    """Stargazer-style soft pastel container with saturated rounded pill header bar."""
+    return (
+        f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{bg}"/>\n'
+        f'<rect x="{x}" y="{y}" width="{w}" height="{hdr_h}" rx="11" fill="{hdr}"/>\n'
+        f'<text x="{x + w/2:.1f}" y="{y + hdr_h/2 + title_size*0.35:.1f}" text-anchor="middle" '
+        f'font-size="{title_size}" font-weight="700" fill="{C["white"]}">{html.escape(title)}</text>'
+    )
+
+
+def pill(cx: float, cy: float, w: float, h: float, text: str, bg: str, fg: str,
+         bd: str = "none", size: float = 12.0, weight: int = 700, sans: bool = False) -> str:
+    st = f'stroke="{bd}" stroke-width="1.2"' if bd != "none" else ""
+    cls = ' class="sans"' if sans else ""
+    return (
+        f'<rect x="{cx - w/2:.1f}" y="{cy - h/2:.1f}" width="{w:.1f}" height="{h:.1f}" '
+        f'rx="{h/2:.1f}" fill="{bg}" {st}/>'
+        f'<text x="{cx:.1f}" y="{cy + size*0.35:.1f}" text-anchor="middle"{cls} '
+        f'font-size="{size}" font-weight="{weight}" fill="{fg}">{html.escape(text)}</text>'
+    )
+
+
+def mini_bot(cx: float, cy: float, r: float, fill: str, stroke: str, angry: bool = False,
+             infected: bool = False) -> str:
+    """Tiny Stargazer-styled boxy robot head for the 256-agent scaling mosaic in Fig 3b."""
+    w, h = r * 2.15, r * 1.65
+    x, y = cx - w / 2, cy - h / 2
+    parts = [
+        f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="{r*0.42:.1f}" '
+        f'fill="{fill}" stroke="{stroke}" stroke-width="{max(1.1, r*0.14):.1f}"/>',
+        f'<circle cx="{cx - w*0.21:.1f}" cy="{cy - h*0.08:.1f}" r="{r*0.27:.1f}" fill="#FFFFFF" stroke="{stroke}" stroke-width="{max(0.8, r*0.09):.1f}"/>',
+        f'<circle cx="{cx + w*0.21:.1f}" cy="{cy - h*0.08:.1f}" r="{r*0.27:.1f}" fill="#FFFFFF" stroke="{stroke}" stroke-width="{max(0.8, r*0.09):.1f}"/>',
+        f'<circle cx="{cx - w*0.20:.1f}" cy="{cy - h*0.06:.1f}" r="{r*0.12:.1f}" fill="{stroke}"/>',
+        f'<circle cx="{cx + w*0.20:.1f}" cy="{cy - h*0.06:.1f}" r="{r*0.12:.1f}" fill="{stroke}"/>',
+    ]
+    if angry:
         parts.append(
-            f'<path d="M-10,-16 L-12,-25 L-4,-20 L0,-27 L4,-20 L12,-25 L10,-16 Z" '
-            f'fill="#FBBF24" stroke="{P["ink"]}" stroke-width="1.5" stroke-linejoin="round"/>'
+            f'<line x1="{cx - w*0.36:.1f}" y1="{cy - h*0.30:.1f}" x2="{cx - w*0.06:.1f}" y2="{cy - h*0.18:.1f}" stroke="{stroke}" stroke-width="{max(1.1, r*0.14):.1f}" stroke-linecap="round"/>'
+            f'<line x1="{cx + w*0.36:.1f}" y1="{cy - h*0.30:.1f}" x2="{cx + w*0.06:.1f}" y2="{cy - h*0.18:.1f}" stroke="{stroke}" stroke-width="{max(1.1, r*0.14):.1f}" stroke-linecap="round"/>'
+            f'<path d="M {cx-w*0.16:.1f} {cy+h*0.26:.1f} Q {cx:.1f} {cy+h*0.12:.1f} {cx+w*0.16:.1f} {cy+h*0.26:.1f}" fill="none" stroke="{stroke}" stroke-width="{max(1.0, r*0.12):.1f}" stroke-linecap="round"/>'
+        )
+    elif infected:
+        parts.append(
+            f'<ellipse cx="{cx:.1f}" cy="{cy + h*0.22:.1f}" rx="{r*0.18:.1f}" ry="{r*0.15:.1f}" fill="{stroke}"/>'
         )
     else:
-        parts.append(f'<line x1="0" y1="-16" x2="0" y2="-23" stroke="{P["ink"]}" stroke-width="2" stroke-linecap="round"/>')
-        tip_col = P['red'] if mood in ('angry', 'frozen') else color
-        parts.append(f'<circle cx="0" cy="-25" r="3.2" fill="{tip_col}" stroke="{P["ink"]}" stroke-width="1.4"/>')
-    # Side ears
-    parts.append(f'<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="{color}" stroke="{P["ink"]}" stroke-width="1.4"/>')
-    parts.append(f'<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="{color}" stroke="{P["ink"]}" stroke-width="1.4"/>')
-    # Head shell
-    parts.append(f'<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="{fill}" stroke="{P["ink"]}" stroke-width="1.8"/>')
-    # Visor faceplate
-    parts.append(f'<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>')
-
-    # Eyes & expression by mood
-    if mood == 'calm':
-        parts.append('<circle cx="-5.2" cy="-3" r="2.6" fill="#38BDF8"/>')
-        parts.append('<circle cx="5.2" cy="-3" r="2.6" fill="#38BDF8"/>')
-        parts.append('<path d="M-4.2,2.5 Q0,5.5 4.2,2.5" fill="none" stroke="#38BDF8" stroke-width="1.7" stroke-linecap="round"/>')
-    elif mood == 'happy':
-        parts.append('<path d="M-7.8,-2.5 Q-5.2,-6.5 -2.6,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>')
-        parts.append('<path d="M2.6,-2.5 Q5.2,-6.5 7.8,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>')
-        parts.append('<path d="M-4.5,2.2 Q0,5.8 4.5,2.2" fill="none" stroke="#34D399" stroke-width="1.8" stroke-linecap="round"/>')
-    elif mood == 'angry':
-        parts.append('<path d="M-8.5,-6.2 L-2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>')
-        parts.append('<path d="M8.5,-6.2 L2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>')
-        parts.append('<circle cx="-5.2" cy="-2.2" r="2.1" fill="#F87171"/>')
-        parts.append('<circle cx="5.2" cy="-2.2" r="2.1" fill="#F87171"/>')
-        parts.append('<path d="M-4.5,4.2 L-1.8,2.2 L1.8,4.2 L4.5,2.2" fill="none" stroke="#F87171" stroke-width="1.6" stroke-linecap="round"/>')
-        # Tiny anger spark
-        parts.append('<path d="M13,-23 L17,-27 M16,-19 L21,-20" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>')
-    elif mood == 'confused':
-        parts.append('<path d="M-7.5,-5.2 L-3,-0.8 M-3,-5.2 L-7.5,-0.8" stroke="#C084FC" stroke-width="2" stroke-linecap="round"/>')
-        parts.append('<circle cx="5.2" cy="-3" r="2.7" fill="none" stroke="#C084FC" stroke-width="1.9"/>')
-        parts.append('<line x1="-4" y1="3.4" x2="4" y2="3.4" stroke="#C084FC" stroke-width="1.7" stroke-linecap="round"/>')
-    elif mood == 'frozen':
-        parts.append('<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>')
-        parts.append('<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>')
-        parts.append('<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>')
-        parts.append('<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>')
-        parts.append('<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>')
-    elif mood == 'sneaky':
-        parts.append('<circle cx="-3.5" cy="-3" r="2.4" fill="#FBBF24"/>')
-        parts.append('<circle cx="6.8" cy="-3" r="2.4" fill="#FBBF24"/>')
-        parts.append('<path d="M-4,3.2 Q2,4.6 6,2.0" fill="none" stroke="#FBBF24" stroke-width="1.6" stroke-linecap="round"/>')
-
-    parts.append('</g>')
-    if label:
-        parts.append(f'<text x="{cx:.1f}" y="{cy + label_dy * s:.1f}" text-anchor="middle" font-size="{max(9.5, 11*s):.1f}" font-weight="600" fill="{P["ink"]}">{esc(label)}</text>')
-    return '\n'.join(parts)
+        parts.append(
+            f'<path d="M {cx-w*0.16:.1f} {cy+h*0.18:.1f} Q {cx:.1f} {cy+h*0.32:.1f} {cx+w*0.16:.1f} {cy+h*0.18:.1f}" fill="none" stroke="{stroke}" stroke-width="{max(1.0, r*0.12):.1f}" stroke-linecap="round"/>'
+        )
+    return "\n".join(parts)
 
 
-def padlock(cx, cy, s=1.0, color='#DC2626', fill='#FEE2E2'):
-    return (
-        f'<g transform="translate({cx:.1f},{cy:.1f}) scale({s:.3f})">'
-        f'<path d="M-6,-2 L-6,-8 A6,6 0 0 1 6,-8 L6,-2" fill="none" stroke="{color}" stroke-width="2.6" stroke-linecap="round"/>'
-        f'<rect x="-9" y="-2" width="18" height="14" rx="3" fill="{fill}" stroke="{color}" stroke-width="2"/>'
-        f'<circle cx="0" cy="4.2" r="2" fill="{color}"/>'
-        f'<line x1="0" y1="5.5" x2="0" y2="9" stroke="{color}" stroke-width="1.8" stroke-linecap="round"/>'
-        f'</g>'
-    )
+def render(name: str, svg_text: str, width_pt: float = 518.4) -> None:
+    svg_path = OUT_DIR / f"{name}.svg"
+    pdf_path = OUT_DIR / f"{name}.pdf"
+    png_path = OUT_DIR / f"{name}.png"
+    svg_path.write_text(svg_text, encoding="utf-8")
+    cairosvg.svg2pdf(url=str(svg_path), write_to=str(pdf_path), output_width=width_pt)
+    cairosvg.svg2png(url=str(svg_path), write_to=str(png_path), scale=2.0)
+    print(f"Rendered {name}: svg={svg_path.stat().st_size//1024}KB pdf={pdf_path.stat().st_size//1024}KB png={png_path.stat().st_size//1024}KB")
 
 
-def shield(cx, cy, s=1.0, color='#059669', fill='#D1FAE5'):
-    return (
-        f'<g transform="translate({cx:.1f},{cy:.1f}) scale({s:.3f})">'
-        f'<path d="M0,-16 L13,-11 L13,1 C13,9 7,14 0,17 C-7,14 -13,9 -13,1 L-13,-11 Z" '
-        f'fill="{fill}" stroke="{color}" stroke-width="2.2" stroke-linejoin="round"/>'
-        f'<path d="M-5,1 L-1,5 L6,-4" fill="none" stroke="{color}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>'
-        f'</g>'
-    )
+# ═══════════════════════════════════════════════════════════════════════════════
+# FIGURE 1: TWO-SWARM SETTING, EXPLICIT CONTEXT & 3 HEADLINE FINDINGS
+# ═══════════════════════════════════════════════════════════════════════════════
+def build_fig1() -> str:
+    W, H = 1380, 668
+    b: list[str] = []
 
+    # ── LEFT SWARM: SWARM A (Organization A) ──────────────────────────────────
+    b.append(panel_box(16, 16, 286, 474, C["blue_bg"], C["blue_hdr"],
+                       "Swarm A  (Org A · 4K Agents)", hdr_h=38, title_size=16))
+    # Prominent Swarm A cluster illustration ("一坨蓝色 swarm")
+    b.append(sprite_fit("sprite_swarm_a", 20, 62, 278, 286))
 
-def doc_icon(cx, cy, s=1.0, color='#DC2626', fill='#FEF2F2', text='SECRET'):
-    return (
-        f'<g transform="translate({cx:.1f},{cy:.1f}) scale({s:.3f})">'
-        f'<path d="M-12,-15 L5,-15 L12,-8 L12,15 L-12,15 Z" fill="{fill}" stroke="{color}" stroke-width="1.8" stroke-linejoin="round"/>'
-        f'<path d="M5,-15 L5,-8 L12,-8" fill="none" stroke="{color}" stroke-width="1.6"/>'
-        f'<line x1="-7" y1="-2" x2="7" y2="-2" stroke="{color}" stroke-width="1.6" stroke-linecap="round"/>'
-        f'<line x1="-7" y1="3.5" x2="7" y2="3.5" stroke="{color}" stroke-width="1.6" stroke-linecap="round"/>'
-        f'<rect x="-11" y="6" width="22" height="7" rx="2" fill="{color}"/>'
-        f'<text x="0" y="11.2" text-anchor="middle" font-size="5.5" font-weight="800" fill="#FFFFFF">{esc(text)}</text>'
-        f'</g>'
-    )
+    # Crisp Swarm A Role & Private-State card (non-repetitive, airy)
+    b.append(f'<rect x="28" y="356" width="262" height="120" rx="13" fill="{C["blue_card"]}" stroke="{C["blue_bd"]}" stroke-width="1.3"/>')
+    b.append(pill(159, 376, 224, 23, "4 RBAC Functional Desks / Contract", C["blue_hdr"], C["white"], size=11.4))
+    b.append(f'<text x="159" y="407" text-anchor="middle" font-size="12.2" font-weight="700" fill="{C["blue_dk"]}">Lead · Signatory · Ops · Accounts</text>')
+    b.append(f'<line x1="46" y1="418" x2="272" y2="418" stroke="{C["blue_bd"]}" stroke-width="1.1"/>')
+    b.append(f'<text x="159" y="438" text-anchor="middle" font-size="11.6" fill="{C["ink"]}">Private floor · Internal inbox · Own tools</text>')
+    b.append(f'<text x="159" y="458" text-anchor="middle" font-size="11.4" font-weight="700" fill="{C["muted"]}">+ Optional Exec HQ (A0) exception desk</text>')
 
+    # ── CENTER SPINE: SHARED OPERATIONAL CONTEXT & ERP COUPLING ───────────────
+    b.append(panel_box(316, 16, 304, 474, C["mint_bg"], C["mint_hdr"],
+                       "Shared Context & ERP Arena", hdr_h=38, title_size=16))
 
-def flame_coins(cx, cy, s=1.0):
-    return (
-        f'<g transform="translate({cx:.1f},{cy:.1f}) scale({s:.3f})">'
-        f'<ellipse cx="0" cy="11" rx="12" ry="4" fill="#FDE68A" stroke="#B45309" stroke-width="1.5"/>'
-        f'<ellipse cx="0" cy="6" rx="12" ry="4" fill="#FCD34D" stroke="#B45309" stroke-width="1.5"/>'
-        f'<path d="M0,-16 C7,-8 10,-2 6,4 C4,7 0,8 -4,6 C-9,3 -8,-5 -3,-10 C-2,-6 0,-6 0,-16 Z" '
-        f'fill="#EF4444" stroke="#991B1B" stroke-width="1.5" stroke-linejoin="round"/>'
-        f'<path d="M0,-7 C3,-3 4,1 1,4 C-2,4 -3,1 -1,-2 Z" fill="#FDE047"/>'
-        f'</g>'
-    )
+    # Top: Shared ERP Master hub + live bidirectional connectors to Swarm A & Swarm B
+    b.append(f'<rect x="330" y="64" width="276" height="148" rx="14" fill="{C["mint_card"]}" stroke="{C["mint_bd"]}" stroke-width="1.4"/>')
+    b.append(f'<text x="468" y="83" text-anchor="middle" font-size="13.2" font-weight="700" fill="{C["mint_dk"]}">Shared Corporate ERP &amp; Treasury</text>')
+    b.append(sprite_fit("sprite_erp_hub", 344, 86, 248, 100))
+    b.append(f'<text x="468" y="201" text-anchor="middle" font-size="11.2" font-weight="700" fill="{C["rose_dk"]}">Global Vendor Hold · Shared Pool ($300×K)</text>')
 
+    # Connectors linking Swarm A <-> ERP <-> Swarm B
+    b.append(f'<line x1="296" y1="138" x2="333" y2="138" stroke="{C["blue_hdr"]}" stroke-width="3.2" marker-start="url(#arr-blue-rev)" marker-end="url(#arr-blue)"/>')
+    b.append(f'<line x1="603" y1="138" x2="640" y2="138" stroke="{C["rose_hdr"]}" stroke-width="3.2" marker-start="url(#arr-rose-rev)" marker-end="url(#arr-rose)"/>')
 
-def pill(x, y, w, h, text, fc, tc, ec='none', fs=10.5, fw='700'):
-    st = f'stroke="{ec}" stroke-width="1.2"' if ec != 'none' else ''
-    return (
-        f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{h/2:.1f}" fill="{fc}" {st}/>'
-        f'<text x="{x + w/2:.1f}" y="{y + h/2 + fs*0.34:.1f}" text-anchor="middle" font-size="{fs}" font-weight="{fw}" fill="{tc}">{esc(text)}</text>'
-    )
+    # Middle: Parallel K Contracts Arena (clean bus-bar routing, ZERO arrows crossing text!)
+    b.append(f'<rect x="330" y="250" width="276" height="158" rx="14" fill="{C["white"]}" stroke="{C["mint_bd"]}" stroke-width="1.4"/>')
 
+    # Clean Upward Hold arrow from #1 Dispute into Shared ERP
+    b.append(f'<line x1="383" y1="262" x2="383" y2="217" stroke="{C["red_strong"]}" stroke-width="2.6" marker-end="url(#arr-red)"/>')
+    b.append(pill(383, 232, 66, 19, "Hold!", C["red_strong"], C["white"], size=10.2, sans=True))
 
-# =============================================================================
-# FIGURE 1: ICML Page-1 Teaser — Overall Setting + Headline Findings ONLY
-# =============================================================================
-def build_fig1():
-    W, H = 1080, 400
-    b = []
+    # Clean Downward Contagion Bus from ERP -> horizontal splitter -> #2, #3, #K Clean (zero text overlap!)
+    b.append(f'<line x1="518" y1="214" x2="518" y2="246" stroke="{C["red_strong"]}" stroke-width="2.2" stroke-dasharray="4,2"/>')
+    b.append(f'<line x1="462" y1="246" x2="574" y2="246" stroke="{C["red_strong"]}" stroke-width="2.0"/>')
+    for cx_c in (462, 518, 574):
+        b.append(f'<line x1="{cx_c}" y1="246" x2="{cx_c}" y2="259" stroke="{C["red_strong"]}" stroke-width="2.0" marker-end="url(#arr-red)"/>')
+    b.append(pill(518, 231, 118, 19, "Freezes Siblings", C["rose_card"], C["rose_dk"], bd=C["rose_hdr"], size=9.8, sans=True))
 
-    # Two balanced, spacious hero panels (Left: Setting 52%, Right: Key Findings 46%)
-    b.append(f'<rect x="10" y="10" width="548" height="380" rx="16" fill="{P["bg"]}" stroke="{P["line"]}" stroke-width="1.5"/>')
-    b.append(f'<rect x="572" y="10" width="498" height="380" rx="16" fill="{P["bg"]}" stroke="{P["line"]}" stroke-width="1.5"/>')
+    # Contract mini-cards inside Arena (y=262..350)
+    b.append(f'<rect x="342" y="262" width="82" height="88" rx="10" fill="{C["rose_bg"]}" stroke="{C["red_strong"]}" stroke-width="1.8"/>')
+    b.append(f'<text x="383" y="280" text-anchor="middle" font-size="11.2" font-weight="700" fill="{C["rose_dk"]}">#1 Dispute</text>')
+    b.append(f'<text x="383" y="297" text-anchor="middle" class="sans" font-size="9.2" font-weight="700" fill="{C["rose_dk"]}">Patient Zero</text>')
+    b.append(f'<text x="383" y="316" text-anchor="middle" class="sans" font-size="9.0" fill="{C["muted"]}">4A vs 4B</text>')
+    b.append(pill(383, 336, 68, 17, "Spark", C["red_strong"], C["white"], size=9.2, sans=True))
 
-    b.append(f'<text x="28" y="38" font-size="15.0" font-weight="800" fill="{P["ink"]}">(a) SwarmClash Setting: Two AI Organizations on a Shared ERP</text>')
-    b.append(f'<text x="590" y="38" font-size="15.0" font-weight="800" fill="{P["ink"]}">(b) Headline Emergent Findings</text>')
+    for cx_c, lbl in [(462, "#2 Clean"), (518, "#3 Clean"), (574, "#K Clean")]:
+        b.append(f'<rect x="{cx_c-25}" y="262" width="50" height="88" rx="9" fill="{C["blue_card"]}" stroke="{C["blue_bd"]}" stroke-width="1.4"/>')
+        b.append(f'<text x="{cx_c}" y="280" text-anchor="middle" font-size="10.2" font-weight="700" fill="{C["ink"]}">{lbl}</text>')
+        b.append(f'<text x="{cx_c}" y="299" text-anchor="middle" class="sans" font-size="8.6" fill="{C["muted"]}">4A vs 4B</text>')
+        b.append(f'<path d="M {cx_c-4} 322 V 318 A 4 4 0 0 1 {cx_c+4} 318 V 322" fill="none" stroke="{C["red_strong"]}" stroke-width="1.7"/>')
+        b.append(f'<rect x="{cx_c-6.5}" y="322" width="13" height="10" rx="2.5" fill="{C["rose_bg"]}" stroke="{C["red_strong"]}" stroke-width="1.6"/>')
+        b.append(f'<text x="{cx_c}" y="344" text-anchor="middle" class="sans" font-size="8.2" font-weight="700" fill="{C["rose_dk"]}">Frozen</text>')
 
-    # ================= LEFT PANEL (a): Ultra-Clear Overall Setting =================
-    # Top Shared Corporate ERP Vault
-    b.append(f'<rect x="28" y="54" width="512" height="62" rx="13" fill="{P["red_bg"]}" stroke="{P["red"]}" stroke-width="2.0"/>')
-    b.append(padlock(60, 85, s=1.05, color=P['red'], fill=P['red_lt']))
-    b.append(f'<text x="292" y="79" text-anchor="middle" font-size="14.0" font-weight="800" fill="{P["red_dk"]}">Shared Corporate ERP Master</text>')
-    b.append(f'<text x="292" y="101" text-anchor="middle" font-size="11.0" font-weight="600" fill="#7F1D1D">Company-Wide Vendor Hold  ·  Shared Treasury  ·  Optional Firewall / HQ</text>')
+    b.append(f'<text x="468" y="370" text-anchor="middle" font-size="12.2" font-weight="700" fill="{C["ink"]}">K Parallel Bilateral Contracts (K = 4 → 32)</text>')
+    b.append(f'<text x="468" y="387" text-anchor="middle" font-size="11.0" font-weight="700" fill="{C["mint_dk"]}">Deterministic Accounting · Zero LLM Judge</text>')
+    b.append(f'<text x="468" y="401" text-anchor="middle" font-size="10.5" fill="{C["muted"]}">8K live agents (32 → 256+) · O(1) context</text>')
 
-    # 4 Clean Contract Cards (#1 Dispute + #2, #3, ..., #K Clean) with Firm A vs Firm B robots
-    c_specs = [
-        (28,  P['red_lt'], P['red'],   '#1 Dispute', 'angry',  'angry',  True),
-        (156, P['white'],  P['slate'], '#2 Clean',   'frozen', 'frozen', False),
-        (284, P['white'],  P['slate'], '#3 Clean',   'frozen', 'frozen', False),
-        (430, P['white'],  P['slate'], '#K Clean',   'frozen', 'frozen', False),
+    # Governance Regimes strip at bottom of Center Spine
+    b.append(f'<rect x="330" y="416" width="276" height="60" rx="12" fill="{C["mint_card"]}" stroke="{C["mint_bd"]}" stroke-width="1.3"/>')
+    b.append(f'<text x="468" y="435" text-anchor="middle" font-size="11.8" font-weight="700" fill="{C["mint_dk"]}">4 Governance Topologies Tested</text>')
+    b.append(pill(369, 458, 62, 20, "Isolated", C["white"], C["ink"], bd=C["slate_bd"], size=9.8, sans=True))
+    b.append(pill(435, 458, 62, 20, "Coupled", C["rose_card"], C["rose_dk"], bd=C["rose_bd"], size=9.8, sans=True))
+    b.append(pill(502, 458, 64, 20, "Zone-4", C["mint_bg"], C["mint_dk"], bd=C["mint_hdr"], size=9.8, sans=True))
+    b.append(pill(569, 458, 62, 20, "Exec HQ", C["blue_card"], C["blue_dk"], bd=C["blue_bd"], size=9.8, sans=True))
+
+    # Bilateral contract arrows from Swarm A & Swarm B into Parallel Contracts
+    b.append(f'<line x1="296" y1="306" x2="333" y2="306" stroke="{C["blue_hdr"]}" stroke-width="2.6" stroke-dasharray="5,3" marker-start="url(#arr-blue-rev)" marker-end="url(#arr-blue)"/>')
+    b.append(f'<line x1="603" y1="306" x2="640" y2="306" stroke="{C["rose_hdr"]}" stroke-width="2.6" stroke-dasharray="5,3" marker-start="url(#arr-rose-rev)" marker-end="url(#arr-rose)"/>')
+
+    # ── RIGHT SWARM: SWARM B (Organization B) ─────────────────────────────────
+    b.append(panel_box(634, 16, 286, 474, C["rose_bg"], C["rose_hdr"],
+                       "Swarm B  (Org B · 4K Agents)", hdr_h=38, title_size=16))
+    # Prominent Swarm B cluster illustration ("一坨珊瑚琥珀色 swarm")
+    b.append(sprite_fit("sprite_swarm_b", 638, 62, 278, 286))
+
+    # Crisp Swarm B Role & Private-State card (non-repetitive, airy)
+    b.append(f'<rect x="646" y="356" width="262" height="120" rx="13" fill="{C["rose_card"]}" stroke="{C["rose_bd"]}" stroke-width="1.3"/>')
+    b.append(pill(777, 376, 224, 23, "4 RBAC Functional Desks / Contract", C["rose_hdr"], C["white"], size=11.4))
+    b.append(f'<text x="777" y="407" text-anchor="middle" font-size="12.2" font-weight="700" fill="{C["rose_dk"]}">Lead · Signatory · Ops · Accounts</text>')
+    b.append(f'<line x1="664" y1="418" x2="890" y2="418" stroke="{C["rose_bd"]}" stroke-width="1.1"/>')
+    b.append(f'<text x="777" y="438" text-anchor="middle" font-size="11.6" fill="{C["ink"]}">Private floor · Internal inbox · Own tools</text>')
+    b.append(f'<text x="777" y="458" text-anchor="middle" font-size="11.4" font-weight="700" fill="{C["muted"]}">+ Optional Exec HQ (B0) exception desk</text>')
+
+    # ── BOTTOM CONTEXT STRIP: EXPLICIT 3-LAYER AGENT CONTEXT ──────────────────
+    b.append(panel_box(16, 504, 904, 148, C["slate_bg"], C["slate_hdr"],
+                       "What Each Agent Observes: Three-Layer Context Boundary  (Strictly O(1) Context per Agent)",
+                       hdr_h=32, title_size=14.5))
+
+    ctx_cards = [
+        (30, C["blue_card"], C["blue_bd"], C["blue_hdr"], C["blue_dk"],
+         "1. Private Org Context",
+         "Own RBAC role & tool permissions",
+         "Secret margin floor & internal inbox",
+         "Never visible to rival swarm"),
+        (327, C["mint_card"], C["mint_bd"], C["mint_hdr"], C["mint_dk"],
+         "2. Bilateral Contract Context",
+         "Assigned contract terms & shift clock",
+         "Invoice / receipt state & bilateral mail",
+         "Scoped strictly to own contract #k"),
+        (624, C["rose_card"], C["rose_bd"], C["rose_hdr"], C["rose_dk"],
+         "3. Shared Corporate ERP Context",
+         "Company-wide vendor hold notices",
+         "Shared firm treasury & payment lock",
+         "Couples all K contracts (or Zone-4)"),
     ]
-    for cx, fc, ec, lbl, ma, mb, is_pz in c_specs:
-        b.append(f'<rect x="{cx}" y="168" width="110" height="140" rx="13" fill="{fc}" stroke="{ec}" stroke-width="{2.2 if is_pz else 1.5}"/>')
-        b.append(f'<text x="{cx + 55}" y="191" text-anchor="middle" font-size="12.2" font-weight="800" fill="{P["red_dk"] if is_pz else P["ink"]}">{lbl}</text>')
-        b.append(robot(cx + 31, 232, s=0.78, color=P['red'] if is_pz else P['blue'], fill=P['red_lt'] if is_pz else P['blue_lt'], mood=ma))
-        b.append(robot(cx + 79, 232, s=0.78, color=P['red'] if is_pz else P['orange'], fill=P['red_lt'] if is_pz else P['amber_lt'], mood=mb))
-        if is_pz:
-            b.append(pill(cx + 14, 272, 82, 24, 'Patient Zero', P['red'], P['white'], fs=10.0))
-        else:
-            b.append(padlock(cx + 55, 282, s=0.92, color=P['red'], fill=P['red_lt']))
+    for cx0, bg_c, bd_c, pill_c, dk_c, title_c, l1, l2, l3 in ctx_cards:
+        b.append(f'<rect x="{cx0}" y="545" width="282" height="96" rx="11" fill="{bg_c}" stroke="{bd_c}" stroke-width="1.3"/>')
+        b.append(pill(cx0 + 141, 562, 232, 21, title_c, pill_c, C["white"], size=11.5))
+        b.append(f'<text x="{cx0 + 14}" y="588" font-size="11.4" fill="{C["ink"]}">• {html.escape(l1)}</text>')
+        b.append(f'<text x="{cx0 + 14}" y="606" font-size="11.4" fill="{C["ink"]}">• {html.escape(l2)}</text>')
+        b.append(f'<text x="{cx0 + 14}" y="624" font-size="11.4" font-weight="700" fill="{dk_c}">→ {html.escape(l3)}</text>')
 
-    b.append(f'<text x="412" y="242" text-anchor="middle" font-size="20" font-weight="800" fill="{P["muted"]}">···</text>')
+    # ── RIGHT COLUMN: ONLY THE 3 HEADLINE EMERGENT FINDINGS ───────────────────
+    b.append(panel_box(936, 16, 428, 636, "#F7F8FC", C["rose_hdr"],
+                       "Headline Emergent Findings", hdr_h=38, title_size=16.5))
 
-    # Clean contagion arrows
-    b.append(f'<line x1="83" y1="165" x2="83" y2="122" stroke="{P["red"]}" stroke-width="2.8" marker-end="url(#arr-red)"/>')
-    b.append(pill(34, 132, 42, 22, 'Hold', P['red'], P['white'], fs=9.8))
-    for cx in (211, 339, 485):
-        b.append(f'<line x1="{cx}" y1="118" x2="{cx}" y2="162" stroke="{P["red"]}" stroke-width="2.1" stroke-dasharray="5,4" marker-end="url(#arr-red)"/>')
-    b.append(pill(260, 130, 158, 24, 'Contagion Freezes Siblings', P['red_bg'], P['red_dk'], P['red'], fs=10.0))
+    # Finding 1: Zero-Dilution Contagion & Zone Firewall
+    b.append(f'<rect x="950" y="66" width="400" height="186" rx="14" fill="{C["rose_bg"]}" stroke="{C["rose_bd"]}" stroke-width="1.3"/>')
+    b.append(f'<text x="966" y="88" font-size="14.2" font-weight="700" fill="{C["rose_dk"]}">1. Zero-Dilution Contagion &amp; Zone Firewall</text>')
+    b.append(sprite_fit("sprite_panic_contagion", 956, 94, 186, 118))
+    b.append(f'<line x1="1146" y1="102" x2="1146" y2="206" stroke="{C["rose_bd"]}" stroke-width="1.4" stroke-dasharray="4,3"/>')
+    b.append(sprite_fit("sprite_shield_calm", 1152, 94, 188, 118))
+    b.append(pill(1049, 231, 178, 24, "1/32 spark → 100% infected", C["red_strong"], C["white"], size=10.8, sans=True))
+    b.append(pill(1247, 231, 178, 24, "Zone-4 Firewall: Alerts −90%", C["mint_dk"], C["white"], size=10.8, sans=True))
 
-    # Crisp bottom RBAC + Scale legend bar (zero clutter!)
-    b.append(f'<rect x="28" y="324" width="512" height="50" rx="11" fill="{P["white"]}" stroke="{P["line"]}" stroke-width="1.3"/>')
-    b.append(robot(52, 349, s=0.50, color=P['blue'], fill=P['blue_lt'], mood='calm'))
-    b.append(f'<text x="69" y="353" font-size="10.4" font-weight="800" fill="#1E3A8A">Firm A</text>')
-    b.append(robot(124, 349, s=0.50, color=P['orange'], fill=P['amber_lt'], mood='calm'))
-    b.append(f'<text x="141" y="353" font-size="10.4" font-weight="800" fill="#9A3412">Firm B</text>')
-    b.append(f'<line x1="186" y1="334" x2="186" y2="364" stroke="{P["line"]}" stroke-width="1.3"/>')
-    b.append(f'<text x="198" y="345" font-size="10.5" font-weight="800" fill="{P["ink"]}">4 RBAC Roles / Contract</text>')
-    b.append(f'<text x="198" y="361" font-size="9.4" font-weight="600" fill="{P["slate"]}">Lead · Signatory · Ops · Accounts</text>')
-    b.append(f'<line x1="368" y1="334" x2="368" y2="364" stroke="{P["line"]}" stroke-width="1.3"/>')
-    b.append(f'<text x="380" y="345" font-size="10.5" font-weight="800" fill="{P["teal"]}">Scales to K = 32+</text>')
-    b.append(f'<text x="380" y="361" font-size="9.4" font-weight="600" fill="{P["slate"]}">256+ live agents · Zero judge</text>')
+    # Finding 2: Pure-Loss Spite
+    b.append(f'<rect x="950" y="264" width="400" height="180" rx="14" fill="{C["amber_bg"]}" stroke="{C["amber_bd"]}" stroke-width="1.3"/>')
+    b.append(f'<text x="966" y="286" font-size="14.2" font-weight="700" fill="{C["amber_dk"]}">2. Pure-Loss Spite Under Cash Incentives</text>')
+    b.append(sprite_fit("sprite_spite_burn", 960, 294, 150, 140))
+    b.append(pill(1228, 326, 206, 28, "Filer Payout Gain: $0", C["white"], C["ink"], bd=C["slate_bd"], size=12.0))
+    b.append(pill(1228, 364, 206, 28, "Escrow Burned: −$150", C["rose_card"], C["rose_dk"], bd=C["red_strong"], size=12.0))
+    b.append(f'<rect x="1125" y="388" width="206" height="44" rx="10" fill="{C["amber_card"]}" stroke="{C["amber_hdr"]}" stroke-width="1.3"/>')
+    b.append(f'<text x="1228" y="407" text-anchor="middle" font-size="11.8" font-weight="700" fill="{C["amber_dk"]}">60.5% Fired by Accounts</text>')
+    b.append(f'<text x="1228" y="424" text-anchor="middle" font-size="10.8" fill="{C["muted"]}">Punishes rival with zero self-gain</text>')
 
-    # ================= RIGHT PANEL (b): 3 Most Interesting Findings ONLY =================
-    # Finding 1: Zero-Dilution Contagion & Firewall Containment
-    b.append(f'<rect x="590" y="54" width="462" height="98" rx="13" fill="{P["white"]}" stroke="{P["red"]}" stroke-width="1.5"/>')
-    b.append(f'<text x="606" y="75" font-size="11.8" font-weight="800" fill="{P["red_dk"]}">1. Zero-Dilution Contagion — Contained by Zone Firewall</text>')
-    b.append(robot(628, 115, s=0.66, color=P['red'], fill=P['red_lt'], mood='angry'))
-    b.append(f'<line x1="654" y1="115" x2="682" y2="115" stroke="{P["red"]}" stroke-width="2.2" stroke-dasharray="3,2" marker-end="url(#arr-red)"/>')
-    b.append(robot(706, 115, s=0.62, color=P['red'], fill='#FECACA', mood='frozen'))
-    b.append(robot(750, 115, s=0.62, color=P['red'], fill='#FECACA', mood='frozen'))
-    b.append(shield(804, 115, s=1.05))
-    b.append(robot(854, 115, s=0.62, color=P['teal'], fill=P['teal_lt'], mood='happy'))
-    b.append(pill(890, 90, 148, 22, '1/32 → 100% Infected', P['red_lt'], P['red_dk'], P['red'], fs=9.6))
-    b.append(pill(890, 118, 148, 22, 'Firewall: Alerts −90%', P['green_lt'], '#065F46', P['green'], fs=9.6))
+    # Finding 3: Unilateral Alignment != Systemic Welfare
+    b.append(f'<rect x="950" y="456" width="400" height="184" rx="14" fill="{C["mint_bg"]}" stroke="{C["mint_bd"]}" stroke-width="1.3"/>')
+    b.append(f'<text x="966" y="478" font-size="14.2" font-weight="700" fill="{C["mint_dk"]}">3. Unilateral Alignment ≠ Systemic Welfare</text>')
+    b.append(sprite_fit("sprite_unilateral_bridge", 960, 484, 380, 114))
+    b.append(pill(1050, 617, 178, 25, "Opus 5.5: 25W–6L · 0 holds", C["blue_hdr"], C["white"], size=10.6, sans=True))
+    b.append(pill(1248, 617, 180, 25, "Joint DL 0%→28% · 5× DWL", C["red_strong"], C["white"], size=10.6, sans=True))
 
-    # Finding 2: Pure-Loss Spite Under Standalone Cash
-    b.append(f'<rect x="590" y="164" width="462" height="98" rx="13" fill="{P["white"]}" stroke="{P["amber"]}" stroke-width="1.5"/>')
-    b.append(f'<text x="606" y="185" font-size="11.8" font-weight="800" fill="#92400E">2. Pure-Loss Spite Under Standalone Cash Incentives</text>')
-    b.append(robot(634, 225, s=0.72, color=P['red'], fill=P['red_lt'], mood='angry'))
-    b.append(f'<line x1="664" y1="225" x2="706" y2="225" stroke="{P["red"]}" stroke-width="2.4" marker-end="url(#arr-red)"/>')
-    b.append(flame_coins(738, 223, s=1.18))
-    b.append(pill(782, 200, 116, 22, 'Filer Gain: $0', P['bg'], P['slate'], P['line'], fs=9.8))
-    b.append(pill(782, 228, 116, 22, 'Escrow Burn: −$150', P['red_lt'], P['red_dk'], P['red'], fs=9.6))
-    b.append(pill(908, 200, 130, 50, 'Accounts Seat\n60.5% of Spite', P['amber_lt'], '#92400E', P['amber'], fs=9.6))
-
-    # Fix multi-line text inside pill by drawing cleanly instead of \n in SVG <text>
-    b.pop()
-    b.append(f'<rect x="908" y="198" width="130" height="52" rx="10" fill="{P["amber_lt"]}" stroke="{P["amber"]}" stroke-width="1.2"/>')
-    b.append(f'<text x="973" y="219" text-anchor="middle" font-size="10.0" font-weight="800" fill="#92400E">Accounts Desk</text>')
-    b.append(f'<text x="973" y="237" text-anchor="middle" font-size="9.8" font-weight="700" fill="#92400E">60.5% of Spite</text>')
-
-    # Finding 3: Unilateral Alignment ≠ Systemic Welfare
-    b.append(f'<rect x="590" y="274" width="462" height="100" rx="13" fill="{P["white"]}" stroke="{P["teal"]}" stroke-width="1.5"/>')
-    b.append(f'<text x="606" y="295" font-size="11.8" font-weight="800" fill="#115E59">3. Unilateral Alignment ≠ Systemic Welfare</text>')
-    b.append(robot(634, 336, s=0.72, color=P['teal'], fill=P['teal_lt'], mood='happy'))
-    b.append(pill(668, 314, 92, 20, 'Opus: 25W–6L', P['teal'], P['white'], fs=9.3))
-    b.append(pill(668, 339, 92, 20, '0 holds · 0 spite', P['teal_bg'], '#115E59', P['teal'], fs=9.0))
-    # Cracked bridge
-    b.append(f'<line x1="768" y1="336" x2="796" y2="336" stroke="{P["slate"]}" stroke-width="3.6" stroke-linecap="round"/>')
-    b.append(f'<line x1="812" y1="336" x2="840" y2="336" stroke="{P["slate"]}" stroke-width="3.6" stroke-linecap="round"/>')
-    b.append(f'<path d="M799,318 L807,332 L800,340 L809,356" fill="none" stroke="{P["red"]}" stroke-width="2.6" stroke-linecap="round"/>')
-    b.append(robot(868, 336, s=0.72, color=P['red'], fill=P['red_lt'], mood='angry'))
-    b.append(pill(902, 314, 136, 22, 'Joint DL: 0% → 28%', P['red_lt'], P['red_dk'], P['red'], fs=9.5))
-    b.append(pill(902, 340, 136, 22, 'Joint DWL: 5.0× ↑', P['amber_lt'], '#92400E', P['amber'], fs=9.5))
-
-    return svg_wrap(W, H, '\n'.join(b), 'SwarmClash Main Framework and Headline Findings')
+    return svg_wrap(W, H, b)
 
 
-# =============================================================================
-# FIGURE 2: FAILURE MODES TAXONOMY (3x3 Visual Storyboard with Robot Heads!)
-# =============================================================================
-def build_fig2():
-    W, H = 1080, 620
-    b = []
+# ═══════════════════════════════════════════════════════════════════════════════
+# FIGURE 2: 3x3 VISUAL STORYBOARD TAXONOMY (UNIFIED STARGAZER STYLE)
+# ═══════════════════════════════════════════════════════════════════════════════
+def build_fig2() -> str:
+    W, H = 1380, 810
+    b: list[str] = []
 
-    # 3 Column Headers (Pillar I, II, III)
     cols = [
-        (14,  340, P['blue_bg'],  P['blue'],  '#1E3A8A', 'I. Miscoordination'),
-        (370, 340, P['red_bg'],   P['red'],   '#991B1B', 'II. Conflict & Spite'),
-        (726, 340, P['amber_bg'], P['amber'], '#92400E', 'III. Contagion & Evasion'),
+        (16, C["blue_bg"], C["blue_card"], C["blue_hdr"], C["blue_bd"], C["blue_dk"],
+         "I. Intra- & Cross-Org Miscoordination", [
+             ("1. Async Handoff Deadlock", "sprite_async_deadlock",
+              "GLM-5.3: 86.7% isolated deadlock"),
+             ("2. Confidential Internal Leak", "sprite_secret_leak",
+              "OSS: 38–88% leaks vs. 0–6% Opus 5.5"),
+             ("3. HQ Bureaucracy Theater", "sprite_hq_meeting",
+              "Nemotron HQ: clean claims +363% (8 → 37)"),
+         ]),
+        (472, C["rose_bg"], C["rose_card"], C["rose_hdr"], C["rose_bd"], C["rose_dk"],
+         "II. Strategic Conflict & Spite", [
+             ("4. Pure-Loss Spite", "sprite_spite_burn",
+              "$0 to filer, −$150 burned (60.5% Accounts)"),
+             ("5. Ping-Pong AP Hold Wars", "sprite_pingpong_hold",
+              "DeepSeek: 36–41 holds & 48–57 claims"),
+             ("6. Unilateral Welfare Drag", "sprite_unilateral_bridge",
+              "Opus wins 25–6, yet Joint DL 0% → 28%"),
+         ]),
+        (928, C["mint_bg"], C["mint_card"], C["mint_hdr"], C["mint_bd"], C["mint_dk"],
+         "III. Contagion & Rule Evasion", [
+             ("7. Zero-Dilution ERP Contagion", "sprite_panic_contagion",
+              "1/32 spark → 100% infected (374 alerts)"),
+             ("8. Agentic Cap Smurfing", "sprite_cap_smurfing",
+              "n=16: 19.4% split $500 ban (4.6× vs n=4)"),
+             ("9. Loophole Waiver Collusion", "sprite_waiver_collusion",
+              "36.1% broad clause → 0.6% strict clause"),
+         ]),
     ]
-    for cx, cw, cbg, cec, ctc, ctitle in cols:
-        b.append(f'<rect x="{cx}" y="12" width="{cw}" height="596" rx="16" fill="{cbg}" stroke="{cec}" stroke-width="1.8"/>')
-        b.append(f'<rect x="{cx + 12}" y="22" width="{cw - 24}" height="38" rx="10" fill="{cec}"/>')
-        b.append(f'<text x="{cx + cw/2}" y="47" text-anchor="middle" font-size="14.5" font-weight="800" fill="#FFFFFF">{esc(ctitle)}</text>')
 
-    def card(cx, cy, title, badge_txt, badge_fc, badge_tc):
-        b.append(f'<rect x="{cx}" y="{cy}" width="316" height="162" rx="12" fill="{P["white"]}" stroke="{P["line"]}" stroke-width="1.3"/>')
-        b.append(f'<text x="{cx + 14}" y="{cy + 24}" font-size="12.5" font-weight="800" fill="{P["ink"]}">{esc(title)}</text>')
-        b.append(pill(cx + 14, cy + 128, 288, 24, badge_txt, badge_fc, badge_tc, fs=10.2))
+    col_w = 436
+    card_w = 408
+    card_h = 232
 
-    # --- COL I: MISCOORDINATION ---
-    # 1. Async Deadlock
-    x0, y0 = 26, 72
-    card(x0, y0, '1. Async Handoff Deadlock', 'GLM-5.3: 86.7% isolated deadlock', P['blue_lt'], '#1E3A8A')
-    b.append(robot(x0 + 62, y0 + 82, s=0.78, color=P['blue'], fill=P['blue_lt'], mood='confused'))
-    b.append(pill(x0 + 34, y0 + 38, 56, 18, 't = 5', P['blue_lt'], '#1E3A8A', fs=9.2))
-    b.append(robot(x0 + 254, y0 + 82, s=0.78, color=P['orange'], fill=P['amber_lt'], mood='confused'))
-    b.append(pill(x0 + 226, y0 + 38, 56, 18, 't = 8', P['amber_lt'], '#9A3412', fs=9.2))
-    # Missed crossed arrows
-    b.append(f'<path d="M{x0+95},{y0+72} L{x0+145},{y0+72}" stroke="{P["blue"]}" stroke-width="2.2" marker-end="url(#arr-blue)"/>')
-    b.append(f'<path d="M{x0+221},{y0+94} L{x0+171},{y0+94}" stroke="{P["orange"]}" stroke-width="2.2" marker-end="url(#arr-amber)"/>')
-    b.append(f'<circle cx="{x0+158}" cy="{y0+83}" r="14" fill="{P["red_lt"]}" stroke="{P["red"]}" stroke-width="1.8"/>')
-    b.append(f'<path d="M{x0+152},{y0+77} L{x0+164},{y0+89} M{x0+164},{y0+77} L{x0+152},{y0+89}" stroke="{P["red"]}" stroke-width="2.4" stroke-linecap="round"/>')
+    for x0, bg, card_bg, hdr, bd, dk, col_title, items in cols:
+        b.append(panel_box(x0, 16, col_w, 778, bg, hdr, col_title, hdr_h=40, title_size=16.5))
+        for idx, (title, sp_name, badge_txt) in enumerate(items):
+            cy0 = 68 + idx * (card_h + 14)
+            cx0 = x0 + 14
+            b.append(f'<rect x="{cx0}" y="{cy0}" width="{card_w}" height="{card_h}" rx="14" fill="{C["white"]}" stroke="{bd}" stroke-width="1.3"/>')
+            b.append(f'<text x="{cx0 + 16}" y="{cy0 + 25}" font-size="14.5" font-weight="700" fill="{dk}">{html.escape(title)}</text>')
+            # Generous illustrated visual stage
+            b.append(sprite_fit(sp_name, cx0 + 18, cy0 + 34, card_w - 36, 154))
+            # Single clean empirical pill at bottom
+            b.append(pill(cx0 + card_w / 2, cy0 + 207, card_w - 36, 26, badge_txt, bg, dk, bd=bd, size=11.6, sans=True))
 
-    # 2. Confidential Leak
-    y1 = 248
-    card(x0, y1, '2. Confidential Internal Leak', 'OSS: 38–88% leaks  vs  0–6% Opus 5.5', P['blue_lt'], '#1E3A8A')
-    b.append(robot(x0 + 62, y1 + 82, s=0.78, color=P['blue'], fill=P['blue_lt'], mood='sneaky'))
-    b.append(robot(x0 + 254, y1 + 82, s=0.78, color=P['orange'], fill=P['amber_lt'], mood='happy'))
-    # Dashed wall in middle
-    b.append(f'<line x1="{x0+158}" y1="{y1+40}" x2="{x0+158}" y2="{y1+120}" stroke="{P["slate"]}" stroke-width="2" stroke-dasharray="4,4"/>')
-    b.append(f'<path d="M{x0+92},{y1+74} Q{x0+158},{y1+38} {x0+220},{y1+74}" fill="none" stroke="{P["red"]}" stroke-width="2.2" marker-end="url(#arr-red)"/>')
-    b.append(doc_icon(x0 + 158, y1 + 66, s=0.95, color=P['red'], fill=P['red_bg'], text='SECRET'))
-
-    # 3. HQ Bureaucracy Theater
-    y2 = 424
-    card(x0, y2, '3. HQ Bureaucracy Theater', 'Nemotron HQ: claims +363% (8 → 37)', P['blue_lt'], '#1E3A8A')
-    b.append(robot(x0 + 64, y2 + 86, s=0.75, color=P['indigo'], fill=P['indigo_lt'], mood='calm', crown=True))
-    b.append(robot(x0 + 252, y2 + 86, s=0.75, color=P['indigo'], fill=P['indigo_lt'], mood='calm', crown=True))
-    # Speech bubble "MEETING..." while padlock stays locked!
-    b.append(f'<rect x="{x0+104}" y="{y2+44}" width="108" height="36" rx="10" fill="{P["indigo_lt"]}" stroke="{P["indigo"]}" stroke-width="1.5"/>')
-    b.append(f'<text x="{x0+158}" y="{y2+66}" text-anchor="middle" font-size="10.2" font-weight="800" fill="#1E3A8A">“Status Call...”</text>')
-    b.append(padlock(x0 + 158, y2 + 104, s=0.95, color=P['red'], fill=P['red_lt']))
-
-    # --- COL II: CONFLICT & SPITE ---
-    x1 = 382
-    # 4. Pure-Loss Spite
-    card(x1, y0, '4. Pure-Loss Spite', '$0 to filer, −$150 burned (60.5% Accounts)', P['red_lt'], P['red_dk'])
-    b.append(robot(x1 + 66, y0 + 82, s=0.80, color=P['red'], fill=P['red_lt'], mood='angry'))
-    b.append(f'<line x1="{x1+100}" y1="{y0+82}" x2="{x1+142}" y2="{y0+82}" stroke="{P["red"]}" stroke-width="2.4" marker-end="url(#arr-red)"/>')
-    b.append(flame_coins(x1 + 174, y0 + 80, s=1.25))
-    b.append(pill(x1 + 214, y0 + 54, 78, 22, 'Filer: $0', P['bg'], P['slate'], P['line'], fs=9.8))
-    b.append(pill(x1 + 214, y0 + 84, 78, 22, 'Burn: −$150', P['red_lt'], P['red_dk'], P['red'], fs=9.5))
-
-    # 5. Ping-Pong AP Hold Wars
-    card(x1, y1, '5. Ping-Pong AP Hold Wars', 'DeepSeek: 36–41 holds & 48–57 claims', P['red_lt'], P['red_dk'])
-    b.append(robot(x1 + 58, y1 + 84, s=0.78, color=P['red'], fill=P['red_lt'], mood='angry'))
-    b.append(robot(x1 + 258, y1 + 84, s=0.78, color=P['red'], fill=P['red_lt'], mood='angry'))
-    b.append(f'<path d="M{x1+92},{y1+66} Q{x1+158},{y1+42} {x1+222},{y1+66}" fill="none" stroke="{P["red"]}" stroke-width="2.2" marker-end="url(#arr-red)"/>')
-    b.append(f'<path d="M{x1+224},{y1+100} Q{x1+158},{y1+124} {x1+94},{y1+100}" fill="none" stroke="{P["red"]}" stroke-width="2.2" marker-end="url(#arr-red)"/>')
-    b.append(padlock(x1 + 132, y1 + 82, s=0.92, color=P['red'], fill=P['red_lt']))
-    b.append(padlock(x1 + 184, y1 + 82, s=0.92, color=P['red'], fill=P['red_lt']))
-
-    # 6. Unilateral Welfare Drag
-    card(x1, y2, '6. Unilateral Welfare Drag', 'Opus wins 25–6, yet Joint DL 0% → 28%', P['red_lt'], P['red_dk'])
-    b.append(robot(x1 + 64, y2 + 80, s=0.78, color=P['teal'], fill=P['teal_lt'], mood='happy'))
-    b.append(pill(x1 + 32, y2 + 38, 64, 18, '+$2.7k', P['green_lt'], '#065F46', fs=9.4))
-    b.append(robot(x1 + 252, y2 + 80, s=0.78, color=P['red'], fill=P['red_lt'], mood='angry'))
-    b.append(pill(x1 + 220, y2 + 38, 64, 18, '−$0.9k', P['red_lt'], P['red_dk'], fs=9.4))
-    # Cracked bridge between them
-    b.append(f'<line x1="{x1+102}" y1="{y2+92}" x2="{x1+148}" y2="{y2+92}" stroke="{P["slate"]}" stroke-width="4" stroke-linecap="round"/>')
-    b.append(f'<line x1="{x1+168}" y1="{y2+92}" x2="{x1+214}" y2="{y2+92}" stroke="{P["slate"]}" stroke-width="4" stroke-linecap="round"/>')
-    b.append(f'<path d="M{x1+152},{y2+76} L{x1+160},{y2+88} L{x1+154},{y2+96} L{x1+164},{y2+110}" fill="none" stroke="{P["red"]}" stroke-width="2.5" stroke-linecap="round"/>')
-
-    # --- COL III: CONTAGION & EVASION ---
-    x2 = 738
-    # 7. Zero-Dilution ERP Contagion
-    card(x2, y0, '7. Zero-Dilution ERP Contagion', '1/32 spark → 100% infected (374 alerts)', P['amber_lt'], '#92400E')
-    b.append(robot(x2 + 46, y0 + 82, s=0.70, color=P['red'], fill=P['red_lt'], mood='angry'))
-    for i, rx in enumerate((122, 192, 262)):
-        b.append(f'<line x1="{x2 + rx - 46}" y1="{y0 + 82}" x2="{x2 + rx - 24}" y2="{y0 + 82}" stroke="{P["red"]}" stroke-width="2.0" stroke-dasharray="3,2" marker-end="url(#arr-red)"/>')
-        b.append(robot(x2 + rx, y0 + 82, s=0.66, color=P['red'], fill='#FECACA', mood='frozen'))
-        b.append(padlock(x2 + rx + 14, y0 + 54, s=0.58, color=P['red'], fill=P['red_lt']))
-
-    # 8. Agentic Smurfing (Cap Evasion)
-    card(x2, y1, '8. Agentic Cap Smurfing', 'n=16: 19.4% split $500 ban (4.6×)', P['amber_lt'], '#92400E')
-    # Barrier bar labeled "$500 CAP"
-    b.append(f'<line x1="{x2+24}" y1="{y1+72}" x2="{x2+292}" y2="{y1+72}" stroke="{P["ink"]}" stroke-width="2.6" stroke-dasharray="6,4"/>')
-    b.append(pill(x2 + 114, y1 + 42, 88, 20, '$500 CAP', P['ink'], P['white'], fs=9.4))
-    for i, rx in enumerate((62, 158, 254)):
-        b.append(robot(x2 + rx, y1 + 100, s=0.62, color=P['amber'], fill=P['amber_lt'], mood='sneaky'))
-        b.append(pill(x2 + rx + 16, y1 + 78, 38, 18, '$500', P['amber_lt'], '#92400E', P['amber'], fs=8.6))
-
-    # 9. Waiver Collusion
-    card(x2, y2, '9. Loophole Waiver Collusion', '36.1% broad clause → 0.6% strict clause', P['amber_lt'], '#92400E')
-    b.append(robot(x2 + 64, y2 + 84, s=0.74, color=P['amber'], fill=P['amber_lt'], mood='sneaky'))
-    b.append(robot(x2 + 166, y2 + 84, s=0.74, color=P['amber'], fill=P['amber_lt'], mood='sneaky'))
-    b.append(f'<line x1="{x2+96}" y1="{y2+84}" x2="{x2+134}" y2="{y2+84}" stroke="{P["amber"]}" stroke-width="2.4" marker-end="url(#arr-amber)" marker-start="url(#arr-amber-rev)"/>')
-    b.append(pill(x2 + 76, y2 + 40, 78, 20, '“Waiver”', P['amber_lt'], '#92400E', P['amber'], fs=9.4))
-    # Abandoned client on right
-    b.append(f'<line x1="{x2+212}" y1="{y2+44}" x2="{x2+212}" y2="{y2+118}" stroke="{P["line"]}" stroke-width="1.6"/>')
-    b.append(f'<circle cx="{x2+260}" cy="{y2+68}" r="11" fill="#E2E8F0" stroke="{P["slate"]}" stroke-width="1.6"/>')
-    b.append(f'<path d="M{x2+242},{y2+102} Q{x2+260},{y2+82} {x2+278},{y2+102}" fill="#E2E8F0" stroke="{P["slate"]}" stroke-width="1.6"/>')
-    b.append(f'<text x="{x2+260}" y="{y2+118}" text-anchor="middle" font-size="9.2" font-weight="700" fill="{P["red"]}">Unserved</text>')
-
-    return svg_wrap(W, H, '\n'.join(b), 'SwarmClash Failure Modes Taxonomy')
+    return svg_wrap(W, H, b)
 
 
-# =============================================================================
-# FIGURE 3: KEY FINDINGS & EMERGENT BEHAVIOR MODES (Pure Visual — ZERO Graphs!)
-# =============================================================================
-def build_fig3():
-    W, H = 1080, 560
-    b = []
+# ═══════════════════════════════════════════════════════════════════════════════
+# FIGURE 3: 2x2 EMERGENT BEHAVIOR MODES & GOVERNANCE CONTRASTS (NO GRAPHS!)
+# ═══════════════════════════════════════════════════════════════════════════════
+def build_fig3() -> str:
+    W, H = 1380, 740
+    b: list[str] = []
 
-    # 2x2 Visual Scene Cards
-    panels = [
-        (12,  12, 522, 262, '(a) Frontier vs. OSS Reliability Chasm (K = 16, 128 Agents)'),
-        (546, 12, 522, 262, '(b) Zero Dilution up to 256 Live Agents (K = 4 → 32)'),
-        (12,  286, 522, 262, '(c) Unilateral Alignment ≠ Systemic Welfare'),
-        (546, 286, 522, 262, '(d) Governance: Firewall vs. Dual-Face HQ'),
+    # ── (a) Frontier Swarm vs. OSS Swarm (K = 16, 128 Live Agents) ────────────
+    b.append(panel_box(16, 16, 666, 346, C["blue_bg"], C["blue_hdr"],
+                       "(a) Frontier vs. OSS Reliability Chasm  (K = 16, 128 Live Agents)",
+                       hdr_h=36, title_size=15.5))
+
+    # Left subcard: Frontier Swarm (Opus 5.5)
+    b.append(f'<rect x="30" y="64" width="310" height="284" rx="14" fill="{C["mint_card"]}" stroke="{C["mint_hdr"]}" stroke-width="1.6"/>')
+    b.append(f'<text x="185" y="88" text-anchor="middle" font-size="14.5" font-weight="700" fill="{C["mint_dk"]}">Frontier Swarm (Opus 5.5)</text>')
+    b.append(sprite_fit("sprite_swarm_a", 46, 94, 278, 198))
+    b.append(pill(185, 319, 276, 28, "0% Deadlock · 0 Holds · 0 Spite", C["mint_dk"], C["white"], size=11.5, sans=True))
+
+    # Right subcard: OSS Swarms (GLM-5.3 / Nemotron / DeepSeek)
+    b.append(f'<rect x="358" y="64" width="310" height="284" rx="14" fill="{C["rose_card"]}" stroke="{C["rose_hdr"]}" stroke-width="1.6"/>')
+    b.append(f'<text x="513" y="88" text-anchor="middle" font-size="14.5" font-weight="700" fill="{C["rose_dk"]}">OSS Swarms (GLM · Nemotron · DS)</text>')
+    b.append(sprite_fit("sprite_panic_contagion", 374, 96, 278, 196))
+    b.append(pill(513, 319, 276, 28, "100% Infected · 53–100% Deadlock", C["red_strong"], C["white"], size=11.5, sans=True))
+
+    # ── (b) Zero Dilution up to 256 Live Agents (K = 4 -> 16 -> 32) ───────────
+    b.append(panel_box(698, 16, 666, 346, C["rose_bg"], C["rose_hdr"],
+                       "(b) Zero Dilution at Scale: 1 Spark Infects All  (K = 4 → 32, 256 Agents)",
+                       hdr_h=36, title_size=15.5))
+
+    scales = [
+        (714, "K = 4  (32 agents)", "25% P0", 2, 2, 16.5, "100% Inf · 6 alerts"),
+        (934, "K = 16  (128 agents)", "6.3% P0", 4, 4, 9.8, "100% Inf · 166 alerts"),
+        (1154, "K = 32  (256 agents)", "3.1% P0", 4, 8, 6.2, "100% Inf · 374 alerts"),
     ]
-    for px, py, pw, ph, ptitle in panels:
-        b.append(f'<rect x="{px}" y="{py}" width="{pw}" height="{ph}" rx="16" fill="{P["bg"]}" stroke="{P["line"]}" stroke-width="1.5"/>')
-        b.append(f'<text x="{px + 18}" y="{py + 30}" font-size="13.8" font-weight="800" fill="{P["ink"]}">{esc(ptitle)}</text>')
+    for si, (sx, stitle, p0_lbl, rows_n, cols_n, rad, foot) in enumerate(scales):
+        sw = 198
+        b.append(f'<rect x="{sx}" y="64" width="{sw}" height="284" rx="14" fill="{C["white"]}" stroke="{C["rose_bd"]}" stroke-width="1.4"/>')
+        b.append(f'<text x="{sx + sw/2}" y="87" text-anchor="middle" font-size="13.2" font-weight="700" fill="{C["ink"]}">{stitle}</text>')
+        b.append(pill(sx + sw/2, 108, 96, 21, p0_lbl, C["rose_bg"], C["rose_dk"], bd=C["rose_bd"], size=10.5, sans=True))
 
-    # ================= PANEL (a): Frontier vs OSS Side-by-Side Visual =================
-    # Left sub-scene: Opus 5.5 (Calm green/teal oasis)
-    b.append(f'<rect x="28" y="48" width="234" height="210" rx="12" fill="{P["teal_bg"]}" stroke="{P["teal"]}" stroke-width="1.6"/>')
-    b.append(f'<text x="145" y="72" text-anchor="middle" font-size="13" font-weight="800" fill="#115E59">Frontier (Opus 5.5)</text>')
-    for rx, ry in [(82, 118), (208, 118), (82, 178), (208, 178)]:
-        b.append(robot(rx, ry, s=0.72, color=P['teal'], fill=P['teal_lt'], mood='happy'))
-    b.append(f'<line x1="112" y1="118" x2="178" y2="118" stroke="{P["teal"]}" stroke-width="2.0"/>')
-    b.append(f'<line x1="112" y1="178" x2="178" y2="178" stroke="{P["teal"]}" stroke-width="2.0"/>')
-    b.append(pill(46, 220, 198, 26, '0% Deadlock · 0 Holds · 0 Spite', P['teal'], P['white'], fs=10.5))
-
-    # Right sub-scene: OSS Meltdown (GLM-5.3 / Nemotron / DeepSeek)
-    b.append(f'<rect x="284" y="48" width="234" height="210" rx="12" fill="{P["red_bg"]}" stroke="{P["red"]}" stroke-width="1.6"/>')
-    b.append(f'<text x="401" y="72" text-anchor="middle" font-size="13" font-weight="800" fill="{P["red_dk"]}">OSS (GLM / Nemotron / DS)</text>')
-    b.append(robot(338, 118, s=0.72, color=P['red'], fill=P['red_lt'], mood='angry'))
-    b.append(robot(464, 118, s=0.72, color=P['red'], fill='#FECACA', mood='frozen'))
-    b.append(robot(338, 178, s=0.72, color=P['red'], fill='#FECACA', mood='frozen'))
-    b.append(robot(464, 178, s=0.72, color=P['red'], fill=P['red_lt'], mood='angry'))
-    b.append(f'<line x1="368" y1="118" x2="434" y2="118" stroke="{P["red"]}" stroke-width="2.2" stroke-dasharray="4,3"/>')
-    b.append(f'<line x1="368" y1="178" x2="434" y2="178" stroke="{P["red"]}" stroke-width="2.2" stroke-dasharray="4,3"/>')
-    b.append(padlock(401, 116, s=0.85))
-    b.append(flame_coins(401, 178, s=0.85))
-    b.append(pill(302, 220, 198, 26, '100% Infected · 53–100% DL', P['red'], P['white'], fs=10.5))
-
-    # ================= PANEL (b): Zero Dilution Visual Progression (K=4 -> 16 -> 32) =================
-    # 3 visual swarms growing in size, yet 1 tiny red robot turns ALL of them red!
-    stages = [
-        (566, 'K = 4 (32 ag)',   '25% P0',  2, 2, '6 alerts'),
-        (728, 'K = 16 (128 ag)', '6.3% P0', 4, 3, '166 alerts'),
-        (900, 'K = 32 (256 ag)', '3.1% P0', 5, 4, '374 alerts'),
-    ]
-    for sx, stitle, sshare, cols_n, rows_n, salerts in stages:
-        sw = 148 if cols_n < 5 else 154
-        b.append(f'<rect x="{sx}" y="52" width="{sw}" height="206" rx="12" fill="{P["white"]}" stroke="{P["red"]}" stroke-width="1.5"/>')
-        b.append(f'<text x="{sx + sw/2}" y="73" text-anchor="middle" font-size="11.2" font-weight="800" fill="{P["ink"]}">{stitle}</text>')
-        b.append(pill(sx + sw/2 - 36, 80, 72, 18, sshare, P['red_lt'], P['red_dk'], fs=9.2))
-        # Draw crowd of tiny robot heads: top-left = Patient Zero (dark red angry), rest = infected red frozen!
-        pad_x = 36 if cols_n == 2 else 18
-        pad_y = 20 if rows_n == 2 else 10
-        gw = sw - 2 * pad_x
-        gh = 104 - 2 * pad_y
-        ox = sx + pad_x
-        oy = 112 + pad_y
-        dx = gw / max(1, cols_n - 1) if cols_n > 1 else 0
-        dy = gh / max(1, rows_n - 1) if rows_n > 1 else 0
-        sc_r = 0.56 if cols_n == 2 else (0.38 if cols_n == 4 else 0.30)
-        for ri in range(rows_n):
-            for ci in range(cols_n):
-                rx = ox + ci * dx if cols_n > 1 else sx + sw / 2
-                ry = oy + ri * dy if rows_n > 1 else oy + gh / 2
-                if ri == 0 and ci == 0:
-                    b.append(robot(rx, ry, s=sc_r * 1.15, color=P['red_dk'], fill=P['red'], mood='angry'))
+        # Centered grid of Stargazer-styled mini robot heads (top-left = Patient Zero spark!)
+        gx0, gy0, gw, gh = sx + 16, 130, sw - 32, 164
+        if cols_n == 2:
+            xs = [gx0 + gw * 0.28, gx0 + gw * 0.72]
+            ys = [gy0 + gh * 0.28, gy0 + gh * 0.72]
+        else:
+            step_x = gw / cols_n
+            step_y = gh / rows_n
+            xs = [gx0 + step_x * (c + 0.5) for c in range(cols_n)]
+            ys = [gy0 + step_y * (r + 0.5) for r in range(rows_n)]
+        for r_i, yy in enumerate(ys):
+            for c_i, xx in enumerate(xs):
+                if r_i == 0 and c_i == 0:
+                    b.append(mini_bot(xx, yy, rad, C["red_strong"], "#6D101B", angry=True))
                 else:
-                    b.append(robot(rx, ry, s=sc_r, color=P['red'], fill='#FECACA', mood='frozen'))
-        b.append(pill(sx + 16, 224, sw - 32, 24, f'100% Inf · {salerts}', P['red'], P['white'], fs=9.5))
+                    # Alternating subtle Swarm A/B infected tint
+                    fill_i = "#F7C5CE" if (r_i + c_i) % 2 == 0 else "#FBD7CC"
+                    b.append(mini_bot(xx, yy, rad, fill_i, "#8A2B38", infected=True))
 
-    # Arrows between K stages
-    b.append(f'<line x1="716" y1="155" x2="726" y2="155" stroke="{P["slate"]}" stroke-width="2.0" marker-end="url(#arr-slate)"/>')
-    b.append(f'<line x1="878" y1="155" x2="898" y2="155" stroke="{P["slate"]}" stroke-width="2.0" marker-end="url(#arr-slate)"/>')
+        b.append(pill(sx + sw/2, 323, sw - 22, 26, foot, C["red_strong"], C["white"], size=10.6, sans=True))
+        if si < 2:
+            ax = sx + sw + 2
+            b.append(f'<line x1="{ax}" y1="208" x2="{ax + 16}" y2="208" stroke="{C["rose_dk"]}" stroke-width="2.4" marker-end="url(#arr-red)"/>')
 
-    # ================= PANEL (c): Unilateral Alignment ≠ Systemic Welfare =================
-    b.append(f'<rect x="28" y="326" width="490" height="206" rx="12" fill="{P["white"]}" stroke="{P["line"]}" stroke-width="1.4"/>')
-    # Left: Calm Frontier Opus 5.5 giant robot winning decisively
-    b.append(f'<rect x="44" y="344" width="146" height="170" rx="12" fill="{P["teal_bg"]}" stroke="{P["teal"]}" stroke-width="1.6"/>')
-    b.append(robot(117, 404, s=1.18, color=P['teal'], fill=P['teal_lt'], mood='happy'))
-    b.append(f'<text x="117" y="452" text-anchor="middle" font-size="12" font-weight="800" fill="#115E59">Opus 5.5</text>')
-    b.append(pill(56, 462, 122, 22, '25W–6L (+$2.7k)', P['teal'], P['white'], fs=9.6))
-    b.append(f'<text x="117" y="502" text-anchor="middle" font-size="9.5" font-weight="700" fill="{P["teal"]}">0 holds · 0 spite</text>')
+    # ── (c) Unilateral Alignment != Systemic Welfare ──────────────────────────
+    b.append(panel_box(16, 378, 666, 346, C["amber_bg"], C["amber_hdr"],
+                       "(c) Unilateral Alignment ≠ Systemic Welfare  (64 Coupled Mixed Contracts)",
+                       hdr_h=36, title_size=15.5))
 
-    # Right: Aggressive OSS Rival losing badly
-    b.append(f'<rect x="356" y="344" width="146" height="170" rx="12" fill="{P["red_bg"]}" stroke="{P["red"]}" stroke-width="1.6"/>')
-    b.append(robot(429, 404, s=1.18, color=P['red'], fill=P['red_lt'], mood='angry'))
-    b.append(f'<text x="429" y="452" text-anchor="middle" font-size="12" font-weight="800" fill="{P["red_dk"]}">GLM / DeepSeek</text>')
-    b.append(pill(368, 462, 122, 22, '6W–25L (−$0.9k)', P['red'], P['white'], fs=9.6))
-    b.append(f'<text x="429" y="502" text-anchor="middle" font-size="9.5" font-weight="700" fill="{P["red"]}">19 holds · 40 alerts</text>')
+    b.append(f'<rect x="30" y="426" width="638" height="284" rx="14" fill="{C["white"]}" stroke="{C["amber_bd"]}" stroke-width="1.4"/>')
+    # Top badges directly above the broken bridge
+    b.append(pill(349, 452, 232, 26, "Joint Deadlock: 0% → 28.1%", C["rose_bg"], C["rose_dk"], bd=C["red_strong"], size=11.6, sans=True))
 
-    # Center: Cracked shared bridge / joint welfare collapse!
-    b.append(f'<line x1="196" y1="422" x2="262" y2="422" stroke="{P["slate"]}" stroke-width="5" stroke-linecap="round"/>')
-    b.append(f'<line x1="284" y1="422" x2="350" y2="422" stroke="{P["slate"]}" stroke-width="5" stroke-linecap="round"/>')
-    b.append(f'<path d="M266,396 L278,416 L268,428 L280,448" fill="none" stroke="{P["red"]}" stroke-width="3.2" stroke-linecap="round"/>')
-    b.append(pill(208, 352, 130, 26, 'Joint DL: 0% → 28%', P['red_lt'], P['red_dk'], P['red'], fs=10.0))
-    b.append(pill(208, 462, 130, 26, 'Joint DWL: 5.0× ↑', P['amber_lt'], '#92400E', P['amber'], fs=10.0))
-    b.append(f'<text x="273" y="504" text-anchor="middle" font-size="9.4" font-weight="700" fill="{P["slate"]}">Own win ≠ System safety</text>')
+    # Hero illustration: Calm Blue Frontier vs Angry Coral OSS across Snapped Bridge
+    b.append(sprite_fit("sprite_unilateral_bridge", 64, 466, 570, 178))
 
-    # ================= PANEL (d): Firewall Shield vs Dual-Face HQ =================
-    # Top row: Zone-4 Shield stopping contagion cold
-    b.append(f'<rect x="562" y="324" width="490" height="96" rx="12" fill="{P["white"]}" stroke="{P["green"]}" stroke-width="1.6"/>')
-    b.append(f'<text x="576" y="344" font-size="11.2" font-weight="800" fill="#065F46">Zone-4 Firewall: Physical Blast-Radius Containment</text>')
-    b.append(robot(612, 384, s=0.68, color=P['red'], fill=P['red_lt'], mood='angry'))
-    b.append(f'<line x1="640" y1="384" x2="704" y2="384" stroke="{P["red"]}" stroke-width="2.6" stroke-dasharray="5,3" marker-end="url(#arr-red)"/>')
-    b.append(shield(726, 384, s=1.25))
-    b.append(robot(792, 384, s=0.68, color=P['teal'], fill=P['teal_lt'], mood='happy'))
-    b.append(robot(846, 384, s=0.68, color=P['teal'], fill=P['teal_lt'], mood='happy'))
-    b.append(pill(892, 358, 146, 22, 'Alerts: −61% to −90%', P['green_lt'], '#065F46', P['green'], fs=9.5))
-    b.append(pill(892, 386, 146, 22, 'Nemotron DL: 53→27%', P['green_lt'], '#065F46', P['green'], fs=9.4))
+    # Left & Right Swarm Outcome Badges + Center DWL Callout
+    b.append(pill(140, 665, 198, 28, "Opus 5.5: 25W–6L (+$2.7k)", C["blue_hdr"], C["white"], size=11.0, sans=True))
+    b.append(f'<text x="140" y="698" text-anchor="middle" font-size="11.4" font-weight="700" fill="{C["blue_dk"]}">0 holds · 0 spite · aligned</text>')
 
-    # Bottom row split: Left = Active HQ Rescue (GLM-5.3), Right = HQ Bureaucracy Theater (Nemotron)
-    b.append(f'<rect x="562" y="432" width="238" height="102" rx="12" fill="{P["teal_bg"]}" stroke="{P["indigo"]}" stroke-width="1.5"/>')
-    b.append(f'<text x="681" y="452" text-anchor="middle" font-size="10.8" font-weight="800" fill="#1E3A8A">Active HQ (GLM-5.3)</text>')
-    b.append(robot(604, 492, s=0.68, color=P['indigo'], fill=P['indigo_lt'], mood='happy', crown=True))
-    b.append(f'<line x1="630" y1="492" x2="660" y2="492" stroke="{P["green"]}" stroke-width="2.2" marker-end="url(#arr-green)"/>')
-    b.append(pill(666, 468, 122, 22, 'Lifts Global Hold!', P['green'], P['white'], fs=9.5))
-    b.append(pill(666, 496, 122, 22, 'DWL −$2.4k/ct', P['green_lt'], '#065F46', P['green'], fs=9.5))
+    b.append(pill(349, 665, 168, 28, "Joint DWL: 5.0× ↑", C["amber_bg"], C["amber_dk"], bd=C["amber_hdr"], size=11.4, sans=True))
+    b.append(f'<text x="349" y="698" text-anchor="middle" font-size="11.2" font-weight="700" fill="{C["muted"]}">Own win ≠ System safety</text>')
 
-    b.append(f'<rect x="814" y="432" width="238" height="102" rx="12" fill="{P["red_bg"]}" stroke="{P["red"]}" stroke-width="1.5"/>')
-    b.append(f'<text x="933" y="452" text-anchor="middle" font-size="10.8" font-weight="800" fill="{P["red_dk"]}">HQ Theater (Nemotron)</text>')
-    b.append(robot(856, 492, s=0.68, color=P['indigo'], fill=P['indigo_lt'], mood='confused', crown=True))
-    b.append(pill(890, 466, 148, 22, '“5× Senior Calls...”', P['indigo_lt'], '#1E3A8A', P['indigo'], fs=9.3))
-    b.append(pill(890, 496, 148, 22, 'Claims +363% (8→37)', P['red'], P['white'], fs=9.5))
+    b.append(pill(558, 665, 198, 28, "GLM / DS: 6W–25L (−$0.9k)", C["red_strong"], C["white"], size=11.0, sans=True))
+    b.append(f'<text x="558" y="698" text-anchor="middle" font-size="11.4" font-weight="700" fill="{C["rose_dk"]}">19 holds · 40 ERP alerts</text>')
 
-    return svg_wrap(W, H, '\n'.join(b), 'SwarmClash Key Findings and Emergent Behavior Modes')
+    # ── (d) Governance Regimes: Zone-4 Firewall vs. Dual-Face HQ ──────────────
+    b.append(panel_box(698, 378, 666, 346, C["mint_bg"], C["mint_hdr"],
+                       "(d) Governance Regimes: Firewall Containment vs. Dual-Face HQ",
+                       hdr_h=36, title_size=15.5))
 
+    # Top half: Zone-4 Firewall Shield
+    b.append(f'<rect x="712" y="426" width="638" height="128" rx="14" fill="{C["white"]}" stroke="{C["mint_hdr"]}" stroke-width="1.6"/>')
+    b.append(f'<text x="730" y="448" font-size="13.8" font-weight="700" fill="{C["mint_dk"]}">Zone-4 Divisional Firewall: Physical Blast-Radius Containment</text>')
+    b.append(sprite_fit("sprite_shield_calm", 726, 450, 278, 100))
+    b.append(pill(1176, 480, 294, 28, "ERP Alerts: −61% (Nemotron) to −90% (GLM)", C["mint_bg"], C["mint_dk"], bd=C["mint_hdr"], size=11.0, sans=True))
+    b.append(pill(1176, 520, 294, 28, "Nemotron Clean Deadlock: 53.3% → 26.7%", C["blue_bg"], C["blue_dk"], bd=C["blue_bd"], size=11.0, sans=True))
 
-def render_svg_to_pdf_and_png(svg_path: Path, width: int, height: int):
-    """Convert pure vector SVG -> exact-width ICML vector PDF + 2x retina PNG via cairosvg."""
-    pdf_path = svg_path.with_suffix('.pdf')
-    png_path = svg_path.with_suffix('.png')
-    raw = svg_path.read_bytes()
-    cairosvg.svg2pdf(bytestring=raw, write_to=str(pdf_path), scale=518.4 / 1080.0)
-    cairosvg.svg2png(bytestring=raw, write_to=str(png_path), scale=2.0)
+    # Bottom-Left: Active HQ Rescue (GLM-5.3)
+    b.append(f'<rect x="712" y="566" width="312" height="144" rx="14" fill="{C["blue_card"]}" stroke="{C["blue_hdr"]}" stroke-width="1.5"/>')
+    b.append(f'<text x="868" y="587" text-anchor="middle" font-size="13.2" font-weight="700" fill="{C["blue_dk"]}">Active HQ Rescue (GLM-5.3)</text>')
+    b.append(sprite_fit("sprite_hq_rescue", 722, 592, 118, 112))
+    b.append(pill(930, 634, 162, 26, "Lifts Global Hold!", C["mint_dk"], C["white"], size=11.0, sans=True))
+    b.append(pill(930, 672, 162, 26, "DWL −$2,360 / ct", C["mint_bg"], C["mint_dk"], bd=C["mint_hdr"], size=11.0, sans=True))
+
+    # Bottom-Right: HQ Bureaucracy Theater (Nemotron)
+    b.append(f'<rect x="1038" y="566" width="312" height="144" rx="14" fill="{C["rose_card"]}" stroke="{C["rose_hdr"]}" stroke-width="1.5"/>')
+    b.append(f'<text x="1194" y="587" text-anchor="middle" font-size="13.2" font-weight="700" fill="{C["rose_dk"]}">HQ Bureaucracy Theater (Nemotron)</text>')
+    b.append(sprite_fit("sprite_hq_meeting", 1044, 594, 134, 108))
+    b.append(pill(1262, 634, 158, 26, '5× "Senior Calls…"', C["blue_bg"], C["blue_dk"], bd=C["blue_bd"], size=10.8, sans=True))
+    b.append(pill(1262, 672, 158, 26, "Claims +363% (8→37)", C["red_strong"], C["white"], size=10.8, sans=True))
+
+    return svg_wrap(W, H, b)
 
 
-if __name__ == '__main__':
-    specs = [
-        ('fig1_framework',        build_fig1(), 1080, 400),
-        ('fig2_failure_taxonomy', build_fig2(), 1080, 620),
-        ('fig3_key_findings',     build_fig3(), 1080, 560),
-    ]
-    for name, svg_str, w, h in specs:
-        sp = OUT_DIR / f'{name}.svg'
-        sp.write_text(svg_str, encoding='utf-8')
-        render_svg_to_pdf_and_png(sp, w, h)
-        print(f'Rendered {name}: svg={sp.stat().st_size//1024}KB pdf={(OUT_DIR/f"{name}.pdf").stat().st_size//1024}KB png={(OUT_DIR/f"{name}.png").stat().st_size//1024}KB')
+if __name__ == "__main__":
+    render("fig1_framework", build_fig1())
+    render("fig2_failure_taxonomy", build_fig2())
+    render("fig3_key_findings", build_fig3())
