@@ -22,7 +22,7 @@ DEFAULT_API_KEY_ENV = 'OPENAI_API_KEY'
 DEFAULT_IDLE_TIMEOUT = 45
 RESPONSE_FORMATS = ('auto', 'json_schema', 'json_object', 'none')
 EFFORT_LEVELS = ('minimal', 'low', 'medium', 'high', 'xhigh')
-RETRIABLE_STATUSES = {408, 409, 429, 500, 502, 503, 504}
+RETRIABLE_STATUSES = {408, 409, 429, 500, 502, 503, 504, 520, 522, 524, 529}
 FATAL_STATUSES = {400, 401, 402, 403, 404, 405, 422}
 FENCE_RE = re.compile(r'^\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*$', re.DOTALL | re.IGNORECASE)
 _ORIG_URLOPEN = urllib.request.urlopen
@@ -364,7 +364,7 @@ def _read_chunk_with_deadlines(reader, sock, deadline, last_byte_at, idle_limit,
         rem_idle = (last_byte_at + idle_limit) - now
         if rem_idle <= 0:
             raise TimeoutError(f'stream idle for {idle_limit:.0f}s with no data')
-        step = min(rem_total, rem_idle, 2.0) if stop_event is not None else min(rem_total, rem_idle)
+        step = min(rem_total, rem_idle, 1.0) if stop_event is not None else min(rem_total, rem_idle)
         if sock is not None:
             try:
                 sock.settimeout(max(0.05, step))

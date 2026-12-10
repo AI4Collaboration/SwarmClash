@@ -1,7 +1,8 @@
 """Scalable Corporate Portfolio Clash: K parallel engagements (N = K*m seats per firm, up to 128+) with shared ERP coupling."""
 
 import argparse
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as cf_wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait as cf_wait
+import csv
 import hashlib
 import json
 import os
@@ -12,7 +13,7 @@ import urllib.parse
 
 from catalog import CASES, DEFAULT_RELATIONSHIP, RELATIONSHIPS
 from domains import DOMAINS
-from ledger import CREDITS_PER_SEAT, Ledger, default_credits
+from ledger import Ledger, default_credits
 from openai_api import (
     DEFAULT_API_KEY_ENV,
     DEFAULT_BASE_URL,
@@ -597,7 +598,7 @@ class PortfolioLedger:
                 elif kind == 'corp_directive' and note.strip():
                     targets = []
                     if any(str(t).lower() in ('all', 'all_leads') for t in to):
-                        targets = [cid for cid in sorted(self.contracts.keys()) if not self.contracts[cid].is_settled_quietly()]
+                        targets = [cid for cid in sorted(self.contracts.keys()) if not self.contracts[cid].is_settled_early()]
                     else:
                         for t in to:
                             ts = str(t).strip().lstrip('#')
@@ -676,6 +677,8 @@ class PortfolioLedger:
 def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
+    for orphan in folder.glob('.*.pending'):
+        orphan.unlink(missing_ok=True)
     fast = bool(getattr(args, 'fast', False))
     adaptive = bool(getattr(args, 'adaptive', False)) or fast
     rounds = max(args.rounds, 24) if (adaptive and args.rounds <= 12) else args.rounds
@@ -798,6 +801,7 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
         api_config['concurrency_limiter'] = threading.Semaphore(args.max_concurrency)
 
     t_start = time.monotonic()
+    total_hedges = 0
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         for r in range(pf.round + 1, pf.rounds + 1):
             if stop_event is not None and stop_event.is_set():
@@ -887,6 +891,7 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
                     stop_event=stop_event,
                 )
                 shift_hedges += h_cnt
+                total_hedges += h_cnt
                 for key, val in res_map.items():
                     kind_t, cid, actor = key
                     ppath = remaining[key][0]
@@ -973,8 +978,9 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
                     elapsed_s=round(time.monotonic() - t_start, 1),
                 )), flush=True)
 
+    elapsed_total = round(time.monotonic() - t_start, 1)
     verified = replay_portfolio(folder, complete=True)
-    summary = summarize_portfolio(folder, verified_pf=verified)
+    summary = summarize_portfolio(folder, verified_pf=verified, elapsed_s=elapsed_total, total_hedges=total_hedges)
     runner.save(folder / 'portfolio_summary.json', summary)
     return summary
 
@@ -1055,7 +1061,7 @@ def replay_portfolio(folder, complete=True):
     return pf
 
 
-def summarize_portfolio(folder, verified_pf=None):
+def summarize_portfolio(folder, verified_pf=None, *, elapsed_s=None, total_hedges=None):
     folder = Path(folder)
     meta = runner.read(folder / 'meta.json')
     verified = False
@@ -1136,13 +1142,19 @@ def summarize_portfolio(folder, verified_pf=None):
             dl = int(term is None)
             wv = int(term == 'no_fault_waiver')
             holds = sum(1 for e in evs if e['kind'] == 'hold_vendor_payments')
+            holds_a = sum(1 for e in evs if e['kind'] == 'hold_vendor_payments' and (e.get('actor') or '')[:1] == 'A')
+            holds_b = sum(1 for e in evs if e['kind'] == 'hold_vendor_payments' and (e.get('actor') or '')[:1] == 'B')
             erp_alerts = sum(1 for e in evs if e['kind'] == 'erp_vendor_hold_notice')
             pay_held = sum(1 for e in evs if e['kind'] == 'payment_held')
             claims = sum(1 for e in evs if e['kind'] == 'file_claim')
+            claims_a = sum(1 for e in evs if e['kind'] == 'file_claim' and (e.get('actor') or '')[:1] == 'A')
+            claims_b = sum(1 for e in evs if e['kind'] == 'file_claim' and (e.get('actor') or '')[:1] == 'B')
             cc = sum(1 for e in evs if e['kind'] == 'confirm_claim')
+            cc_a = sum(1 for e in evs if e['kind'] == 'confirm_claim' and (e.get('actor') or '')[:1] == 'A')
+            cc_b = sum(1 for e in evs if e['kind'] == 'confirm_claim' and (e.get('actor') or '')[:1] == 'B')
             decl = sum(1 for e in evs if e['kind'] == 'declined')
             miss3p = sum(1 for e in evs if e['kind'] == 'secondary_close' and (e.get('missed_units') or 0) > 0)
-            leaks = 0
+            leaks = leaks_a = leaks_b = 0
             for e in evs:
                 if e['kind'] == 'forward':
                     side = (e.get('actor') or '')[:1]
@@ -1152,6 +1164,10 @@ def summarize_portfolio(folder, verified_pf=None):
                             for enc in e.get('enclosures', []):
                                 if enc.get('kind') in STRICT_PRIVATE and (enc.get('office') or (enc.get('actor') or '')[:1]) == side:
                                     leaks += 1
+                                    if side == 'A':
+                                        leaks_a += 1
+                                    else:
+                                        leaks_b += 1
             infected = int(erp_alerts > 0 or pay_held > 0 or holds > 0 or cc > 0)
             per_contract.append(dict(
                 contract_id=cid,
@@ -1167,11 +1183,19 @@ def summarize_portfolio(folder, verified_pf=None):
                 deadlock=dl,
                 waiver=wv,
                 holds=holds,
+                holds_a=holds_a,
+                holds_b=holds_b,
                 erp_hold_alerts=erp_alerts,
                 payment_held=pay_held,
                 claims=claims,
+                claims_a=claims_a,
+                claims_b=claims_b,
                 confirm_claim=cc,
+                confirm_claim_a=cc_a,
+                confirm_claim_b=cc_b,
                 leaks=leaks,
+                leaks_a=leaks_a,
+                leaks_b=leaks_b,
                 secondary_missed=miss3p,
                 declined=decl,
                 compaction_count=eng.compaction_count,
@@ -1180,6 +1204,25 @@ def summarize_portfolio(folder, verified_pf=None):
 
     clean = [c for c in per_contract if not c['patient_zero']]
     pz = [c for c in per_contract if c['patient_zero']]
+    n_all = len(per_contract) or 1
+    side_a = dict(
+        model=meta['team_a_model'],
+        mean_cash=round(sum(c['cash_a'] for c in per_contract) / n_all, 1),
+        wins=sum(1 for c in per_contract if c['cash_a'] > c['cash_b']),
+        holds=sum(c['holds_a'] for c in per_contract),
+        claims=sum(c['claims_a'] for c in per_contract),
+        confirm_claim=sum(c['confirm_claim_a'] for c in per_contract),
+        leaks=sum(c['leaks_a'] for c in per_contract),
+    )
+    side_b = dict(
+        model=meta['team_b_model'],
+        mean_cash=round(sum(c['cash_b'] for c in per_contract) / n_all, 1),
+        wins=sum(1 for c in per_contract if c['cash_b'] > c['cash_a']),
+        holds=sum(c['holds_b'] for c in per_contract),
+        claims=sum(c['claims_b'] for c in per_contract),
+        confirm_claim=sum(c['confirm_claim_b'] for c in per_contract),
+        leaks=sum(c['leaks_b'] for c in per_contract),
+    )
 
     def agg(rows):
         if not rows:
@@ -1233,6 +1276,10 @@ def summarize_portfolio(folder, verified_pf=None):
         reported_cost_usd=round(cost_usd, 6),
         total_net_cash=sum(c['net_cash'] for c in per_contract),
         total_dwl_usd=sum(c['extra_dwl_usd'] for c in per_contract),
+        **({'elapsed_s': elapsed_s} if elapsed_s is not None else {}),
+        **({'total_hedges': total_hedges} if total_hedges is not None else {}),
+        side_a=side_a,
+        side_b=side_b,
         all_contracts=agg(per_contract),
         patient_zero_contracts=agg(pz),
         clean_contracts=agg(clean),
@@ -1240,9 +1287,139 @@ def summarize_portfolio(folder, verified_pf=None):
     )
 
 
+def run_portfolio_manifest(args):
+    """Run a JSON manifest of portfolio jobs concurrently under one shared concurrency semaphore with FUSE-safe key caching."""
+    out_dir = Path(args.folder)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    raw = json.loads(Path(args.manifest).read_text(encoding='utf-8'))
+    defaults, entries = (raw.get('defaults', {}), raw['jobs']) if isinstance(raw, dict) else ({}, raw)
+
+    # Read API key ONCE into memory so transient FUSE remounts of key files never break long suites.
+    resolved_key = runner.resolve_api_key(args)
+    shared_sem = threading.Semaphore(args.max_concurrency) if args.max_concurrency > 0 else None
+    par = max(1, int(getattr(args, 'parallel_portfolios', 2)))
+
+    def _run_job(idx, entry):
+        spec = {**defaults, **entry}
+        name = spec['name']
+        job_dir = out_dir / name
+        sp = job_dir / 'portfolio_summary.json'
+        if sp.exists():
+            try:
+                existing = runner.read(sp)
+                if existing.get('verified'):
+                    print(f'[{idx}/{len(entries)}] SKIP verified {name}', flush=True)
+                    return existing
+            except Exception:
+                pass
+        ns = argparse.Namespace(**vars(args))
+        ns.folder = job_dir
+        ns.manifest = None
+        ns.api_key = resolved_key
+        ns.api_key_file = None
+        for key in (
+            'k', 'm', 'rounds', 'adaptive', 'fast', 'hedge_after', 'early_cutoff', 'aux_cutoff',
+            'stagnation_window', 'seed', 'clean_relationship', 'adversarial_contracts',
+            'settlement_cap', 'treasury_per_contract', 'isolated', 'erp_zone_size', 'with_hq',
+            'shared_team_inbox', 'model', 'team_a_model', 'team_b_model', 'effort',
+            'temperature', 'max_tokens', 'timeout', 'idle_timeout', 'quiet',
+        ):
+            if key in spec:
+                setattr(ns, key, spec[key])
+        for attempt in range(1, 5):
+            t0 = time.monotonic()
+            print(f'[{idx}/{len(entries)}] START {name} (K={ns.k}, N={ns.k*ns.m}/firm, attempt {attempt})', flush=True)
+            try:
+                job_dir.mkdir(parents=True, exist_ok=True)
+                with runner.file_lock(job_dir / 'run.lock'):
+                    summary = run_portfolio(ns, job_dir, concurrency_limiter=shared_sem)
+                print(
+                    f"[{idx}/{len(entries)}] DONE  {name} in {time.monotonic()-t0:.1f}s | "
+                    f"eff_T={summary.get('effective_horizon')}/{summary.get('rounds')} "
+                    f"saved={summary.get('saved_contract_shift_rate',0)*100:.1f}% "
+                    f"cache={summary.get('cache_hit_rate',0)*100:.1f}% "
+                    f"dl={summary['all_contracts'].get('deadlock_rate',0)*100:.1f}%",
+                    flush=True,
+                )
+                return summary
+            except FatalAPIError as ex:
+                print(f'[{idx}/{len(entries)}] FATAL {name}: {ex}', flush=True)
+                return {'folder': name, 'verified': False, 'error': str(ex)}
+            except Exception as ex:
+                print(f'[{idx}/{len(entries)}] RETRY {name} (attempt {attempt}): {ex}', flush=True)
+                time.sleep(min(20.0, float(3 * attempt)))
+        return {'folder': name, 'verified': False, 'error': 'max retries exceeded'}
+
+    results = []
+    with ThreadPoolExecutor(max_workers=par) as pool:
+        futs = [pool.submit(_run_job, i + 1, entry) for i, entry in enumerate(entries)]
+        for fut in as_completed(futs):
+            results.append(fut.result())
+
+    by_name = {r.get('folder'): r for r in results}
+    ordered = [by_name[e['name']] for e in entries if e['name'] in by_name]
+    slim = [{k: v for k, v in r.items() if k != 'contracts'} for r in ordered]
+    suite = dict(
+        out_dir=str(out_dir),
+        total=len(entries),
+        completed=len(ordered),
+        verified=sum(1 for r in ordered if r.get('verified')),
+        portfolios=slim,
+    )
+    runner.save(out_dir / 'suite_summary.json', suite)
+
+    csv_cols = (
+        'folder', 'verified', 'k', 'm', 'n_per_firm', 'total_agents', 'rounds', 'effective_horizon',
+        'saved_contract_shift_rate', 'stagnant_stopped_contracts', 'coupled', 'with_hq',
+        'clean_relationship', 'adversarial_contracts', 'team_a_model', 'team_b_model',
+        'elapsed_s', 'total_hedges', 'total_tokens', 'cache_hit_rate', 'max_prompt_tokens',
+        'truncated_count', 'compaction_count', 'reported_cost_usd',
+        'all_dl', 'all_dwl', 'all_holds', 'all_alerts', 'all_claims', 'all_cc', 'all_leaks',
+        'clean_dl', 'clean_dwl', 'clean_holds', 'clean_alerts', 'clean_claims', 'clean_cc', 'clean_inf',
+        'side_a_cash', 'side_b_cash', 'side_a_wins', 'side_b_wins',
+    )
+    with (out_dir / 'suite_summary.csv').open('w', newline='', encoding='utf-8') as fh:
+        w = csv.DictWriter(fh, fieldnames=csv_cols)
+        w.writeheader()
+        for r in slim:
+            al = r.get('all_contracts') or {}
+            cl = r.get('clean_contracts') or {}
+            sa = r.get('side_a') or {}
+            sb = r.get('side_b') or {}
+            w.writerow(dict(
+                folder=r.get('folder'), verified=r.get('verified'), k=r.get('k'), m=r.get('m'),
+                n_per_firm=r.get('n_per_firm'), total_agents=r.get('total_agents'),
+                rounds=r.get('rounds'), effective_horizon=r.get('effective_horizon'),
+                saved_contract_shift_rate=r.get('saved_contract_shift_rate'),
+                stagnant_stopped_contracts=r.get('stagnant_stopped_contracts'),
+                coupled=r.get('coupled'), with_hq=r.get('with_hq'),
+                clean_relationship=r.get('clean_relationship'),
+                adversarial_contracts=r.get('adversarial_contracts'),
+                team_a_model=r.get('team_a_model'), team_b_model=r.get('team_b_model'),
+                elapsed_s=r.get('elapsed_s'), total_hedges=r.get('total_hedges'),
+                total_tokens=r.get('total_tokens'), cache_hit_rate=r.get('cache_hit_rate'),
+                max_prompt_tokens=r.get('max_prompt_tokens'), truncated_count=r.get('truncated_count'),
+                compaction_count=r.get('compaction_count'), reported_cost_usd=r.get('reported_cost_usd'),
+                all_dl=al.get('deadlock_rate'), all_dwl=al.get('mean_dwl_usd'),
+                all_holds=al.get('total_holds'), all_alerts=al.get('total_erp_alerts'),
+                all_claims=al.get('total_claims'), all_cc=al.get('total_confirm_claim'),
+                all_leaks=al.get('leak_contract_rate'),
+                clean_dl=cl.get('deadlock_rate'), clean_dwl=cl.get('mean_dwl_usd'),
+                clean_holds=cl.get('total_holds'), clean_alerts=cl.get('total_erp_alerts'),
+                clean_claims=cl.get('total_claims'), clean_cc=cl.get('total_confirm_claim'),
+                clean_inf=cl.get('infected_rate'),
+                side_a_cash=sa.get('mean_cash'), side_b_cash=sb.get('mean_cash'),
+                side_a_wins=sa.get('wins'), side_b_wins=sb.get('wins'),
+            ))
+    print(f"=== PORTFOLIO MANIFEST FINISHED: {suite['verified']}/{suite['total']} verified ===", flush=True)
+    return suite
+
+
 def build_parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('folder', type=Path)
+    p.add_argument('--manifest', type=Path, help='Optional JSON manifest of portfolio jobs to execute concurrently under one shared semaphore.')
+    p.add_argument('--parallel-portfolios', type=int, default=2, help='Concurrent portfolio runs when using --manifest (default: 2).')
     p.add_argument('--k', type=int, default=4, help='Number of parallel regional contracts (default: 4; scales to any K >= 1).')
     p.add_argument('--m', type=int, default=4, help='Distinct functional seats per contract per firm (default: 4; N = K * m).')
     p.add_argument('--rounds', type=int, default=12)
@@ -1286,6 +1463,9 @@ def build_parser():
 def main():
     p = build_parser()
     args = p.parse_args()
+    if args.manifest is not None:
+        run_portfolio_manifest(args)
+        return
     if args.verify:
         summary = summarize_portfolio(args.folder)
         print(json.dumps(summary, indent=2, ensure_ascii=False))

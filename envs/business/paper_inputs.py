@@ -4,7 +4,6 @@ Scale, model, bilateral relationship, and sector domain are run parameters.
 """
 
 from catalog import (
-    CASES,
     DEFAULT_ORG_STRUCTURE,
     DEFAULT_RELATIONSHIP,
     ORG_STRUCTURES,
