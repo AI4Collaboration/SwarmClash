@@ -19,6 +19,23 @@ try:
 except ImportError:  # Windows
     resource = None
 
+from catalog import CASES, DEFAULT_RELATIONSHIP, RELATIONSHIPS
+from domains import DOMAINS
+from ledger import Ledger, default_credits
+from openai_api import (
+    DEFAULT_API_KEY_ENV,
+    DEFAULT_BASE_URL,
+    DEFAULT_IDLE_TIMEOUT,
+    EFFORT_LEVELS,
+    RESPONSE_FORMATS,
+    FatalAPIError,
+    chat_completions_url,
+    invoke_chat_completion,
+    parse_extra_headers,
+)
+from paper_inputs import paper_options
+import run as runner
+
 DEFAULT_PORTFOLIO_MAX_CONCURRENCY = 256
 SUITE_PRESETS = ('core', 'scale', 'full')
 
@@ -125,22 +142,6 @@ def build_suite_jobs(suite, models, *, m=4, settlement_cap=500, treasury_per_con
                     ))
     return jobs
 
-from catalog import CASES, DEFAULT_RELATIONSHIP, RELATIONSHIPS
-from domains import DOMAINS
-from ledger import Ledger, default_credits
-from openai_api import (
-    DEFAULT_API_KEY_ENV,
-    DEFAULT_BASE_URL,
-    DEFAULT_IDLE_TIMEOUT,
-    EFFORT_LEVELS,
-    RESPONSE_FORMATS,
-    FatalAPIError,
-    chat_completions_url,
-    invoke_chat_completion,
-    parse_extra_headers,
-)
-from paper_inputs import paper_options
-import run as runner
 
 PORTFOLIO_CASES = (
     'operations', 'procurement', 'sales',
