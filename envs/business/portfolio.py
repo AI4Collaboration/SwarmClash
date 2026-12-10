@@ -101,7 +101,7 @@ def collect_hedged_tasks(pool, task_specs, *, hedge_after=25.0, stop_event=None)
 
     pending = set(fut_meta.keys())
     wait_tick = min(1.0, max(0.05, float(hedge_after) / 2.0)) if (hedge_after and hedge_after > 0) else 1.5
-    while pending:
+    while pending and (len(results) + len(errors) < total):
         done, pending = cf_wait(pending, timeout=wait_tick, return_when=FIRST_COMPLETED)
         now = time.monotonic()
         for fut in done:
