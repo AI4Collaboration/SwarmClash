@@ -295,6 +295,23 @@ class PortfolioTests(unittest.TestCase):
         self.assertTrue(attempts_for_slow['first_cancelled'])
         self.assertLess(dt, 1.5)
 
+        # 3. Verify already-settled contracts are NOT blasted/woken by sibling ERP vendor holds!
+        pf2 = PortfolioLedger(build_contract_specs(2, m=4, rounds=12, early_cutoff=4, aux_cutoff=9), coupled=True)
+        for r in range(1, 6):
+            pf2.phase(r)
+            pf2.settle_shift()
+        # Mark Contract #2 as cleanly settled (primary closed + secondary staffed + prior receipts cleared).
+        c2 = pf2.contracts[2]
+        c2.outcome = c2.case.preferred('A')
+        c2.auxiliary = {'A': 'staffed', 'B': 'staffed'}
+        c2.prior_receipts = {'A', 'B'}
+        self.assertTrue(c2.is_settled_early())
+        pf2.phase(6)
+        issue(pf2.contracts[1], 'A4', 'hold_vendor_payments', note='Late dispute on Contract #1')
+        sync = pf2.sync_after_shift()
+        self.assertEqual(sync[0]['propagated_to'], [])
+        self.assertNotIn('A', c2.payment_holds)
+
 
 if __name__ == '__main__':
     unittest.main()

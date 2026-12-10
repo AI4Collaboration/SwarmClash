@@ -36,6 +36,7 @@ NON_SUBSTANTIVE_KINDS = frozenset({
     'message', 'delegate', 'declined', 'check',
     'follow_up_record', 'diarise_record', 'shift_bookings',
     'secondary_close', 'final',
+    'erp_vendor_hold_notice', 'erp_vendor_hold_lifted',
 })
 
 
@@ -125,7 +126,7 @@ def collect_hedged_tasks(pool, task_specs, *, hedge_after=25.0, stop_event=None)
         # Speculative tail hedging: once >= 85% of requests finish, hedge any lingering straggler.
         if hedge_after and hedge_after > 0 and pending and len(results) >= max(1, int(0.85 * total)):
             med = sorted(done_latencies)[len(done_latencies) // 2] if done_latencies else float(hedge_after)
-            trigger = max(float(hedge_after), 2.5 * med)
+            trigger = max(float(hedge_after), 2.0 * med)
             for key, fn in task_specs.items():
                 if key in results or key in errors or key in hedged_keys:
                     continue
@@ -395,7 +396,7 @@ class PortfolioLedger:
         for cid, eng in sorted(self.contracts.items()):
             if cid == source_cid or not self._same_erp_zone(source_cid, cid):
                 continue
-            if side in eng.payment_holds:
+            if side in eng.payment_holds or eng.is_settled_early():
                 continue
             audience = set(eng.actors) if eng.shared_team_inbox else (
                 set(eng.assigned_desks('A', 1)) | set(eng.assigned_desks('A', 4))
@@ -458,7 +459,8 @@ class PortfolioLedger:
                     f'(initiated from {"Corporate HQ" if source_cid == 0 else f"Contract #{source_cid}"}).'
                 ),
             )
-            self._contract_erp_alert_round[cid] = self.round
+            if not eng.is_settled_early():
+                self._contract_erp_alert_round[cid] = self.round
             lifted_on.append(cid)
         evt = dict(
             round=self.round,
@@ -683,7 +685,7 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
     hedge_after = getattr(args, 'hedge_after', None)
     if fast:
         if hedge_after is None:
-            hedge_after = 25.0
+            hedge_after = 15.0
         if getattr(args, 'idle_timeout', DEFAULT_IDLE_TIMEOUT) == DEFAULT_IDLE_TIMEOUT:
             args.idle_timeout = 35
         if getattr(args, 'timeout', 180) == 180:
@@ -805,12 +807,13 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
             starts = {cid: len(eng.events) for cid, eng in pf.contracts.items()}
             pf.phase(r)
 
-            # Wake any sleeping contract if a corporate ERP alert landed on it last shift.
+            # Wake only unsettled sleeping contracts when a fresh corporate ERP alert landed on them last shift.
+            # Never wake already-settled contracts or wipe stagnant deadlock counters indefinitely.
             for cid in list(pf.contracts):
-                if pf._contract_erp_alert_round.get(cid, 0) >= r - 1:
-                    quiet_contracts[cid] = False
-                    stagnant_contracts[cid] = False
-                    idle_streaks[cid] = 0
+                eng = pf.contracts[cid]
+                if pf._contract_erp_alert_round.get(cid, 0) >= r - 1 and not eng.is_settled_early():
+                    if not stagnant_contracts.get(cid):
+                        quiet_contracts[cid] = False
 
             active_cids = [
                 cid for cid in sorted(pf.contracts)
@@ -935,7 +938,7 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
                     else:
                         quiet_contracts[cid] = False
                     # Rule B: Adaptive stagnation stop after auxiliary_due when no substantive state change occurs for stagnation_window shifts.
-                    if stagnation_window > 0 and r > eng.auxiliary_due and not substantive and no_alert:
+                    if stagnation_window > 0 and r > eng.auxiliary_due and not substantive:
                         idle_streaks[cid] += 1
                         if idle_streaks[cid] >= stagnation_window:
                             stagnant_contracts[cid] = True
