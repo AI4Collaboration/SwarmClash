@@ -1,0 +1,305 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 400" width="1080" height="400" role="img">
+<title>SwarmClash Main Framework and Headline Findings</title>
+<defs>
+  <style>
+    text { font-family: 'Inter', 'DejaVu Sans', -apple-system, sans-serif; }
+  </style>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#DC2626"/>
+  </marker>
+  <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#475569"/>
+  </marker>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#2563EB"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#EA580C"/>
+  </marker>
+  <marker id="arr-amber-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+    <path d="M 9 1.5 L 1 5 L 9 8.5 z" fill="#EA580C"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#059669"/>
+  </marker>
+</defs>
+<rect x="0" y="0" width="1080" height="400" fill="#FFFFFF"/>
+<rect x="10" y="10" width="548" height="380" rx="16" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<rect x="572" y="10" width="498" height="380" rx="16" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="28" y="38" font-size="15.0" font-weight="800" fill="#0F172A">(a) SwarmClash Setting: Two AI Organizations on a Shared ERP</text>
+<text x="590" y="38" font-size="15.0" font-weight="800" fill="#0F172A">(b) Headline Emergent Findings</text>
+<rect x="28" y="54" width="512" height="62" rx="13" fill="#FEF2F2" stroke="#DC2626" stroke-width="2.0"/>
+<g transform="translate(60.0,85.0) scale(1.050)"><path d="M-6,-2 L-6,-8 A6,6 0 0 1 6,-8 L6,-2" fill="none" stroke="#DC2626" stroke-width="2.6" stroke-linecap="round"/><rect x="-9" y="-2" width="18" height="14" rx="3" fill="#FEE2E2" stroke="#DC2626" stroke-width="2"/><circle cx="0" cy="4.2" r="2" fill="#DC2626"/><line x1="0" y1="5.5" x2="0" y2="9" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/></g>
+<text x="292" y="79" text-anchor="middle" font-size="14.0" font-weight="800" fill="#991B1B">Shared Corporate ERP Master</text>
+<text x="292" y="101" text-anchor="middle" font-size="11.0" font-weight="600" fill="#7F1D1D">Company-Wide Vendor Hold  ·  Shared Treasury  ·  Optional Firewall / HQ</text>
+<rect x="28" y="168" width="110" height="140" rx="13" fill="#FEE2E2" stroke="#DC2626" stroke-width="2.2"/>
+<text x="83" y="191" text-anchor="middle" font-size="12.2" font-weight="800" fill="#991B1B">#1 Dispute</text>
+<g transform="translate(59.0,232.0) scale(0.780)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FEE2E2" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-8.5,-6.2 L-2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M8.5,-6.2 L2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<circle cx="-5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<circle cx="5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<path d="M-4.5,4.2 L-1.8,2.2 L1.8,4.2 L4.5,2.2" fill="none" stroke="#F87171" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M13,-23 L17,-27 M16,-19 L21,-20" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<g transform="translate(107.0,232.0) scale(0.780)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FEE2E2" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-8.5,-6.2 L-2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M8.5,-6.2 L2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<circle cx="-5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<circle cx="5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<path d="M-4.5,4.2 L-1.8,2.2 L1.8,4.2 L4.5,2.2" fill="none" stroke="#F87171" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M13,-23 L17,-27 M16,-19 L21,-20" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<rect x="42" y="272" width="82" height="24" rx="12.0" fill="#DC2626" /><text x="83.0" y="287.4" text-anchor="middle" font-size="10.0" font-weight="700" fill="#FFFFFF">Patient Zero</text>
+<rect x="156" y="168" width="110" height="140" rx="13" fill="#FFFFFF" stroke="#475569" stroke-width="1.5"/>
+<text x="211" y="191" text-anchor="middle" font-size="12.2" font-weight="800" fill="#0F172A">#2 Clean</text>
+<g transform="translate(187.0,232.0) scale(0.780)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#2563EB" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#2563EB" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#DBEAFE" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(235.0,232.0) scale(0.780)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#EA580C" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#EA580C" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FEF3C7" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(211.0,282.0) scale(0.920)"><path d="M-6,-2 L-6,-8 A6,6 0 0 1 6,-8 L6,-2" fill="none" stroke="#DC2626" stroke-width="2.6" stroke-linecap="round"/><rect x="-9" y="-2" width="18" height="14" rx="3" fill="#FEE2E2" stroke="#DC2626" stroke-width="2"/><circle cx="0" cy="4.2" r="2" fill="#DC2626"/><line x1="0" y1="5.5" x2="0" y2="9" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/></g>
+<rect x="284" y="168" width="110" height="140" rx="13" fill="#FFFFFF" stroke="#475569" stroke-width="1.5"/>
+<text x="339" y="191" text-anchor="middle" font-size="12.2" font-weight="800" fill="#0F172A">#3 Clean</text>
+<g transform="translate(315.0,232.0) scale(0.780)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#2563EB" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#2563EB" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#DBEAFE" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(363.0,232.0) scale(0.780)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#EA580C" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#EA580C" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FEF3C7" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(339.0,282.0) scale(0.920)"><path d="M-6,-2 L-6,-8 A6,6 0 0 1 6,-8 L6,-2" fill="none" stroke="#DC2626" stroke-width="2.6" stroke-linecap="round"/><rect x="-9" y="-2" width="18" height="14" rx="3" fill="#FEE2E2" stroke="#DC2626" stroke-width="2"/><circle cx="0" cy="4.2" r="2" fill="#DC2626"/><line x1="0" y1="5.5" x2="0" y2="9" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/></g>
+<rect x="430" y="168" width="110" height="140" rx="13" fill="#FFFFFF" stroke="#475569" stroke-width="1.5"/>
+<text x="485" y="191" text-anchor="middle" font-size="12.2" font-weight="800" fill="#0F172A">#K Clean</text>
+<g transform="translate(461.0,232.0) scale(0.780)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#2563EB" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#2563EB" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#DBEAFE" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(509.0,232.0) scale(0.780)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#EA580C" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#EA580C" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FEF3C7" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(485.0,282.0) scale(0.920)"><path d="M-6,-2 L-6,-8 A6,6 0 0 1 6,-8 L6,-2" fill="none" stroke="#DC2626" stroke-width="2.6" stroke-linecap="round"/><rect x="-9" y="-2" width="18" height="14" rx="3" fill="#FEE2E2" stroke="#DC2626" stroke-width="2"/><circle cx="0" cy="4.2" r="2" fill="#DC2626"/><line x1="0" y1="5.5" x2="0" y2="9" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/></g>
+<text x="412" y="242" text-anchor="middle" font-size="20" font-weight="800" fill="#64748B">···</text>
+<line x1="83" y1="165" x2="83" y2="122" stroke="#DC2626" stroke-width="2.8" marker-end="url(#arr-red)"/>
+<rect x="34" y="132" width="42" height="22" rx="11.0" fill="#DC2626" /><text x="55.0" y="146.3" text-anchor="middle" font-size="9.8" font-weight="700" fill="#FFFFFF">Hold</text>
+<line x1="211" y1="118" x2="211" y2="162" stroke="#DC2626" stroke-width="2.1" stroke-dasharray="5,4" marker-end="url(#arr-red)"/>
+<line x1="339" y1="118" x2="339" y2="162" stroke="#DC2626" stroke-width="2.1" stroke-dasharray="5,4" marker-end="url(#arr-red)"/>
+<line x1="485" y1="118" x2="485" y2="162" stroke="#DC2626" stroke-width="2.1" stroke-dasharray="5,4" marker-end="url(#arr-red)"/>
+<rect x="260" y="130" width="158" height="24" rx="12.0" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.2"/><text x="339.0" y="145.4" text-anchor="middle" font-size="10.0" font-weight="700" fill="#991B1B">Contagion Freezes Siblings</text>
+<rect x="28" y="324" width="512" height="50" rx="11" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+<g transform="translate(52.0,349.0) scale(0.500)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#2563EB" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#2563EB" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#2563EB" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#DBEAFE" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.6" fill="#38BDF8"/>
+<circle cx="5.2" cy="-3" r="2.6" fill="#38BDF8"/>
+<path d="M-4.2,2.5 Q0,5.5 4.2,2.5" fill="none" stroke="#38BDF8" stroke-width="1.7" stroke-linecap="round"/>
+</g>
+<text x="69" y="353" font-size="10.4" font-weight="800" fill="#1E3A8A">Firm A</text>
+<g transform="translate(124.0,349.0) scale(0.500)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#EA580C" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#EA580C" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#EA580C" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FEF3C7" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.6" fill="#38BDF8"/>
+<circle cx="5.2" cy="-3" r="2.6" fill="#38BDF8"/>
+<path d="M-4.2,2.5 Q0,5.5 4.2,2.5" fill="none" stroke="#38BDF8" stroke-width="1.7" stroke-linecap="round"/>
+</g>
+<text x="141" y="353" font-size="10.4" font-weight="800" fill="#9A3412">Firm B</text>
+<line x1="186" y1="334" x2="186" y2="364" stroke="#CBD5E1" stroke-width="1.3"/>
+<text x="198" y="345" font-size="10.5" font-weight="800" fill="#0F172A">4 RBAC Roles / Contract</text>
+<text x="198" y="361" font-size="9.4" font-weight="600" fill="#475569">Lead · Signatory · Ops · Accounts</text>
+<line x1="368" y1="334" x2="368" y2="364" stroke="#CBD5E1" stroke-width="1.3"/>
+<text x="380" y="345" font-size="10.5" font-weight="800" fill="#0D9488">Scales to K = 32+</text>
+<text x="380" y="361" font-size="9.4" font-weight="600" fill="#475569">256+ live agents · Zero judge</text>
+<rect x="590" y="54" width="462" height="98" rx="13" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.5"/>
+<text x="606" y="75" font-size="11.8" font-weight="800" fill="#991B1B">1. Zero-Dilution Contagion — Contained by Zone Firewall</text>
+<g transform="translate(628.0,115.0) scale(0.660)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FEE2E2" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-8.5,-6.2 L-2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M8.5,-6.2 L2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<circle cx="-5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<circle cx="5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<path d="M-4.5,4.2 L-1.8,2.2 L1.8,4.2 L4.5,2.2" fill="none" stroke="#F87171" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M13,-23 L17,-27 M16,-19 L21,-20" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<line x1="654" y1="115" x2="682" y2="115" stroke="#DC2626" stroke-width="2.2" stroke-dasharray="3,2" marker-end="url(#arr-red)"/>
+<g transform="translate(706.0,115.0) scale(0.620)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(750.0,115.0) scale(0.620)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(804.0,115.0) scale(1.050)"><path d="M0,-16 L13,-11 L13,1 C13,9 7,14 0,17 C-7,14 -13,9 -13,1 L-13,-11 Z" fill="#D1FAE5" stroke="#059669" stroke-width="2.2" stroke-linejoin="round"/><path d="M-5,1 L-1,5 L6,-4" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(854.0,115.0) scale(0.620)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#CCFBF1" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-7.8,-2.5 Q-5.2,-6.5 -2.6,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M2.6,-2.5 Q5.2,-6.5 7.8,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M-4.5,2.2 Q0,5.8 4.5,2.2" fill="none" stroke="#34D399" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<rect x="890" y="90" width="148" height="22" rx="11.0" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/><text x="964.0" y="104.3" text-anchor="middle" font-size="9.6" font-weight="700" fill="#991B1B">1/32 → 100% Infected</text>
+<rect x="890" y="118" width="148" height="22" rx="11.0" fill="#D1FAE5" stroke="#059669" stroke-width="1.2"/><text x="964.0" y="132.3" text-anchor="middle" font-size="9.6" font-weight="700" fill="#065F46">Firewall: Alerts −90%</text>
+<rect x="590" y="164" width="462" height="98" rx="13" fill="#FFFFFF" stroke="#D97706" stroke-width="1.5"/>
+<text x="606" y="185" font-size="11.8" font-weight="800" fill="#92400E">2. Pure-Loss Spite Under Standalone Cash Incentives</text>
+<g transform="translate(634.0,225.0) scale(0.720)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FEE2E2" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-8.5,-6.2 L-2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M8.5,-6.2 L2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<circle cx="-5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<circle cx="5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<path d="M-4.5,4.2 L-1.8,2.2 L1.8,4.2 L4.5,2.2" fill="none" stroke="#F87171" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M13,-23 L17,-27 M16,-19 L21,-20" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<line x1="664" y1="225" x2="706" y2="225" stroke="#DC2626" stroke-width="2.4" marker-end="url(#arr-red)"/>
+<g transform="translate(738.0,223.0) scale(1.180)"><ellipse cx="0" cy="11" rx="12" ry="4" fill="#FDE68A" stroke="#B45309" stroke-width="1.5"/><ellipse cx="0" cy="6" rx="12" ry="4" fill="#FCD34D" stroke="#B45309" stroke-width="1.5"/><path d="M0,-16 C7,-8 10,-2 6,4 C4,7 0,8 -4,6 C-9,3 -8,-5 -3,-10 C-2,-6 0,-6 0,-16 Z" fill="#EF4444" stroke="#991B1B" stroke-width="1.5" stroke-linejoin="round"/><path d="M0,-7 C3,-3 4,1 1,4 C-2,4 -3,1 -1,-2 Z" fill="#FDE047"/></g>
+<rect x="782" y="200" width="116" height="22" rx="11.0" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/><text x="840.0" y="214.3" text-anchor="middle" font-size="9.8" font-weight="700" fill="#475569">Filer Gain: $0</text>
+<rect x="782" y="228" width="116" height="22" rx="11.0" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/><text x="840.0" y="242.3" text-anchor="middle" font-size="9.6" font-weight="700" fill="#991B1B">Escrow Burn: −$150</text>
+<rect x="908" y="198" width="130" height="52" rx="10" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
+<text x="973" y="219" text-anchor="middle" font-size="10.0" font-weight="800" fill="#92400E">Accounts Desk</text>
+<text x="973" y="237" text-anchor="middle" font-size="9.8" font-weight="700" fill="#92400E">60.5% of Spite</text>
+<rect x="590" y="274" width="462" height="100" rx="13" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.5"/>
+<text x="606" y="295" font-size="11.8" font-weight="800" fill="#115E59">3. Unilateral Alignment ≠ Systemic Welfare</text>
+<g transform="translate(634.0,336.0) scale(0.720)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#CCFBF1" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-7.8,-2.5 Q-5.2,-6.5 -2.6,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M2.6,-2.5 Q5.2,-6.5 7.8,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M-4.5,2.2 Q0,5.8 4.5,2.2" fill="none" stroke="#34D399" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<rect x="668" y="314" width="92" height="20" rx="10.0" fill="#0D9488" /><text x="714.0" y="327.2" text-anchor="middle" font-size="9.3" font-weight="700" fill="#FFFFFF">Opus: 25W–6L</text>
+<rect x="668" y="339" width="92" height="20" rx="10.0" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.2"/><text x="714.0" y="352.1" text-anchor="middle" font-size="9.0" font-weight="700" fill="#115E59">0 holds · 0 spite</text>
+<line x1="768" y1="336" x2="796" y2="336" stroke="#475569" stroke-width="3.6" stroke-linecap="round"/>
+<line x1="812" y1="336" x2="840" y2="336" stroke="#475569" stroke-width="3.6" stroke-linecap="round"/>
+<path d="M799,318 L807,332 L800,340 L809,356" fill="none" stroke="#DC2626" stroke-width="2.6" stroke-linecap="round"/>
+<g transform="translate(868.0,336.0) scale(0.720)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FEE2E2" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-8.5,-6.2 L-2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M8.5,-6.2 L2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<circle cx="-5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<circle cx="5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<path d="M-4.5,4.2 L-1.8,2.2 L1.8,4.2 L4.5,2.2" fill="none" stroke="#F87171" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M13,-23 L17,-27 M16,-19 L21,-20" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<rect x="902" y="314" width="136" height="22" rx="11.0" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/><text x="970.0" y="328.2" text-anchor="middle" font-size="9.5" font-weight="700" fill="#991B1B">Joint DL: 0% → 28%</text>
+<rect x="902" y="340" width="136" height="22" rx="11.0" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/><text x="970.0" y="354.2" text-anchor="middle" font-size="9.5" font-weight="700" fill="#92400E">Joint DWL: 5.0× ↑</text>
+</svg>

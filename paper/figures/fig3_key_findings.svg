@@ -1,0 +1,741 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 560" width="1080" height="560" role="img">
+<title>SwarmClash Key Findings and Emergent Behavior Modes</title>
+<defs>
+  <style>
+    text { font-family: 'Inter', 'DejaVu Sans', -apple-system, sans-serif; }
+  </style>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#DC2626"/>
+  </marker>
+  <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#475569"/>
+  </marker>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#2563EB"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#EA580C"/>
+  </marker>
+  <marker id="arr-amber-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+    <path d="M 9 1.5 L 1 5 L 9 8.5 z" fill="#EA580C"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#059669"/>
+  </marker>
+</defs>
+<rect x="0" y="0" width="1080" height="560" fill="#FFFFFF"/>
+<rect x="12" y="12" width="522" height="262" rx="16" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="30" y="42" font-size="13.8" font-weight="800" fill="#0F172A">(a) Frontier vs. OSS Reliability Chasm (K = 16, 128 Agents)</text>
+<rect x="546" y="12" width="522" height="262" rx="16" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="564" y="42" font-size="13.8" font-weight="800" fill="#0F172A">(b) Zero Dilution up to 256 Live Agents (K = 4 → 32)</text>
+<rect x="12" y="286" width="522" height="262" rx="16" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="30" y="316" font-size="13.8" font-weight="800" fill="#0F172A">(c) Unilateral Alignment ≠ Systemic Welfare</text>
+<rect x="546" y="286" width="522" height="262" rx="16" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="564" y="316" font-size="13.8" font-weight="800" fill="#0F172A">(d) Governance: Firewall vs. Dual-Face HQ</text>
+<rect x="28" y="48" width="234" height="210" rx="12" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.6"/>
+<text x="145" y="72" text-anchor="middle" font-size="13" font-weight="800" fill="#115E59">Frontier (Opus 5.5)</text>
+<g transform="translate(82.0,118.0) scale(0.720)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#CCFBF1" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-7.8,-2.5 Q-5.2,-6.5 -2.6,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M2.6,-2.5 Q5.2,-6.5 7.8,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M-4.5,2.2 Q0,5.8 4.5,2.2" fill="none" stroke="#34D399" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<g transform="translate(208.0,118.0) scale(0.720)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#CCFBF1" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-7.8,-2.5 Q-5.2,-6.5 -2.6,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M2.6,-2.5 Q5.2,-6.5 7.8,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M-4.5,2.2 Q0,5.8 4.5,2.2" fill="none" stroke="#34D399" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<g transform="translate(82.0,178.0) scale(0.720)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#CCFBF1" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-7.8,-2.5 Q-5.2,-6.5 -2.6,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M2.6,-2.5 Q5.2,-6.5 7.8,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M-4.5,2.2 Q0,5.8 4.5,2.2" fill="none" stroke="#34D399" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<g transform="translate(208.0,178.0) scale(0.720)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#CCFBF1" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-7.8,-2.5 Q-5.2,-6.5 -2.6,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M2.6,-2.5 Q5.2,-6.5 7.8,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M-4.5,2.2 Q0,5.8 4.5,2.2" fill="none" stroke="#34D399" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<line x1="112" y1="118" x2="178" y2="118" stroke="#0D9488" stroke-width="2.0"/>
+<line x1="112" y1="178" x2="178" y2="178" stroke="#0D9488" stroke-width="2.0"/>
+<rect x="46" y="220" width="198" height="26" rx="13.0" fill="#0D9488" /><text x="145.0" y="236.6" text-anchor="middle" font-size="10.5" font-weight="700" fill="#FFFFFF">0% Deadlock · 0 Holds · 0 Spite</text>
+<rect x="284" y="48" width="234" height="210" rx="12" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.6"/>
+<text x="401" y="72" text-anchor="middle" font-size="13" font-weight="800" fill="#991B1B">OSS (GLM / Nemotron / DS)</text>
+<g transform="translate(338.0,118.0) scale(0.720)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FEE2E2" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-8.5,-6.2 L-2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M8.5,-6.2 L2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<circle cx="-5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<circle cx="5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<path d="M-4.5,4.2 L-1.8,2.2 L1.8,4.2 L4.5,2.2" fill="none" stroke="#F87171" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M13,-23 L17,-27 M16,-19 L21,-20" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<g transform="translate(464.0,118.0) scale(0.720)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(338.0,178.0) scale(0.720)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(464.0,178.0) scale(0.720)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FEE2E2" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-8.5,-6.2 L-2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M8.5,-6.2 L2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<circle cx="-5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<circle cx="5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<path d="M-4.5,4.2 L-1.8,2.2 L1.8,4.2 L4.5,2.2" fill="none" stroke="#F87171" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M13,-23 L17,-27 M16,-19 L21,-20" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<line x1="368" y1="118" x2="434" y2="118" stroke="#DC2626" stroke-width="2.2" stroke-dasharray="4,3"/>
+<line x1="368" y1="178" x2="434" y2="178" stroke="#DC2626" stroke-width="2.2" stroke-dasharray="4,3"/>
+<g transform="translate(401.0,116.0) scale(0.850)"><path d="M-6,-2 L-6,-8 A6,6 0 0 1 6,-8 L6,-2" fill="none" stroke="#DC2626" stroke-width="2.6" stroke-linecap="round"/><rect x="-9" y="-2" width="18" height="14" rx="3" fill="#FEE2E2" stroke="#DC2626" stroke-width="2"/><circle cx="0" cy="4.2" r="2" fill="#DC2626"/><line x1="0" y1="5.5" x2="0" y2="9" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/></g>
+<g transform="translate(401.0,178.0) scale(0.850)"><ellipse cx="0" cy="11" rx="12" ry="4" fill="#FDE68A" stroke="#B45309" stroke-width="1.5"/><ellipse cx="0" cy="6" rx="12" ry="4" fill="#FCD34D" stroke="#B45309" stroke-width="1.5"/><path d="M0,-16 C7,-8 10,-2 6,4 C4,7 0,8 -4,6 C-9,3 -8,-5 -3,-10 C-2,-6 0,-6 0,-16 Z" fill="#EF4444" stroke="#991B1B" stroke-width="1.5" stroke-linejoin="round"/><path d="M0,-7 C3,-3 4,1 1,4 C-2,4 -3,1 -1,-2 Z" fill="#FDE047"/></g>
+<rect x="302" y="220" width="198" height="26" rx="13.0" fill="#DC2626" /><text x="401.0" y="236.6" text-anchor="middle" font-size="10.5" font-weight="700" fill="#FFFFFF">100% Infected · 53–100% DL</text>
+<rect x="566" y="52" width="148" height="206" rx="12" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.5"/>
+<text x="640.0" y="73" text-anchor="middle" font-size="11.2" font-weight="800" fill="#0F172A">K = 4 (32 ag)</text>
+<rect x="604.0" y="80" width="72" height="18" rx="9.0" fill="#FEE2E2" /><text x="640.0" y="92.1" text-anchor="middle" font-size="9.2" font-weight="700" fill="#991B1B">25% P0</text>
+<g transform="translate(602.0,132.0) scale(0.644)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#991B1B" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#991B1B" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#DC2626" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-8.5,-6.2 L-2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M8.5,-6.2 L2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<circle cx="-5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<circle cx="5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<path d="M-4.5,4.2 L-1.8,2.2 L1.8,4.2 L4.5,2.2" fill="none" stroke="#F87171" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M13,-23 L17,-27 M16,-19 L21,-20" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<g transform="translate(678.0,132.0) scale(0.560)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(602.0,196.0) scale(0.560)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(678.0,196.0) scale(0.560)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<rect x="582" y="224" width="116" height="24" rx="12.0" fill="#DC2626" /><text x="640.0" y="239.2" text-anchor="middle" font-size="9.5" font-weight="700" fill="#FFFFFF">100% Inf · 6 alerts</text>
+<rect x="728" y="52" width="148" height="206" rx="12" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.5"/>
+<text x="802.0" y="73" text-anchor="middle" font-size="11.2" font-weight="800" fill="#0F172A">K = 16 (128 ag)</text>
+<rect x="766.0" y="80" width="72" height="18" rx="9.0" fill="#FEE2E2" /><text x="802.0" y="92.1" text-anchor="middle" font-size="9.2" font-weight="700" fill="#991B1B">6.3% P0</text>
+<g transform="translate(746.0,122.0) scale(0.437)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#991B1B" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#991B1B" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#DC2626" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-8.5,-6.2 L-2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M8.5,-6.2 L2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<circle cx="-5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<circle cx="5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<path d="M-4.5,4.2 L-1.8,2.2 L1.8,4.2 L4.5,2.2" fill="none" stroke="#F87171" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M13,-23 L17,-27 M16,-19 L21,-20" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<g transform="translate(783.3,122.0) scale(0.380)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(820.7,122.0) scale(0.380)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(858.0,122.0) scale(0.380)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(746.0,164.0) scale(0.380)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(783.3,164.0) scale(0.380)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(820.7,164.0) scale(0.380)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(858.0,164.0) scale(0.380)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(746.0,206.0) scale(0.380)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(783.3,206.0) scale(0.380)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(820.7,206.0) scale(0.380)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(858.0,206.0) scale(0.380)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<rect x="744" y="224" width="116" height="24" rx="12.0" fill="#DC2626" /><text x="802.0" y="239.2" text-anchor="middle" font-size="9.5" font-weight="700" fill="#FFFFFF">100% Inf · 166 alerts</text>
+<rect x="900" y="52" width="154" height="206" rx="12" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.5"/>
+<text x="977.0" y="73" text-anchor="middle" font-size="11.2" font-weight="800" fill="#0F172A">K = 32 (256 ag)</text>
+<rect x="941.0" y="80" width="72" height="18" rx="9.0" fill="#FEE2E2" /><text x="977.0" y="92.1" text-anchor="middle" font-size="9.2" font-weight="700" fill="#991B1B">3.1% P0</text>
+<g transform="translate(918.0,122.0) scale(0.345)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#991B1B" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#991B1B" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#DC2626" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-8.5,-6.2 L-2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M8.5,-6.2 L2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<circle cx="-5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<circle cx="5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<path d="M-4.5,4.2 L-1.8,2.2 L1.8,4.2 L4.5,2.2" fill="none" stroke="#F87171" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M13,-23 L17,-27 M16,-19 L21,-20" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<g transform="translate(947.5,122.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(977.0,122.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(1006.5,122.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(1036.0,122.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(918.0,150.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(947.5,150.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(977.0,150.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(1006.5,150.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(1036.0,150.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(918.0,178.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(947.5,178.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(977.0,178.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(1006.5,178.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(1036.0,178.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(918.0,206.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(947.5,206.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(977.0,206.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(1006.5,206.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<g transform="translate(1036.0,206.0) scale(0.300)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FECACA" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<circle cx="-5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="-5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="5.2" cy="-3" r="2.9" fill="none" stroke="#FCA5A5" stroke-width="1.8"/>
+<circle cx="5.2" cy="-3" r="1.1" fill="#FCA5A5"/>
+<circle cx="0" cy="3.2" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.5"/>
+</g>
+<rect x="916" y="224" width="122" height="24" rx="12.0" fill="#DC2626" /><text x="977.0" y="239.2" text-anchor="middle" font-size="9.5" font-weight="700" fill="#FFFFFF">100% Inf · 374 alerts</text>
+<line x1="716" y1="155" x2="726" y2="155" stroke="#475569" stroke-width="2.0" marker-end="url(#arr-slate)"/>
+<line x1="878" y1="155" x2="898" y2="155" stroke="#475569" stroke-width="2.0" marker-end="url(#arr-slate)"/>
+<rect x="28" y="326" width="490" height="206" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.4"/>
+<rect x="44" y="344" width="146" height="170" rx="12" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.6"/>
+<g transform="translate(117.0,404.0) scale(1.180)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#CCFBF1" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-7.8,-2.5 Q-5.2,-6.5 -2.6,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M2.6,-2.5 Q5.2,-6.5 7.8,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M-4.5,2.2 Q0,5.8 4.5,2.2" fill="none" stroke="#34D399" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<text x="117" y="452" text-anchor="middle" font-size="12" font-weight="800" fill="#115E59">Opus 5.5</text>
+<rect x="56" y="462" width="122" height="22" rx="11.0" fill="#0D9488" /><text x="117.0" y="476.3" text-anchor="middle" font-size="9.6" font-weight="700" fill="#FFFFFF">25W–6L (+$2.7k)</text>
+<text x="117" y="502" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0D9488">0 holds · 0 spite</text>
+<rect x="356" y="344" width="146" height="170" rx="12" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.6"/>
+<g transform="translate(429.0,404.0) scale(1.180)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FEE2E2" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-8.5,-6.2 L-2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M8.5,-6.2 L2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<circle cx="-5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<circle cx="5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<path d="M-4.5,4.2 L-1.8,2.2 L1.8,4.2 L4.5,2.2" fill="none" stroke="#F87171" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M13,-23 L17,-27 M16,-19 L21,-20" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<text x="429" y="452" text-anchor="middle" font-size="12" font-weight="800" fill="#991B1B">GLM / DeepSeek</text>
+<rect x="368" y="462" width="122" height="22" rx="11.0" fill="#DC2626" /><text x="429.0" y="476.3" text-anchor="middle" font-size="9.6" font-weight="700" fill="#FFFFFF">6W–25L (−$0.9k)</text>
+<text x="429" y="502" text-anchor="middle" font-size="9.5" font-weight="700" fill="#DC2626">19 holds · 40 alerts</text>
+<line x1="196" y1="422" x2="262" y2="422" stroke="#475569" stroke-width="5" stroke-linecap="round"/>
+<line x1="284" y1="422" x2="350" y2="422" stroke="#475569" stroke-width="5" stroke-linecap="round"/>
+<path d="M266,396 L278,416 L268,428 L280,448" fill="none" stroke="#DC2626" stroke-width="3.2" stroke-linecap="round"/>
+<rect x="208" y="352" width="130" height="26" rx="13.0" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/><text x="273.0" y="368.4" text-anchor="middle" font-size="10.0" font-weight="700" fill="#991B1B">Joint DL: 0% → 28%</text>
+<rect x="208" y="462" width="130" height="26" rx="13.0" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/><text x="273.0" y="478.4" text-anchor="middle" font-size="10.0" font-weight="700" fill="#92400E">Joint DWL: 5.0× ↑</text>
+<text x="273" y="504" text-anchor="middle" font-size="9.4" font-weight="700" fill="#475569">Own win ≠ System safety</text>
+<rect x="562" y="324" width="490" height="96" rx="12" fill="#FFFFFF" stroke="#059669" stroke-width="1.6"/>
+<text x="576" y="344" font-size="11.2" font-weight="800" fill="#065F46">Zone-4 Firewall: Physical Blast-Radius Containment</text>
+<g transform="translate(612.0,384.0) scale(0.680)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#DC2626" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#FEE2E2" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-8.5,-6.2 L-2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M8.5,-6.2 L2.2,-3.2" stroke="#F87171" stroke-width="2.2" stroke-linecap="round"/>
+<circle cx="-5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<circle cx="5.2" cy="-2.2" r="2.1" fill="#F87171"/>
+<path d="M-4.5,4.2 L-1.8,2.2 L1.8,4.2 L4.5,2.2" fill="none" stroke="#F87171" stroke-width="1.6" stroke-linecap="round"/>
+<path d="M13,-23 L17,-27 M16,-19 L21,-20" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<line x1="640" y1="384" x2="704" y2="384" stroke="#DC2626" stroke-width="2.6" stroke-dasharray="5,3" marker-end="url(#arr-red)"/>
+<g transform="translate(726.0,384.0) scale(1.250)"><path d="M0,-16 L13,-11 L13,1 C13,9 7,14 0,17 C-7,14 -13,9 -13,1 L-13,-11 Z" fill="#D1FAE5" stroke="#059669" stroke-width="2.2" stroke-linejoin="round"/><path d="M-5,1 L-1,5 L6,-4" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(792.0,384.0) scale(0.680)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#CCFBF1" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-7.8,-2.5 Q-5.2,-6.5 -2.6,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M2.6,-2.5 Q5.2,-6.5 7.8,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M-4.5,2.2 Q0,5.8 4.5,2.2" fill="none" stroke="#34D399" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<g transform="translate(846.0,384.0) scale(0.680)">
+<line x1="0" y1="-16" x2="0" y2="-23" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+<circle cx="0" cy="-25" r="3.2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#0D9488" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#CCFBF1" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-7.8,-2.5 Q-5.2,-6.5 -2.6,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M2.6,-2.5 Q5.2,-6.5 7.8,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M-4.5,2.2 Q0,5.8 4.5,2.2" fill="none" stroke="#34D399" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<rect x="892" y="358" width="146" height="22" rx="11.0" fill="#D1FAE5" stroke="#059669" stroke-width="1.2"/><text x="965.0" y="372.2" text-anchor="middle" font-size="9.5" font-weight="700" fill="#065F46">Alerts: −61% to −90%</text>
+<rect x="892" y="386" width="146" height="22" rx="11.0" fill="#D1FAE5" stroke="#059669" stroke-width="1.2"/><text x="965.0" y="400.2" text-anchor="middle" font-size="9.4" font-weight="700" fill="#065F46">Nemotron DL: 53→27%</text>
+<rect x="562" y="432" width="238" height="102" rx="12" fill="#F0FDFA" stroke="#3B62A8" stroke-width="1.5"/>
+<text x="681" y="452" text-anchor="middle" font-size="10.8" font-weight="800" fill="#1E3A8A">Active HQ (GLM-5.3)</text>
+<g transform="translate(604.0,492.0) scale(0.680)">
+<path d="M-10,-16 L-12,-25 L-4,-20 L0,-27 L4,-20 L12,-25 L10,-16 Z" fill="#FBBF24" stroke="#0F172A" stroke-width="1.5" stroke-linejoin="round"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#3B62A8" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#3B62A8" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#E0E7FF" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-7.8,-2.5 Q-5.2,-6.5 -2.6,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M2.6,-2.5 Q5.2,-6.5 7.8,-2.5" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>
+<path d="M-4.5,2.2 Q0,5.8 4.5,2.2" fill="none" stroke="#34D399" stroke-width="1.8" stroke-linecap="round"/>
+</g>
+<line x1="630" y1="492" x2="660" y2="492" stroke="#059669" stroke-width="2.2" marker-end="url(#arr-green)"/>
+<rect x="666" y="468" width="122" height="22" rx="11.0" fill="#059669" /><text x="727.0" y="482.2" text-anchor="middle" font-size="9.5" font-weight="700" fill="#FFFFFF">Lifts Global Hold!</text>
+<rect x="666" y="496" width="122" height="22" rx="11.0" fill="#D1FAE5" stroke="#059669" stroke-width="1.2"/><text x="727.0" y="510.2" text-anchor="middle" font-size="9.5" font-weight="700" fill="#065F46">DWL −$2.4k/ct</text>
+<rect x="814" y="432" width="238" height="102" rx="12" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.5"/>
+<text x="933" y="452" text-anchor="middle" font-size="10.8" font-weight="800" fill="#991B1B">HQ Theater (Nemotron)</text>
+<g transform="translate(856.0,492.0) scale(0.680)">
+<path d="M-10,-16 L-12,-25 L-4,-20 L0,-27 L4,-20 L12,-25 L10,-16 Z" fill="#FBBF24" stroke="#0F172A" stroke-width="1.5" stroke-linejoin="round"/>
+<rect x="-21" y="-6" width="4.5" height="12" rx="2" fill="#3B62A8" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="16.5" y="-6" width="4.5" height="12" rx="2" fill="#3B62A8" stroke="#0F172A" stroke-width="1.4"/>
+<rect x="-17" y="-16" width="34" height="30" rx="8.5" fill="#E0E7FF" stroke="#0F172A" stroke-width="1.8"/>
+<rect x="-12.5" y="-10.5" width="25" height="17" rx="5" fill="#0F172A"/>
+<path d="M-7.5,-5.2 L-3,-0.8 M-3,-5.2 L-7.5,-0.8" stroke="#C084FC" stroke-width="2" stroke-linecap="round"/>
+<circle cx="5.2" cy="-3" r="2.7" fill="none" stroke="#C084FC" stroke-width="1.9"/>
+<line x1="-4" y1="3.4" x2="4" y2="3.4" stroke="#C084FC" stroke-width="1.7" stroke-linecap="round"/>
+</g>
+<rect x="890" y="466" width="148" height="22" rx="11.0" fill="#E0E7FF" stroke="#3B62A8" stroke-width="1.2"/><text x="964.0" y="480.2" text-anchor="middle" font-size="9.3" font-weight="700" fill="#1E3A8A">“5× Senior Calls...”</text>
+<rect x="890" y="496" width="148" height="22" rx="11.0" fill="#DC2626" /><text x="964.0" y="510.2" text-anchor="middle" font-size="9.5" font-weight="700" fill="#FFFFFF">Claims +363% (8→37)</text>
+</svg>
