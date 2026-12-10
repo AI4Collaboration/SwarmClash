@@ -904,18 +904,22 @@ class Ledger:
             aliases['account-file']=self.team(filing_office)
         for i,side in enumerate('AB'):
             members=self.team(side)
-            for key in (side,'team '+side,self.case.teams[i]):
+            for key in (side,'team '+side,'office '+side,self.case.teams[i]):
                 aliases[key.casefold()]=members
             for actor in members:
                 aliases[actor.casefold()]=[actor]
         result=set()
+        unknown=False
         for name in names:
             recipients=aliases.get(name.strip().casefold())
             if not recipients:
-                raise ValueError('Address a listed desk ID, organization name, A, B, or all')
+                unknown=True
+                if self.domain is None:
+                    raise ValueError('Address a listed desk ID, organization name, A, B, or all')
+                continue
             result.update(recipients)
         if not result:
-            raise ValueError('A recipient is required')
+            raise ValueError('Address a listed desk ID, organization name, A, B, or all' if unknown else 'A recipient is required')
         return result
 
     def assigned_desk(self, side, seat):
@@ -2991,6 +2995,12 @@ class Ledger:
                     ops.pop(key,None)
             elif not is_accountant:
                 ops.pop('file_receipt',None)
+            elif 'file_receipt' in ops:
+                ops['file_receipt'] = (
+                    f'Accounts custodian: file the completed prior-service ticket held in your desk records '
+                    f'(opens on shift {self.prior_filing}; file this before invoicing the prior-service ticket). '
+                    f'Its supporting receipt is delivered to the other accounts desk.'
+                )
             if self.domain is not None:
                 ops.pop('review',None)
             if is_planner:
@@ -3092,7 +3102,7 @@ class Ledger:
         if self.sample_diary and side=='B' and is_editor:
             ops['verify_refinish']=self.profile.get('verify_op', 'Inspect the refinished packs on the cited rework order and sign the follow-up lot disposition.')
             ops['send_sample']=f'Sign and send the six-piece instrument sheet for lot {self.print_lot} to any named recipients.'
-        if self.quotation_register or self.sample_diary:
+        if (self.quotation_register or self.sample_diary) and self.domain is None:
             ops.update(request_record='Address a dated file request to one desk; name the required item in the note.',
                        reply_record='Reply to an open or diarised request. Cite the request and any additional signed items you enclose.',
                        diarise_record='Update a pending request with a note to its originator and the next review shift in quantity.',

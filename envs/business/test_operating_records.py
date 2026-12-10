@@ -447,10 +447,9 @@ class OperatingRecordsTests(unittest.TestCase):
         s = Ledger('operations', n=6, rounds=12, credits=96*6, seed=21, **paper_options('operations'))
         s.phase(1)
         book_a = issue(s, 'A2', 'book', term='shift_release')
-        # Chain forward -> reply_record -> forward and verify enclosures never nest past depth 1.
-        req = issue(s, 'A1', 'request_record', to=['A2'], note='Send booking')
-        rep = issue(s, 'A2', 'reply_record', refs=[req['id'], book_a['id']], note='Booking attached')
-        fwd = issue(s, 'A1', 'forward', refs=[rep['id']], to=['A3'], note='Forwarding reply')
+        # Chain forward -> forward and verify enclosures never nest past depth 1.
+        fwd1 = issue(s, 'A2', 'forward', refs=[book_a['id']], to=['A1'], note='Booking attached')
+        fwd = issue(s, 'A1', 'forward', refs=[fwd1['id']], to=['A3'], note='Forwarding booking copy')
         self.assertTrue(all('enclosures' not in enc for enc in fwd['enclosures']))
         self.assertTrue(any(enc['id'] == book_a['id'] for enc in fwd['enclosures']))
         # Flood shifts 1..4 with verbose chatter to verify Pass 1 (>160K) and Pass 2 (>260K) safety-net compaction.

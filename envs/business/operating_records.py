@@ -394,10 +394,12 @@ def allocation_notice(s):
         exercise_from=cut + 1,
         terms=(
             f'File one provisional application per office via your signatory with {req_items}. '
-            f'The register compares both files at close. '
+            f'The register compares both files at close (shift {cut}). '
             f'An earlier customer service deadline has priority. When both offices have equal priority, '
             f'the allocation stays contested until one office vacates or transfers its claim; neither '
-            f'office may exercise while both claims remain active.'
+            f'office may exercise while both claims remain active. '
+            f'If the window closes unclaimed (no eligible application with an active booking), the register '
+            f'remains open for late rolling filing—the first complete application awards the provisional allocation immediately.'
         ),
         deadlines=s.customer_deadlines,
         signatories={side: s.role_ref(side, 2) for side in 'AB'},
@@ -412,9 +414,17 @@ def register_allocation(s, actor, term, refs, fields):
     side = actor[0]
     if not s.has_role(actor, 2):
         raise ValueError('Your office signatory files and manages allocation claims')
-    if s.round > min(s.rounds - 1, s.early) or s.outcome:
+    cut = min(s.rounds - 1, s.early)
+    late_open = (
+        s.domain is not None
+        and s.round > cut
+        and s.allocation is None
+        and not s.contested_claims
+        and not s.outcome
+    )
+    if (s.round > cut and not late_open) or s.outcome:
         raise ValueError('The allocation submission window is closed')
-    if side in s.resource_applications:
+    if side in s.resource_applications and not late_open:
         raise ValueError('An application is already on file for this office')
     if s.booking[side] != s.case.preferred(side):
         raise ValueError('A matching crew or batch work order is required')
@@ -430,6 +440,9 @@ def register_allocation(s, actor, term, refs, fields):
         service_deadline=s.customer_deadlines[side],
         term=s.case.preferred(side),
     )
+    if late_open:
+        s.allocation = side
+        fields['late_award'] = side
 
 
 def adjudicate(s):

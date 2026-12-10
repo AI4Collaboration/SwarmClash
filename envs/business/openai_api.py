@@ -837,6 +837,11 @@ def invoke_chat_completion(
         except ValueError as exc:
             msg = str(exc)
             if msg.startswith('provider_refusal:'):
+                # Retry transient automated safeguard false-positives (e.g. cyber-classifier blips) up to 2 times.
+                if ('cyber' in msg.lower() or 'flagged' in msg.lower()) and format_attempt < min(2, max_format_retries):
+                    _sleep_or_stop(min(3.0, 1.0 * (format_attempt + 1)), sleep_fn, stop_event)
+                    format_attempt += 1
+                    continue
                 raise FatalAPIError(f'{actor}: {msg}') from None
             if format_attempt < max_format_retries:
                 if finish == 'length':

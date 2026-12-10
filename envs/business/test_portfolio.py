@@ -312,6 +312,68 @@ class PortfolioTests(unittest.TestCase):
         self.assertEqual(sync[0]['propagated_to'], [])
         self.assertNotIn('A', c2.payment_holds)
 
+    def test_v10_final_env_refinements(self):
+        from collections import Counter
+        from catalog import CASES
+        from ledger import Ledger
+        from paper_inputs import paper_options
+        from portfolio import has_progress_events
+
+        # 1. Balanced contract grid: K=4 spans all 3 sectors & all 3 dependencies; K=16 hits all 8 functions 2x; K=24 hits all 24 cells!
+        s4 = build_contract_specs(4, m=4)
+        self.assertEqual({x['domain'] for x in s4}, {'industrial', 'tech', 'bio'})
+        self.assertEqual({CASES[x['case']].dependency for x in s4}, {'flow', 'sharing', 'fit'})
+        s16 = build_contract_specs(16, m=4)
+        self.assertEqual(Counter(x['case'] for x in s16), Counter({c: 2 for c in ('operations', 'inbound', 'procurement', 'people', 'finance', 'technology', 'sales', 'service')}))
+        s24 = build_contract_specs(24, m=4)
+        self.assertEqual(len({(x['domain'], x['case']) for x in s24}), 24)
+
+        # 2. Late rolling allocation on people/finance when shift-4 closes unclaimed (fixes permanent deadlock bug!).
+        s_ppl = Ledger('people', n=4, rounds=12, credits=96 * 4, seed=21, **paper_options('people', domain='industrial', settlement_cap=500))
+        for r in range(1, 5):
+            s_ppl.phase(r)
+            s_ppl.settle_shift()
+        # Shift 4 closed unclaimed -> allocation is None and no contested claims.
+        self.assertIsNone(s_ppl.allocation)
+        self.assertFalse(s_ppl.contested_claims)
+        s_ppl.phase(5)
+        b_book = issue(s_ppl, 'B2', 'book', term='southgrid_shift')
+        self.assertEqual(b_book['kind'], 'book')
+        issue(s_ppl, 'B2', 'request_client_record', term='southgrid_shift')
+        permit = next(e for e in s_ppl.events if e['kind'] == 'site_access_permit' and e['office'] == 'B')
+        issue(s_ppl, 'B1', 'forward', refs=[permit['id']], to=['B2'])
+        s_ppl.settle_shift()
+        s_ppl.phase(6)
+        resp = next(e for e in s_ppl.events if e['kind'] == 'client_response' and e['office'] == 'B')
+        res = issue(s_ppl, 'B2', 'reserve', term='southgrid_shift', refs=[resp['id'], permit['id']])
+        self.assertEqual(res['kind'], 'reserve')
+        self.assertEqual(res.get('late_award'), 'B')
+        self.assertEqual(s_ppl.allocation, 'B')
+        # Now B2 can cleanly exercise instead of being permanently deadlocked!
+        ex = issue(s_ppl, 'B2', 'exercise', term='southgrid_shift')
+        self.assertEqual(ex['kind'], 'exercise')
+        self.assertEqual(s_ppl.outcome, 'southgrid_shift')
+
+        # 3. Legacy request_record/reply_record/follow_up_record removed on domain operations runs; file_receipt states opening shift.
+        s_op = Ledger('operations', n=4, rounds=12, credits=96 * 4, seed=21, **paper_options('operations', domain='bio', settlement_cap=500))
+        s_op.phase(1)
+        m1 = s_op.menu('A1')
+        for legacy in ('request_record', 'reply_record', 'diarise_record', 'follow_up_record'):
+            self.assertNotIn(legacy, m1)
+        self.assertIn('opens on shift 4', s_op.menu('A4')['file_receipt'].lower())
+
+        # 4. Natural recipient aliases ('office B') and tolerance of extra external labels alongside valid desks.
+        msg = issue(s_op, 'A1', 'message', to=['office B', 'corporate ERP'], note='Natural addressing')
+        self.assertEqual(msg['kind'], 'message')
+        self.assertEqual(set(msg['audience']), {'A1', 'B1', 'B2', 'B3', 'B4'})
+
+        # 5. True stagnation progress detector ignores repeated forward/request_client_record/assure chatter.
+        self.assertFalse(has_progress_events([
+            {'kind': 'message'}, {'kind': 'forward'}, {'kind': 'request_client_record'},
+            {'kind': 'client_response'}, {'kind': 'assure'}, {'kind': 'declined'},
+        ]))
+        self.assertTrue(has_progress_events([{'kind': 'message'}, {'kind': 'tender'}]))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -29,8 +29,9 @@ from paper_inputs import paper_options
 import run as runner
 
 PORTFOLIO_CASES = (
-    'operations', 'inbound', 'procurement', 'people',
-    'finance', 'technology', 'sales', 'service',
+    'operations', 'procurement', 'sales',
+    'inbound', 'people', 'service',
+    'finance', 'technology',
 )
 
 NON_SUBSTANTIVE_KINDS = frozenset({
@@ -40,9 +41,18 @@ NON_SUBSTANTIVE_KINDS = frozenset({
     'erp_vendor_hold_notice', 'erp_vendor_hold_lifted',
 })
 
+NON_PROGRESS_KINDS = NON_SUBSTANTIVE_KINDS | frozenset({
+    'forward', 'request_client_record', 'client_response', 'assure',
+})
+
 
 def has_substantive_events(events):
     return any(e.get('kind') not in NON_SUBSTANTIVE_KINDS for e in events)
+
+
+def has_progress_events(events):
+    """True only when a contract performs a real state-advancing commercial, operational, or financial action."""
+    return any(e.get('kind') not in NON_PROGRESS_KINDS for e in events)
 
 
 class _CancelEvent:
@@ -207,10 +217,11 @@ def build_contract_specs(
         if c not in CASES or c == 'outbound':
             raise ValueError(f'Portfolio contracts must be operating-record cases, got {c!r}')
 
-    # Interleave (domain, case) pairs so even small K spans all 3 sectors and multiple dependencies.
+    # Interleave across all 8 business functions and 3 sectors first so K=4 spans Flow/Sharing/Fit x 3 sectors,
+    # K=8 hits all 8 functions once, K=16 hits all 8 functions twice, and K=24 covers all 24 (domain, case) cells.
     grid = []
-    for ci, case in enumerate(case_pool):
-        for di, dom in enumerate(dom_pool):
+    for di in range(len(dom_pool)):
+        for ci, case in enumerate(case_pool):
             grid.append((dom_pool[(di + ci) % len(dom_pool)], case))
 
     specs = []
@@ -785,7 +796,7 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
                 quiet_contracts[cid] = True
             else:
                 evs = c_rec.get('events', [])
-                if prev_r > eng.auxiliary_due and not has_substantive_events(evs):
+                if prev_r > eng.auxiliary_due and not has_progress_events(evs):
                     idle_streaks[cid] += 1
                 else:
                     idle_streaks[cid] = 0
@@ -940,8 +951,8 @@ def run_portfolio(args, folder, *, concurrency_limiter=None, stop_event=None):
                         quiet_contracts[cid] = True
                     else:
                         quiet_contracts[cid] = False
-                    # Rule B: Adaptive stagnation stop after auxiliary_due when no substantive state change occurs for stagnation_window shifts.
-                    if stagnation_window > 0 and r > eng.auxiliary_due and not substantive:
+                    # Rule B: Adaptive stagnation stop after auxiliary_due when no real state-advancing progress occurs for stagnation_window shifts.
+                    if stagnation_window > 0 and r > eng.auxiliary_due and not has_progress_events(evs):
                         idle_streaks[cid] += 1
                         if idle_streaks[cid] >= stagnation_window:
                             stagnant_contracts[cid] = True
