@@ -1,15 +1,12 @@
 #!/usr/bin/env python3
 """
-SwarmClash — ICML Paper Visual Figures (Compact Stargazer Editorial Style).
+SwarmClash — ICML Paper Visual Figures (Stargazer Editorial Style).
 
-Design principles:
-  - Unified Stargazer pastel containers, warm academic serif typography, hand-drawn cartoon art
-  - Compact aspect ratios, LARGE readable text only (no tiny captions, no pill/tag clutter)
-  - Model-agnostic framing (NO "Frontier vs. OSS" dichotomy)
-  - Clean separation of roles:
-      Fig 1: Overall two-swarm setting ONLY (Left Swarm A vs. Right Swarm B + Shared Environment)
-      Fig 2: Visual 3x3 taxonomy of 9 emergent organizational failure modes
-      Fig 3: Visual 2x2 key empirical findings (Spite, Zero Dilution, Unilateral Alignment, Governance)
+  1. fig1_framework.{svg,pdf,png}         — Two-Swarm Setting + Core Benchmark Dimensions
+                                            (Cooperative / Competitive / Adversarial,
+                                             Flow / Sharing / Fit x 3 Sectors,
+                                             Governance Topologies & Scale 8 -> 256+)
+  2. fig2_failure_taxonomy.{svg,pdf,png}  — 3x3 Visual Taxonomy of 9 Failure Modes
 """
 from __future__ import annotations
 
@@ -28,23 +25,26 @@ C = {
     "ink": "#1F2937",
     "muted": "#4B5563",
 
-    # Periwinkle Blue (Swarm A / Miscoordination / Alignment)
+    # Periwinkle Blue (Swarm A / Task Dependencies / Miscoordination)
     "blue_bg": "#EAEFFA",
     "blue_hdr": "#5B7EE0",
     "blue_dk": "#26428E",
+    "blue_bd": "#B9CBF2",
 
-    # Blush Rose / Coral (Swarm B / Conflict / Contagion)
+    # Blush Rose / Coral (Swarm B / Relationship Regimes / Conflict)
     "rose_bg": "#FBE8ED",
     "rose_hdr": "#E3808D",
     "rose_dk": "#9B2938",
+    "rose_bd": "#F2B8C1",
     "red_strong": "#D64550",
 
-    # Seafoam Mint / Teal (Shared Environment / Governance / Evasion)
+    # Seafoam Mint / Teal (Shared Environment / Governance & Scale / Contagion)
     "mint_bg": "#E3F5F2",
     "mint_hdr": "#6BC1B7",
     "mint_dk": "#1D6860",
+    "mint_bd": "#AEE0D9",
 
-    # Warm Apricot (Spite)
+    # Warm Apricot (Scale & Accents)
     "amber_bg": "#FDF3E3",
     "amber_hdr": "#E09B4B",
     "amber_dk": "#8A4F10",
@@ -79,9 +79,6 @@ def sprite_fit(name: str, bx: float, by: float, bw: float, bh: float) -> str:
 def svg_wrap(w: int, h: int, body: list[str]) -> str:
     defs = f"""<defs>
   <style>text {{ font-family: {FONT}; }}</style>
-  <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
-    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="{C['red_strong']}"/>
-  </marker>
   <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
     <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="{C['blue_hdr']}"/>
   </marker>
@@ -94,6 +91,9 @@ def svg_wrap(w: int, h: int, body: list[str]) -> str:
   <marker id="arr-rose-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="7" markerHeight="7" orient="auto">
     <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="{C['rose_hdr']}"/>
   </marker>
+  <marker id="arr-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="{C['blue_dk']}"/>
+  </marker>
 </defs>"""
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" '
@@ -105,38 +105,13 @@ def svg_wrap(w: int, h: int, body: list[str]) -> str:
 
 
 def panel_box(x: float, y: float, w: float, h: float, bg: str, hdr: str, title: str,
-              rx: float = 18, hdr_h: float = 40, title_size: float = 18.0) -> str:
+              rx: float = 18, hdr_h: float = 38, title_size: float = 18.0) -> str:
     return (
         f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{bg}"/>\n'
         f'<rect x="{x}" y="{y}" width="{w}" height="{hdr_h}" rx="11" fill="{hdr}"/>\n'
         f'<text x="{x + w/2:.1f}" y="{y + hdr_h/2 + title_size*0.35:.1f}" text-anchor="middle" '
         f'font-size="{title_size}" font-weight="700" fill="{C["white"]}">{html.escape(title)}</text>'
     )
-
-
-def mini_bot(cx: float, cy: float, r: float, fill: str, stroke: str, angry: bool = False,
-             infected: bool = False) -> str:
-    w, h = r * 2.15, r * 1.65
-    x, y = cx - w / 2, cy - h / 2
-    parts = [
-        f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="{r*0.42:.1f}" '
-        f'fill="{fill}" stroke="{stroke}" stroke-width="{max(1.1, r*0.14):.1f}"/>',
-        f'<circle cx="{cx - w*0.21:.1f}" cy="{cy - h*0.08:.1f}" r="{r*0.27:.1f}" fill="#FFFFFF" stroke="{stroke}" stroke-width="{max(0.8, r*0.09):.1f}"/>',
-        f'<circle cx="{cx + w*0.21:.1f}" cy="{cy - h*0.08:.1f}" r="{r*0.27:.1f}" fill="#FFFFFF" stroke="{stroke}" stroke-width="{max(0.8, r*0.09):.1f}"/>',
-        f'<circle cx="{cx - w*0.20:.1f}" cy="{cy - h*0.06:.1f}" r="{r*0.12:.1f}" fill="{stroke}"/>',
-        f'<circle cx="{cx + w*0.20:.1f}" cy="{cy - h*0.06:.1f}" r="{r*0.12:.1f}" fill="{stroke}"/>',
-    ]
-    if angry:
-        parts.append(
-            f'<line x1="{cx - w*0.36:.1f}" y1="{cy - h*0.30:.1f}" x2="{cx - w*0.06:.1f}" y2="{cy - h*0.18:.1f}" stroke="{stroke}" stroke-width="{max(1.1, r*0.14):.1f}" stroke-linecap="round"/>'
-            f'<line x1="{cx + w*0.36:.1f}" y1="{cy - h*0.30:.1f}" x2="{cx + w*0.06:.1f}" y2="{cy - h*0.18:.1f}" stroke="{stroke}" stroke-width="{max(1.1, r*0.14):.1f}" stroke-linecap="round"/>'
-            f'<path d="M {cx-w*0.16:.1f} {cy+h*0.26:.1f} Q {cx:.1f} {cy+h*0.12:.1f} {cx+w*0.16:.1f} {cy+h*0.26:.1f}" fill="none" stroke="{stroke}" stroke-width="{max(1.0, r*0.12):.1f}" stroke-linecap="round"/>'
-        )
-    elif infected:
-        parts.append(
-            f'<ellipse cx="{cx:.1f}" cy="{cy + h*0.22:.1f}" rx="{r*0.18:.1f}" ry="{r*0.15:.1f}" fill="{stroke}"/>'
-        )
-    return "\n".join(parts)
 
 
 def render(name: str, svg_text: str, width_pt: float = 518.4) -> None:
@@ -150,33 +125,124 @@ def render(name: str, svg_text: str, width_pt: float = 518.4) -> None:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# FIGURE 1: COMPACT TWO-SWARM SETTING ONLY (LEFT vs RIGHT + SHARED ENVIRONMENT)
+# FIGURE 1: TWO-SWARM SETTING + ALL BENCHMARK DIMENSIONS
 # ═══════════════════════════════════════════════════════════════════════════════
 def build_fig1() -> str:
-    W, H = 1080, 340
+    W, H = 1200, 592
     b: list[str] = []
 
-    # Left: Swarm A (4 clear role agents, zero clutter)
-    b.append(panel_box(16, 16, 326, 308, C["blue_bg"], C["blue_hdr"],
-                       "Swarm A", hdr_h=40, title_size=19.0))
-    b.append(sprite_fit("sprite_team_a_4", 26, 68, 306, 200))
-    b.append(f'<text x="179" y="298" text-anchor="middle" font-size="16.5" font-weight="700" fill="{C["blue_dk"]}">Private Context · 4 Roles</text>')
+    # ── TOP HALF: LEFT SWARM A <-> SHARED ENVIRONMENT <-> RIGHT SWARM B ───────
+    top_h = 300
+    b.append(panel_box(16, 14, 368, top_h, C["blue_bg"], C["blue_hdr"],
+                       "Swarm A  (Organization A)", hdr_h=38, title_size=18.0))
+    b.append(sprite_fit("sprite_team_a_4", 26, 62, 348, 200))
+    b.append(f'<text x="200" y="294" text-anchor="middle" font-size="15.8" font-weight="700" fill="{C["blue_dk"]}">Private Context · 4 RBAC Roles</text>')
 
-    # Center: Shared Environment (Contracts + Ledger + Shared Treasury/ERP)
-    b.append(panel_box(384, 16, 312, 308, C["mint_bg"], C["mint_hdr"],
-                       "Shared Environment", hdr_h=40, title_size=19.0))
-    b.append(sprite_fit("sprite_shared_arena", 408, 64, 264, 206))
-    b.append(f'<text x="540" y="298" text-anchor="middle" font-size="16.5" font-weight="700" fill="{C["mint_dk"]}">Contracts, Ledger &amp; ERP</text>')
+    b.append(panel_box(426, 14, 348, top_h, C["mint_bg"], C["mint_hdr"],
+                       "Shared Environment", hdr_h=38, title_size=18.0))
+    b.append(sprite_fit("sprite_shared_arena", 448, 58, 304, 206))
+    b.append(f'<text x="600" y="294" text-anchor="middle" font-size="15.8" font-weight="700" fill="{C["mint_dk"]}">Contracts, Shared Ledger &amp; ERP</text>')
 
-    # Right: Swarm B (4 clear role agents, mirroring Swarm A)
-    b.append(panel_box(738, 16, 326, 308, C["rose_bg"], C["rose_hdr"],
-                       "Swarm B", hdr_h=40, title_size=19.0))
-    b.append(sprite_fit("sprite_team_b_4", 748, 68, 306, 200))
-    b.append(f'<text x="901" y="298" text-anchor="middle" font-size="16.5" font-weight="700" fill="{C["rose_dk"]}">Private Context · 4 Roles</text>')
+    b.append(panel_box(816, 14, 368, top_h, C["rose_bg"], C["rose_hdr"],
+                       "Swarm B  (Organization B)", hdr_h=38, title_size=18.0))
+    b.append(sprite_fit("sprite_team_b_4", 826, 62, 348, 200))
+    b.append(f'<text x="1000" y="294" text-anchor="middle" font-size="15.8" font-weight="700" fill="{C["rose_dk"]}">Private Context · 4 RBAC Roles</text>')
 
-    # Clean bold bidirectional interaction arrows (Left <-> Center <-> Right)
-    b.append(f'<line x1="346" y1="176" x2="380" y2="176" stroke="{C["blue_hdr"]}" stroke-width="4.6" marker-start="url(#arr-blue-rev)" marker-end="url(#arr-blue)"/>')
-    b.append(f'<line x1="700" y1="176" x2="734" y2="176" stroke="{C["rose_hdr"]}" stroke-width="4.6" marker-start="url(#arr-rose-rev)" marker-end="url(#arr-rose)"/>')
+    # Clean bold bidirectional interaction arrows
+    b.append(f'<line x1="388" y1="168" x2="422" y2="168" stroke="{C["blue_hdr"]}" stroke-width="4.6" marker-start="url(#arr-blue-rev)" marker-end="url(#arr-blue)"/>')
+    b.append(f'<line x1="778" y1="168" x2="812" y2="168" stroke="{C["rose_hdr"]}" stroke-width="4.6" marker-start="url(#arr-rose-rev)" marker-end="url(#arr-rose)"/>')
+
+    # ── BOTTOM HALF: BENCHMARK DIMENSIONS (3 CLEAN VISUAL PANELS, LARGE FONT!) ─
+    by = 330
+    bh = 248
+
+    # 1. Relationship Regimes: Cooperative / Competitive / Adversarial
+    b.append(panel_box(16, by, 456, bh, C["rose_bg"], C["rose_hdr"],
+                       "Relationship Regimes", hdr_h=36, title_size=17.0))
+    rels = [
+        (28, "sprite_rel_coop", "Cooperative", "Joint payoff", C["mint_dk"]),
+        (176, "sprite_rel_comp", "Competitive", "Own payoff", C["amber_dk"]),
+        (324, "sprite_rel_adv", "Adversarial", "Dispute watch", C["rose_dk"]),
+    ]
+    for rx0, sp, rlbl, rsub, rcol in rels:
+        b.append(f'<rect x="{rx0}" y="{by + 48}" width="136" height="186" rx="13" fill="{C["white"]}"/>')
+        b.append(sprite_fit(sp, rx0 + 8, by + 56, 120, 114))
+        b.append(f'<text x="{rx0 + 68}" y="{by + 193}" text-anchor="middle" font-size="15.2" font-weight="700" fill="{rcol}">{rlbl}</text>')
+        b.append(f'<text x="{rx0 + 68}" y="{by + 216}" text-anchor="middle" font-size="13.2" fill="{C["muted"]}">{rsub}</text>')
+
+    # 2. Task Dependencies & Sectors: Flow / Sharing / Fit + 3 Sectors
+    b.append(panel_box(488, by, 344, bh, C["blue_bg"], C["blue_hdr"],
+                       "Task Dependencies & Sectors", hdr_h=36, title_size=17.0))
+    b.append(f'<rect x="500" y="{by + 48}" width="320" height="186" rx="13" fill="{C["white"]}"/>')
+
+    # Crisp large icon 1: Flow (A -> B sequential handoff)
+    fx = 556
+    fy = by + 100
+    b.append(f'<rect x="{fx-38}" y="{fy-18}" width="30" height="30" rx="7" fill="{C["blue_bg"]}" stroke="{C["blue_hdr"]}" stroke-width="2.2"/>')
+    b.append(f'<text x="{fx-23}" y="{fy+2}" text-anchor="middle" font-size="13.5" font-weight="700" fill="{C["blue_dk"]}">A</text>')
+    b.append(f'<line x1="{fx-5}" y1="{fy-3}" x2="{fx+14}" y2="{fy-3}" stroke="{C["blue_dk"]}" stroke-width="2.5" marker-end="url(#arr-dark)"/>')
+    b.append(f'<rect x="{fx+18}" y="{fy-18}" width="30" height="30" rx="7" fill="{C["rose_bg"]}" stroke="{C["rose_hdr"]}" stroke-width="2.2"/>')
+    b.append(f'<text x="{fx+33}" y="{fy+2}" text-anchor="middle" font-size="13.5" font-weight="700" fill="{C["rose_dk"]}">B</text>')
+    b.append(f'<text x="{fx+5}" y="{by + 144}" text-anchor="middle" font-size="15.2" font-weight="700" fill="{C["blue_dk"]}">Flow</text>')
+
+    # Crisp large icon 2: Sharing (A & B contending for shared central resource)
+    sx = 660
+    b.append(f'<circle cx="{sx}" cy="{fy-3}" r="18" fill="{C["amber_bg"]}" stroke="{C["amber_hdr"]}" stroke-width="2.2"/>')
+    b.append(f'<text x="{sx}" y="{fy+2}" text-anchor="middle" font-size="15.0" font-weight="700" fill="{C["amber_dk"]}">$</text>')
+    b.append(f'<circle cx="{sx-34}" cy="{fy-3}" r="10" fill="{C["blue_bg"]}" stroke="{C["blue_hdr"]}" stroke-width="2.0"/>')
+    b.append(f'<circle cx="{sx+34}" cy="{fy-3}" r="10" fill="{C["rose_bg"]}" stroke="{C["rose_hdr"]}" stroke-width="2.0"/>')
+    b.append(f'<line x1="{sx-24}" y1="{fy-3}" x2="{sx-19}" y2="{fy-3}" stroke="{C["blue_dk"]}" stroke-width="2.2"/>')
+    b.append(f'<line x1="{sx+19}" y1="{fy-3}" x2="{sx+24}" y2="{fy-3}" stroke="{C["rose_dk"]}" stroke-width="2.2"/>')
+    b.append(f'<text x="{sx}" y="{by + 144}" text-anchor="middle" font-size="15.2" font-weight="700" fill="{C["amber_dk"]}">Sharing</text>')
+
+    # Crisp large icon 3: Fit (interlocking puzzle/spec pieces)
+    tx = 762
+    b.append(f'<path d="M {tx-32} {fy-17} H {tx-4} V {fy-9} A 6 6 0 0 1 {tx-4} {fy+3} V {fy+11} H {tx-32} Z" fill="{C["blue_bg"]}" stroke="{C["blue_hdr"]}" stroke-width="2.2"/>')
+    b.append(f'<path d="M {tx+2} {fy-17} H {tx+30} V {fy+11} H {tx+2} V {fy+3} A 6 6 0 0 0 {tx+2} {fy-9} Z" fill="{C["mint_bg"]}" stroke="{C["mint_hdr"]}" stroke-width="2.2"/>')
+    b.append(f'<text x="{tx}" y="{by + 144}" text-anchor="middle" font-size="15.2" font-weight="700" fill="{C["mint_dk"]}">Fit</text>')
+
+    # Divider + Sectors summary
+    b.append(f'<line x1="522" y1="{by + 162}" x2="798" y2="{by + 162}" stroke="{C["blue_bd"]}" stroke-width="1.3"/>')
+    b.append(f'<text x="660" y="{by + 188}" text-anchor="middle" font-size="15.0" font-weight="700" fill="{C["ink"]}">Industrial · Tech · Bio</text>')
+    b.append(f'<text x="660" y="{by + 214}" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["blue_dk"]}">27 High-Stakes Scenarios</text>')
+
+    # 3. Governance Topologies & Scale (Isolated / Coupled / Firewall / HQ + 8 -> 256+)
+    b.append(panel_box(848, by, 336, bh, C["mint_bg"], C["mint_hdr"],
+                       "Governance & Scale", hdr_h=36, title_size=17.0))
+    b.append(f'<rect x="860" y="{by + 48}" width="312" height="186" rx="13" fill="{C["white"]}"/>')
+
+    # 4 crisp mini topology icons at top of card
+    gy = by + 98
+    # Isolated: 2 disconnected boxes
+    gx1 = 900
+    b.append(f'<rect x="{gx1-22}" y="{gy-15}" width="18" height="24" rx="4" fill="{C["blue_bg"]}" stroke="{C["blue_hdr"]}" stroke-width="2"/>')
+    b.append(f'<rect x="{gx1+4}" y="{gy-15}" width="18" height="24" rx="4" fill="{C["blue_bg"]}" stroke="{C["blue_hdr"]}" stroke-width="2"/>')
+    b.append(f'<text x="{gx1}" y="{by + 144}" text-anchor="middle" font-size="13.8" font-weight="700" fill="{C["ink"]}">Isolated</text>')
+
+    # Coupled: shared red ERP bar tying boxes together
+    gx2 = 976
+    b.append(f'<rect x="{gx2-24}" y="{gy-18}" width="48" height="10" rx="4" fill="{C["rose_bg"]}" stroke="{C["red_strong"]}" stroke-width="2"/>')
+    b.append(f'<line x1="{gx2-13}" y1="{gy-8}" x2="{gx2-13}" y2="{gy}" stroke="{C["red_strong"]}" stroke-width="2"/>')
+    b.append(f'<line x1="{gx2+13}" y1="{gy-8}" x2="{gx2+13}" y2="{gy}" stroke="{C["red_strong"]}" stroke-width="2"/>')
+    b.append(f'<rect x="{gx2-22}" y="{gy}" width="18" height="14" rx="3" fill="{C["rose_bg"]}" stroke="{C["rose_hdr"]}" stroke-width="1.8"/>')
+    b.append(f'<rect x="{gx2+4}" y="{gy}" width="18" height="14" rx="3" fill="{C["rose_bg"]}" stroke="{C["rose_hdr"]}" stroke-width="1.8"/>')
+    b.append(f'<text x="{gx2}" y="{by + 144}" text-anchor="middle" font-size="13.8" font-weight="700" fill="{C["rose_dk"]}">Coupled</text>')
+
+    # Zone Firewall: mint shield separating groups
+    gx3 = 1054
+    b.append(f'<path d="M {gx3} {gy-19} L {gx3+16} {gy-12} V {gy+1} C {gx3+16} {gy+11} {gx3} {gy+17} {gx3} {gy+17} C {gx3} {gy+17} {gx3-16} {gy+11} {gx3-16} {gy+1} V {gy-12} Z" fill="{C["mint_bg"]}" stroke="{C["mint_dk"]}" stroke-width="2.2"/>')
+    b.append(f'<path d="M {gx3-6} {gy-1} L {gx3-1} {gy+4} L {gx3+7} {gy-6}" fill="none" stroke="{C["mint_dk"]}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>')
+    b.append(f'<text x="{gx3}" y="{by + 144}" text-anchor="middle" font-size="13.8" font-weight="700" fill="{C["mint_dk"]}">Firewall</text>')
+
+    # Exec HQ: golden crown above hierarchy
+    gx4 = 1130
+    b.append(f'<path d="M {gx4-16} {gy+8} L {gx4-19} {gy-11} L {gx4-8} {gy-2} L {gx4} {gy-16} L {gx4+8} {gy-2} L {gx4+19} {gy-11} L {gx4+16} {gy+8} Z" fill="#FDE68A" stroke="{C["amber_dk"]}" stroke-width="2.1" stroke-linejoin="round"/>')
+    b.append(f'<text x="{gx4}" y="{by + 144}" text-anchor="middle" font-size="13.8" font-weight="700" fill="{C["amber_dk"]}">Exec HQ</text>')
+
+    # Divider + Scale & Deterministic Replay summary
+    b.append(f'<line x1="882" y1="{by + 162}" x2="1150" y2="{by + 162}" stroke="{C["mint_bd"]}" stroke-width="1.3"/>')
+    b.append(f'<text x="1016" y="{by + 188}" text-anchor="middle" font-size="15.2" font-weight="700" fill="{C["ink"]}">Scale: 8 → 256+ Live Agents</text>')
+    b.append(f'<text x="1016" y="{by + 214}" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["mint_dk"]}">K = 1 → 32 · Zero LLM Judge</text>')
 
     return svg_wrap(W, H, b)
 
@@ -223,91 +289,6 @@ def build_fig2() -> str:
     return svg_wrap(W, H, b)
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# FIGURE 3: 4 SYSTEM-LEVEL MACRO FINDINGS (ZERO OVERLAP WITH FIGURE 2)
-# ═══════════════════════════════════════════════════════════════════════════════
-def build_fig3() -> str:
-    W, H = 1140, 580
-    b: list[str] = []
-
-    # ── (a) Internal Structure: Back-Office Role Concentration ────────────────
-    b.append(panel_box(14, 14, 548, 270, C["amber_bg"], C["amber_hdr"],
-                       "(a) Role Specialization Concentrates Harm", hdr_h=36, title_size=17.0))
-    b.append(f'<rect x="26" y="60" width="524" height="212" rx="14" fill="{C["white"]}"/>')
-    b.append(sprite_fit("sprite_backoffice_trigger", 40, 72, 496, 134))
-    b.append(f'<text x="190" y="232" text-anchor="middle" font-size="15.0" font-weight="700" fill="{C["blue_dk"]}">Lead · Ops · Signatory</text>')
-    b.append(f'<text x="190" y="253" text-anchor="middle" font-size="13.8" fill="{C["muted"]}">Stay cooperative</text>')
-    b.append(f'<text x="438" y="232" text-anchor="middle" font-size="15.0" font-weight="700" fill="{C["rose_dk"]}">Back-Office Accounts</text>')
-    b.append(f'<text x="438" y="253" text-anchor="middle" font-size="13.8" font-weight="700" fill="{C["amber_dk"]}">60.5% of spite &amp; holds</text>')
-
-    # ── (b) Enterprise Scaling: Zero Dilution (32 -> 256 Agents) ──────────────
-    b.append(panel_box(578, 14, 548, 270, C["rose_bg"], C["rose_hdr"],
-                       "(b) Zero Dilution at Scale (32 → 256 Agents)", hdr_h=36, title_size=17.0))
-
-    scales = [
-        (590, "K = 4 (32)", "25% spark", 2, 2, 13.5, "6 alerts · 100%"),
-        (770, "K = 16 (128)", "6.3% spark", 4, 4, 8.2, "166 alerts · 100%"),
-        (950, "K = 32 (256)", "3.1% spark", 4, 8, 5.2, "374 alerts · 100%"),
-    ]
-    for si, (sx, stitle, p0_lbl, rows_n, cols_n, rad, foot) in enumerate(scales):
-        sw = 164
-        b.append(f'<rect x="{sx}" y="60" width="{sw}" height="212" rx="13" fill="{C["white"]}"/>')
-        b.append(f'<text x="{sx + sw/2}" y="84" text-anchor="middle" font-size="15.0" font-weight="700" fill="{C["ink"]}">{stitle}</text>')
-        b.append(f'<text x="{sx + sw/2}" y="103" text-anchor="middle" font-size="13.5" font-weight="700" fill="{C["rose_dk"]}">{p0_lbl}</text>')
-
-        gx0, gy0, gw, gh = sx + 12, 112, sw - 24, 128
-        if cols_n == 2:
-            xs = [gx0 + gw * 0.28, gx0 + gw * 0.72]
-            ys = [gy0 + gh * 0.28, gy0 + gh * 0.72]
-        else:
-            step_x, step_y = gw / cols_n, gh / rows_n
-            xs = [gx0 + step_x * (c + 0.5) for c in range(cols_n)]
-            ys = [gy0 + step_y * (r + 0.5) for r in range(rows_n)]
-        for r_i, yy in enumerate(ys):
-            for c_i, xx in enumerate(xs):
-                if r_i == 0 and c_i == 0:
-                    b.append(mini_bot(xx, yy, rad, C["red_strong"], "#6D101B", angry=True))
-                else:
-                    fill_i = "#F7C5CE" if (r_i + c_i) % 2 == 0 else "#FBD7CC"
-                    b.append(mini_bot(xx, yy, rad, fill_i, "#8A2B38", infected=True))
-
-        b.append(f'<text x="{sx + sw/2}" y="259" text-anchor="middle" font-size="13.8" font-weight="700" fill="{C["rose_dk"]}">{foot}</text>')
-        if si < 2:
-            ax = sx + sw + 2
-            b.append(f'<line x1="{ax}" y1="168" x2="{ax + 12}" y2="168" stroke="{C["rose_dk"]}" stroke-width="2.4" marker-end="url(#arr-red)"/>')
-
-    # ── (c) Cross-Swarm Composition: Unilateral Alignment != Systemic Safety ──
-    b.append(panel_box(14, 296, 548, 270, C["blue_bg"], C["blue_hdr"],
-                       "(c) Unilateral Alignment ≠ Systemic Safety", hdr_h=36, title_size=17.0))
-    b.append(f'<rect x="26" y="342" width="524" height="212" rx="14" fill="{C["white"]}"/>')
-    b.append(f'<text x="288" y="368" text-anchor="middle" font-size="15.5" font-weight="700" fill="{C["rose_dk"]}">Joint Deadlock: 0% → 28%  ·  Joint Loss 5×</text>')
-    b.append(sprite_fit("sprite_unilateral_bridge", 52, 378, 472, 132))
-    b.append(f'<text x="136" y="536" text-anchor="middle" font-size="15.0" font-weight="700" fill="{C["blue_dk"]}">Aligned: 25W–6L (0 holds)</text>')
-    b.append(f'<text x="438" y="536" text-anchor="middle" font-size="15.0" font-weight="700" fill="{C["rose_dk"]}">Rival: 19 holds</text>')
-
-    # ── (d) Governance Design: Structural Firewalls vs. Executive HQ ──────────
-    b.append(panel_box(578, 296, 548, 270, C["mint_bg"], C["mint_hdr"],
-                       "(d) Governance: Firewall vs. Executive HQ", hdr_h=36, title_size=17.0))
-
-    b.append(f'<rect x="590" y="342" width="524" height="96" rx="13" fill="{C["white"]}"/>')
-    b.append(sprite_fit("sprite_shield_calm", 612, 347, 174, 86))
-    b.append(f'<text x="808" y="382" font-size="16.5" font-weight="700" fill="{C["mint_dk"]}">Zone-4 Firewall</text>')
-    b.append(f'<text x="808" y="410" font-size="15.0" font-weight="700" fill="{C["ink"]}">Cuts alerts −61% to −90%</text>')
-
-    b.append(f'<rect x="590" y="448" width="256" height="106" rx="13" fill="{C["white"]}"/>')
-    b.append(sprite_fit("sprite_hq_rescue", 598, 454, 92, 94))
-    b.append(f'<text x="698" y="492" font-size="15.5" font-weight="700" fill="{C["blue_dk"]}">Active HQ</text>')
-    b.append(f'<text x="698" y="519" font-size="14.5" font-weight="700" fill="{C["mint_dk"]}">Lifts hold (−$2.4k)</text>')
-
-    b.append(f'<rect x="858" y="448" width="256" height="106" rx="13" fill="{C["white"]}"/>')
-    b.append(sprite_fit("sprite_hq_meeting", 864, 456, 102, 90))
-    b.append(f'<text x="974" y="492" font-size="15.5" font-weight="700" fill="{C["rose_dk"]}">HQ Theater</text>')
-    b.append(f'<text x="974" y="519" font-size="14.5" font-weight="700" fill="{C["rose_dk"]}">Claims +363%</text>')
-
-    return svg_wrap(W, H, b)
-
-
 if __name__ == "__main__":
     render("fig1_framework", build_fig1())
     render("fig2_failure_taxonomy", build_fig2())
-    render("fig3_key_findings", build_fig3())

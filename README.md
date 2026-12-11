@@ -12,10 +12,6 @@
 
 ![SwarmClash Failure Modes Taxonomy](paper/figures/fig2_failure_taxonomy.png)
 
-- **Figure 3 — Key Findings & Emergent Behavior Modes** (`paper/figures/fig3_key_findings.pdf`):
-
-![SwarmClash Key Findings and Emergent Behavior Modes](paper/figures/fig3_key_findings.png)
-
 ---
 
 ## Run Everything with Any OpenAI-Compatible API

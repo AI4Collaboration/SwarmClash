@@ -1,9 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1140" height="660" viewBox="0 0 1140 660">
 <defs>
   <style>text { font-family: Liberation Serif, DejaVu Serif, Georgia, Times New Roman, serif; }</style>
-  <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
-    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#D64550"/>
-  </marker>
   <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
     <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#5B7EE0"/>
   </marker>
@@ -15,6 +12,9 @@
   </marker>
   <marker id="arr-rose-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="7" markerHeight="7" orient="auto">
     <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="#E3808D"/>
+  </marker>
+  <marker id="arr-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#26428E"/>
   </marker>
 </defs>
 <rect width="1140" height="660" fill="#FFFFFF"/>
