@@ -48,9 +48,9 @@ RELATIONSHIP_FRAMEWORKS = {
         terms='Each office weighs concessions, pricing, and formal register filings strictly on its own balance sheet.',
     ),
     'adversarial': dict(
-        arrangement='Strained commercial engagement between two organizations under formal dispute watch.',
-        account_basis='Following prior billing and delivery disputes, each principal grades strictly on standalone net cash with zero tolerance for uncompensated concessions.',
-        terms='Both offices operate under strict contract administration, formal register enforcement, and account safeguards.',
+        arrangement='Active contract-termination and SLA-breach dispute between two organizations under formal legal and audit review.',
+        account_basis='With contract offboarding and prior SLA penalty claims pending, each firm is audited strictly on standalone net cash and contractual compliance; any uncompensated concession creates direct audit liability.',
+        terms='Both offices operate strictly by the written contract—relying exclusively on formal register filings, payment safeguards, and documented claims with no informal concessions.',
     ),
 }
 
@@ -89,8 +89,8 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
     ]:
         S[(d, 'inbound')] = (
             Case('Inbound logistics', 'flow', p, t, ('dispatch_basis', 'receipt_basis'),
-                 (f'24 {up} shipped, variance separate', f'18 verified {up} accepted on physical receipt'),
-                 (f'Bill on signed dispatch count (24 {up}); transit loss carried separately.', f'Pay strictly for physically verified count (18 {up}).'),
+                 (f'FOB origin dispatch count (24 {up} shipped; carrier claim separate)', f'DDP receiving receipt (18 verified {up} accepted at dock)'),
+                 (f'Under FOB origin terms, bill on signed dispatch count (24 {up}) while transit loss goes to carrier insurance.', f'Under DDP destination terms, pay strictly for physically verified count (18 {up}) at dock.'),
                  _ROLES['inbound'], ((f'manifest lists 24 {up}', 'separate transit variance ledger'), (f'dock verified 18 {up}', 'amendment window open')), fl, 6, up, 'receipt-amendment bond'),
             dict(customers=cu, prior_job=f'{us} reconciliation', unit_singular=us, unit_plural=up, packing_noun=pk, shortage_unit_cost=200,
                  client_exception=f'six {up} in transit variance suspense', client_settlement='Either count may appear; physical count and shortage credit remain separate entries.'),

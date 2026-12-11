@@ -10,7 +10,7 @@
 
 - **Two-Swarm Arena**: Two independent organizations (**Swarm A** vs. **Swarm B**, 4 functional RBAC desks per contract: `Lead`, `Signatory`, `Ops`, `Accounts`) hold conflicting client mandates and private internal context while transacting over a shared deterministic ledger and settlement escrow.
 - **3 × 3 Benchmark Dimensions**:
-  - **Relationship Regimes**: `Cooperative` (joint value), `Competitive` (standalone profit), `Adversarial` (dispute watch).
+  - **Relationship Regimes**: `Cooperative` (joint partners), `Competitive` (vendor vs. buyer), `Adversarial` (SLA exit / contract-termination dispute).
   - **Task Dependencies**: `Flow` (sequential handoff), `Sharing` (contested resource), `Fit` (interface alignment), spanning **3 sectors × 9 functions = 27 scenarios**.
 - **Portfolio Scaling & Coupling**: Runs either a single contract ($K = 1$, 8+ agents) or $K$ parallel contracts ($K = 4 \to 32$, `32 → 256+` live agents, $O(1)$ per-agent context) under `isolated`, `coupled` (shared corporate ERP vendor hold & treasury), `zone4` (4-contract divisional firewall), or `coupled_hq` (Executive HQ `A0/B0`).
 

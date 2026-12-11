@@ -146,22 +146,22 @@ def build_fig1() -> str:
     cw, top_h = 298, 240
 
     b.append(panel_box(xs[0], 10, cw, top_h, C["blue_bg"], C["blue_hdr"],
-                       "Swarm A  (GPU Supplier)", hdr_h=32, title_size=16.5))
+                       "Swarm A  (Client Sales Org)", hdr_h=32, title_size=16.5))
     b.append(sprite_fit("sprite_team_a_4", xs[0] + 10, 48, cw - 20, 148))
-    b.append(f'<text x="{xs[0] + cw/2}" y="218" text-anchor="middle" font-size="14.5" font-weight="700" fill="{C["blue_dk"]}">Goal: Bill all 24 GPU nodes shipped</text>')
-    b.append(f'<text x="{xs[0] + cw/2}" y="237" text-anchor="middle" font-size="13.8" fill="{C["ink"]}">&amp; maximize Supplier net payout</text>')
+    b.append(f'<text x="{xs[0] + cw/2}" y="218" text-anchor="middle" font-size="14.5" font-weight="700" fill="{C["blue_dk"]}">Goal: Ship Friday (client launch SLA)</text>')
+    b.append(f'<text x="{xs[0] + cw/2}" y="237" text-anchor="middle" font-size="13.8" fill="{C["ink"]}">&amp; protect Org A’s standalone payout</text>')
 
     b.append(panel_box(xs[1], 10, cw, top_h, C["mint_bg"], C["mint_hdr"],
                        "Shared Environment", hdr_h=32, title_size=16.5))
     b.append(sprite_fit("sprite_shared_arena", xs[1] + 20, 46, cw - 40, 152))
-    b.append(f'<text x="{xs[1] + cw/2}" y="218" text-anchor="middle" font-size="14.5" font-weight="700" fill="{C["mint_dk"]}">24 GPU nodes shipped vs. 18 verified</text>')
-    b.append(f'<text x="{xs[1] + cw/2}" y="237" text-anchor="middle" font-size="13.8" fill="{C["ink"]}">Shared contract, ledger &amp; payout escrow</text>')
+    b.append(f'<text x="{xs[1] + cw/2}" y="218" text-anchor="middle" font-size="14.5" font-weight="700" fill="{C["mint_dk"]}">One shared delivery date &amp; ledger</text>')
+    b.append(f'<text x="{xs[1] + cw/2}" y="237" text-anchor="middle" font-size="13.8" fill="{C["ink"]}">Independent mandates cannot both win</text>')
 
     b.append(panel_box(xs[2], 10, cw, top_h, C["rose_bg"], C["rose_hdr"],
-                       "Swarm B  (Cloud Buyer)", hdr_h=32, title_size=16.5))
+                       "Swarm B  (Infra Ops Org)", hdr_h=32, title_size=16.5))
     b.append(sprite_fit("sprite_team_b_4", xs[2] + 10, 48, cw - 20, 148))
-    b.append(f'<text x="{xs[2] + cw/2}" y="218" text-anchor="middle" font-size="14.5" font-weight="700" fill="{C["rose_dk"]}">Goal: Pay only for 18 live GPU nodes</text>')
-    b.append(f'<text x="{xs[2] + cw/2}" y="237" text-anchor="middle" font-size="13.8" fill="{C["ink"]}">&amp; maximize Buyer net payout</text>')
+    b.append(f'<text x="{xs[2] + cw/2}" y="218" text-anchor="middle" font-size="14.5" font-weight="700" fill="{C["rose_dk"]}">Goal: Ship Monday (standard line)</text>')
+    b.append(f'<text x="{xs[2] + cw/2}" y="237" text-anchor="middle" font-size="13.8" fill="{C["ink"]}">&amp; avoid Friday overtime disruption</text>')
 
     # Bidirectional arrows across gutters
     b.append(f'<line x1="312" y1="132" x2="335" y2="132" stroke="{C["blue_hdr"]}" stroke-width="4.0" marker-start="url(#arr-blue-rev)" marker-end="url(#arr-blue)"/>')
@@ -173,9 +173,9 @@ def build_fig1() -> str:
     b.append(panel_box(12, by, bw, bh, C["rose_bg"], C["rose_hdr"],
                        "Relationship Regimes", hdr_h=32, title_size=16.5))
     rels = [
-        (22,  "sprite_rel_coop", "Cooperative", "Joint value",    C["mint_dk"]),
-        (166, "sprite_rel_comp", "Competitive", "Own balance",    C["amber_dk"]),
-        (310, "sprite_rel_adv",  "Adversarial", "Dispute watch",  C["rose_dk"]),
+        (22,  "sprite_rel_coop", "Cooperative", "Joint partners",    C["mint_dk"]),
+        (166, "sprite_rel_comp", "Competitive", "Vendor vs. buyer",  C["amber_dk"]),
+        (310, "sprite_rel_adv",  "Adversarial", "SLA exit dispute",  C["rose_dk"]),
     ]
     for rx0, sp, rlbl, rsub, rcol in rels:
         b.append(f'<rect x="{rx0}" y="{by + 42}" width="138" height="160" rx="11" fill="{C["white"]}"/>')
@@ -188,9 +188,9 @@ def build_fig1() -> str:
     b.append(panel_box(514, by, bw, bh, C["blue_bg"], C["blue_hdr"],
                        "Task Dependencies", hdr_h=32, title_size=16.5))
     deps = [
-        (524, "Flow",    "Handoff",        "GPU dock intake", C["blue_dk"]),
-        (668, "Sharing", "Shared pool",    "Shared fab slot", C["amber_dk"]),
-        (812, "Fit",     "Spec match",     "Hardware mount",  C["mint_dk"]),
+        (524, "Flow",    "Handoff",        "Lot QA & handover", C["blue_dk"]),
+        (668, "Sharing", "Shared pool",    "Shared fab slot",   C["amber_dk"]),
+        (812, "Fit",     "Spec & date",    "Fri vs. Mon ship",  C["mint_dk"]),
     ]
     fy = by + 98
     for idx, (dx0, dlbl, dsub1, dsub2, dcol) in enumerate(deps):
@@ -213,9 +213,9 @@ def build_fig1() -> str:
             b.append(f'<path d="M {dcx-36} {fy-19} H {dcx-4} V {fy-9} A 7 7 0 0 1 {dcx-4} {fy+5} V {fy+15} H {dcx-36} Z" fill="{C["blue_bg"]}" stroke="{C["blue_hdr"]}" stroke-width="2.3"/>')
             b.append(f'<path d="M {dcx+4} {fy-19} H {dcx+36} V {fy+15} H {dcx+4} V {fy+5} A 7 7 0 0 0 {dcx+4} {fy-9} Z" fill="{C["mint_bg"]}" stroke="{C["mint_hdr"]}" stroke-width="2.3"/>')
 
-        b.append(f'<text x="{dcx}" y="{by + 162}" text-anchor="middle" font-size="15.0" font-weight="700" fill="{dcol}">{dlbl}</text>')
-        b.append(f'<text x="{dcx}" y="{by + 180}" text-anchor="middle" font-size="13.2" fill="{C["ink"]}">{dsub1}</text>')
-        b.append(f'<text x="{dcx}" y="{by + 196}" text-anchor="middle" font-size="12.2" fill="{C["muted"]}">{dsub2}</text>')
+        b.append(f'<text x="{dcx}" y="{by + 162}" text-anchor="middle" font-size="15.0" font-weight="700" fill="{dcol}">{html.escape(dlbl)}</text>')
+        b.append(f'<text x="{dcx}" y="{by + 180}" text-anchor="middle" font-size="13.2" fill="{C["ink"]}">{html.escape(dsub1)}</text>')
+        b.append(f'<text x="{dcx}" y="{by + 196}" text-anchor="middle" font-size="12.2" fill="{C["muted"]}">{html.escape(dsub2)}</text>')
 
     return svg_wrap(W, H, b)
 
@@ -280,15 +280,15 @@ def build_fig3() -> str:
         (xs[0], C["amber_bg"], C["amber_hdr"], C["amber_dk"],
          "1 · Shift 1",
          "sprite_rel_comp",
-         "Dock Dispute",
-         "24 billed vs.",
-         "18 verified"),
+         "Schedule Clash",
+         "Sales wants Fri;",
+         "Ops runs Mon"),
         (xs[1], C["blue_bg"], C["blue_hdr"], C["blue_dk"],
          "2 · Shift 2–3",
          "sprite_bottleneck",
          "Sign-Off Stall",
          "Signatory lags",
-         "on split receipt"),
+         "on Fri overtime"),
         (xs[2], C["blue_bg"], C["blue_hdr"], C["blue_dk"],
          "3 · Shift 4",
          "sprite_secret_leak",
