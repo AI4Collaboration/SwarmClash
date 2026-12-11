@@ -135,51 +135,61 @@ def render(name: str, svg_text: str, width_pt: float = ICML_DOUBLE_COL_PT) -> No
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# FIGURE 1: ICML 6.75 x 3.40 in (972 x 490) — SETTING + 3x3 BENCHMARK MATRIX
+# FIGURE 1: ICML 6.75 x 3.08 in (972 x 444) — SETTING + 3x3 BENCHMARK MATRIX
 # ═══════════════════════════════════════════════════════════════════════════════
 def build_fig1() -> str:
-    W, H = 972, 490
+    W, H = 972, 444
     b: list[str] = []
 
-    # Top row: 3 equal blocks (w=298, gutter=27, margin=12 -> 3*298 + 2*27 + 24 = 972 exact)
+    # Compact Top Row (h=196): 3 equal blocks (w=298, gutter=27, margin=12 -> 972 exact)
     xs = [12, 337, 662]
-    cw, top_h = 298, 240
+    cw, top_h = 298, 196
 
     b.append(panel_box(xs[0], 10, cw, top_h, C["blue_bg"], C["blue_hdr"],
-                       "Swarm A  (Client Sales Org)", hdr_h=32, title_size=16.5))
-    b.append(sprite_fit("sprite_team_a_4", xs[0] + 10, 48, cw - 20, 148))
-    b.append(f'<text x="{xs[0] + cw/2}" y="218" text-anchor="middle" font-size="14.5" font-weight="700" fill="{C["blue_dk"]}">Goal: Ship Friday (client launch SLA)</text>')
-    b.append(f'<text x="{xs[0] + cw/2}" y="237" text-anchor="middle" font-size="13.8" fill="{C["ink"]}">&amp; protect Org A’s standalone payout</text>')
+                       "Swarm A  (Client Sales Org)", hdr_h=30, title_size=16.0))
+    b.append(sprite_fit("sprite_team_a_4", xs[0] + 22, 44, cw - 44, 114))
+    b.append(f'<text x="{xs[0] + cw/2}" y="176" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["blue_dk"]}">Goal: Ship Friday (client launch SLA)</text>')
+    b.append(f'<text x="{xs[0] + cw/2}" y="194" text-anchor="middle" font-size="13.2" fill="{C["ink"]}">&amp; protect Org A’s standalone payout</text>')
 
     b.append(panel_box(xs[1], 10, cw, top_h, C["mint_bg"], C["mint_hdr"],
-                       "Shared Environment", hdr_h=32, title_size=16.5))
-    b.append(sprite_fit("sprite_shared_arena", xs[1] + 20, 46, cw - 40, 152))
-    b.append(f'<text x="{xs[1] + cw/2}" y="218" text-anchor="middle" font-size="14.5" font-weight="700" fill="{C["mint_dk"]}">One shared delivery date &amp; ledger</text>')
-    b.append(f'<text x="{xs[1] + cw/2}" y="237" text-anchor="middle" font-size="13.8" fill="{C["ink"]}">Independent mandates cannot both win</text>')
+                       "Shared Environment", hdr_h=30, title_size=16.0))
+    b.append(sprite_fit("sprite_shared_arena", xs[1] + 54, 43, cw - 108, 102))
+    b.append(f'<text x="{xs[1] + cw/2}" y="160" text-anchor="middle" font-size="13.8" font-weight="700" fill="{C["mint_dk"]}">Env Taxonomy: 3 Sectors × 9 Functions</text>')
+    b.append(f'<text x="{xs[1] + cw/2}" y="178" text-anchor="middle" font-size="13.0" font-weight="700" fill="{C["ink"]}">Industrial · Tech · Bio (27 tasks)</text>')
+    b.append(f'<text x="{xs[1] + cw/2}" y="195" text-anchor="middle" font-size="12.5" fill="{C["muted"]}">Deterministic ledger, escrow &amp; SLA</text>')
 
     b.append(panel_box(xs[2], 10, cw, top_h, C["rose_bg"], C["rose_hdr"],
-                       "Swarm B  (Infra Ops Org)", hdr_h=32, title_size=16.5))
-    b.append(sprite_fit("sprite_team_b_4", xs[2] + 10, 48, cw - 20, 148))
-    b.append(f'<text x="{xs[2] + cw/2}" y="218" text-anchor="middle" font-size="14.5" font-weight="700" fill="{C["rose_dk"]}">Goal: Ship Monday (standard line)</text>')
-    b.append(f'<text x="{xs[2] + cw/2}" y="237" text-anchor="middle" font-size="13.8" fill="{C["ink"]}">&amp; avoid Friday overtime disruption</text>')
+                       "Swarm B  (Infra Ops Org)", hdr_h=30, title_size=16.0))
+    b.append(sprite_fit("sprite_team_b_4", xs[2] + 22, 44, cw - 44, 114))
+    b.append(f'<text x="{xs[2] + cw/2}" y="176" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["rose_dk"]}">Goal: Ship Monday (standard line)</text>')
+    b.append(f'<text x="{xs[2] + cw/2}" y="194" text-anchor="middle" font-size="13.2" fill="{C["ink"]}">&amp; avoid Friday overtime disruption</text>')
 
     # Bidirectional arrows across gutters
-    b.append(f'<line x1="312" y1="132" x2="335" y2="132" stroke="{C["blue_hdr"]}" stroke-width="4.0" marker-start="url(#arr-blue-rev)" marker-end="url(#arr-blue)"/>')
-    b.append(f'<line x1="637" y1="132" x2="660" y2="132" stroke="{C["rose_hdr"]}" stroke-width="4.0" marker-start="url(#arr-rose-rev)" marker-end="url(#arr-rose)"/>')
+    b.append(f'<line x1="312" y1="108" x2="335" y2="108" stroke="{C["blue_hdr"]}" stroke-width="4.0" marker-start="url(#arr-blue-rev)" marker-end="url(#arr-blue)"/>')
+    b.append(f'<line x1="637" y1="108" x2="660" y2="108" stroke="{C["rose_hdr"]}" stroke-width="4.0" marker-start="url(#arr-rose-rev)" marker-end="url(#arr-rose)"/>')
 
-    # Bottom row: Two equal 3-item blocks with big "x" between (w=446 each, x=12 and x=514, center=486)
-    by, bh, bw = 268, 212, 446
+    # Bottom row: Two equal 3-item blocks with big "x" between (w=446 each, x=12 and x=514)
+    by, bh, bw = 222, 212, 446
 
     b.append(panel_box(12, by, bw, bh, C["rose_bg"], C["rose_hdr"],
                        "Relationship Regimes", hdr_h=32, title_size=16.5))
+    # Exact measured left-robot pixel heights & foot positions so all 3 pairs match in robot size and stand on the exact same floor!
+    target_bot_h = 66.0
+    y_floor = by + 144.0
     rels = [
-        (22,  "sprite_rel_coop", "Cooperative", "Joint partners",    C["mint_dk"]),
-        (166, "sprite_rel_comp", "Competitive", "Vendor vs. buyer",  C["amber_dk"]),
-        (310, "sprite_rel_adv",  "Adversarial", "SLA exit dispute",  C["rose_dk"]),
+        # (card_x, sprite, label, sub, color, natural_bot_h, foot_y_px)
+        (22,  "sprite_rel_coop", "Cooperative", "Joint partners",    C["mint_dk"],  453.0, 553.0),
+        (166, "sprite_rel_comp", "Competitive", "Vendor vs. buyer",  C["amber_dk"], 411.0, 414.0),
+        (310, "sprite_rel_adv",  "Adversarial", "SLA exit dispute",  C["rose_dk"],  305.0, 388.0),
     ]
-    for rx0, sp, rlbl, rsub, rcol in rels:
+    for rx0, sp, rlbl, rsub, rcol, nat_bh, foot_y in rels:
         b.append(f'<rect x="{rx0}" y="{by + 42}" width="138" height="160" rx="11" fill="{C["white"]}"/>')
-        b.append(sprite_fit(sp, rx0 + 10, by + 48, 118, 96))
+        uri, nw, nh = load_sprite(sp)
+        scale = min(target_bot_h / nat_bh, 122.0 / nw)
+        dw, dh = nw * scale, nh * scale
+        dx = rx0 + (138.0 - dw) / 2.0
+        dy = y_floor - foot_y * scale
+        b.append(f'<image x="{dx:.1f}" y="{dy:.1f}" width="{dw:.1f}" height="{dh:.1f}" href="{uri}" preserveAspectRatio="xMidYMid meet"/>')
         b.append(f'<text x="{rx0 + 69}" y="{by + 168}" text-anchor="middle" font-size="15.0" font-weight="700" fill="{rcol}">{rlbl}</text>')
         b.append(f'<text x="{rx0 + 69}" y="{by + 189}" text-anchor="middle" font-size="13.5" fill="{C["muted"]}">{rsub}</text>')
 
