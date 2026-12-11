@@ -124,15 +124,14 @@ def panel_box(x: float, y: float, w: float, h: float, bg: str, hdr: str, title: 
 
 
 def render(name: str, svg_text: str, width_pt: float = ICML_DOUBLE_COL_PT) -> None:
-    svg_path = OUT_DIR / f"{name}.svg"
     pdf_path = OUT_DIR / f"{name}.pdf"
     png_path = OUT_DIR / f"{name}.png"
-    svg_path.write_text(svg_text, encoding="utf-8")
+    raw = svg_text.encode("utf-8")
     # cairosvg interprets output_width in 96-DPI CSS px (1 in = 96 px = 72 pt)
-    cairosvg.svg2pdf(url=str(svg_path), write_to=str(pdf_path), output_width=width_pt * 96.0 / 72.0)
+    cairosvg.svg2pdf(bytestring=raw, write_to=str(pdf_path), output_width=width_pt * 96.0 / 72.0)
     # 300-DPI PNG for ICML (6.75 in * 300 DPI = 2025 px)
-    cairosvg.svg2png(url=str(svg_path), write_to=str(png_path), output_width=int(round(width_pt / 72.0 * 300)))
-    print(f"Rendered {name}: svg={svg_path.stat().st_size//1024}KB pdf={pdf_path.stat().st_size//1024}KB png={png_path.stat().st_size//1024}KB")
+    cairosvg.svg2png(bytestring=raw, write_to=str(png_path), output_width=int(round(width_pt / 72.0 * 300)))
+    print(f"Rendered {name}: pdf={pdf_path.stat().st_size//1024}KB png={png_path.stat().st_size//1024}KB")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
