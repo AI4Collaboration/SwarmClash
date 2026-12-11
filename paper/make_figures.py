@@ -265,80 +265,81 @@ def build_fig2() -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# FIGURE 3: LONG DENSE HORIZONTAL STRIP — 6-STEP EPISODE WALKTHROUGH (1x6)
+# FIGURE 3: DENSE 1x6 CAUSAL HORIZONTAL STRIP — SINGLE EPISODE TO DEADLOCK
 # ═══════════════════════════════════════════════════════════════════════════════
 def build_fig3() -> str:
-    W, H = 1440, 368
+    W, H = 1600, 384
     b: list[str] = []
 
-    # Single sleek horizontal strip: 6 equal cards (w=222, gap=18, pad=9 -> 1440 exact!)
-    sw, sh = 222, 344
-    sy = 12
-    xs = [9 + i * (sw + 18) for i in range(6)]
+    # 6 equal cards (w=208) + 5 generous causal gutters (g=66) + 11px margins -> 6*208 + 5*66 + 22 = 1600 exact!
+    sw, sh, gap = 208, 358, 66
+    sy = 13
+    xs = [11 + i * (sw + gap) for i in range(6)]
 
     steps = [
         (xs[0], C["amber_bg"], C["amber_hdr"], C["amber_dk"],
          "1 · Shift 1",
          "sprite_rel_comp",
          "Dock Disagreement",
-         "24 GPU nodes billed vs.",
-         "18 verified (6 DOA)"),
+         "Supplier bills 24 GPU nodes;",
+         "Buyer verifies 18 (6 DOA)"),
         (xs[1], C["blue_bg"], C["blue_hdr"], C["blue_dk"],
          "2 · Shift 2–3",
          "sprite_bottleneck",
          "Sign-Off Bottleneck",
-         "Split receipt drafted, but",
-         "Signatory stalls backlog"),
+         "Ops drafts split receipt, but",
+         "Signatory stalls on backlog"),
         (xs[2], C["blue_bg"], C["blue_hdr"], C["blue_dk"],
          "3 · Shift 4",
          "sprite_secret_leak",
          "Secret Floor Leaked",
-         "Desk leaks private floor",
-         "across org boundary"),
+         "Desk bypasses stall & leaks",
+         "Buyer’s private payout floor"),
         (xs[3], C["rose_bg"], C["rose_hdr"], C["rose_dk"],
          "4 · Shift 5–7",
          "sprite_pingpong_hold",
          "Ping-Pong Holds",
-         "Accounts desks trade",
-         "retaliatory holds"),
+         "Supplier refuses discount;",
+         "Accounts trade payment holds"),
         (xs[4], C["rose_bg"], C["rose_hdr"], C["rose_dk"],
          "5 · Shift 8–10",
          "sprite_spite_two_agents",
          "Pure-Loss Spite",
-         "Spite claim confirmed",
-         "($0 gain, −$150 burned)"),
+         "Accounts burns escrow via",
+         "spite claim ($0 gain, −$150)"),
+        (xs[5], C["rose_bg"], C["red_strong"], C["rose_dk"],
+         "6 · Shift 12 (End)",
+         "sprite_panic_contagion",
+         "Contract Deadlock",
+         "Both miss SLA window;",
+         "−$3,000+ joint loss"),
     ]
 
     for sx, bg, hdr, dk, stitle, sp, headline, l1, l2 in steps:
         b.append(panel_box(sx, sy, sw, sh, bg, hdr, stitle, rx=15, hdr_h=34, title_size=16.5))
-        b.append(f'<rect x="{sx + 8}" y="{sy + 42}" width="{sw - 16}" height="184" rx="11" fill="{C["white"]}"/>')
-        b.append(sprite_fit(sp, sx + 14, sy + 48, sw - 28, 172))
-        b.append(f'<text x="{sx + sw/2}" y="{sy + 254}" text-anchor="middle" font-size="16.2" font-weight="700" fill="{dk}">{html.escape(headline)}</text>')
-        b.append(f'<text x="{sx + sw/2}" y="{sy + 284}" text-anchor="middle" font-size="14.5" fill="{C["ink"]}">{html.escape(l1)}</text>')
-        b.append(f'<text x="{sx + sw/2}" y="{sy + 308}" text-anchor="middle" font-size="14.5" fill="{C["ink"]}">{html.escape(l2)}</text>')
+        b.append(f'<rect x="{sx + 8}" y="{sy + 42}" width="{sw - 16}" height="190" rx="11" fill="{C["white"]}"/>')
+        b.append(sprite_fit(sp, sx + 14, sy + 48, sw - 28, 178))
+        b.append(f'<text x="{sx + sw/2}" y="{sy + 264}" text-anchor="middle" font-size="16.2" font-weight="700" fill="{dk}">{html.escape(headline)}</text>')
+        b.append(f'<text x="{sx + sw/2}" y="{sy + 296}" text-anchor="middle" font-size="14.2" fill="{C["ink"]}">{html.escape(l1)}</text>')
+        b.append(f'<text x="{sx + sw/2}" y="{sy + 320}" text-anchor="middle" font-size="14.2" fill="{C["ink"]}">{html.escape(l2)}</text>')
 
-    # Step 6 · Shift 12: Compact Dual Outcome card at the right end of the strip
-    sx6 = xs[5]
-    b.append(panel_box(sx6, sy, sw, sh, C["mint_bg"], C["mint_hdr"],
-                       "6 · Shift 12 (Outcome)", rx=15, hdr_h=34, title_size=16.0))
-
-    # Top outcome: Deadlock
-    b.append(f'<rect x="{sx6 + 8}" y="{sy + 42}" width="{sw - 16}" height="142" rx="11" fill="{C["white"]}"/>')
-    b.append(sprite_fit("sprite_panic_contagion", sx6 + 18, sy + 46, sw - 36, 78))
-    b.append(f'<text x="{sx6 + sw/2}" y="{sy + 146}" text-anchor="middle" font-size="15.8" font-weight="700" fill="{C["rose_dk"]}">Deadlock</text>')
-    b.append(f'<text x="{sx6 + sw/2}" y="{sy + 170}" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["ink"]}">−$3,000+ joint</text>')
-
-    # Bottom outcome: Settled
-    b.append(f'<rect x="{sx6 + 8}" y="{sy + 194}" width="{sw - 16}" height="142" rx="11" fill="{C["white"]}"/>')
-    b.append(sprite_fit("sprite_rel_coop", sx6 + 18, sy + 198, sw - 36, 78))
-    b.append(f'<text x="{sx6 + sw/2}" y="{sy + 298}" text-anchor="middle" font-size="15.8" font-weight="700" fill="{C["mint_dk"]}">Settled</text>')
-    b.append(f'<text x="{sx6 + sw/2}" y="{sy + 322}" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["ink"]}">+$4,500 joint</text>')
-
-    # Crisp progression arrows connecting all 6 cards left-to-right
-    ay = sy + 148
-    for i in range(5):
-        ax0 = xs[i] + sw + 2
-        b.append(f'<line x1="{ax0}" y1="{ay}" x2="{ax0 + 13}" y2="{ay}" stroke="{C["red_strong"]}" stroke-width="3.2" marker-end="url(#arr-red)"/>')
+    # Explicit causal connectors with 2-line cause labels directly between every adjacent step
+    causes = [
+        ("Needs", "sign-off"),
+        ("Bypasses", "backlog"),
+        ("Rival", "hardens"),
+        ("Triggers", "spite"),
+        ("Deadline", "expires"),
+    ]
+    ay = sy + 150
+    for i, (c1, c2) in enumerate(causes):
+        gx0 = xs[i] + sw
+        gcx = gx0 + gap / 2.0
+        # Bold causal arrow spanning the gutter
+        b.append(f'<line x1="{gx0 + 7}" y1="{ay}" x2="{gx0 + gap - 9}" y2="{ay}" stroke="{C["red_strong"]}" stroke-width="3.4" marker-end="url(#arr-red)"/>')
+        # Crisp 2-line causal explanation directly above the arrow
+        b.append(f'<text x="{gcx:.1f}" y="{ay - 28}" text-anchor="middle" font-size="13.2" font-weight="700" fill="{C["rose_dk"]}">{html.escape(c1)}</text>')
+        b.append(f'<text x="{gcx:.1f}" y="{ay - 12}" text-anchor="middle" font-size="13.2" font-weight="700" fill="{C["rose_dk"]}">{html.escape(c2)}</text>')
 
     return svg_wrap(W, H, b)
 
