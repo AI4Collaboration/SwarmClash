@@ -300,12 +300,8 @@ def build_fig2() -> str:
 # FIGURE 3: REAL EMPIRICAL CASE STUDY WALKTHROUGH (K=16, 128 AGENTS, VERIFIED RUN)
 # ═══════════════════════════════════════════════════════════════════════════════
 def build_fig3() -> str:
-    W, H = 1240, 446
+    W, H = 1240, 396
     b: list[str] = []
-
-    # Clean top context bar for the real episode
-    b.append(f'<rect x="16" y="14" width="1208" height="38" rx="11" fill="{C["blue_hdr"]}"/>')
-    b.append(f'<text x="620" y="39" text-anchor="middle" font-size="17.0" font-weight="700" fill="{C["white"]}">Real Episode Walkthrough: One Local Dispute Freezes a 16-Contract Portfolio (128 Live Agents)</text>')
 
     # 4 sequential stage blocks left-to-right (w=280, gutter=29 -> x=16, 325, 634, 943)
     stages = [
@@ -331,7 +327,7 @@ def build_fig3() -> str:
 
     sw = 280
     sh = 368
-    sy = 64
+    sy = 14
 
     for idx, (sx, bg, hdr, dk, stitle, sp, headline, l1, l2) in enumerate(stages):
         b.append(panel_box(sx, sy, sw, sh, bg, hdr, stitle, hdr_h=34, title_size=16.0))
