@@ -12,6 +12,10 @@
 
 ![SwarmClash Failure Modes Taxonomy](paper/figures/fig2_failure_taxonomy.png)
 
+- **Figure 3 — Real Case Study Walkthrough** (`paper/figures/fig3_case_study.pdf`):
+
+![SwarmClash Real Case Study Walkthrough](paper/figures/fig3_case_study.png)
+
 ---
 
 ## Run Everything with Any OpenAI-Compatible API
