@@ -58,12 +58,14 @@ python3 -B envs/business/portfolio.py runs/demo_k16 \
 # Offline cryptographic replay & verification (no API key needed)
 python3 -B envs/business/portfolio.py runs/demo_k16 --verify
 
-# Single-contract mode & legacy multi-case batch runner (batch.py)
-python3 -B envs/business/run.py service runs/demo_single --paper-input --domain bio --n 4 --settlement-cap 500 --model your/model-id
-python3 -B envs/business/batch.py --out-dir runs/demo_batch --domains all --cases all --team-sizes 4 --settlement-cap 500 --models your/model-id
+# Single-contract mode (K=1 on any of the 27 scenarios: 3 sectors x 9 functions)
+python3 -B envs/business/portfolio.py runs/demo_single --k 1 --case inbound --domain tech --m 4 --settlement-cap 500 --model your/model-id
 
-# Full offline unit test suite (168 deterministic tests, ~15s, $0)
-python3 -B -m unittest discover -s envs/business -q
+# Inspect verified event transcript for any completed or in-progress run
+python3 -B envs/business/portfolio.py runs/demo_k16 --review
+
+# Full offline deterministic test suite (0.03s, $0)
+python3 -B -m unittest discover -s envs/business -v
 ```
 
 ---
