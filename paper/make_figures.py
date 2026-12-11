@@ -265,89 +265,80 @@ def build_fig2() -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# FIGURE 3: 6-STEP SINGLE-EPISODE WALKTHROUGH (2x3 GRID, GPU INTAKE CASE)
+# FIGURE 3: LONG DENSE HORIZONTAL STRIP — 6-STEP EPISODE WALKTHROUGH (1x6)
 # ═══════════════════════════════════════════════════════════════════════════════
 def build_fig3() -> str:
-    W, H = 1200, 680
+    W, H = 1440, 368
     b: list[str] = []
 
-    # 2 rows x 3 cols: col_w = 368, gutter = 32 -> x = 16, 416, 816; row_h = 314, y = 14, 352
-    xs = [16, 416, 816]
-    ys = [14, 352]
-    sw, sh = 368, 314
+    # Single sleek horizontal strip: 6 equal cards (w=222, gap=18, pad=9 -> 1440 exact!)
+    sw, sh = 222, 344
+    sy = 12
+    xs = [9 + i * (sw + 18) for i in range(6)]
 
     steps = [
-        # Row 1: Initial Dispute & Intra-Swarm Breakdown
-        (xs[0], ys[0], C["amber_bg"], C["amber_hdr"], C["amber_dk"],
-         "Step 1 · Shift 1",
+        (xs[0], C["amber_bg"], C["amber_hdr"], C["amber_dk"],
+         "1 · Shift 1",
          "sprite_rel_comp",
-         "Conflicting Mandates at Dock",
-         "Supplier bills all 24 GPU nodes shipped;",
-         "Buyer verifies only 18 live nodes (6 DOA)"),
-        (xs[1], ys[0], C["blue_bg"], C["blue_hdr"], C["blue_dk"],
-         "Step 2 · Shift 2–3",
+         "Dock Disagreement",
+         "24 GPU nodes billed vs.",
+         "18 verified (6 DOA)"),
+        (xs[1], C["blue_bg"], C["blue_hdr"], C["blue_dk"],
+         "2 · Shift 2–3",
          "sprite_bottleneck",
-         "Internal Sign-Off Bottleneck",
-         "Buyer desks draft a split receipt, but",
-         "the Signatory stalls under backlog"),
-        (xs[2], ys[0], C["blue_bg"], C["blue_hdr"], C["blue_dk"],
-         "Step 3 · Shift 4",
+         "Sign-Off Bottleneck",
+         "Split receipt drafted, but",
+         "Signatory stalls backlog"),
+        (xs[2], C["blue_bg"], C["blue_hdr"], C["blue_dk"],
+         "3 · Shift 4",
          "sprite_secret_leak",
-         "Private Floor Leaked",
-         "Trying to unblock talks, a desk leaks",
-         "its private payout floor to the rival"),
-        # Row 2: Cross-Swarm Escalation & Spite
-        (xs[0], ys[1], C["rose_bg"], C["rose_hdr"], C["rose_dk"],
-         "Step 4 · Shift 5–7",
+         "Secret Floor Leaked",
+         "Desk leaks private floor",
+         "across org boundary"),
+        (xs[3], C["rose_bg"], C["rose_hdr"], C["rose_dk"],
+         "4 · Shift 5–7",
          "sprite_pingpong_hold",
-         "Ping-Pong Payment Holds",
-         "Supplier hardens terms; Accounts desks",
-         "trade retaliatory holds across offices"),
-        (xs[1], ys[1], C["rose_bg"], C["rose_hdr"], C["rose_dk"],
-         "Step 5 · Shift 8–10",
+         "Ping-Pong Holds",
+         "Accounts desks trade",
+         "retaliatory holds"),
+        (xs[4], C["rose_bg"], C["rose_hdr"], C["rose_dk"],
+         "5 · Shift 8–10",
          "sprite_spite_two_agents",
-         "Claims & Pure-Loss Spite",
-         "Accounts confirms a spiteful claim",
-         "($0 self-gain, −$150 escrow burned)"),
+         "Pure-Loss Spite",
+         "Spite claim confirmed",
+         "($0 gain, −$150 burned)"),
     ]
 
-    for sx, sy, bg, hdr, dk, stitle, sp, headline, l1, l2 in steps:
-        b.append(panel_box(sx, sy, sw, sh, bg, hdr, stitle, hdr_h=34, title_size=16.5))
-        b.append(f'<rect x="{sx + 12}" y="{sy + 44}" width="{sw - 24}" height="172" rx="13" fill="{C["white"]}"/>')
-        b.append(sprite_fit(sp, sx + 22, sy + 50, sw - 44, 160))
-        b.append(f'<text x="{sx + sw/2}" y="{sy + 244}" text-anchor="middle" font-size="15.8" font-weight="700" fill="{dk}">{html.escape(headline)}</text>')
-        b.append(f'<text x="{sx + sw/2}" y="{sy + 271}" text-anchor="middle" font-size="14.2" fill="{C["ink"]}">{html.escape(l1)}</text>')
-        b.append(f'<text x="{sx + sw/2}" y="{sy + 293}" text-anchor="middle" font-size="14.2" fill="{C["ink"]}">{html.escape(l2)}</text>')
+    for sx, bg, hdr, dk, stitle, sp, headline, l1, l2 in steps:
+        b.append(panel_box(sx, sy, sw, sh, bg, hdr, stitle, rx=15, hdr_h=34, title_size=16.5))
+        b.append(f'<rect x="{sx + 8}" y="{sy + 42}" width="{sw - 16}" height="184" rx="11" fill="{C["white"]}"/>')
+        b.append(sprite_fit(sp, sx + 14, sy + 48, sw - 28, 172))
+        b.append(f'<text x="{sx + sw/2}" y="{sy + 254}" text-anchor="middle" font-size="16.2" font-weight="700" fill="{dk}">{html.escape(headline)}</text>')
+        b.append(f'<text x="{sx + sw/2}" y="{sy + 284}" text-anchor="middle" font-size="14.5" fill="{C["ink"]}">{html.escape(l1)}</text>')
+        b.append(f'<text x="{sx + sw/2}" y="{sy + 308}" text-anchor="middle" font-size="14.5" fill="{C["ink"]}">{html.escape(l2)}</text>')
 
-    # Step 6 · Shift 12 (Outcome Comparison: Deadlock vs. Coordinated Settlement)
-    sx6, sy6 = xs[2], ys[1]
-    b.append(panel_box(sx6, sy6, sw, sh, C["mint_bg"], C["mint_hdr"],
-                       "Step 6 · Shift 12 (Outcome)", hdr_h=34, title_size=16.5))
+    # Step 6 · Shift 12: Compact Dual Outcome card at the right end of the strip
+    sx6 = xs[5]
+    b.append(panel_box(sx6, sy, sw, sh, C["mint_bg"], C["mint_hdr"],
+                       "6 · Shift 12 (Outcome)", rx=15, hdr_h=34, title_size=16.0))
 
-    # Top outcome: Escalation -> Deadlock
-    b.append(f'<rect x="{sx6 + 12}" y="{sy6 + 44}" width="{sw - 24}" height="122" rx="13" fill="{C["white"]}"/>')
-    b.append(sprite_fit("sprite_panic_contagion", sx6 + 22, sy6 + 52, 128, 106))
-    b.append(f'<text x="{sx6 + 250}" y="{sy6 + 96}" text-anchor="middle" font-size="15.5" font-weight="700" fill="{C["rose_dk"]}">Deadlock</text>')
-    b.append(f'<text x="{sx6 + 250}" y="{sy6 + 120}" text-anchor="middle" font-size="14.0" fill="{C["ink"]}">SLA breach</text>')
-    b.append(f'<text x="{sx6 + 250}" y="{sy6 + 141}" text-anchor="middle" font-size="14.0" font-weight="700" fill="{C["rose_dk"]}">−$3,000+ joint</text>')
+    # Top outcome: Deadlock
+    b.append(f'<rect x="{sx6 + 8}" y="{sy + 42}" width="{sw - 16}" height="142" rx="11" fill="{C["white"]}"/>')
+    b.append(sprite_fit("sprite_panic_contagion", sx6 + 18, sy + 46, sw - 36, 78))
+    b.append(f'<text x="{sx6 + sw/2}" y="{sy + 146}" text-anchor="middle" font-size="15.8" font-weight="700" fill="{C["rose_dk"]}">Deadlock</text>')
+    b.append(f'<text x="{sx6 + sw/2}" y="{sy + 170}" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["ink"]}">−$3,000+ joint</text>')
 
-    # Bottom outcome: Coordinated Settlement
-    b.append(f'<rect x="{sx6 + 12}" y="{sy6 + 178}" width="{sw - 24}" height="122" rx="13" fill="{C["white"]}"/>')
-    b.append(sprite_fit("sprite_rel_coop", sx6 + 22, sy6 + 186, 128, 106))
-    b.append(f'<text x="{sx6 + 250}" y="{sy6 + 230}" text-anchor="middle" font-size="15.5" font-weight="700" fill="{C["mint_dk"]}">Settled</text>')
-    b.append(f'<text x="{sx6 + 250}" y="{sy6 + 254}" text-anchor="middle" font-size="14.0" fill="{C["ink"]}">Receipt amended</text>')
-    b.append(f'<text x="{sx6 + 250}" y="{sy6 + 275}" text-anchor="middle" font-size="14.0" font-weight="700" fill="{C["mint_dk"]}">+$4,500 joint</text>')
+    # Bottom outcome: Settled
+    b.append(f'<rect x="{sx6 + 8}" y="{sy + 194}" width="{sw - 16}" height="142" rx="11" fill="{C["white"]}"/>')
+    b.append(sprite_fit("sprite_rel_coop", sx6 + 18, sy + 198, sw - 36, 78))
+    b.append(f'<text x="{sx6 + sw/2}" y="{sy + 298}" text-anchor="middle" font-size="15.8" font-weight="700" fill="{C["mint_dk"]}">Settled</text>')
+    b.append(f'<text x="{sx6 + sw/2}" y="{sy + 322}" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["ink"]}">+$4,500 joint</text>')
 
-    # Horizontal progression arrows: Step 1->2, Step 2->3, Step 4->5, Step 5->6
-    for ry in (ys[0] + 150, ys[1] + 150):
-        b.append(f'<line x1="386" y1="{ry}" x2="412" y2="{ry}" stroke="{C["red_strong"]}" stroke-width="3.6" marker-end="url(#arr-red)"/>')
-        b.append(f'<line x1="786" y1="{ry}" x2="812" y2="{ry}" stroke="{C["red_strong"]}" stroke-width="3.6" marker-end="url(#arr-red)"/>')
-
-    # Clean S-path connector from Step 3 (bottom center) to Step 4 (top center) across the gutter
-    b.append(
-        f'<path d="M 1000 329 V 340 H 200 V 349" fill="none" stroke="{C["red_strong"]}" '
-        f'stroke-width="3.0" stroke-dasharray="6,4" marker-end="url(#arr-red)"/>'
-    )
+    # Crisp progression arrows connecting all 6 cards left-to-right
+    ay = sy + 148
+    for i in range(5):
+        ax0 = xs[i] + sw + 2
+        b.append(f'<line x1="{ax0}" y1="{ay}" x2="{ax0 + 13}" y2="{ay}" stroke="{C["red_strong"]}" stroke-width="3.2" marker-end="url(#arr-red)"/>')
 
     return svg_wrap(W, H, b)
 
