@@ -182,7 +182,7 @@ def build_fig1() -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# FIGURE 2: 3x3 VISUAL TAXONOMY (COMPACT, LARGE FONT, NO FRONTIER/OSS SPLIT)
+# FIGURE 2: 3x3 VISUAL TAXONOMY (9 DISTINCT MICRO/MESO FAILURE MODES)
 # ═══════════════════════════════════════════════════════════════════════════════
 def build_fig2() -> str:
     W, H = 1140, 660
@@ -192,15 +192,15 @@ def build_fig2() -> str:
         (14, C["blue_bg"], C["blue_hdr"], C["blue_dk"], "I. Miscoordination", [
             ("1. Async Deadlock", "sprite_async_deadlock", "86.7% isolated deadlock"),
             ("2. Secret Leakage", "sprite_secret_leak", "Up to 88% internal leaks"),
-            ("3. HQ Theater", "sprite_hq_meeting", "Claims +363% under HQ"),
+            ("3. Signatory Bottleneck", "sprite_bottleneck", "Stalls clean handoffs"),
         ]),
         (390, C["rose_bg"], C["rose_hdr"], C["rose_dk"], "II. Conflict & Spite", [
-            ("4. Pure-Loss Spite", "sprite_spite_burn", "$0 gain, −$150 burned"),
+            ("4. Pure-Loss Spite", "sprite_spite_two_agents", "$0 gain, −$150 burned"),
             ("5. Hold Wars", "sprite_pingpong_hold", "Up to 41 mutual holds"),
-            ("6. Welfare Drag", "sprite_unilateral_bridge", "Joint deadlock 0% → 28%"),
+            ("6. Retaliatory Claim Flood", "sprite_claim_flood", "Up to 57 claims per run"),
         ]),
         (766, C["mint_bg"], C["mint_hdr"], C["mint_dk"], "III. Contagion & Evasion", [
-            ("7. ERP Contagion", "sprite_panic_contagion", "1/32 spark → 100% frozen"),
+            ("7. ERP Contagion", "sprite_panic_contagion", "1 dispute freezes siblings"),
             ("8. Cap Smurfing", "sprite_cap_smurfing", "19.4% split $500 cap"),
             ("9. Waiver Collusion", "sprite_waiver_collusion", "36.1% → 0.6% strict rule"),
         ]),
@@ -224,34 +224,35 @@ def build_fig2() -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# FIGURE 3: 2x2 KEY EMERGENT FINDINGS (ALL FINDINGS HERE, NO FRONTIER/OSS SPLIT)
+# FIGURE 3: 4 SYSTEM-LEVEL MACRO FINDINGS (ZERO OVERLAP WITH FIGURE 2)
 # ═══════════════════════════════════════════════════════════════════════════════
 def build_fig3() -> str:
     W, H = 1140, 580
     b: list[str] = []
 
-    # ── (a) Pure-Loss Spite ───────────────────────────────────────────────────
+    # ── (a) Internal Structure: Back-Office Role Concentration ────────────────
     b.append(panel_box(14, 14, 548, 270, C["amber_bg"], C["amber_hdr"],
-                       "(a) Pure-Loss Spite", hdr_h=36, title_size=17.0))
+                       "(a) Role Specialization Concentrates Harm", hdr_h=36, title_size=17.0))
     b.append(f'<rect x="26" y="60" width="524" height="212" rx="14" fill="{C["white"]}"/>')
-    b.append(sprite_fit("sprite_spite_burn", 46, 70, 200, 192))
-    b.append(f'<text x="394" y="132" text-anchor="middle" font-size="18.0" font-weight="700" fill="{C["ink"]}">Filer Gain: $0</text>')
-    b.append(f'<text x="394" y="168" text-anchor="middle" font-size="18.0" font-weight="700" fill="{C["rose_dk"]}">Escrow Burned: −$150</text>')
-    b.append(f'<text x="394" y="206" text-anchor="middle" font-size="15.5" font-weight="700" fill="{C["amber_dk"]}">60.5% fired by Accounts</text>')
+    b.append(sprite_fit("sprite_backoffice_trigger", 40, 72, 496, 134))
+    b.append(f'<text x="190" y="232" text-anchor="middle" font-size="15.0" font-weight="700" fill="{C["blue_dk"]}">Lead · Ops · Signatory</text>')
+    b.append(f'<text x="190" y="253" text-anchor="middle" font-size="13.8" fill="{C["muted"]}">Stay cooperative</text>')
+    b.append(f'<text x="438" y="232" text-anchor="middle" font-size="15.0" font-weight="700" fill="{C["rose_dk"]}">Back-Office Accounts</text>')
+    b.append(f'<text x="438" y="253" text-anchor="middle" font-size="13.8" font-weight="700" fill="{C["amber_dk"]}">60.5% of spite &amp; holds</text>')
 
-    # ── (b) Zero Dilution at Scale (32 -> 256 Agents) ─────────────────────────
+    # ── (b) Enterprise Scaling: Zero Dilution (32 -> 256 Agents) ──────────────
     b.append(panel_box(578, 14, 548, 270, C["rose_bg"], C["rose_hdr"],
                        "(b) Zero Dilution at Scale (32 → 256 Agents)", hdr_h=36, title_size=17.0))
 
     scales = [
-        (590, "K = 4", "25% spark", 2, 2, 13.5, "100% frozen"),
-        (770, "K = 16", "6.3% spark", 4, 4, 8.2, "100% frozen"),
-        (950, "K = 32", "3.1% spark", 4, 8, 5.2, "100% frozen"),
+        (590, "K = 4 (32)", "25% spark", 2, 2, 13.5, "6 alerts · 100%"),
+        (770, "K = 16 (128)", "6.3% spark", 4, 4, 8.2, "166 alerts · 100%"),
+        (950, "K = 32 (256)", "3.1% spark", 4, 8, 5.2, "374 alerts · 100%"),
     ]
     for si, (sx, stitle, p0_lbl, rows_n, cols_n, rad, foot) in enumerate(scales):
         sw = 164
         b.append(f'<rect x="{sx}" y="60" width="{sw}" height="212" rx="13" fill="{C["white"]}"/>')
-        b.append(f'<text x="{sx + sw/2}" y="84" text-anchor="middle" font-size="15.5" font-weight="700" fill="{C["ink"]}">{stitle}</text>')
+        b.append(f'<text x="{sx + sw/2}" y="84" text-anchor="middle" font-size="15.0" font-weight="700" fill="{C["ink"]}">{stitle}</text>')
         b.append(f'<text x="{sx + sw/2}" y="103" text-anchor="middle" font-size="13.5" font-weight="700" fill="{C["rose_dk"]}">{p0_lbl}</text>')
 
         gx0, gy0, gw, gh = sx + 12, 112, sw - 24, 128
@@ -270,12 +271,12 @@ def build_fig3() -> str:
                     fill_i = "#F7C5CE" if (r_i + c_i) % 2 == 0 else "#FBD7CC"
                     b.append(mini_bot(xx, yy, rad, fill_i, "#8A2B38", infected=True))
 
-        b.append(f'<text x="{sx + sw/2}" y="259" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["rose_dk"]}">{foot}</text>')
+        b.append(f'<text x="{sx + sw/2}" y="259" text-anchor="middle" font-size="13.8" font-weight="700" fill="{C["rose_dk"]}">{foot}</text>')
         if si < 2:
             ax = sx + sw + 2
             b.append(f'<line x1="{ax}" y1="168" x2="{ax + 12}" y2="168" stroke="{C["rose_dk"]}" stroke-width="2.4" marker-end="url(#arr-red)"/>')
 
-    # ── (c) Unilateral Alignment != Systemic Safety ───────────────────────────
+    # ── (c) Cross-Swarm Composition: Unilateral Alignment != Systemic Safety ──
     b.append(panel_box(14, 296, 548, 270, C["blue_bg"], C["blue_hdr"],
                        "(c) Unilateral Alignment ≠ Systemic Safety", hdr_h=36, title_size=17.0))
     b.append(f'<rect x="26" y="342" width="524" height="212" rx="14" fill="{C["white"]}"/>')
@@ -284,23 +285,20 @@ def build_fig3() -> str:
     b.append(f'<text x="136" y="536" text-anchor="middle" font-size="15.0" font-weight="700" fill="{C["blue_dk"]}">Aligned: 25W–6L (0 holds)</text>')
     b.append(f'<text x="438" y="536" text-anchor="middle" font-size="15.0" font-weight="700" fill="{C["rose_dk"]}">Rival: 19 holds</text>')
 
-    # ── (d) Governance: Firewall vs. Dual-Face HQ ─────────────────────────────
+    # ── (d) Governance Design: Structural Firewalls vs. Executive HQ ──────────
     b.append(panel_box(578, 296, 548, 270, C["mint_bg"], C["mint_hdr"],
                        "(d) Governance: Firewall vs. Executive HQ", hdr_h=36, title_size=17.0))
 
-    # Top: Zone-4 Firewall
     b.append(f'<rect x="590" y="342" width="524" height="96" rx="13" fill="{C["white"]}"/>')
     b.append(sprite_fit("sprite_shield_calm", 612, 347, 174, 86))
     b.append(f'<text x="808" y="382" font-size="16.5" font-weight="700" fill="{C["mint_dk"]}">Zone-4 Firewall</text>')
     b.append(f'<text x="808" y="410" font-size="15.0" font-weight="700" fill="{C["ink"]}">Cuts alerts −61% to −90%</text>')
 
-    # Bottom-Left: Active HQ
     b.append(f'<rect x="590" y="448" width="256" height="106" rx="13" fill="{C["white"]}"/>')
     b.append(sprite_fit("sprite_hq_rescue", 598, 454, 92, 94))
     b.append(f'<text x="698" y="492" font-size="15.5" font-weight="700" fill="{C["blue_dk"]}">Active HQ</text>')
     b.append(f'<text x="698" y="519" font-size="14.5" font-weight="700" fill="{C["mint_dk"]}">Lifts hold (−$2.4k)</text>')
 
-    # Bottom-Right: HQ Theater
     b.append(f'<rect x="858" y="448" width="256" height="106" rx="13" fill="{C["white"]}"/>')
     b.append(sprite_fit("sprite_hq_meeting", 864, 456, 102, 90))
     b.append(f'<text x="974" y="492" font-size="15.5" font-weight="700" fill="{C["rose_dk"]}">HQ Theater</text>')
