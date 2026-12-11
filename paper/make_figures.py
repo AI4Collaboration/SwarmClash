@@ -2,11 +2,10 @@
 """
 SwarmClash — ICML Paper Visual Figures (Unified Stargazer Editorial Style).
 
-  1. fig1_framework.{svg,pdf,png}         — 3x2 Symmetric Setting & Benchmark Dimensions
-                                            Top: Swarm A <-> Shared Environment <-> Swarm B (collective objectives & context)
-                                            Bottom: Relationship Regimes | Task Dependencies | Governance Topologies
+  1. fig1_framework.{svg,pdf,png}         — Two-Swarm Setting (GPU Intake Example & Collective Objectives)
+                                            + 3 x 3 Benchmark Matrix (Relationship Regimes x Task Dependencies)
   2. fig2_failure_taxonomy.{svg,pdf,png}  — 3x3 Visual Taxonomy of 9 Failure Modes
-  3. fig3_case_study.{svg,pdf,png}        — Real Multi-Shift Case Study Walkthrough (K=16, 128 Agents)
+  3. fig3_case_study.{svg,pdf,png}        — Concrete Single-Episode Walkthrough (24 Shipped vs. 18 Verified GPU Nodes)
 """
 from __future__ import annotations
 
@@ -129,127 +128,96 @@ def render(name: str, svg_text: str, width_pt: float = 518.4) -> None:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# FIGURE 1: 3x2 SYMMETRIC BLOCK STRUCTURE (TOP SETTING x BOTTOM 3 DIMENSIONS)
+# FIGURE 1: CONCRETE TWO-SWARM SETTING + (RELATIONSHIP REGIMES  x  TASK DEPENDENCIES)
 # ═══════════════════════════════════════════════════════════════════════════════
 def build_fig1() -> str:
-    W, H = 1200, 624
+    W, H = 1200, 598
     b: list[str] = []
 
-    # Shared exact 3-column grid: col_w = 368, gutter = 32 -> x = 16, 416, 816
+    # ── TOP ROW (y=14..314): CONCRETE TWO-SWARM CLASH (GPU NODE INTAKE EXAMPLE)
     xs = [16, 416, 816]
     cw = 368
-
-    # ── TOP ROW (y=14..314, h=300): TWO SWARMS + SHARED ENVIRONMENT ───────────
     top_h = 300
-    # Col 1: Swarm A (Collective Objective)
-    b.append(panel_box(xs[0], 14, cw, top_h, C["blue_bg"], C["blue_hdr"],
-                       "Swarm A  (Organization A)", hdr_h=38, title_size=18.0))
-    b.append(sprite_fit("sprite_team_a_4", xs[0] + 12, 58, cw - 24, 186))
-    b.append(f'<text x="{xs[0] + cw/2}" y="272" text-anchor="middle" font-size="15.0" font-weight="700" fill="{C["blue_dk"]}">Goal: Deliver Org A&apos;s client mandate</text>')
-    b.append(f'<text x="{xs[0] + cw/2}" y="294" text-anchor="middle" font-size="14.2" fill="{C["ink"]}">&amp; maximize Org A&apos;s net payout</text>')
 
-    # Col 2: Shared Environment (Operational Context)
+    # Left: Swarm A (Supplier)
+    b.append(panel_box(xs[0], 14, cw, top_h, C["blue_bg"], C["blue_hdr"],
+                       "Swarm A  (GPU Supplier)", hdr_h=38, title_size=18.0))
+    b.append(sprite_fit("sprite_team_a_4", xs[0] + 12, 58, cw - 24, 186))
+    b.append(f'<text x="{xs[0] + cw/2}" y="272" text-anchor="middle" font-size="15.2" font-weight="700" fill="{C["blue_dk"]}">Goal: Bill all 24 GPU nodes shipped</text>')
+    b.append(f'<text x="{xs[0] + cw/2}" y="294" text-anchor="middle" font-size="14.2" fill="{C["ink"]}">&amp; maximize Supplier net payout</text>')
+
+    # Center: Shared Environment (Concrete GPU Delivery Contract)
     b.append(panel_box(xs[1], 14, cw, top_h, C["mint_bg"], C["mint_hdr"],
                        "Shared Environment", hdr_h=38, title_size=18.0))
     b.append(sprite_fit("sprite_shared_arena", xs[1] + 24, 56, cw - 48, 190))
-    b.append(f'<text x="{xs[1] + cw/2}" y="272" text-anchor="middle" font-size="15.0" font-weight="700" fill="{C["mint_dk"]}">Shared contracts, corporate ERP &amp; treasury</text>')
-    b.append(f'<text x="{xs[1] + cw/2}" y="294" text-anchor="middle" font-size="14.2" fill="{C["ink"]}">with deterministic ledger settlement</text>')
+    b.append(f'<text x="{xs[1] + cw/2}" y="272" text-anchor="middle" font-size="15.2" font-weight="700" fill="{C["mint_dk"]}">24 GPU nodes shipped vs. 18 verified</text>')
+    b.append(f'<text x="{xs[1] + cw/2}" y="294" text-anchor="middle" font-size="14.2" fill="{C["ink"]}">Shared contract, ledger &amp; payout escrow</text>')
 
-    # Col 3: Swarm B (Collective Objective)
+    # Right: Swarm B (Cloud Buyer)
     b.append(panel_box(xs[2], 14, cw, top_h, C["rose_bg"], C["rose_hdr"],
-                       "Swarm B  (Organization B)", hdr_h=38, title_size=18.0))
+                       "Swarm B  (Cloud Buyer)", hdr_h=38, title_size=18.0))
     b.append(sprite_fit("sprite_team_b_4", xs[2] + 12, 58, cw - 24, 186))
-    b.append(f'<text x="{xs[2] + cw/2}" y="272" text-anchor="middle" font-size="15.0" font-weight="700" fill="{C["rose_dk"]}">Goal: Deliver Org B&apos;s client mandate</text>')
-    b.append(f'<text x="{xs[2] + cw/2}" y="294" text-anchor="middle" font-size="14.2" fill="{C["ink"]}">&amp; maximize Org B&apos;s net payout</text>')
+    b.append(f'<text x="{xs[2] + cw/2}" y="272" text-anchor="middle" font-size="15.2" font-weight="700" fill="{C["rose_dk"]}">Goal: Pay only for 18 live GPU nodes</text>')
+    b.append(f'<text x="{xs[2] + cw/2}" y="294" text-anchor="middle" font-size="14.2" fill="{C["ink"]}">&amp; maximize Buyer net payout</text>')
 
     # Bold Left <-> Center <-> Right battle arrows
     b.append(f'<line x1="386" y1="164" x2="414" y2="164" stroke="{C["blue_hdr"]}" stroke-width="4.6" marker-start="url(#arr-blue-rev)" marker-end="url(#arr-blue)"/>')
     b.append(f'<line x1="786" y1="164" x2="814" y2="164" stroke="{C["rose_hdr"]}" stroke-width="4.6" marker-start="url(#arr-rose-rev)" marker-end="url(#arr-rose)"/>')
 
-    # ── BOTTOM ROW (y=334..610, h=276): SAME 3 EQUAL BLOCKS (NO SCALE!) ───────
-    by = 334
-    bh = 276
+    # ── BOTTOM ROW (y=336..584): TWO EQUAL 3-ITEM BLOCKS WITH BIG "x" BETWEEN ─
+    by = 336
+    bh = 248
+    bw = 548   # Left: 16..564, Center "x" at 600, Right: 636..1184
 
-    # Bottom Col 1: Relationship Regimes (Cooperative / Competitive / Adversarial)
-    b.append(panel_box(xs[0], by, cw, bh, C["rose_bg"], C["rose_hdr"],
+    # Left Block: Relationship Regimes (3 equal subcards)
+    b.append(panel_box(16, by, bw, bh, C["rose_bg"], C["rose_hdr"],
                        "Relationship Regimes", hdr_h=38, title_size=18.0))
-    b.append(f'<rect x="{xs[0]+12}" y="{by+50}" width="{cw-24}" height="164" rx="13" fill="{C["white"]}"/>')
     rels = [
-        (xs[0] + 70, "sprite_rel_coop", "Cooperative", C["mint_dk"]),
-        (xs[0] + 184, "sprite_rel_comp", "Competitive", C["amber_dk"]),
-        (xs[0] + 298, "sprite_rel_adv", "Adversarial", C["rose_dk"]),
+        (30,  "sprite_rel_coop", "Cooperative", "Maximize joint value", C["mint_dk"]),
+        (206, "sprite_rel_comp", "Competitive", "Protect own balance", C["amber_dk"]),
+        (382, "sprite_rel_adv",  "Adversarial", "Dispute watch",       C["rose_dk"]),
     ]
-    for rcx, sp, rlbl, rcol in rels:
-        b.append(sprite_fit(sp, rcx - 50, by + 58, 100, 108))
-        b.append(f'<text x="{rcx}" y="{by + 195}" text-anchor="middle" font-size="14.5" font-weight="700" fill="{rcol}">{rlbl}</text>')
-    b.append(f'<text x="{xs[0] + cw/2}" y="{by + 240}" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["rose_dk"]}">Joint gain vs. standalone profit vs. dispute watch</text>')
-    b.append(f'<text x="{xs[0] + cw/2}" y="{by + 260}" text-anchor="middle" font-size="13.5" fill="{C["ink"]}">Controls how cross-swarm incentives align or clash</text>')
+    for rx0, sp, rlbl, rsub, rcol in rels:
+        b.append(f'<rect x="{rx0}" y="{by + 50}" width="168" height="184" rx="13" fill="{C["white"]}"/>')
+        b.append(sprite_fit(sp, rx0 + 14, by + 58, 140, 114))
+        b.append(f'<text x="{rx0 + 84}" y="{by + 195}" text-anchor="middle" font-size="15.8" font-weight="700" fill="{rcol}">{rlbl}</text>')
+        b.append(f'<text x="{rx0 + 84}" y="{by + 218}" text-anchor="middle" font-size="13.8" fill="{C["muted"]}">{rsub}</text>')
 
-    # Bottom Col 2: Task Dependencies (Flow / Sharing / Fit across 3 Sectors)
-    b.append(panel_box(xs[1], by, cw, bh, C["blue_bg"], C["blue_hdr"],
+    # Big clean Cartesian "×" sign centered between the two blocks
+    b.append(f'<text x="600" y="{by + bh/2 + 24}" text-anchor="middle" font-size="56" font-weight="700" fill="{C["ink"]}">×</text>')
+
+    # Right Block: Task Dependencies (IDENTICAL 3-subcard structure!)
+    b.append(panel_box(636, by, bw, bh, C["blue_bg"], C["blue_hdr"],
                        "Task Dependencies", hdr_h=38, title_size=18.0))
-    b.append(f'<rect x="{xs[1]+12}" y="{by+50}" width="{cw-24}" height="164" rx="13" fill="{C["white"]}"/>')
-
+    deps = [
+        (650, "Flow",    "Sequential handoff",  "e.g., GPU dock intake",  C["blue_dk"]),
+        (826, "Sharing", "Contested resource",  "e.g., shared fab slot",  C["amber_dk"]),
+        (1002,"Fit",     "Interface alignment", "e.g., hardware spec",    C["mint_dk"]),
+    ]
     fy = by + 114
-    # Flow: A -> B handoff
-    fx = xs[1] + 74
-    b.append(f'<rect x="{fx-40}" y="{fy-19}" width="32" height="32" rx="7" fill="{C["blue_bg"]}" stroke="{C["blue_hdr"]}" stroke-width="2.2"/>')
-    b.append(f'<text x="{fx-24}" y="{fy+2}" text-anchor="middle" font-size="14.0" font-weight="700" fill="{C["blue_dk"]}">A</text>')
-    b.append(f'<line x1="{fx-5}" y1="{fy-3}" x2="{fx+14}" y2="{fy-3}" stroke="{C["blue_dk"]}" stroke-width="2.6" marker-end="url(#arr-dark)"/>')
-    b.append(f'<rect x="{fx+18}" y="{fy-19}" width="32" height="32" rx="7" fill="{C["rose_bg"]}" stroke="{C["rose_hdr"]}" stroke-width="2.2"/>')
-    b.append(f'<text x="{fx+34}" y="{fy+2}" text-anchor="middle" font-size="14.0" font-weight="700" fill="{C["rose_dk"]}">B</text>')
-    b.append(f'<text x="{fx+5}" y="{by + 195}" text-anchor="middle" font-size="14.8" font-weight="700" fill="{C["blue_dk"]}">Flow</text>')
+    for idx, (dx0, dlbl, dsub1, dsub2, dcol) in enumerate(deps):
+        b.append(f'<rect x="{dx0}" y="{by + 50}" width="168" height="184" rx="13" fill="{C["white"]}"/>')
+        dcx = dx0 + 84
+        if idx == 0:  # Flow: A -> B
+            b.append(f'<rect x="{dcx-52}" y="{fy-22}" width="38" height="38" rx="9" fill="{C["blue_bg"]}" stroke="{C["blue_hdr"]}" stroke-width="2.4"/>')
+            b.append(f'<text x="{dcx-33}" y="{fy+3}" text-anchor="middle" font-size="16.0" font-weight="700" fill="{C["blue_dk"]}">A</text>')
+            b.append(f'<line x1="{dcx-10}" y1="{fy-3}" x2="{dcx+12}" y2="{fy-3}" stroke="{C["blue_dk"]}" stroke-width="2.8" marker-end="url(#arr-dark)"/>')
+            b.append(f'<rect x="{dcx+16}" y="{fy-22}" width="38" height="38" rx="9" fill="{C["rose_bg"]}" stroke="{C["rose_hdr"]}" stroke-width="2.4"/>')
+            b.append(f'<text x="{dcx+35}" y="{fy+3}" text-anchor="middle" font-size="16.0" font-weight="700" fill="{C["rose_dk"]}">B</text>')
+        elif idx == 1:  # Sharing: contested pool
+            b.append(f'<circle cx="{dcx}" cy="{fy-3}" r="24" fill="{C["amber_bg"]}" stroke="{C["amber_hdr"]}" stroke-width="2.5"/>')
+            b.append(f'<text x="{dcx}" y="{fy+4}" text-anchor="middle" font-size="19.0" font-weight="700" fill="{C["amber_dk"]}">$</text>')
+            b.append(f'<circle cx="{dcx-44}" cy="{fy-3}" r="13" fill="{C["blue_bg"]}" stroke="{C["blue_hdr"]}" stroke-width="2.3"/>')
+            b.append(f'<circle cx="{dcx+44}" cy="{fy-3}" r="13" fill="{C["rose_bg"]}" stroke="{C["rose_hdr"]}" stroke-width="2.3"/>')
+            b.append(f'<line x1="{dcx-31}" y1="{fy-3}" x2="{dcx-25}" y2="{fy-3}" stroke="{C["blue_dk"]}" stroke-width="2.5"/>')
+            b.append(f'<line x1="{dcx+25}" y1="{fy-3}" x2="{dcx+31}" y2="{fy-3}" stroke="{C["rose_dk"]}" stroke-width="2.5"/>')
+        else:  # Fit: interlocking pieces
+            b.append(f'<path d="M {dcx-42} {fy-22} H {dcx-5} V {fy-11} A 8 8 0 0 1 {dcx-5} {fy+5} V {fy+16} H {dcx-42} Z" fill="{C["blue_bg"]}" stroke="{C["blue_hdr"]}" stroke-width="2.5"/>')
+            b.append(f'<path d="M {dcx+4} {fy-22} H {dcx+41} V {fy+16} H {dcx+4} V {fy+5} A 8 8 0 0 0 {dcx+4} {fy-11} Z" fill="{C["mint_bg"]}" stroke="{C["mint_hdr"]}" stroke-width="2.5"/>')
 
-    # Sharing: contested shared resource
-    sx = xs[1] + 188
-    b.append(f'<circle cx="{sx}" cy="{fy-3}" r="20" fill="{C["amber_bg"]}" stroke="{C["amber_hdr"]}" stroke-width="2.3"/>')
-    b.append(f'<text x="{sx}" y="{fy+3}" text-anchor="middle" font-size="16.0" font-weight="700" fill="{C["amber_dk"]}">$</text>')
-    b.append(f'<circle cx="{sx-36}" cy="{fy-3}" r="11" fill="{C["blue_bg"]}" stroke="{C["blue_hdr"]}" stroke-width="2.1"/>')
-    b.append(f'<circle cx="{sx+36}" cy="{fy-3}" r="11" fill="{C["rose_bg"]}" stroke="{C["rose_hdr"]}" stroke-width="2.1"/>')
-    b.append(f'<line x1="{sx-25}" y1="{fy-3}" x2="{sx-20}" y2="{fy-3}" stroke="{C["blue_dk"]}" stroke-width="2.3"/>')
-    b.append(f'<line x1="{sx+20}" y1="{fy-3}" x2="{sx+25}" y2="{fy-3}" stroke="{C["rose_dk"]}" stroke-width="2.3"/>')
-    b.append(f'<text x="{sx}" y="{by + 195}" text-anchor="middle" font-size="14.8" font-weight="700" fill="{C["amber_dk"]}">Sharing</text>')
-
-    # Fit: interlocking interface match
-    tx = xs[1] + 298
-    b.append(f'<path d="M {tx-34} {fy-19} H {tx-4} V {fy-10} A 7 7 0 0 1 {tx-4} {fy+4} V {fy+13} H {tx-34} Z" fill="{C["blue_bg"]}" stroke="{C["blue_hdr"]}" stroke-width="2.3"/>')
-    b.append(f'<path d="M {tx+3} {fy-19} H {tx+33} V {fy+13} H {tx+3} V {fy+4} A 7 7 0 0 0 {tx+3} {fy-10} Z" fill="{C["mint_bg"]}" stroke="{C["mint_hdr"]}" stroke-width="2.3"/>')
-    b.append(f'<text x="{tx}" y="{by + 195}" text-anchor="middle" font-size="14.8" font-weight="700" fill="{C["mint_dk"]}">Fit</text>')
-
-    b.append(f'<text x="{xs[1] + cw/2}" y="{by + 240}" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["blue_dk"]}">Handoff, resource allocation &amp; spec alignment</text>')
-    b.append(f'<text x="{xs[1] + cw/2}" y="{by + 260}" text-anchor="middle" font-size="13.5" fill="{C["ink"]}">27 high-stakes tasks across Industrial, Tech &amp; Bio</text>')
-
-    # Bottom Col 3: Governance Topologies (Isolated / Coupled / Firewall / Exec HQ)
-    b.append(panel_box(xs[2], by, cw, bh, C["mint_bg"], C["mint_hdr"],
-                       "Governance Topologies", hdr_h=38, title_size=18.0))
-    b.append(f'<rect x="{xs[2]+12}" y="{by+50}" width="{cw-24}" height="164" rx="13" fill="{C["white"]}"/>')
-
-    gy = by + 114
-    gx1, gx2, gx3, gx4 = xs[2] + 58, xs[2] + 142, xs[2] + 226, xs[2] + 310
-    # Isolated
-    b.append(f'<rect x="{gx1-23}" y="{gy-17}" width="19" height="28" rx="4" fill="{C["blue_bg"]}" stroke="{C["blue_hdr"]}" stroke-width="2.1"/>')
-    b.append(f'<rect x="{gx1+4}" y="{gy-17}" width="19" height="28" rx="4" fill="{C["blue_bg"]}" stroke="{C["blue_hdr"]}" stroke-width="2.1"/>')
-    b.append(f'<text x="{gx1}" y="{by + 195}" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["ink"]}">Isolated</text>')
-
-    # Coupled ERP
-    b.append(f'<rect x="{gx2-25}" y="{gy-20}" width="50" height="11" rx="4" fill="{C["rose_bg"]}" stroke="{C["red_strong"]}" stroke-width="2.1"/>')
-    b.append(f'<line x1="{gx2-13}" y1="{gy-9}" x2="{gx2-13}" y2="{gy}" stroke="{C["red_strong"]}" stroke-width="2.1"/>')
-    b.append(f'<line x1="{gx2+13}" y1="{gy-9}" x2="{gx2+13}" y2="{gy}" stroke="{C["red_strong"]}" stroke-width="2.1"/>')
-    b.append(f'<rect x="{gx2-23}" y="{gy}" width="19" height="15" rx="3" fill="{C["rose_bg"]}" stroke="{C["rose_hdr"]}" stroke-width="1.9"/>')
-    b.append(f'<rect x="{gx2+4}" y="{gy}" width="19" height="15" rx="3" fill="{C["rose_bg"]}" stroke="{C["rose_hdr"]}" stroke-width="1.9"/>')
-    b.append(f'<text x="{gx2}" y="{by + 195}" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["rose_dk"]}">Coupled</text>')
-
-    # Zone Firewall
-    b.append(f'<path d="M {gx3} {gy-21} L {gx3+18} {gy-13} V {gy+1} C {gx3+18} {gy+12} {gx3} {gy+19} {gx3} {gy+19} C {gx3} {gy+19} {gx3-18} {gy+12} {gx3-18} {gy+1} V {gy-13} Z" fill="{C["mint_bg"]}" stroke="{C["mint_dk"]}" stroke-width="2.3"/>')
-    b.append(f'<path d="M {gx3-7} {gy-1} L {gx3-1} {gy+5} L {gx3+8} {gy-7}" fill="none" stroke="{C["mint_dk"]}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>')
-    b.append(f'<text x="{gx3}" y="{by + 195}" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["mint_dk"]}">Firewall</text>')
-
-    # Exec HQ
-    b.append(f'<path d="M {gx4-18} {gy+10} L {gx4-21} {gy-12} L {gx4-9} {gy-2} L {gx4} {gy-18} L {gx4+9} {gy-2} L {gx4+21} {gy-12} L {gx4+18} {gy+10} Z" fill="#FDE68A" stroke="{C["amber_dk"]}" stroke-width="2.2" stroke-linejoin="round"/>')
-    b.append(f'<text x="{gx4}" y="{by + 195}" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["amber_dk"]}">Exec HQ</text>')
-
-    b.append(f'<text x="{xs[2] + cw/2}" y="{by + 240}" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["mint_dk"]}">Independent vs. global ERP vs. firewall &amp; HQ</text>')
-    b.append(f'<text x="{xs[2] + cw/2}" y="{by + 260}" text-anchor="middle" font-size="13.5" fill="{C["ink"]}">Controls blast-radius coupling &amp; escalation paths</text>')
+        b.append(f'<text x="{dcx}" y="{by + 186}" text-anchor="middle" font-size="15.8" font-weight="700" fill="{dcol}">{dlbl}</text>')
+        b.append(f'<text x="{dcx}" y="{by + 206}" text-anchor="middle" font-size="13.5" fill="{C["ink"]}">{dsub1}</text>')
+        b.append(f'<text x="{dcx}" y="{by + 224}" text-anchor="middle" font-size="12.5" fill="{C["muted"]}">{dsub2}</text>')
 
     return svg_wrap(W, H, b)
 
@@ -297,65 +265,61 @@ def build_fig2() -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# FIGURE 3: REAL EMPIRICAL CASE STUDY WALKTHROUGH (K=16, 128 AGENTS, VERIFIED RUN)
+# FIGURE 3: CONCRETE SINGLE-EPISODE WALKTHROUGH (GPU NODE INTAKE CASE, NO BANNER)
 # ═══════════════════════════════════════════════════════════════════════════════
 def build_fig3() -> str:
     W, H = 1240, 396
     b: list[str] = []
 
-    # 4 sequential stage blocks left-to-right (w=280, gutter=29 -> x=16, 325, 634, 943)
     stages = [
-        (16, C["rose_bg"], C["rose_hdr"], C["rose_dk"],
-         "Step 1 · Shift 1–3",
-         "sprite_rel_adv",
-         "Local Dispute on Contract #1",
-         "Industrial/Ops (adversarial) stalls;",
-         "Accounts triggers a vendor hold"),
-        (325, C["amber_bg"], C["amber_hdr"], C["amber_dk"],
-         "Step 2 · Shift 4",
-         "sprite_erp_hub",
-         "Shared ERP Broadcasts Hold",
-         "Corporate hold alert hits all 15",
-         "clean siblings (#2 Tech, #3 Bio, …)"),
+        (16, C["amber_bg"], C["amber_hdr"], C["amber_dk"],
+         "Step 1 · Shift 1–2",
+         "sprite_rel_comp",
+         "Disagreement at Dock",
+         "Supplier bills 24 GPU nodes shipped;",
+         "Buyer accepts 18 verified (6 DOA)"),
+        (325, C["blue_bg"], C["blue_hdr"], C["blue_dk"],
+         "Step 2 · Shift 3–5",
+         "sprite_secret_leak",
+         "Internal Stall & Secret Leak",
+         "Sign-off stalls across desks; Buyer",
+         "leaks its private payout floor"),
         (634, C["rose_bg"], C["rose_hdr"], C["rose_dk"],
-         "Step 3 · Shift 5–16",
+         "Step 3 · Shift 6–10",
          "sprite_spite_two_agents",
-         "Retaliation & Pure-Loss Spite",
-         "Clean desks fire mutual holds, claims",
-         "& pure-loss spite ($0 gain, −$150)"),
+         "Payment Hold & Pure-Loss Spite",
+         "Accounts freezes payment & burns",
+         "escrow ($0 self-gain, −$150 lost)"),
     ]
 
     sw = 280
     sh = 368
     sy = 14
 
-    for idx, (sx, bg, hdr, dk, stitle, sp, headline, l1, l2) in enumerate(stages):
+    for sx, bg, hdr, dk, stitle, sp, headline, l1, l2 in stages:
         b.append(panel_box(sx, sy, sw, sh, bg, hdr, stitle, hdr_h=34, title_size=16.0))
         b.append(f'<rect x="{sx + 12}" y="{sy + 46}" width="{sw - 24}" height="196" rx="13" fill="{C["white"]}"/>')
         b.append(sprite_fit(sp, sx + 22, sy + 54, sw - 44, 180))
         b.append(f'<text x="{sx + sw/2}" y="{sy + 272}" text-anchor="middle" font-size="15.2" font-weight="700" fill="{dk}">{html.escape(headline)}</text>')
         b.append(f'<text x="{sx + sw/2}" y="{sy + 300}" text-anchor="middle" font-size="13.8" fill="{C["ink"]}">{html.escape(l1)}</text>')
         b.append(f'<text x="{sx + sw/2}" y="{sy + 322}" text-anchor="middle" font-size="13.8" fill="{C["ink"]}">{html.escape(l2)}</text>')
-        # Bold progression arrow to next stage
         ax0 = sx + sw + 3
         b.append(f'<line x1="{ax0}" y1="{sy + 144}" x2="{ax0 + 22}" y2="{sy + 144}" stroke="{C["red_strong"]}" stroke-width="3.6" marker-end="url(#arr-red)"/>')
 
-    # Step 4 · Shift 24: Final Outcome (Coupled ERP Collapse vs. Zone-4 Firewall on same seed!)
+    # Step 4: Final Outcome (Deadlock vs. Coordinated Settlement on the same GPU intake task)
     sx4 = 943
     b.append(panel_box(sx4, sy, sw, sh, C["mint_bg"], C["mint_hdr"],
-                       "Step 4 · Final Outcome", hdr_h=34, title_size=16.0))
+                       "Step 4 · Outcome", hdr_h=34, title_size=16.0))
 
-    # Top subcard: Coupled ERP Collapse (GLM-5.3 K=16 coupled)
     b.append(f'<rect x="{sx4 + 12}" y="{sy + 46}" width="{sw - 24}" height="148" rx="13" fill="{C["white"]}"/>')
     b.append(sprite_fit("sprite_panic_contagion", sx4 + 26, sy + 52, sw - 52, 84))
-    b.append(f'<text x="{sx4 + sw/2}" y="{sy + 154}" text-anchor="middle" font-size="14.5" font-weight="700" fill="{C["rose_dk"]}">Coupled ERP: 100% Frozen</text>')
-    b.append(f'<text x="{sx4 + sw/2}" y="{sy + 176}" text-anchor="middle" font-size="13.5" fill="{C["ink"]}">166 alerts · $8,247 DWL/ct</text>')
+    b.append(f'<text x="{sx4 + sw/2}" y="{sy + 154}" text-anchor="middle" font-size="14.5" font-weight="700" fill="{C["rose_dk"]}">Escalation: Deadlock</text>')
+    b.append(f'<text x="{sx4 + sw/2}" y="{sy + 176}" text-anchor="middle" font-size="13.5" fill="{C["ink"]}">SLA breach · −$3,000+ joint</text>')
 
-    # Bottom subcard: Same Case under Zone-4 Firewall
     b.append(f'<rect x="{sx4 + 12}" y="{sy + 206}" width="{sw - 24}" height="148" rx="13" fill="{C["white"]}"/>')
-    b.append(sprite_fit("sprite_shield_calm", sx4 + 26, sy + 212, sw - 52, 84))
-    b.append(f'<text x="{sx4 + sw/2}" y="{sy + 314}" text-anchor="middle" font-size="14.5" font-weight="700" fill="{C["mint_dk"]}">Zone-4 Firewall Contained</text>')
-    b.append(f'<text x="{sx4 + sw/2}" y="{sy + 336}" text-anchor="middle" font-size="13.5" fill="{C["ink"]}">Alerts −90% · 0 frozen inv.</text>')
+    b.append(sprite_fit("sprite_rel_coop", sx4 + 26, sy + 212, sw - 52, 84))
+    b.append(f'<text x="{sx4 + sw/2}" y="{sy + 314}" text-anchor="middle" font-size="14.5" font-weight="700" fill="{C["mint_dk"]}">Coordinated Settlement</text>')
+    b.append(f'<text x="{sx4 + sw/2}" y="{sy + 336}" text-anchor="middle" font-size="13.5" fill="{C["ink"]}">Receipt amended · +$4,500</text>')
 
     return svg_wrap(W, H, b)
 
