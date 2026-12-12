@@ -27,7 +27,7 @@ from pathlib import Path
 
 from api import (
     DEFAULT_BASE_URL, DEFAULT_IDLE_TIMEOUT, DEFAULT_TOTAL_TIMEOUT, FatalAPIError, RequestCancellation, chat_completions_url,
-    invoke_chat_completion, parse_extra_headers, resolve_api_key, valid_decision,
+    RequestBudget, RequestLimitExceeded, invoke_chat_completion, parse_extra_headers, resolve_api_key, valid_decision,
 )
 from ledger import Ledger, MAX_ACTIONS_PER_SHIFT, NON_PROGRESS_KINDS, default_credits
 from scenarios import (
@@ -159,6 +159,7 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
     results, lats, inflight, hedged = {}, [], {}, set()
     ready = queue.SimpleQueue()
     group = RequestCancellation(stop_event)
+    limit_error = None
 
     def invoke(fn, cancel):
         if cancel.is_set():
@@ -180,7 +181,7 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
 
     def next_wait():
         delay = 0.25
-        if not hedge_after or len(hedged) >= hedge_limit or len(results) < 0.85 * len(tasks):
+        if limit_error or not hedge_after or len(hedged) >= hedge_limit or len(results) < 0.85 * len(tasks):
             return delay
         threshold = max(hedge_after, 2 * statistics.median(lats))
         now = time.monotonic()
@@ -204,6 +205,8 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
         for k, fn in tasks.items():
             submit(k, fn)
         while len(results) < len(tasks):
+            if not inflight and limit_error:
+                raise limit_error
             if stop_event is not None and stop_event.is_set():
                 raise InterruptedError('Stopped')
             try:
@@ -218,6 +221,11 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
                 if isinstance(fut.exception(), FatalAPIError):
                     raise fut.exception()
                 if k in results:
+                    continue
+                if isinstance(fut.exception(), RequestLimitExceeded):
+                    # Drain and checkpoint already paid calls before stopping.
+                    # A blocked hedge does not invalidate a successful original.
+                    limit_error = fut.exception()
                     continue
                 if fut.exception() and any(other == k for other, _ in inflight.values()):
                     continue
@@ -475,6 +483,7 @@ def _count_usage(pf, active, decisions):
             stats['reasoning'] += int(output.get('reasoning_tokens') or usage.get('reasoning_tokens') or 0)
             if isinstance(usage.get('cost'), (int, float)):
                 stats['cost'] += usage['cost']
+                stats['priced'] += 1
 
 
 def replay_portfolio(folder: Path, *, complete: bool = True) -> PortfolioLedger:
@@ -539,6 +548,8 @@ def _run_config(args):
         raise ValueError('Limits, retries and delays must be nonnegative')
     if not 0 <= args.hedge_after < math.inf:
         raise ValueError('Hedge delay must be finite and nonnegative')
+    if args.max_requests is not None and args.max_requests < 0:
+        raise ValueError('--max-requests must be nonnegative')
     if (args.idle_timeout <= 0 or not 0 < args.request_timeout < math.inf
             or (args.max_tokens is not None and args.max_tokens < 1)):
         raise ValueError('Timeouts and max tokens must be positive')
@@ -566,7 +577,7 @@ def _run_config(args):
         rounds=rounds, early_cutoff=early_c, aux_cutoff=aux_c, stagnation_window=stag_w or 0, seed=args.seed,
         coupled=not args.isolated, erp_zone_size=args.erp_zone_size, treasury_per_contract=args.treasury_per_contract,
         with_hq=bool(args.with_hq), clean_relationship=args.clean_relationship, adversarial_contracts=args.adversarial_contracts,
-        team_a_model=ma, team_b_model=mb, effort=(args.effort if args.effort != 'none' else None),
+        team_a_model=ma, team_b_model=mb, effort=(None if args.effort in ('none', 'default') else args.effort),
         contracts=specs, instructions=digest(ROLE), hq_instructions=digest(HQ_ROLE), schema=digest(SCHEMA),
         temperature=args.temperature, max_tokens=args.max_tokens, response_format=args.response_format,
         **({'provider_sort': args.provider_sort} if args.provider_sort else {}),
@@ -578,13 +589,17 @@ def _check_plan(args, decisions):
         raise ValueError(f'Plan exceeds --max-decisions: {decisions} > {args.max_decisions} (before skips and retries)')
 
 
-def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=None, decision_pool=None) -> dict:
+def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=None, decision_pool=None,
+                  request_budget=None) -> dict:
     meta = _run_config(args)
     decisions = meta['total_agents'] * meta['rounds']
     if args.dry_run:
         return dict(k=meta['k'], agents=meta['total_agents'], rounds=meta['rounds'],
-                    max_decisions=decisions, credits_per_team_per_contract=meta['contracts'][0]['credits'])
+                    max_decisions=decisions, max_requests=args.max_requests,
+                    credits_per_team_per_contract=meta['contracts'][0]['credits'])
     _check_plan(args, decisions)
+    if request_budget is None and args.max_requests is not None:
+        request_budget = RequestBudget(args.max_requests)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / '.run.lock').open('a') as lock:
@@ -592,10 +607,10 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError(f'Another run is writing to {folder}') from exc
-        return _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool)
+        return _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool, request_budget)
 
 
-def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool):
+def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool, request_budget):
     meta_path = folder / 'meta.json'
     try:
         raw_meta = meta_path.read_bytes()
@@ -635,6 +650,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
         temperature=args.temperature, max_tokens=args.max_tokens, max_retries=args.max_retries,
         idle_timeout=35 if args.fast and args.idle_timeout == DEFAULT_IDLE_TIMEOUT else args.idle_timeout,
         total_timeout=args.request_timeout, provider_sort=args.provider_sort,
+        request_budget=request_budget,
         extra_headers=parse_extra_headers(args.extra_header),
         concurrency_limiter=concurrency_limiter or threading.Semaphore(auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency),
     )
@@ -817,7 +833,8 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
         tokens=dict(prompt=stats['prompt'], cached=stats['cached'], completion=stats['completion'],
                     reasoning=stats['reasoning'],
                     cache_hit_rate=round(stats['cached'] / max(1, stats['prompt']), 4),
-                    truncated=stats['truncated'], cost_usd=round(stats['cost'], 4)),
+                    truncated=stats['truncated'],
+                    cost_usd=round(stats['cost'], 6) if stats['priced'] == stats['attempts'] and not total_hedges else None),
         elapsed_s=round(elapsed_s, 3) if elapsed_s is not None else None, hedges=total_hedges,
         all_contracts=agg(rows), clean_contracts=agg([r for r in rows if not r['patient_zero']]), contracts=rows,
     )
@@ -886,12 +903,15 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             print(f"Action credits per team per contract: {meta['contracts'][0]['credits']}")
         print(f'Total planned portfolios: {len(jobs)}')
         print(f'Max decisions before skips (excluding retries and hedges): {planned}')
+        if args.max_requests is not None:
+            print(f'HTTP request cap for this invocation: {args.max_requests}')
         return jobs
     _check_plan(args, planned)
     out_dir.mkdir(parents=True, exist_ok=True)
     stop_ev = threading.Event()
     conc = auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency
     limiter = threading.Semaphore(conc)
+    request_budget = RequestBudget(args.max_requests) if args.max_requests is not None else None
     fatal = []
 
     def _run_one(j: dict) -> dict:
@@ -903,7 +923,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                 break
             try:
                 result = run_portfolio(ns, job_dir, concurrency_limiter=limiter, stop_event=stop_ev,
-                                       decision_pool=decision_pool)
+                                       decision_pool=decision_pool, request_budget=request_budget)
                 return dict(name=j['name'], **result)
             except FatalAPIError as exc:
                 stop_ev.set()
@@ -952,6 +972,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--models', nargs='+')
     p.add_argument('--dry-run', action='store_true', help='Preview decisions without making requests or writing files')
     p.add_argument('--max-decisions', type=int, help='Reject larger plans before running (agents × shifts, excludes retries and hedges)')
+    p.add_argument('--max-requests', type=int, help='Hard HTTP attempt cap per invocation across all jobs, retries and hedges')
     p.add_argument('--verify', action='store_true')
     p.add_argument('--review', action='store_true')
     p.add_argument('--k', type=int, default=16)
@@ -987,7 +1008,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help='OpenRouter provider preference (default: leave routing unchanged)')
     p.add_argument('--api-key', type=str)
     p.add_argument('--api-key-file', type=Path)
-    p.add_argument('--effort', default='none')
+    p.add_argument('--effort', default='default',
+                   help='default (or legacy none): provider default. Set low or off only for supported models')
     p.add_argument('--response-format', default='auto', choices=('auto', 'json_schema', 'json_object', 'none'),
                    help='auto requests JSON object mode with local action checks; schema constraints are opt-in')
     p.add_argument('--temperature', type=float)

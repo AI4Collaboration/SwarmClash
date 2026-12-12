@@ -417,6 +417,35 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             portfolio.run_suite(self.args, self.path)
         self.assertFalse(self.path.exists())
 
+    def test_actual_http_cap_persists_paid_work_and_resumes(self):
+        self.args.max_concurrency = 8
+        self.args.max_requests = 5
+        ok = ('{"actions":[]}', {}, 'stop', None)
+        with mock.patch.object(api, '_post', return_value=ok) as post:
+            with self.assertRaises(api.RequestLimitExceeded):
+                portfolio.run_portfolio(self.args, self.path)
+            self.assertEqual(post.call_count, 5)
+            self.assertEqual(len(portfolio._load_pending(self.path)), 5)
+            self.args.max_requests = 27
+            summary = portfolio.run_portfolio(self.args, self.path)
+            self.assertEqual(post.call_count, 32)
+            self.assertEqual(summary['decisions'], 32)
+            self.assertIsNone(summary['tokens']['cost_usd'])
+            self.args.max_requests = 0
+            self.assertEqual(portfolio.run_portfolio(self.args, self.path), summary)
+            self.assertEqual(post.call_count, 32)
+
+    def test_suite_request_cap_is_shared_across_jobs(self):
+        self.args.suite, self.args.models = 'core', ['m']
+        self.args.m, self.args.rounds, self.args.max_concurrency = 1, 1, 8
+        self.args.max_requests = 41
+        with mock.patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
+            results = portfolio.run_suite(self.args, self.path)
+        self.assertEqual(post.call_count, 41)
+        self.assertTrue(any(not r['verified'] for r in results))
+        self.assertEqual(sum(r.get('decisions', 0) for r in results) +
+                         sum(len(portfolio._load_pending(self.path / r['name'])) for r in results), 41)
+
     def test_fatal_stops_queued_suite_and_filtered_results_do_not_restart_jobs(self):
         args = [str(self.path), '--suite', 'core', '--models', 'm', '--parallel-portfolios', '1']
         with mock.patch.object(portfolio, 'run_portfolio', side_effect=api.FatalAPIError('bad key')) as run:
@@ -673,6 +702,35 @@ class TestOpenAIAPIClient(unittest.TestCase):
             self.assertGreaterEqual(reply['latency_ms'], 0)
             with self.assertRaises(ValueError):
                 api.invoke_chat_completion(model='m', instructions='', prompt={}, provider_sort='latency')
+
+    def test_explicit_effort_and_completion_ceiling(self):
+        kwargs = dict(model='test', instructions='role', prompt={})
+        with mock.patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
+            for arg, sent in [('default', None), ('none', None), ('low', 'low'), ('off', 'none')]:
+                api.invoke_chat_completion(**kwargs, effort=arg)
+                self.assertEqual(json.loads(post.call_args.args[3]).get('reasoning_effort'), sent)
+        error = api._ProviderError(400, 'Unsupported reasoning_effort')
+        with mock.patch.object(api, '_post', side_effect=error) as post:
+            with self.assertRaises(api.FatalAPIError):
+                api.invoke_chat_completion(**kwargs, effort='low')
+            self.assertEqual(post.call_count, 1)
+        with mock.patch.object(api, '_post', return_value=('', {}, 'length', None)) as post:
+            with self.assertRaisesRegex(ValueError, 'max-tokens'):
+                api.invoke_chat_completion(**kwargs, max_tokens=32)
+            self.assertEqual(post.call_count, 1)
+
+    def test_actual_cap_includes_retries_and_parameter_negotiation(self):
+        for response in (api._ProviderError(400, 'unsupported stream_options'),
+                         api._ProviderError(502, 'transient error'),
+                         ('{"actions":[{"action":"message","to":["A2"]}]}', {}, 'stop', None)):
+            with self.subTest(response=response), mock.patch.object(api, '_post') as post, \
+                    mock.patch.object(api, '_sleep_interruptible') as sleep:
+                post.side_effect = [response, ('{"actions":[]}', {}, 'stop', None)]
+                with self.assertRaises(api.RequestLimitExceeded):
+                    api.invoke_chat_completion(model='model', instructions='', prompt={},
+                                               request_budget=api.RequestBudget(1))
+                self.assertEqual(post.call_count, 1)
+                sleep.assert_not_called()
 
     def test_no_partial_actions_or_filtered_results(self):
         for text in ('{}', '{"actions":1}', '{"actions":[42]}', '{"actions":[{"action":"pay"},'):

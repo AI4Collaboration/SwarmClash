@@ -52,6 +52,30 @@ class InvalidResponse(ValueError):
     """No usable decision. Do not restart the entire portfolio after local retries."""
 
 
+class RequestLimitExceeded(ValueError):
+    """A caller-defined HTTP request limit has been reached."""
+
+
+class RequestBudget:
+    """One per invocation, shared by all portfolios, workers and retries."""
+
+    def __init__(self, limit: int):
+        if type(limit) is not int or limit < 0:
+            raise ValueError('Request limit must be a nonnegative integer')
+        self.limit = limit
+        self.used = 0
+        self._lock = threading.Lock()
+
+    def check(self):
+        if self.used >= self.limit:
+            raise RequestLimitExceeded(f'--max-requests {self.limit} reached; rerun to resume')
+
+    def reserve(self):
+        with self._lock:
+            self.check()
+            self.used += 1
+
+
 class RequestCancellation:
     """Cancel a worker's blocked read without closing a socket already returned to the pool."""
 
@@ -489,7 +513,7 @@ def invoke_chat_completion(
     max_tokens: int | None = None, response_format: str = 'auto', max_retries: int = 6,
     idle_timeout: float = DEFAULT_IDLE_TIMEOUT, total_timeout: float = DEFAULT_TOTAL_TIMEOUT,
     extra_headers: dict[str, str] | None = None, concurrency_limiter=None, stop_event=None,
-    provider_sort: str | None = None,
+    provider_sort: str | None = None, request_budget: RequestBudget | None = None,
 ) -> dict:
     url = chat_completions_url(base_url)
     p = urllib.parse.urlsplit(url)
@@ -522,8 +546,12 @@ def invoke_chat_completion(
             payload['response_format'] = {'type': 'json_schema', 'json_schema': {'name': 'decision', 'strict': False, 'schema': schema}}
         elif rf == 'json_object':
             payload['response_format'] = {'type': 'json_object'}
-        if effort and effort != 'none' and not caps.get('no_reasoning'):
-            payload['reasoning_effort'] = effort
+        if effort and effort not in ('default', 'none'):
+            # Do not silently restore expensive native reasoning when a user
+            # explicitly requests reduced effort and the provider rejects it.
+            if caps.get('no_reasoning'):
+                raise FatalAPIError('Endpoint rejected the requested reasoning effort')
+            payload['reasoning_effort'] = 'none' if effort == 'off' else effort
         if temperature is not None and not caps.get('no_temp'):
             payload['temperature'] = temperature
         if max_tokens is not None:
@@ -547,6 +575,8 @@ def invoke_chat_completion(
         if isinstance(stop_event, RequestCancellation):
             stop_event.started_at = None
         _remaining(deadline, stop_event)
+        if request_budget is not None:
+            request_budget.check()
         if concurrency_limiter is not None:
             while not concurrency_limiter.acquire(timeout=min(0.25, _remaining(deadline, stop_event))):
                 pass
@@ -558,6 +588,9 @@ def invoke_chat_completion(
                 if caps != last_caps:
                     headers, body = request(caps)
                     last_caps = caps
+                _remaining(deadline, stop_event)
+                if request_budget is not None:
+                    request_budget.reserve()
                 attempts += 1
                 if isinstance(stop_event, RequestCancellation):
                     stop_event.started_at = time.monotonic()
@@ -566,6 +599,8 @@ def invoke_chat_completion(
                 try:
                     if refusal or _is_content_filter(finish=finish):
                         raise InvalidResponse('Content filter or refusal')
+                    if finish in ('length', 'max_tokens') and max_tokens is not None:
+                        raise ValueError('Completion hit --max-tokens; increase the limit or reduce reasoning effort')
                     if finish in ('length', 'error', 'max_tokens'):
                         raise InvalidResponse(f'Incomplete completion: {finish}')
                     decision = extract_decision(text)
@@ -622,4 +657,6 @@ def invoke_chat_completion(
                 concurrency_limiter.release()
         if delay >= _remaining(deadline, stop_event):
             raise TimeoutError('Retry would exceed the chat completion deadline')
+        if request_budget is not None:
+            request_budget.check()
         _sleep_interruptible(delay, stop_event)
