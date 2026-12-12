@@ -513,6 +513,8 @@ def invoke_chat_completion(
     retry_usage = []
     last_caps = None
     while True:
+        if isinstance(stop_event, RequestCancellation):
+            stop_event.started_at = None
         _remaining(deadline, stop_event)
         if concurrency_limiter is not None:
             while not concurrency_limiter.acquire(timeout=min(0.25, _remaining(deadline, stop_event))):

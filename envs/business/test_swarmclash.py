@@ -354,6 +354,96 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                 portfolio.run_portfolio(self.args, self.path)
             self.assertEqual(call.call_count, 1)
 
+    def test_independent_contracts_overlap_and_resume_with_identical_traces(self):
+        self.args.isolated = True
+        self.args.k = 2
+        self.args.max_concurrency = 16
+        advanced = threading.Event()
+        packets = []
+
+        def decide(prompt, **kw):
+            packets.append(portfolio.digest(prompt))
+            if prompt['actor'] == 'A1':
+                return dict(decision={'actions': [{'action': 'message', 'note': 'status', 'to': 'team'}]})
+            return self.reply
+
+        def interrupted(prompt, **kw):
+            if prompt['case'] == 'operations' and prompt['actor'] == 'A1' and prompt['shift'].startswith('1/'):
+                # A different contract must advance before this request returns.
+                self.assertTrue(advanced.wait(3))
+                raise InterruptedError('test interruption')
+            if prompt['case'] == 'procurement' and prompt['shift'].startswith('3/'):
+                advanced.set()
+            return decide(prompt, **kw)
+
+        with self.assertRaises(InterruptedError):
+            self.run_mock(interrupted)
+        self.assertFalse((self.path / 'shift-01.json').exists())
+        self.assertEqual(len(list(self.path.glob('pending-02-c002-*.json'))), 8)
+        resumed_calls = []
+        def resume(prompt, **kw):
+            resumed_calls.append((prompt['case'], prompt['shift']))
+            return decide(prompt, **kw)
+
+        result = self.run_mock(resume)
+        self.assertFalse(any(c == 'procurement' and s.startswith(('1/', '2/')) for c, s in resumed_calls))
+        self.assertEqual(result['decisions'], 64)
+        self.assertFalse(list(self.path.glob('pending-*.json')))
+        # Serial execution is the reference for prompts and all ledger events.
+        original = self.path
+        self.path = original.with_name('serial')
+        self.args.max_concurrency = 1
+        packets.clear()
+        reference = self.run_mock(decide)
+        self.assertEqual(result['contracts'], reference['contracts'])
+        for r in range(1, 5):
+            name = f'shift-{r:02}.json'
+            self.assertEqual(portfolio.read_json(original / name), portfolio.read_json(self.path / name))
+        expected = sorted(packets)
+        packets.clear()
+        self.args.max_concurrency = 16
+        self.path = original.with_name('parallel')
+        self.run_mock(decide)
+        self.assertEqual(sorted(packets), expected)
+
+    def test_coupled_and_hq_keep_the_shift_barrier(self):
+        self.args.k = 2
+        self.args.max_concurrency = 8
+        for isolated, hq in ((False, False), (True, True)):
+            self.args.isolated, self.args.with_hq = isolated, hq
+            self.path = self.path.with_name(f'barrier-{hq}')
+            with mock.patch.object(portfolio, '_run_independent', side_effect=AssertionError('unsafe overlap')):
+                result = self.run_mock(lambda **kw: self.reply)
+            self.assertEqual(result['decisions'], 4 * (16 + 2 * hq))
+
+    def test_parallel_portfolios_share_a_bounded_pool(self):
+        self.args.suite, self.args.models = 'core', ['m']
+        self.args.rounds, self.args.max_concurrency = 1, 4
+        self.args.parallel_portfolios = 2
+        lock, peer = threading.Lock(), threading.Event()
+        running = peak = 0
+
+        def decide(prompt, **kw):
+            nonlocal running, peak
+            with lock:
+                running += 1
+                peak = max(peak, running)
+            try:
+                if 'portfolio_context' in prompt:
+                    peer.set()
+                elif prompt['actor'] == 'A1' and prompt.get('case') == 'operations':
+                    self.assertTrue(peer.wait(2))
+                return self.reply
+            finally:
+                with lock:
+                    running -= 1
+
+        self.args.job_retries = 0
+        with mock.patch.object(portfolio, 'invoke_chat_completion', new=decide):
+            results = portfolio.run_suite(self.args, self.path)
+        self.assertTrue(all(r['verified'] for r in results))
+        self.assertLessEqual(peak, 4)
+
     def test_hedge_checkpoints_the_winner_once(self):
         started = threading.Event()
         released = threading.Event()

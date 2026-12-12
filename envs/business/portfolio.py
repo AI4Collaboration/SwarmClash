@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import os
+import queue
 import resource
 import signal
 import statistics
@@ -19,8 +20,8 @@ import threading
 import time
 import urllib.parse
 from collections import Counter, defaultdict
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 from functools import partial
 from pathlib import Path
 
@@ -91,35 +92,21 @@ def auto_max_concurrency() -> int:
     except Exception: return 128
 
 
-class SeatBudget:
-    def __init__(self, cap: int):
-        self.cap, self.used, self._cond = max(1, int(cap)), 0, threading.Condition()
-
-    def acquire(self, seats: int) -> int:
-        need = max(1, min(int(seats), self.cap))
-        with self._cond:
-            while self.used + need > self.cap: self._cond.wait()
-            self.used += need
-        return need
-
-    def release(self, seats: int) -> None:
-        with self._cond:
-            self.used = max(0, self.used - seats)
-            self._cond.notify_all()
-
-
 def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: float = 0,
-                         stop_event=None, on_result=None) -> tuple[dict, int]:
+                         hedge_limit: int = 1, stop_event=None, on_result=None) -> tuple[dict, int]:
+    """Wake only on completed work, a hedge deadline or cancellation."""
     if not tasks:
         return {}, 0
-    results, lats, inflight, meta, hedged, hedges = {}, [], {}, {}, set(), 0
+    results, lats, inflight, hedged = {}, [], {}, set()
+    ready = queue.SimpleQueue()
     group = RequestCancellation(stop_event)
 
     def invoke(fn, cancel):
         if cancel.is_set():
             raise InterruptedError('Stopped')
+        started = cancel.started_at = time.monotonic()
         try:
-            return fn(cancel)
+            return fn(cancel), time.monotonic() - started
         except FatalAPIError:
             # Don't let this worker issue more requests while the collector
             # is still flushing other successful replies to disk.
@@ -129,45 +116,65 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
     def submit(k, fn):
         cev = RequestCancellation(group)
         f = pool.submit(invoke, fn, cev)
-        inflight[f], meta[f] = k, (cev, time.monotonic())
+        inflight[f] = (k, cev)
+        f.add_done_callback(ready.put)
+
+    def next_wait():
+        delay = 0.25
+        if not hedge_after or len(hedged) >= hedge_limit or len(results) < 0.85 * len(tasks):
+            return delay
+        threshold = max(hedge_after, 2 * statistics.median(lats))
+        now = time.monotonic()
+        for fut, (key, cancel) in list(inflight.items()):
+            start = cancel.started_at
+            if start is None or fut.done() or key in results or key in hedged:
+                continue
+            # Don't duplicate a queued request, one in backoff, or one
+            # streaming tokens normally while a long answer is generated.
+            remaining = max(start, cancel.last_progress or start) + threshold - now
+            if remaining > 0:
+                delay = min(delay, remaining)
+            else:
+                hedged.add(key)
+                submit(key, tasks[key])
+                if len(hedged) >= hedge_limit:
+                    break
+        return delay
+
     try:
         for k, fn in tasks.items():
             submit(k, fn)
         while len(results) < len(tasks):
             if stop_event is not None and stop_event.is_set():
                 raise InterruptedError('Stopped')
-            done, _ = wait(inflight, timeout=0.25, return_when=FIRST_COMPLETED)
+            try:
+                done = [ready.get(timeout=next_wait())]
+            except queue.Empty:
+                continue
+            while not ready.empty():
+                done.append(ready.get_nowait())
             # Persist successful peers even when a different task failed in this batch.
             for fut in sorted(done, key=lambda f: (f.exception() is not None, not isinstance(f.exception(), FatalAPIError))):
-                k = inflight.pop(fut)
-                _, t0 = meta.pop(fut)
+                k, _ = inflight.pop(fut)
                 if isinstance(fut.exception(), FatalAPIError):
                     raise fut.exception()
                 if k in results:
                     continue
-                if fut.exception() and k in inflight.values():
+                if fut.exception() and any(other == k for other, _ in inflight.values()):
                     continue
-                results[k] = fut.result()
+                results[k], latency = fut.result()
                 if on_result:
                     on_result(k, results[k])
                 if k in hedged:
-                    for other, key in inflight.items():
+                    for key, cancel in inflight.values():
                         if k == key:
-                            meta[other][0].set()
+                            cancel.set()
                 if hedge_after:
-                    lats.append(time.monotonic() - t0)
-            if hedge_after and len(results) >= 0.85 * len(tasks):
-                thresh = max(hedge_after, 2.0 * statistics.median(lats))
-                now = time.monotonic()
-                for fut, k in list(inflight.items()):
-                    if k not in results and k not in hedged and now - meta[fut][1] >= thresh:
-                        hedged.add(k)
-                        hedges += 1
-                        submit(k, tasks[k])
-        return results, hedges
+                    lats.append(latency)
+        return results, len(hedged)
     finally:
         group.set()
-        for fut, (cancel, _) in meta.items():
+        for fut, (_, cancel) in inflight.items():
             cancel.set()
             fut.cancel()
 
@@ -328,14 +335,37 @@ def _exec_window(e: Ledger, decs: dict, cutoffs: dict) -> list[dict]:
     return e.events[start:]
 
 
-def _active_desks(pf, meta):
+def _active_desks(pf, meta, cids=None):
     """Freeze the decision schedule before any desk acts. HQ has its own authority."""
     window = meta['stagnation_window']
     return {
-        cid: [actor for actor in e.actors if e.budget[actor[0]] > 0 or 'protocol' not in meta]
-        for cid, e in pf.contracts.items()
+        cid: [a for a in pf.contracts[cid].actors if pf.contracts[cid].budget[a[0]] > 0 or 'protocol' not in meta]
+        for cid in (pf.contracts if cids is None else cids)
         if cid not in pf.quiet and not (window and pf.idle_shifts[cid] >= window)
     }
+
+
+def _settle_contract(pf, cid, meta, active, decisions):
+    e = pf.contracts[cid]
+    if cid not in active:
+        start = len(e.events)
+        e.settle_shift()
+        window = meta['stagnation_window']
+        record = dict(quiet_close=cid in pf.quiet, stagnant_close=bool(window and pf.idle_shifts[cid] >= window))
+        if 'protocol' in meta:
+            record['events'] = e.events[start:]
+        return record
+
+    decs = {a: decisions[cid, a] for a in active[cid]}
+    cutoff = len(e.events)
+    cutoffs = dict.fromkeys(e.actors, cutoff)
+    events = _exec_window(e, decs, cutoffs)
+    pf.cutoffs[cid] = (pf.cutoffs[cid][1], cutoff)
+    if e.is_settled_early():
+        pf.quiet.add(cid)
+    idle = e.round > e.auxiliary_due and all(ev['kind'] in NON_PROGRESS_KINDS for ev in events)
+    pf.idle_shifts[cid] = pf.idle_shifts[cid] + 1 if idle else 0
+    return dict(decisions=decs, packet_cutoffs=cutoffs, events=events)
 
 
 def _apply_shift(pf, meta, active, decisions):
@@ -343,25 +373,7 @@ def _apply_shift(pf, meta, active, decisions):
     records = {}
     sync_from = {}
     for cid, e in pf.contracts.items():
-        if cid in active:
-            decs = {a: decisions[cid, a] for a in active[cid]}
-            cutoff = len(e.events)
-            cutoffs = dict.fromkeys(e.actors, cutoff)
-            events = _exec_window(e, decs, cutoffs)
-            pf.cutoffs[cid] = (pf.cutoffs[cid][1], cutoff)
-            if e.is_settled_early():
-                pf.quiet.add(cid)
-            idle = pf.round > e.auxiliary_due and all(ev['kind'] in NON_PROGRESS_KINDS for ev in events)
-            pf.idle_shifts[cid] = pf.idle_shifts[cid] + 1 if idle else 0
-            record = dict(decisions=decs, packet_cutoffs=cutoffs, events=events)
-        else:
-            start = len(e.events)
-            e.settle_shift()
-            window = meta['stagnation_window']
-            record = dict(quiet_close=cid in pf.quiet, stagnant_close=bool(window and pf.idle_shifts[cid] >= window))
-            if 'protocol' in meta:
-                record['events'] = e.events[start:]
-        records[str(cid)] = record
+        records[str(cid)] = _settle_contract(pf, cid, meta, active, decisions)
         sync_from[cid] = len(e.events)
     pf.sync_after_shift()
     hq = {a: decision for (cid, a), decision in decisions.items() if cid == 0}
@@ -447,8 +459,10 @@ def _run_config(args):
         if aux_c is None: aux_c = 9
         if stag_w is None: stag_w = 3
     if min(args.max_retries, args.job_retries, args.max_concurrency, args.parallel_portfolios,
-           args.hedge_after, stag_w or 0, args.erp_zone_size, args.treasury_per_contract) < 0:
+           args.hedge_limit, stag_w or 0, args.erp_zone_size, args.treasury_per_contract) < 0:
         raise ValueError('Limits, retries and delays must be nonnegative')
+    if not 0 <= args.hedge_after < math.inf:
+        raise ValueError('Hedge delay must be finite and nonnegative')
     if (args.idle_timeout <= 0 or not 0 < args.request_timeout < math.inf
             or (args.max_tokens is not None and args.max_tokens < 1)):
         raise ValueError('Timeouts and max tokens must be positive')
@@ -488,7 +502,7 @@ def _check_plan(args, decisions):
         raise ValueError(f'Plan exceeds --max-decisions: {decisions} > {args.max_decisions} (before skips and retries)')
 
 
-def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=None) -> dict:
+def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=None, decision_pool=None) -> dict:
     meta = _run_config(args)
     decisions = meta['total_agents'] * meta['rounds']
     if args.dry_run:
@@ -502,10 +516,10 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError(f'Another run is writing to {folder}') from exc
-        return _run_locked(args, folder, meta, concurrency_limiter, stop_event)
+        return _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool)
 
 
-def _run_locked(args, folder, meta, concurrency_limiter, stop_event):
+def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool):
     meta_path = folder / 'meta.json'
     if meta_path.exists():
         if read_json(meta_path) != meta: raise ValueError('Folder belongs to a different configuration')
@@ -543,30 +557,69 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event):
 
     t0, total_hedges = time.monotonic(), 0
     capacity = args.max_concurrency or auto_max_concurrency()
-    workers = min(capacity, meta['total_agents'] + (32 if args.hedge_after else 0), 512)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for r in range(pf.round + 1, pf.rounds + 1):
-            if stop_event is not None and stop_event.is_set(): raise InterruptedError('Stopped')
-            pf.phase(r)
-            active = _active_desks(pf, meta)
-            done_map, hedges = _collect_shift(pf, active, folder, pool, meta, api_cfg, args.hedge_after, stop_event)
-            total_hedges += hedges
-            save_json(folder / f'shift-{r:02}.json', _apply_shift(pf, meta, active, done_map))
-            for pf_p in folder.glob(f'pending-{r:02}-*.json'):
-                pf_p.unlink(missing_ok=True)
+    workers = min(capacity, meta['total_agents'] + (args.hedge_limit if args.hedge_after else 0), 512)
+    with (nullcontext(decision_pool) if decision_pool else ThreadPoolExecutor(max_workers=workers)) as pool:
+        if not pf.coupled and not pf.with_hq and pf.k > 1 and not args.hedge_after and workers > 1:
+            _run_independent(pf, folder, pool, meta, api_cfg, args, stop_event)
+        else:
+            for r in range(pf.round + 1, pf.rounds + 1):
+                if stop_event is not None and stop_event.is_set():
+                    raise InterruptedError('Stopped')
+                pf.phase(r)
+                active = _active_desks(pf, meta)
+                done_map, hedges = _collect_shift(pf, active, folder, pool, meta, api_cfg, args, stop_event)
+                total_hedges += hedges
+                _save_shift(folder, _apply_shift(pf, meta, active, done_map))
 
     summary = summarize_portfolio(folder, verified_pf=replay_portfolio(folder, complete=True), elapsed_s=time.monotonic() - t0, total_hedges=total_hedges)
     save_json(folder / 'portfolio_summary.json', summary)
     return summary
 
 
-def _collect_shift(pf, active, folder, pool, meta, api_cfg, hedge_after, stop_event):
+def _save_shift(folder, record):
+    r = record['round']
+    save_json(folder / f'shift-{r:02}.json', record)
+    for path in folder.glob(f'pending-{r:02}-*.json'):
+        path.unlink(missing_ok=True)
+
+
+def _run_independent(pf, folder, pool, meta, api_cfg, args, stop_event):
+    """Isolated contracts need only their own previous shift, not a portfolio barrier.
+
+    One coordinator owns each ledger. The last one to reach a shift commits
+    it, so a crash leaves a contiguous trace plus resumable pending decisions.
+    """
+    completed = defaultdict(dict)
+    lock = threading.Lock()
+
+    def advance(cid, cancel):
+        ledger = pf.contracts[cid]
+        for r in range(pf.round + 1, pf.rounds + 1):
+            if cancel.is_set():
+                raise InterruptedError('Stopped')
+            ledger.phase(r)
+            active = _active_desks(pf, meta, (cid,))
+            decisions, _ = _collect_shift(pf, active, folder, pool, meta, api_cfg, args, cancel)
+            with lock:
+                completed[r][str(cid)] = _settle_contract(pf, cid, meta, active, decisions)
+                if len(completed[r]) == pf.k:
+                    entries = completed.pop(r)
+                    records = {str(i): entries[str(i)] for i in pf.contracts}
+                    _save_shift(folder, dict(round=r, contracts=records, hq_decisions={}))
+
+    with ThreadPoolExecutor(max_workers=min(pf.k, 32)) as coordinators:
+        tasks = {cid: partial(advance, cid) for cid in pf.contracts}
+        collect_hedged_tasks(coordinators, tasks, stop_event=stop_event)
+
+
+def _collect_shift(pf, active, folder, pool, meta, api_cfg, args, stop_event):
     tasks, cached, pending = {}, {}, {}
 
     def schedule(cid, actor, packet):
         key = (cid, actor)
         prefix = f'c{cid:03}' if cid else 'hq'
-        path = folder / f'pending-{pf.round:02}-{prefix}-{actor}.json'
+        r = pf.contracts[cid].round if cid else pf.round
+        path = folder / f'pending-{r:02}-{prefix}-{actor}.json'
         hit = _load_pending(path, packet)
         if hit is not None:
             cached[key] = hit
@@ -588,7 +641,7 @@ def _collect_shift(pf, active, folder, pool, meta, api_cfg, hedge_after, stop_ev
     if pf.with_hq and active:
         for s in 'AB':
             schedule(0, f'{s}0', pf.hq_view(s))
-    results, hedges = collect_hedged_tasks(pool, tasks, hedge_after=hedge_after,
+    results, hedges = collect_hedged_tasks(pool, tasks, hedge_after=args.hedge_after, hedge_limit=args.hedge_limit,
                                            stop_event=stop_event, on_result=checkpoint)
     results.update(cached)
     return results, hedges
@@ -724,7 +777,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     out_dir.mkdir(parents=True, exist_ok=True)
     stop_ev = threading.Event()
     conc = auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency
-    limiter, budget = threading.Semaphore(conc), SeatBudget(conc)
+    limiter = threading.Semaphore(conc)
     fatal = []
 
     def _run_one(j: dict) -> dict:
@@ -734,11 +787,9 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         for att in range(args.job_retries + 1):
             if stop_ev.is_set():
                 break
-            held = budget.acquire(2 * (ns.k * ns.m + int(ns.with_hq)))
             try:
-                if stop_ev.is_set():
-                    break
-                result = run_portfolio(ns, job_dir, concurrency_limiter=limiter, stop_event=stop_ev)
+                result = run_portfolio(ns, job_dir, concurrency_limiter=limiter, stop_event=stop_ev,
+                                       decision_pool=decision_pool)
                 return dict(name=j['name'], **result)
             except FatalAPIError as exc:
                 stop_ev.set()
@@ -752,15 +803,17 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                 break
             except Exception as exc:
                 error = str(exc)
-            finally:
-                budget.release(held)
             if att < args.job_retries:
                 stop_ev.wait(2.0 * (att + 1))
         return dict(name=j['name'], k=ns.k, coupled=not ns.isolated, erp_zone_size=ns.erp_zone_size,
                     with_hq=ns.with_hq, verified=False, error=error)
 
-    par = args.parallel_portfolios if args.parallel_portfolios > 0 else max(1, min(len(jobs), 16))
-    with _stop_on_signal(stop_ev), ThreadPoolExecutor(max_workers=par) as pool:
+    # Share actual request slots, not whole portfolios' peak seat counts.
+    # A slow tail or a mostly settled run leaves capacity for the next job.
+    par = args.parallel_portfolios or max(1, min(len(jobs), 4))
+    with (_stop_on_signal(stop_ev),
+          ThreadPoolExecutor(max_workers=min(conc, 512)) as decision_pool,
+          ThreadPoolExecutor(max_workers=par) as pool):
         summaries = [f.result() for f in [pool.submit(_run_one, j) for j in jobs]]
     save_json(out_dir / 'suite_summary.json', {'jobs': summaries})
     with (out_dir / 'suite_summary.csv').open('w', newline='', encoding='utf-8') as fh:
@@ -798,6 +851,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--aux-cutoff', type=int)
     p.add_argument('--stagnation-window', type=int, help='Idle shifts after the auxiliary cutoff (0 disables, --fast defaults to 3)')
     p.add_argument('--hedge-after', type=float, default=0, help='Opt in to duplicate slow requests after this many seconds (extra cost)')
+    p.add_argument('--hedge-limit', type=int, default=1, help='Maximum speculative requests per shift, if enabled')
     p.add_argument('--parallel-portfolios', type=int, default=0)
     p.add_argument('--isolated', action='store_true')
     p.add_argument('--erp-zone-size', type=int, default=0)
