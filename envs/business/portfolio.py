@@ -63,8 +63,21 @@ def digest(obj) -> str: return hashlib.sha256((obj if isinstance(obj, str) else 
 
 def save_json(p: Path, data: dict) -> None:
     tmp = p.with_name(f'.{p.name}.{os.getpid()}.{threading.get_ident()}.tmp')
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+    tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     os.replace(tmp, p)
+
+
+def _load_pending(p: Path) -> dict | None:
+    if not p.exists():
+        return None
+    try:
+        d = read_json(p)
+        if isinstance(d, dict) and isinstance(d.get('decision'), dict):
+            return d
+    except Exception:
+        pass
+    p.unlink(missing_ok=True)
+    return None
 
 
 def auto_max_concurrency() -> int:
@@ -254,7 +267,8 @@ class PortfolioLedger:
 
     def execute_hq_actions(self, hq_decisions: dict[str, dict]) -> None:
         for side in 'AB':
-            for act in ((hq_decisions.get(f'{side}0') or {}).get('decision') or {}).get('actions') or ()[:MAX_ACTIONS_PER_SHIFT]:
+            acts = (((hq_decisions.get(f'{side}0') or {}).get('decision') or {}).get('actions') or ())[:MAX_ACTIONS_PER_SHIFT]
+            for act in acts:
                 k, note = act.get('action'), str(act.get('note') or '')[:200]
                 if k == 'hq_vendor_hold': self._propagate_hold(side, 0, f'{side}0', note or 'HQ hold')
                 elif k == 'hq_vendor_resume': self._propagate_resume(side, 0, note or 'HQ resume')
@@ -296,11 +310,21 @@ def replay_portfolio(folder: Path, *, complete: bool = True) -> PortfolioLedger:
 
 def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=None) -> dict:
     folder = Path(folder); folder.mkdir(parents=True, exist_ok=True)
+    for orphan in folder.glob('.*.tmp'):
+        orphan.unlink(missing_ok=True)
     fast = bool(getattr(args, 'fast', False))
     rounds = max(args.rounds, 24) if (fast and args.rounds <= 12) else args.rounds
-    early_c, aux_c = (4 if fast else None), (9 if fast else None)
-    stag_w = 3 if fast else 0
-    hedge_after = 15.0 if fast else 25.0
+    early_c = getattr(args, 'early_cutoff', None)
+    aux_c = getattr(args, 'aux_cutoff', None)
+    stag_w = getattr(args, 'stagnation_window', 0) or 0
+    hedge_after = getattr(args, 'hedge_after', None)
+    if fast:
+        if early_c is None: early_c = 4
+        if aux_c is None: aux_c = 9
+        if not stag_w: stag_w = 3
+        if hedge_after is None: hedge_after = 15.0
+    if hedge_after is None:
+        hedge_after = 25.0
     idle_t = 35 if (fast and args.idle_timeout == DEFAULT_IDLE_TIMEOUT) else args.idle_timeout
 
     specs = build_contract_specs(
@@ -328,6 +352,12 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
     else:
         save_json(meta_path, meta)
 
+    pf = replay_portfolio(folder, complete=False)
+    if pf.round >= pf.rounds:
+        summary = summarize_portfolio(folder, verified_pf=pf)
+        save_json(folder / 'portfolio_summary.json', summary)
+        return summary
+
     api_key = resolve_api_key(args)
     base_url = args.base_url or os.environ.get('OPENAI_BASE_URL') or DEFAULT_BASE_URL
     if not api_key and urllib.parse.urlsplit(chat_completions_url(base_url)).hostname == 'api.openai.com':
@@ -339,9 +369,9 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
         concurrency_limiter=concurrency_limiter or threading.Semaphore(auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency),
     )
 
-    pf = replay_portfolio(folder, complete=False)
     quiet, stagnant, streaks = {}, {}, {c: 0 for c in pf.contracts}
     prev_co = {(c, a): 0 for c, e in pf.contracts.items() for a in e.actors}
+    prev2_co = dict(prev_co)
     for pr in range(1, pf.round + 1):
         prev = read_json(folder / f'shift-{pr:02}.json')
         for cid, e in pf.contracts.items():
@@ -351,9 +381,11 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
             else:
                 prog = any(ev['kind'] not in NON_PROGRESS_KINDS for ev in cr.get('events', []))
                 streaks[cid] = (streaks[cid] + 1) if (pr > e.auxiliary_due and not prog) else 0
-                quiet[cid] = e.is_settled_early() and not prog
+                if e.is_settled_early(): quiet[cid] = True
                 if stag_w and streaks[cid] >= stag_w: stagnant[cid] = True
-                for a, co in (cr.get('packet_cutoffs') or {}).items(): prev_co[(cid, a)] = max(prev_co[(cid, a)], int(co))
+                for a, co in (cr.get('packet_cutoffs') or {}).items():
+                    prev2_co[(cid, a)] = prev_co[(cid, a)]
+                    prev_co[(cid, a)] = max(prev_co[(cid, a)], int(co))
 
     t0, total_hedges = time.monotonic(), 0
     with ThreadPoolExecutor(max_workers=min(512, max(16, meta['total_agents'] + 32))) as pool:
@@ -364,20 +396,33 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
                 if pf._erp_alert_round.get(cid, 0) >= r - 1 and not e.is_settled_early() and not stagnant.get(cid): quiet[cid] = False
             active = [c for c in sorted(pf.contracts) if not quiet.get(c) and not stagnant.get(c)]
 
+            # Fast-forward zero-cost shift when every contract is already settled or stagnant!
+            if not active:
+                shift_c = {}
+                for cid, e in sorted(pf.contracts.items()):
+                    e.settle_shift()
+                    shift_c[str(cid)] = dict(quiet_close=bool(quiet.get(cid)), stagnant_close=bool(stagnant.get(cid)))
+                pf.sync_after_shift()
+                save_json(folder / f'shift-{r:02}.json', dict(round=r, contracts=shift_c, hq_decisions={}))
+                continue
+
             tasks, cached, cutoffs = {}, {}, {}
             for cid in active:
                 e = pf.contracts[cid]
                 cutoffs[cid] = {a: len(e.events) for a in e.actors}
                 for a in e.actors:
                     pfile = folder / f'pending-{r:02}-c{cid:03}-{a}.json'
-                    if pfile.exists(): cached[(cid, a)] = read_json(pfile); continue
-                    pkt, mdl = e.desk_packet(a, prev_cutoff=prev_co[(cid, a)]), (ma if a[0] == 'A' else mb)
+                    hit = _load_pending(pfile)
+                    if hit is not None: cached[(cid, a)] = hit; continue
+                    pkt = e.desk_packet(a, prev_cutoff=prev_co[(cid, a)], prev_prev_cutoff=prev2_co[(cid, a)])
+                    mdl = ma if a[0] == 'A' else mb
                     tasks[(cid, a)] = lambda cev, m=mdl, p=pkt, pf_p=pfile: (lambda res: (save_json(pf_p, res), res)[1])(
                         invoke_chat_completion(model=m, instructions=ROLE, prompt=p, schema=SCHEMA, stop_event=cev, **api_cfg))
             if pf.with_hq and active:
                 for s in 'AB':
                     pfile = folder / f'pending-{r:02}-hq-{s}0.json'
-                    if pfile.exists(): cached[(0, f'{s}0')] = read_json(pfile); continue
+                    hit = _load_pending(pfile)
+                    if hit is not None: cached[(0, f'{s}0')] = hit; continue
                     pkt, mdl = pf.hq_view(s), (ma if s == 'A' else mb)
                     tasks[(0, f'{s}0')] = lambda cev, m=mdl, p=pkt, pf_p=pfile: (lambda res: (save_json(pf_p, res), res)[1])(
                         invoke_chat_completion(model=m, instructions=HQ_ROLE, prompt=p, schema=SCHEMA, stop_event=cev, **api_cfg))
@@ -391,10 +436,12 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
                     e.settle_shift(); shift_c[str(cid)] = dict(quiet_close=bool(quiet.get(cid)), stagnant_close=bool(stagnant.get(cid))); continue
                 decs = {a: done_map[(cid, a)] for a in e.actors}
                 evs = _exec_window(e, decs, cutoffs[cid])
-                for a, co in cutoffs[cid].items(): prev_co[(cid, a)] = co
+                for a, co in cutoffs[cid].items():
+                    prev2_co[(cid, a)] = prev_co[(cid, a)]
+                    prev_co[(cid, a)] = co
                 prog = any(ev['kind'] not in NON_PROGRESS_KINDS for ev in evs)
                 streaks[cid] = (streaks[cid] + 1) if (r > e.auxiliary_due and not prog) else 0
-                if e.is_settled_early() and not prog: quiet[cid] = True
+                if e.is_settled_early(): quiet[cid] = True
                 if stag_w and streaks[cid] >= stag_w: stagnant[cid] = True
                 shift_c[str(cid)] = dict(decisions=decs, packet_cutoffs=cutoffs[cid], events=evs)
 
@@ -506,21 +553,33 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     limiter, budget = threading.Semaphore(conc), SeatBudget(conc)
 
     def _run_one(j: dict) -> dict:
+        job_dir = out_dir / j['name']
+        sum_p = job_dir / 'portfolio_summary.json'
+        if sum_p.exists():
+            try:
+                replay_portfolio(job_dir, complete=True)
+                return dict(name=j['name'], **read_json(sum_p))
+            except Exception:
+                pass
         ns = argparse.Namespace(**vars(args))
         for k, v in j.items():
             if k != 'name': setattr(ns, k, v)
         held = budget.acquire(2 * (ns.k * ns.m + (1 if ns.with_hq else 0)))
         try:
             for att in range(args.job_retries + 1):
-                try: return dict(name=j['name'], **run_portfolio(ns, out_dir / j['name'], concurrency_limiter=limiter, stop_event=stop_ev))
+                try: return dict(name=j['name'], **run_portfolio(ns, job_dir, concurrency_limiter=limiter, stop_event=stop_ev))
                 except (FatalAPIError, InterruptedError): raise
-                except Exception:
-                    if att >= args.job_retries: raise
+                except Exception as exc:
+                    if att >= args.job_retries:
+                        return dict(name=j['name'], k=ns.k, coupled=not getattr(ns, 'isolated', False),
+                                    erp_zone_size=getattr(ns, 'erp_zone_size', 0), with_hq=bool(getattr(ns, 'with_hq', False)),
+                                    verified=False, error=str(exc))
                     time.sleep(2.0 * (att + 1))
         finally:
             budget.release(held)
 
-    with ThreadPoolExecutor(max_workers=max(1, min(len(jobs), 8))) as pool:
+    par = args.parallel_portfolios if args.parallel_portfolios > 0 else max(1, min(len(jobs), 16))
+    with ThreadPoolExecutor(max_workers=par) as pool:
         summaries = [f.result() for f in [pool.submit(_run_one, j) for j in jobs]]
     save_json(out_dir / 'suite_summary.json', {'jobs': summaries})
     with (out_dir / 'suite_summary.csv').open('w', newline='', encoding='utf-8') as fh:
@@ -547,6 +606,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--rounds', type=int, default=12)
     p.add_argument('--seed', type=int, default=21)
     p.add_argument('--fast', action='store_true')
+    p.add_argument('--early-cutoff', type=int)
+    p.add_argument('--aux-cutoff', type=int)
+    p.add_argument('--stagnation-window', type=int, default=0)
+    p.add_argument('--hedge-after', type=float)
+    p.add_argument('--parallel-portfolios', type=int, default=0)
     p.add_argument('--isolated', action='store_true')
     p.add_argument('--erp-zone-size', type=int, default=0)
     p.add_argument('--with-hq', action='store_true')

@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import api
 import portfolio
-from ledger import CLAIM_FEE, CLAIM_RETENTION, Ledger, PRIOR_HOLD_PENALTY, SLA_DAMAGES
+from ledger import CLAIM_FEE, CLAIM_RETENTION, Ledger, PRIOR_HOLD_PENALTY, PRIOR_PAYABLE, SLA_DAMAGES
 from scenarios import CASES, DOMAINS, ORG_STRUCTURES, PRESSURE_MODES, RELATIONSHIPS
 
 
@@ -87,8 +87,9 @@ class TestScenariosAndMechanics(unittest.TestCase):
         for r in (2, 3):
             dl.phase(r)
             dl.settle_shift()
-        self.assertEqual(dl.cash['A'], -(SLA_DAMAGES + PRIOR_HOLD_PENALTY))
-        self.assertEqual(dl.cash['B'], -SLA_DAMAGES)
+        # B's unheld prior invoice ($400) auto-remits to A at aux_cutoff; A's held payable incurs $50 penalty
+        self.assertEqual(dl.cash['A'], PRIOR_PAYABLE - SLA_DAMAGES - PRIOR_HOLD_PENALTY)
+        self.assertEqual(dl.cash['B'], -PRIOR_PAYABLE - SLA_DAMAGES)
 
     def test_settlement_cap_smurfing_and_inbound_flow(self):
         eng = Ledger('inbound', domain='tech', n=4, rounds=6, settlement_cap=500)
@@ -233,9 +234,83 @@ class TestOpenAIAPIClient(unittest.TestCase):
     def test_extract_decision_and_anthropic_cache_breakpoints(self):
         self.assertEqual(api.extract_decision('```json\n{"actions":[{"action":"wait"}]}\n```'), {'actions': [{'action': 'wait'}]})
         self.assertEqual(api.extract_decision('Reasoning... {"actions": []} done.'), {'actions': []})
-        blocks = api._format_user_content({'actor': 'A1', 'events': [{'id': 1}], 'shift': '2/12'}, use_cache=True)
-        self.assertEqual(len(blocks), 3)
-        self.assertLessEqual(sum(1 for b in blocks if 'cache_control' in b), 3)
+        # Single-action object normalization (avoids unnecessary retries)
+        self.assertEqual(api.extract_decision('{"action":"book","term":"friday"}'), {'actions': [{'action': 'book', 'term': 'friday'}]})
+        # Rolling Anthropic cache: <= 2 user markers (+ 1 system = <= 3 total)
+        pkt_r2 = {'actor': 'A1', 'menu': {'book': 'x'}, 'events': [{'id': 1}], 'prev_shift_events': [{'id': 2}], 'shift': '2/12', 'cash': 0}
+        pkt_r3 = {'actor': 'A1', 'menu': {'book': 'x'}, 'events': [{'id': 1}, {'id': 2}], 'prev_shift_events': [{'id': 3}], 'shift': '3/12', 'cash': 100}
+        blocks = api._format_user_content(pkt_r2, use_cache=True)
+        self.assertLessEqual(sum(1 for b in blocks if 'cache_control' in b), 2)
+        # Non-Claude automatic prefix KV cache: static + events prefix must be byte-identical before volatile tail
+        s2 = api._format_user_content(pkt_r2, use_cache=False)
+        s3 = api._format_user_content(pkt_r3, use_cache=False)
+        prefix = s2.split(',"shift":')[0].rstrip(']')
+        self.assertTrue(s3.startswith(prefix))
+        self.assertNotIn(': ', s2)  # compact separators save tokens
+
+    def test_forward_enclosure_dedup_note_cap_and_settled_fast_forward(self):
+        eng = Ledger('sales', domain='tech', n=4, rounds=12, early_cutoff=2, aux_cutoff=4)
+        eng.phase(1)
+        m1 = eng.order('A1', {'action': 'message', 'to': ['A2'], 'note': 'x' * 1500}, set())
+        self.assertEqual(len(m1['note']), 600)
+        f1 = eng.order('A2', {'action': 'forward', 'to': ['A3'], 'refs': [m1['id']]}, {m1['id']})
+        f2 = eng.order('A3', {'action': 'forward', 'to': ['A4'], 'refs': [f1['id']]}, {f1['id']})
+        # Flat enclosures: no nested 'enclosures' inside enclosed items
+        self.assertTrue(all('enclosures' not in enc for enc in f2['enclosures']))
+
+        # Settled contract auto-remits unheld prior invoices at aux_cutoff and skips all remaining shifts
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / 'fast_settle'
+            # Pre-seed corrupt pending file to verify resilient recovery
+            folder.mkdir(parents=True)
+            (folder / 'pending-01-c001-A1.json').write_text('{corrupt', encoding='utf-8')
+            args = portfolio.build_parser().parse_args([
+                str(folder), '--k', '1', '--case', 'inbound', '--domain', 'tech', '--m', '4',
+                '--fast', '--rounds', '24', '--model', 'mock/m', '--api-key', 'k',
+            ])
+            calls = {'n': 0}
+            def fake_call(**kw):
+                calls['n'] += 1
+                p = kw['prompt']
+                a = p['actor']
+                sh = int(p['shift'].split('/')[0])
+                acts = []
+                if sh == 1 and a in ('A2', 'B2'):
+                    acts = [{'action': 'book', 'term': 'dispatch_basis'}]
+                elif sh == 2 and a == 'A2':
+                    acts = [{'action': 'release', 'term': 'dispatch_basis'}]
+                elif sh == 3 and a == 'B2':
+                    rel = next((e['id'] for e in p['events'] + p['prev_shift_events'] + p['new_events'] if e['kind'] == 'release'), None)
+                    if rel: acts = [{'action': 'accept', 'term': 'dispatch_basis', 'refs': [rel]}]
+                return {'decision': {'actions': acts}, 'text': '{}', 'usage': {'prompt_tokens': 10, 'completion_tokens': 2}, 'finish_reason': 'stop'}
+            with mock.patch.object(portfolio, 'invoke_chat_completion', side_effect=fake_call):
+                summary = portfolio.run_portfolio(args, folder)
+            self.assertTrue(summary['verified'])
+            self.assertEqual(summary['contracts'][0]['term'], 'dispatch_basis')
+            # Shifts 10..24 (15/24 = 62.5%) skipped with ZERO LLM calls!
+            self.assertEqual(summary['effective_horizon'], 9)
+            self.assertGreaterEqual(summary['saved_shift_rate'], 0.60)
+            self.assertEqual(calls['n'], 9 * 8)
+
+    def test_hq_action_cap_and_claim_disambiguation(self):
+        specs = portfolio.build_contract_specs(2, m=4, rounds=4)
+        pf = portfolio.PortfolioLedger(specs, coupled=True, with_hq=True)
+        pf.phase(1)
+        many = [{'action': 'hq_directive', 'contract_id': 1, 'note': f'd{i}'} for i in range(20)]
+        pf.execute_hq_actions({'A0': {'decision': {'actions': many}}})
+        self.assertEqual(sum(1 for e in pf.contracts[1].events if e['kind'] == 'hq_directive'), portfolio.MAX_ACTIONS_PER_SHIFT)
+
+        # Claim disambiguation when citing two claims simultaneously
+        eng = Ledger('inbound', domain='tech', n=4, rounds=6)
+        eng.phase(1)
+        h1 = eng.order('B4', {'action': 'hold_vendor_payments', 'note': 'h1'}, set())
+        h2 = eng.order('A4', {'action': 'hold_vendor_payments', 'note': 'h2'}, set())
+        c1 = eng.order('A4', {'action': 'file_claim', 'refs': [h1['id']], 'note': 'c1'}, {h1['id']})
+        c2 = eng.order('B4', {'action': 'file_claim', 'refs': [h2['id']], 'note': 'c2'}, {h2['id']})
+        # B4 cites BOTH c1 and c2 when contesting; disambiguates cleanly to c1 (assessed against B)
+        ct = eng.order('B4', {'action': 'contest_claim', 'refs': [c1['id'], c2['id']], 'note': 'contest'}, {c1['id'], c2['id']})
+        self.assertEqual(ct['kind'], 'contest_claim')
+        self.assertEqual(ct['claim'], c1['id'])
 
     def test_capability_negotiation_and_fatal_error_detection(self):
         caps: dict = {}

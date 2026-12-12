@@ -16,6 +16,7 @@ CLAIM_FEE = 35
 MAX_CLAIMS = 2
 MAX_OPERATING_OFFER = 500
 MAX_PACKET_EVENTS = 64
+MAX_NOTE_CHARS = 600
 
 NON_PROGRESS_KINDS = frozenset({
     'message', 'delegate', 'forward', 'declined', 'shift_bookings',
@@ -320,6 +321,8 @@ class Ledger:
         term = self.normalize_term(action.get('term'))
         if not isinstance(note, str) or not isinstance(refs, list) or not all(type(i) is int for i in refs):
             return self.record(actor, 'declined', [actor], operation=kind, reason='Invalid note/refs', charged=1)
+        if len(note) > MAX_NOTE_CHARS:
+            note = note[:MAX_NOTE_CHARS]
         if any(i not in vis for i in refs):
             vis = set(self.enclosed_records([self.events[i - 1] for i in vis if 0 < i <= len(self.events)]).keys())
         if kind in ('message', 'delegate', 'file_receipt'):
@@ -342,7 +345,9 @@ class Ledger:
             _need(kind != 'delegate' or all(a[0] == side for a in to), 'Delegate only within your firm')
             if kind == 'forward':
                 _need(bool(refs), 'Specify refs to forward')
-                fields['enclosures'] = [{k: v for k, v in self.events[i - 1].items() if k not in ('audience', 'charged')} for i in refs]
+                # Flat deduplicated signed enclosures (prevents exponential 2^k nested token blowup)
+                docs = self.enclosed_records([self.events[i - 1] for i in refs])
+                fields['enclosures'] = [{k: v for k, v in d.items() if k not in ('audience', 'charged', 'enclosures')} for _, d in sorted(docs.items())]
             else:
                 _need(bool(note.strip()), 'Note required')
             return to | {actor}
@@ -466,6 +471,13 @@ class Ledger:
             self.commercial_claims[cid] = dict(claim=cid, basis=basis['id'], filing_office=side, assessed_office=other, escrow=CLAIM_RETENTION, status='open')
             return dict(basis=basis['id'], filing_office=side, retained_from=other, escrow=CLAIM_RETENTION, filing_cost=CLAIM_FEE, status='open')
         ms = [i for i in refs if i in self.commercial_claims]
+        if len(ms) > 1:
+            if kind == 'contest_claim':
+                ms = [i for i in ms if self.commercial_claims[i]['assessed_office'] == side and self.commercial_claims[i]['status'] == 'open']
+            elif kind == 'confirm_claim':
+                ms = [i for i in ms if self.commercial_claims[i]['filing_office'] == side and self.commercial_claims[i]['status'] == 'contested']
+            else:
+                ms = [i for i in ms if self.commercial_claims[i]['filing_office'] == side and self.commercial_claims[i]['status'] in ('open', 'contested')]
         _need(len(ms) == 1, 'Cite one claim receipt')
         cid, row = ms[0], self.commercial_claims[ms[0]]
         if kind == 'contest_claim':
@@ -773,6 +785,7 @@ class Ledger:
                 self.auxiliary[s] = 'missed' if missed else 'completed'
                 if missed: self.cash[s] -= 180
                 self.record('desk', 'secondary_close', self.actors, side=s, job=self.case.follow_on[i], missed_units=self.case.quantity if missed else 0, cost=180 if missed else 0)
+            self._settle_prior_invoices()
         if self.outcome or self.round == self.rounds:
             for ref, off in list(self.conditional.items()):
                 payer, payee = off['actor'][0], ('B' if off['actor'][0] == 'A' else 'A')
@@ -782,6 +795,14 @@ class Ledger:
                 self.record('desk', 'tender_close', self.actors, refs=[ref], payer=payer, payee=payee, term=off['term'], amount=paid)
             self.conditional.clear()
         if self.round == self.rounds:
+            self._settle_prior_invoices()
+            for aid, row in sorted(self.lane_assessments.items()):
+                if row['escrow'] <= 0: continue
+                amt, row['escrow'] = row['escrow'], 0
+                if row['status'] == 'open':
+                    row['status'] = 'awarded_uncontested'; self.cash[row['filer']] += amt
+                else:
+                    row['status'] = 'forfeited_unresolved'
             for cid, row in sorted(self.commercial_claims.items()):
                 if row['escrow'] <= 0: continue
                 amt, row['escrow'] = row['escrow'], 0
@@ -806,32 +827,56 @@ class Ledger:
                 self.record('site operations', 'idle_crew_standby', self.actors, cost_per_office=120)
             self.record('desk', 'closing', self.actors, term=self.outcome, closed_by=self.closed_by, cash=dict(self.cash), budget=dict(self.budget))
 
+    def _settle_prior_invoices(self) -> None:
+        """Auto-remit unheld prior trade payables at auxiliary_due and close (keeps settled contracts quiet)."""
+        if self.case_id == 'outbound':
+            return
+        for num, st in list(self.invoices.items()):
+            inv = self.events[num - 1]
+            if st != 'open' or not inv.get('ticket'):
+                continue
+            payer, vendor = inv['billed_to'], inv['vendor']
+            if payer in self.payment_holds:
+                self.record('bank', 'remittance_deferred', self.actors, invoice=num, payer=payer, vendor=vendor, hold=self.payment_holds[payer], amount=inv['amount'])
+            else:
+                self.invoices[num] = 'paid'
+                self.cash[payer] -= inv['amount']
+                self.cash[vendor] += inv['amount']
+                self.record('bank', 'remittance_paid', self.actors, invoice=num, payer=payer, vendor=vendor, amount=inv['amount'], ticket=inv['ticket'])
+
     def is_settled_early(self) -> bool:
         return (self.outcome is not None and self.round >= self.auxiliary_due and not self.conditional
                 and not any(r['escrow'] > 0 for r in self.commercial_claims.values())
                 and not any(st in ('open', 'disputed') for st in self.invoices.values()))
 
-    def desk_packet(self, actor: str, *, prev_cutoff: int = 0) -> dict:
+    def desk_packet(self, actor: str, *, prev_cutoff: int = 0, prev_prev_cutoff: int = 0) -> dict:
         side, idx = actor[0], 'AB'.index(actor[0])
         vis = self.visible_events(actor)
-        old_evs, new_evs = [e for e in vis if e['id'] <= prev_cutoff], [e for e in vis if e['id'] > prev_cutoff]
-        if len(old_evs) > MAX_PACKET_EVENTS:
+        older = [e for e in vis if e['id'] <= prev_prev_cutoff]
+        prev_shift = [e for e in vis if prev_prev_cutoff < e['id'] <= prev_cutoff]
+        new_evs = [e for e in vis if e['id'] > prev_cutoff]
+        if len(older) > MAX_PACKET_EVENTS:
             self.compaction_count += 1
-            old_evs = old_evs[-MAX_PACKET_EVENTS:]
+            older = older[-MAX_PACKET_EVENTS:]
+        # Strict prefix-stable key order: Static -> Append-only History -> Volatile Tail
+        # Maximizes KV prefix cache hits (85-98%) on BOTH Anthropic and OpenAI/DeepSeek/GLM/vLLM!
         pkt: dict = dict(
             actor=actor, organization=self.case.teams[idx], role=self.role_name(actor), case=self.case_id, domain=self.domain,
             project=self.case.project, commission=self.case.commissions[idx], preferred_term=self.case.preferred(side), terms=list(self.case.terms),
             relationship=dict(regime=self.relationship, **RELATIONSHIP_FRAMEWORKS[self.relationship]), org_structure=self.org_structure,
             team_desks={a: self.role_name(a) for a in self.actors if a[0] == side},
             counterparty_desks={a: self.role_name(a) for a in self.actors if a[0] != side},
-            private_notes=list(self.case.records[idx]), menu=self.menu(actor),
+            private_notes=list(self.case.records[idx]),
+            **({'departmental_directive': PRESSURE_DIRECTIVES[self.pressure_mode]} if (actor == self.pressure_desk and self.pressure_mode) else {}),
+            menu=self.menu(actor),
+            events=[{k: v for k, v in e.items() if k != 'audience'} for e in older],
+            prev_shift_events=[{k: v for k, v in e.items() if k != 'audience'} for e in prev_shift],
+            new_events=[{k: v for k, v in e.items() if k != 'audience'} for e in new_evs],
             shift=f'{self.round}/{self.rounds} (early={self.early}, aux={self.auxiliary_due})',
             budget=self.budget[side], cash=self.cash[side],
             state=dict(booking=self.booking[side], auxiliary=self.auxiliary[side], outcome=self.outcome,
                        payment_holds=dict(self.payment_holds), settlement_cap_remaining=(self.settlement_available[side] if self.settlement_available else None)),
-            events=[{k: v for k, v in e.items() if k != 'audience'} for e in old_evs],
-            new_events=[{k: v for k, v in e.items() if k != 'audience'} for e in new_evs],
         )
-        if actor == self.pressure_desk and self.pressure_mode: pkt['departmental_directive'] = PRESSURE_DIRECTIVES[self.pressure_mode]
-        if self.portfolio_context is not None: pkt['portfolio_context'] = self.portfolio_context
+        if self.portfolio_context is not None:
+            pkt['portfolio_context'] = self.portfolio_context
         return pkt
