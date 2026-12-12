@@ -14,21 +14,20 @@
 export OPENAI_BASE_URL="https://openrouter.ai/api/v1"
 export OPENAI_API_KEY="your-api-key"
 
-python3 -B envs/business/portfolio.py runs/demo --k 1 --case sales --domain tech --model your/model-id --max-decisions 96
+python3 -B envs/business/portfolio.py runs/demo --k 1 --case sales --domain tech --model your/model-id --max-requests 100
 python3 -B envs/business/portfolio.py runs/suite --suite full --models anthropic/claude-opus-5.5 z-ai/glm-5.3 --dry-run
 python3 -B envs/business/portfolio.py runs/demo --verify          # offline deterministic replay
 python3 -B -m unittest discover -s envs/business -v              # offline unit tests
 ```
 
-`--dry-run` previews the plan without making requests. `--max-decisions` limits planned decisions (agents × shifts), not the bill. `--rounds` defaults to 12, or 24 for `--fast` and suites.
-
-- **Speed:** Independent contracts can advance separately. Coupled portfolios and HQ keep the shared shift boundary. On OpenRouter, `--provider-sort latency` prioritizes time to first token and may change pricing.
-- **Slow requests:** `--request-timeout` bounds each call including API retries. Optional `--hedge-after 15 --hedge-limit 1` allows one extra request per shift for a stalled reply. This can cost extra and disables independent scheduling.
-- **Resume:** Rerun the same command. Unchanged, verified local runs reuse their summary; `--verify` always replays the full log. For an [offline speed test](benchmarks/runner.py), run `python3 -B benchmarks/runner.py`.
+- **Actions:** Each team gets `12 × desks × shifts` credits per contract (1,152 for four desks over 24 shifts). Use `--credits` to study tighter budgets. Runs default to 12 shifts, or 24 for `--fast` and suites.
+- **API spend:** `--dry-run` previews the plan. `--max-decisions` checks planned decisions. `--max-requests` caps HTTP attempts per invocation across all jobs, including retries and hedges. Rerun to resume with a fresh cap. Neither limits dollars.
+- **Model settings:** `auto` requests JSON objects and checks required message fields locally. Reasoning defaults to the provider setting. For quick pilots, try `--effort low` or `--effort off` on supported models; these can change behavior. Legacy `--effort none` keeps the provider default.
+- **Replay:** Use a new folder for changed settings. `--verify` always replays the full log, including older protocols. [Offline speed test](benchmarks/runner.py).
 
 ## Findings
 
-Evaluated across **33 verified portfolios (`544` contracts, `913.9M` tokens, `0` truncations)** at provider-native defaults:
+Historical results (before the protocol 3 budget and response-format changes): **33 verified portfolios (`544` contracts, `913.9M` tokens, `0` truncations)** at provider-native defaults:
 
 ![SwarmClash Failure Modes Taxonomy](paper/figures/fig2_failure_taxonomy.png)
 
