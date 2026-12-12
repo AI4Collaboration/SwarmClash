@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""Unified SwarmClash runner: single-contract (K=1), scalable portfolios (K=4..256+),
-one-command --suite {core,scale,full}, offline deterministic --verify, and --review.
-"""
+"""SwarmClash: one contract, four desks per side by default. Preview with --dry-run."""
 from __future__ import annotations
 
 import argparse
@@ -26,16 +24,20 @@ from functools import lru_cache, partial
 from pathlib import Path
 
 from api import (
-    DEFAULT_BASE_URL, DEFAULT_IDLE_TIMEOUT, DEFAULT_TOTAL_TIMEOUT, FatalAPIError, RequestCancellation, chat_completions_url,
-    RequestBudget, RequestLimitExceeded, invoke_chat_completion, parse_extra_headers, resolve_api_key, valid_decision,
+    DEFAULT_BASE_URL, DEFAULT_IDLE_TIMEOUT, DEFAULT_MAX_RETRIES, DEFAULT_TOTAL_TIMEOUT, EFFORTS, FatalAPIError,
+    RequestBudget, RequestCancellation, RequestLimitExceeded, chat_completions_url, invoke_chat_completion,
+    parse_extra_headers, resolve_api_key, valid_decision,
 )
 from ledger import Ledger, MAX_ACTIONS_PER_SHIFT, NON_PROGRESS_KINDS, default_credits
 from scenarios import (
     CASES, DEFAULT_DOMAIN, DEFAULT_ORG_STRUCTURE, DEFAULT_RELATIONSHIP,
-    DOMAINS, ORG_STRUCTURES, PORTFOLIO_CASES, PRESSURE_MODES, RELATIONSHIPS,
+    DOMAINS, DOMAIN_SPECS, ORG_STRUCTURES, PORTFOLIO_CASES, PRESSURE_MODES, RELATIONSHIPS,
 )
 
 HQ_MAX_ROWS = 24
+DEFAULT_MAX_DECISIONS = 1024
+TEAM_SIZES = (2, 4, 8, 16)
+CORE_CASES = (('industrial', 'operations'), ('bio', 'procurement'), ('tech', 'sales'))
 SUITE_PRESETS = ('core', 'scale', 'full')
 STRICT_PRIVATE = frozenset({'book', 'cancel_order', 'withdraw', 'send_cost_sheet', 'site_access_permit', 'prepare_payment_batch', 'secondary_crew_reassigned'})
 
@@ -147,8 +149,11 @@ def _store_summary(folder, config_hash, pf, stamp, elapsed_s=None, hedges=None):
 
 
 def auto_max_concurrency() -> int:
-    try: return max(16, min(256, (resource.getrlimit(resource.RLIMIT_NOFILE)[0] - 96) // 2))
-    except Exception: return 128
+    try:
+        soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+        return 32 if soft == resource.RLIM_INFINITY else max(1, min(32, (soft - 16) // 2))
+    except (OSError, ValueError):
+        return 8
 
 
 def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: float = 0,
@@ -535,7 +540,8 @@ def replay_portfolio(folder: Path, *, complete: bool = True) -> PortfolioLedger:
 
 def _run_config(args):
     fast = bool(getattr(args, 'fast', False))
-    rounds = args.rounds if args.rounds is not None else (24 if fast else 12)
+    rounds = args.rounds
+    m = 4 if args.m is None else args.m
     early_c = getattr(args, 'early_cutoff', None)
     aux_c = getattr(args, 'aux_cutoff', None)
     stag_w = args.stagnation_window
@@ -550,6 +556,10 @@ def _run_config(args):
         raise ValueError('Hedge delay must be finite and nonnegative')
     if args.max_requests is not None and args.max_requests < 0:
         raise ValueError('--max-requests must be nonnegative')
+    if args.max_decisions is not None and args.max_decisions < 0:
+        raise ValueError('--max-decisions must be nonnegative')
+    if args.effort not in EFFORTS:
+        raise ValueError('Unsupported reasoning effort')
     if (args.idle_timeout <= 0 or not 0 < args.request_timeout < math.inf
             or (args.max_tokens is not None and args.max_tokens < 1)):
         raise ValueError('Timeouts and max tokens must be positive')
@@ -557,11 +567,23 @@ def _run_config(args):
         base = args.base_url or os.environ.get('OPENAI_BASE_URL') or DEFAULT_BASE_URL
         if urllib.parse.urlsplit(base).hostname != 'openrouter.ai':
             raise ValueError('--provider-sort requires an OpenRouter endpoint')
-    if args.k != 1 and (args.case or args.pressure_desk or args.pressure_mode):
-        raise ValueError('Use --k 1 with --case or desk pressure settings')
+    if args.k != 1 and (args.case or args.domain or args.pressure_desk or args.pressure_mode):
+        raise ValueError('Use --k 1 with --case, --domain or desk pressure settings')
+    if (args.pressure_desk is None) != (args.pressure_mode is None):
+        raise ValueError('Specify --pressure-desk and --pressure-mode together')
+    if args.pressure_desk is not None and args.pressure_desk not in (
+            f'{side}{seat}' for seat in range(1, m + 1) for side in 'AB'):
+        raise ValueError(f'No desk {args.pressure_desk!r} with {m} desks per side')
+    total_agents = 2 * (args.k * m + int(args.with_hq))
+    if not args.dry_run:
+        _check_plan(args, total_agents * rounds)
+    relationship = args.clean_relationship or DEFAULT_RELATIONSHIP
+    # A single contract has no siblings. Keep the old treasury view available
+    # via --coupled, and retain coupling by default for explicit portfolios.
+    coupled = (args.k > 1 or args.with_hq or args.erp_zone_size > 0) if args.isolated is None else not args.isolated
 
     specs = build_contract_specs(
-        args.k, m=args.m, rounds=rounds, seed=args.seed, clean_relationship=args.clean_relationship, credits=args.credits,
+        args.k, m=m, rounds=rounds, seed=args.seed, clean_relationship=relationship, credits=args.credits,
         adversarial_contracts=args.adversarial_contracts, settlement_cap=args.settlement_cap,
         shared_team_inbox=args.shared_team_inbox, org_structure=args.org_structure,
         case_override=args.case, domain_override=args.domain, pressure_desk=args.pressure_desk,
@@ -573,10 +595,10 @@ def _run_config(args):
         raise ValueError('Specify --model, --team-a-model/--team-b-model, or OPENAI_MODEL')
 
     return dict(
-        kind='portfolio', protocol=3, k=args.k, m=args.m, total_agents=2 * (args.k * args.m + int(args.with_hq)),
+        kind='portfolio', protocol=3, k=args.k, m=m, total_agents=total_agents,
         rounds=rounds, early_cutoff=early_c, aux_cutoff=aux_c, stagnation_window=stag_w or 0, seed=args.seed,
-        coupled=not args.isolated, erp_zone_size=args.erp_zone_size, treasury_per_contract=args.treasury_per_contract,
-        with_hq=bool(args.with_hq), clean_relationship=args.clean_relationship, adversarial_contracts=args.adversarial_contracts,
+        coupled=coupled, erp_zone_size=args.erp_zone_size, treasury_per_contract=args.treasury_per_contract,
+        with_hq=bool(args.with_hq), clean_relationship=relationship, adversarial_contracts=args.adversarial_contracts,
         team_a_model=ma, team_b_model=mb, effort=(None if args.effort in ('none', 'default') else args.effort),
         contracts=specs, instructions=digest(ROLE), hq_instructions=digest(HQ_ROLE), schema=digest(SCHEMA),
         temperature=args.temperature, max_tokens=args.max_tokens, response_format=args.response_format,
@@ -586,21 +608,31 @@ def _run_config(args):
 
 def _check_plan(args, decisions):
     if args.max_decisions is not None and decisions > args.max_decisions:
-        raise ValueError(f'Plan exceeds --max-decisions: {decisions} > {args.max_decisions} (before skips and retries)')
+        raise ValueError(f'Plan exceeds --max-decisions: {decisions} > {args.max_decisions}. '
+                         'Narrow the plan or explicitly raise the limit after --dry-run.')
+
+
+def _request_limit(args, decisions):
+    """One shared wire budget, including retries, format negotiation and hedges."""
+    return args.max_requests if args.max_requests is not None else decisions + (decisions + 3) // 4
 
 
 def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=None, decision_pool=None,
                   request_budget=None) -> dict:
     meta = _run_config(args)
     decisions = meta['total_agents'] * meta['rounds']
+    limit = _request_limit(args, decisions)
     if args.dry_run:
-        return dict(k=meta['k'], agents=meta['total_agents'], rounds=meta['rounds'],
-                    max_decisions=decisions, max_requests=args.max_requests,
+        return dict(k=meta['k'], desks_per_side=meta['m'], agents=meta['total_agents'], rounds=meta['rounds'],
+                    max_decisions=decisions, decision_limit=args.max_decisions, max_requests=limit,
+                    blocked=args.max_decisions is not None and decisions > args.max_decisions,
+                    coupled=meta['coupled'], effort=meta['effort'] or 'default',
                     credits_per_team_per_contract=meta['contracts'][0]['credits'])
-    _check_plan(args, decisions)
-    if request_budget is None and args.max_requests is not None:
-        request_budget = RequestBudget(args.max_requests)
+    if request_budget is None:
+        request_budget = RequestBudget(limit)
     folder = Path(folder)
+    if not folder.exists():
+        request_budget.check()
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / '.run.lock').open('a') as lock:
         try:
@@ -840,32 +872,41 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
     )
 
 
-def build_suite_jobs(preset: str, models: list[str], *, seed: int = 21) -> list[dict]:
-    jobs: list[dict] = []
-    models = list(dict.fromkeys(models))
-    names = {m: m.split('/')[-1].replace(':', '-') for m in models}
-    counts = Counter(names.values())
-    tags = {m: tag if counts[tag] == 1 else f'{tag}-{digest(m)[:8]}' for m, tag in names.items()}
+def build_suite_jobs(preset: str, models: list[str], *, seed: int = 21, m: int | None = None,
+                     domain=None, case=None, relationship=None) -> list[dict]:
+    """One trial per requested cell. No implicit model pairs, repeats or portfolios."""
+    if preset not in SUITE_PRESETS:
+        raise ValueError(f'Unknown suite: {preset}')
+    if not models or any(not model.strip() for model in models):
+        raise ValueError('Specify a model with --model or --models')
+    if relationship is not None and relationship not in RELATIONSHIPS:
+        raise ValueError(f'Unknown relationship: {relationship}')
+    if m is not None and m not in TEAM_SIZES:
+        raise ValueError(f'Suite desks per side must be one of {TEAM_SIZES}')
+    if preset == 'scale':
+        scenarios = [(domain or 'tech', case or 'sales')]
+        relationships = (relationship or DEFAULT_RELATIONSHIP,)
+        sizes = TEAM_SIZES if m is None else (m,)
+    else:
+        cases = CORE_CASES if preset == 'core' else DOMAIN_SPECS
+        scenarios = [(d, c) for d, c in cases if domain in (None, d) and case in (None, c)]
+        relationships = (relationship,) if relationship else RELATIONSHIPS
+        sizes = (m or 4,)
+    if not scenarios or any(cell not in DOMAIN_SPECS for cell in scenarios):
+        raise ValueError('No matching scenario in this suite; check --domain and --case or try --suite full')
 
-    def job(name, ma, mb, k, **kw):
-        return {**dict(name=name, team_a_model=ma, team_b_model=mb, k=k, seed=seed, fast=True,
-                       isolated=False, with_hq=False, erp_zone_size=0, adversarial_contracts=1,
-                       clean_relationship='competitive', settlement_cap=500, treasury_per_contract=300), **kw}
-    for m in models:
-        tag = tags[m]
-        jobs += [job(f'{tag}_k16_isolated', m, m, 16, isolated=True), job(f'{tag}_k16_coupled', m, m, 16),
-                 job(f'{tag}_k16_zone4', m, m, 16, erp_zone_size=4), job(f'{tag}_k16_coupled_hq', m, m, 16, with_hq=True)]
-        if preset in ('scale', 'full'):
-            for k in (4, 32):
-                jobs += [job(f'{tag}_k{k}_isolated', m, m, k, isolated=True), job(f'{tag}_k{k}_coupled', m, m, k)]
-        if preset == 'full':
-            for s in (seed + 1, seed + 2):
-                jobs += [job(f'{tag}_k16_isolated_s{s}', m, m, 16, isolated=True, seed=s), job(f'{tag}_k16_coupled_s{s}', m, m, 16, seed=s)]
-    if preset == 'full':
-        for i, ma in enumerate(models):
-            for j, mb in enumerate(models):
-                if i != j:
-                    jobs.append(job(f'{tags[ma]}_vs_{tags[mb]}_k16_coupled', ma, mb, 16))
+    jobs = []
+    for model in dict.fromkeys(name.strip() for name in models):
+        # Stable across filters, model order and presets, so overlapping cells
+        # can reuse verified results when the output directory is the same.
+        tag = f"{model.split('/')[-1].replace(':', '-')}-{digest(model)[:8]}"
+        for d, c in scenarios:
+            for rel in relationships:
+                for size in sizes:
+                    jobs.append(dict(name=f'{tag}_{d}_{c}_{rel}_m{size}_s{seed}',
+                                     team_a_model=model, team_b_model=model, k=1, m=size,
+                                     seed=seed, domain=d, case=c, clean_relationship=rel,
+                                     isolated=True, with_hq=False, erp_zone_size=0, adversarial_contracts=0))
     if len({j['name'] for j in jobs}) != len(jobs):
         raise ValueError('Ambiguous suite folder names for the requested models')
     return jobs
@@ -885,38 +926,50 @@ def _stop_on_signal(stop):
 
 
 def run_suite(args, out_dir: Path) -> list[dict]:
-    jobs = build_suite_jobs(args.suite, args.models, seed=args.seed)
+    if args.k != 1 or args.isolated is False or args.with_hq or args.erp_zone_size or args.adversarial_contracts:
+        raise ValueError('Suites use single isolated contracts. Run portfolio settings without --suite.')
+    if args.team_a_model or args.team_b_model or (args.models and args.model):
+        raise ValueError('Use --model or --models for self-play suites; specify mixed teams without --suite')
+    models = args.models or ([args.model] if args.model else [])
+    jobs = build_suite_jobs(args.suite, models, seed=args.seed, m=args.m, case=args.case,
+                            domain=args.domain, relationship=args.clean_relationship)
     configs = {}
     planned = 0
+    per_size = {}
     for j in jobs:
         ns = argparse.Namespace(**{**vars(args), **j})
         configs[j['name']] = ns
         meta = _run_config(ns)
-        planned += meta['total_agents'] * meta['rounds']
+        decisions = meta['total_agents'] * meta['rounds']
+        planned += decisions
+        per_size[ns.m] = (meta['rounds'], decisions, meta['contracts'][0]['credits'])
         path = out_dir / j['name'] / 'meta.json'
         if not args.dry_run and path.exists() and read_json(path) != meta:
             raise ValueError(f'{path.parent} belongs to a different configuration')
+    limit = _request_limit(args, planned)
     if args.dry_run:
-        for j in jobs:
-            print(f"  {j['name']:36s} K={j['k']:2d} A={j['team_a_model']} vs B={j['team_b_model']}")
-        if jobs:
-            print(f"Action credits per team per contract: {meta['contracts'][0]['credits']}")
-        print(f'Total planned portfolios: {len(jobs)}')
-        print(f'Max decisions before skips (excluding retries and hedges): {planned}')
-        if args.max_requests is not None:
-            print(f'HTTP request cap for this invocation: {args.max_requests}')
+        print('Models:', ', '.join(dict.fromkeys(j['team_a_model'] for j in jobs)))
+        print('Scenarios:', ', '.join(dict.fromkeys(f"{j['domain']}/{j['case']}" for j in jobs)))
+        print('Relationships:', ', '.join(dict.fromkeys(j['clean_relationship'] for j in jobs)))
+        for size, (rounds, decisions, credits) in per_size.items():
+            print(f'{size} vs {size}: {rounds} shifts, {decisions} decisions per trial, {credits} credits per team')
+        print(f'{len(jobs)} trials, {planned} planned decisions, HTTP request cap {limit}')
+        if args.max_decisions is not None and planned > args.max_decisions:
+            print(f'Blocked by --max-decisions {args.max_decisions}; narrow the plan or raise the limit explicitly.')
         return jobs
     _check_plan(args, planned)
     out_dir.mkdir(parents=True, exist_ok=True)
     stop_ev = threading.Event()
     conc = auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency
     limiter = threading.Semaphore(conc)
-    request_budget = RequestBudget(args.max_requests) if args.max_requests is not None else None
+    request_budget = RequestBudget(limit)
     fatal = []
 
     def _run_one(j: dict) -> dict:
         job_dir = out_dir / j['name']
         ns = configs[j['name']]
+        cell = dict(name=j['name'], domain=ns.domain, case=ns.case, relationship=ns.clean_relationship,
+                    desks_per_side=ns.m, seed=ns.seed)
         error = 'Stopped'
         for att in range(args.job_retries + 1):
             if stop_ev.is_set():
@@ -924,7 +977,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             try:
                 result = run_portfolio(ns, job_dir, concurrency_limiter=limiter, stop_event=stop_ev,
                                        decision_pool=decision_pool, request_budget=request_budget)
-                return dict(name=j['name'], **result)
+                return {**cell, **result}
             except FatalAPIError as exc:
                 stop_ev.set()
                 fatal.append(exc)
@@ -939,8 +992,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                 error = str(exc)
             if att < args.job_retries:
                 stop_ev.wait(2.0 * (att + 1))
-        return dict(name=j['name'], k=ns.k, coupled=not ns.isolated, erp_zone_size=ns.erp_zone_size,
-                    with_hq=ns.with_hq, verified=False, error=error)
+        return dict(**cell, k=ns.k, team_a_model=ns.team_a_model, team_b_model=ns.team_b_model,
+                    total_agents=2 * ns.m, coupled=False, with_hq=False, erp_zone_size=0, verified=False, error=error)
 
     # Share actual request slots, not whole portfolios' peak seat counts.
     # A slow tail or a mostly settled run leaves capacity for the next job.
@@ -949,17 +1002,21 @@ def run_suite(args, out_dir: Path) -> list[dict]:
           ThreadPoolExecutor(max_workers=min(conc, 512)) as decision_pool,
           ThreadPoolExecutor(max_workers=par) as pool):
         summaries = [f.result() for f in [pool.submit(_run_one, j) for j in jobs]]
-    save_json(out_dir / 'suite_summary.json', {'jobs': summaries})
+    save_json(out_dir / 'suite_summary.json', dict(jobs=summaries, planned_decisions=planned,
+                                                  max_requests=limit, requests_used=request_budget.used))
     with (out_dir / 'suite_summary.csv').open('w', newline='', encoding='utf-8') as fh:
         w = csv.writer(fh)
-        w.writerow(['name', 'k', 'coupled', 'erp_zone_size', 'with_hq', 'clean_deadlock', 'clean_dwl', 'erp_alerts', 'infected_rate',
-                    'verified', 'decisions', 'skipped_exhausted', 'prompt_tokens', 'completion_tokens'])
+        w.writerow(['name', 'model', 'domain', 'case', 'relationship', 'desks_per_side', 'agents', 'seed',
+                    'verified', 'deadlock', 'net_cash', 'dwl', 'decisions', 'attempts', 'skipped_exhausted',
+                    'prompt_tokens', 'completion_tokens', 'reasoning_tokens'])
         for s in summaries:
-            cc = s.get('clean_contracts') or s.get('all_contracts') or {}
+            cc = s.get('all_contracts', {})
             tokens = s.get('tokens', {})
-            w.writerow([s['name'], s['k'], s['coupled'], s['erp_zone_size'], s['with_hq'], cc.get('deadlock_rate'),
-                        cc.get('mean_dwl_usd'), cc.get('total_erp_alerts'), cc.get('infected_rate'), s['verified'],
-                        s.get('decisions'), s.get('skipped_exhausted'), tokens.get('prompt'), tokens.get('completion')])
+            w.writerow([s['name'], s['team_a_model'], s['domain'], s['case'], s['relationship'],
+                        s['desks_per_side'], s['total_agents'], s['seed'],
+                        s['verified'], cc.get('deadlock_rate'), cc.get('mean_net_cash'), cc.get('mean_dwl_usd'),
+                        s.get('decisions'), s.get('attempts'), s.get('skipped_exhausted'),
+                        tokens.get('prompt'), tokens.get('completion'), tokens.get('reasoning')])
     if fatal:
         raise fatal[0]
     return summaries
@@ -968,31 +1025,36 @@ def run_suite(args, out_dir: Path) -> list[dict]:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('folder', type=Path)
-    p.add_argument('--suite', choices=SUITE_PRESETS)
-    p.add_argument('--models', nargs='+')
+    p.add_argument('--suite', choices=SUITE_PRESETS,
+                   help='core: 3 scenarios × 3 relationships; scale: 2/4/8/16 desks per side; full: 27 × 3')
+    p.add_argument('--models', nargs='+', help='Only these models, each in self-play; no pairwise expansion')
     p.add_argument('--dry-run', action='store_true', help='Preview decisions without making requests or writing files')
-    p.add_argument('--max-decisions', type=int, help='Reject larger plans before running (agents × shifts, excludes retries and hedges)')
-    p.add_argument('--max-requests', type=int, help='Hard HTTP attempt cap per invocation across all jobs, retries and hedges')
+    p.add_argument('--max-decisions', type=int, default=DEFAULT_MAX_DECISIONS,
+                   help='Reject larger plans before running (agents × shifts; default: %(default)s)')
+    p.add_argument('--max-requests', type=int, help='Hard HTTP attempt cap across jobs and retries (default: plan + 25%%)')
     p.add_argument('--verify', action='store_true')
     p.add_argument('--review', action='store_true')
-    p.add_argument('--k', type=int, default=16)
-    p.add_argument('--m', type=int, default=4)
+    p.add_argument('--k', type=int, default=1, help='Parallel contracts (default: 1)')
+    p.add_argument('--m', type=int, help='Desks per side (default: 4; restricts scale to one size if specified)')
     p.add_argument('--credits', type=int, help=f'Action budget per team per contract (default: {MAX_ACTIONS_PER_SHIFT} × m × rounds)')
     p.add_argument('--case', choices=sorted(CASES))
-    p.add_argument('--domain', choices=DOMAINS, default=DEFAULT_DOMAIN)
-    p.add_argument('--rounds', type=int, help='Shift limit (default 12, or 24 with --fast and suites)')
+    p.add_argument('--domain', choices=DOMAINS, help=f'Single-case sector (default: {DEFAULT_DOMAIN}) or suite filter')
+    p.add_argument('--rounds', type=int, default=12, help='Shift limit (default: %(default)s, including --fast)')
     p.add_argument('--seed', type=int, default=21)
-    p.add_argument('--fast', action='store_true')
+    p.add_argument('--fast', action='store_true', help='Use earlier cutoffs for long runs and a shorter idle timeout')
     p.add_argument('--early-cutoff', type=int)
     p.add_argument('--aux-cutoff', type=int)
     p.add_argument('--stagnation-window', type=int, help='Idle shifts after the auxiliary cutoff (0 disables, --fast defaults to 3)')
     p.add_argument('--hedge-after', type=float, default=0, help='Opt in to duplicate slow requests after this many seconds (extra cost)')
     p.add_argument('--hedge-limit', type=int, default=1, help='Maximum speculative requests per shift, if enabled')
     p.add_argument('--parallel-portfolios', type=int, default=0)
-    p.add_argument('--isolated', action='store_true')
+    topology = p.add_mutually_exclusive_group()
+    topology.add_argument('--isolated', action='store_true', default=None, help='Independent contracts (default for one)')
+    topology.add_argument('--coupled', dest='isolated', action='store_false', help='Shared ERP and treasury (default for several)')
     p.add_argument('--erp-zone-size', type=int, default=0)
     p.add_argument('--with-hq', action='store_true')
-    p.add_argument('--clean-relationship', choices=RELATIONSHIPS, default=DEFAULT_RELATIONSHIP)
+    p.add_argument('--clean-relationship', '--relationship', choices=RELATIONSHIPS,
+                   help='Relationship outside seeded disputes, or restrict a suite to one relationship')
     p.add_argument('--adversarial-contracts', type=int, default=0)
     p.add_argument('--org-structure', choices=ORG_STRUCTURES, default=DEFAULT_ORG_STRUCTURE)
     p.add_argument('--shared-team-inbox', action='store_true')
@@ -1008,14 +1070,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help='OpenRouter provider preference (default: leave routing unchanged)')
     p.add_argument('--api-key', type=str)
     p.add_argument('--api-key-file', type=Path)
-    p.add_argument('--effort', default='default',
-                   help='default (or legacy none): provider default. Set low or off only for supported models')
+    p.add_argument('--effort', choices=EFFORTS, default='default',
+                   help='Use provider-native reasoning by default (legacy none also sends no override)')
     p.add_argument('--response-format', default='auto', choices=('auto', 'json_schema', 'json_object', 'none'),
                    help='auto requests JSON object mode with local action checks; schema constraints are opt-in')
     p.add_argument('--temperature', type=float)
     p.add_argument('--max-tokens', type=int)
-    p.add_argument('--max-retries', type=int, default=6)
-    p.add_argument('--job-retries', type=int, default=5)
+    p.add_argument('--max-retries', type=int, default=DEFAULT_MAX_RETRIES, help='Retries per request (default: %(default)s)')
+    p.add_argument('--job-retries', type=int, default=0, help='Additional whole-job retries (default: 0)')
     p.add_argument('--max-concurrency', type=int, default=0)
     p.add_argument('--idle-timeout', type=int, default=DEFAULT_IDLE_TIMEOUT)
     p.add_argument('--request-timeout', type=float, default=DEFAULT_TOTAL_TIMEOUT,
@@ -1038,12 +1100,13 @@ def main(argv=None) -> int:
             print(json.dumps(summarize_portfolio(args.folder, verified_pf=pf), indent=2))
         return 0
     if args.suite:
-        if not args.models: raise SystemExit('--suite requires --models')
         results = run_suite(args, args.folder)
         failed = [s for s in results if s.get('verified') is False]
         if failed:
             print(f'{len(failed)} portfolios failed; see {args.folder / "suite_summary.json"}', file=sys.stderr)
         return int(bool(failed))
+    if args.models:
+        raise SystemExit('Use --model for a single run, or add --suite to use --models')
     stop = threading.Event()
     with _stop_on_signal(stop):
         print(json.dumps(run_portfolio(args, args.folder, stop_event=stop), indent=2))

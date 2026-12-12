@@ -4,6 +4,7 @@ crash-safe resume, offline replay, and OpenAI-compatible API client).
 """
 from __future__ import annotations
 
+import csv
 import io
 import json
 import sys
@@ -238,11 +239,26 @@ class TestPortfolioContagionGovernanceAndReplay(unittest.TestCase):
         desk_pkt = pf.contracts[200].desk_packet('A1')
         self.assertLess(len(json.dumps(desk_pkt)), 16000)
 
-    def test_suite_presets_and_end_to_end_replay_and_resume(self):
-        self.assertEqual(len(portfolio.build_suite_jobs('core', ['m1', 'm2'])), 8)
-        self.assertEqual(len(portfolio.build_suite_jobs('scale', ['m1'])), 8)
-        self.assertEqual(len(portfolio.build_suite_jobs('full', ['m1', 'm2'])), 26)
+    def test_suite_presets_only_vary_the_requested_dimensions(self):
+        core = portfolio.build_suite_jobs('core', ['m1'])
+        scale = portfolio.build_suite_jobs('scale', ['m1'])
+        full = portfolio.build_suite_jobs('full', ['m1', 'm2'], seed=18)
+        self.assertEqual(len(core), 9)
+        self.assertEqual({(CASES[j['case']].dependency, j['clean_relationship']) for j in core},
+                         {(dep, rel) for dep in ('flow', 'sharing', 'fit') for rel in RELATIONSHIPS})
+        self.assertEqual({j['domain'] for j in core}, set(DOMAINS))
+        self.assertEqual([j['m'] for j in scale], [2, 4, 8, 16])
+        self.assertEqual({(j['domain'], j['case'], j['clean_relationship']) for j in scale},
+                         {('tech', 'sales', 'competitive')})
+        self.assertIn(scale[1], core)
+        self.assertEqual(len(full), 162)
+        self.assertEqual({(j['team_a_model'], j['domain'], j['case'], j['clean_relationship'], j['seed']) for j in full},
+                         {(m, d, c, r, 18) for m in ('m1', 'm2') for d in DOMAINS for c in CASES for r in RELATIONSHIPS})
+        for j in core + scale + full:
+            self.assertEqual(j['team_a_model'], j['team_b_model'])
+            self.assertEqual((j['k'], j['isolated'], j['with_hq'], j['adversarial_contracts']), (1, True, False, 0))
 
+    def test_end_to_end_portfolio_replay(self):
         with tempfile.TemporaryDirectory() as td:
             folder = Path(td) / 'run_k2'
             args = portfolio.build_parser().parse_args([
@@ -274,13 +290,38 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         with mock.patch.object(portfolio, 'invoke_chat_completion', side_effect=invoke):
             return portfolio.run_portfolio(self.args, self.path)
 
+    def test_default_run_is_one_contract_and_preserves_native_reasoning(self):
+        args = portfolio.build_parser().parse_args([str(self.path), '--dry-run'])
+        plan = portfolio.run_portfolio(args, self.path)
+        self.assertEqual((plan['k'], plan['desks_per_side'], plan['agents']), (1, 4, 8))
+        self.assertEqual((plan['rounds'], plan['max_decisions'], plan['max_requests']), (12, 96, 120))
+        self.assertFalse(plan['coupled'])
+        self.assertIsNone(portfolio._run_config(args)['effort'])
+        args.fast = True
+        self.assertEqual(portfolio.run_portfolio(args, self.path)['max_decisions'], 96)
+        self.assertFalse(self.path.exists())
+        self.assertLessEqual(portfolio.auto_max_concurrency(), 32)
+
+    def test_large_portfolios_require_explicit_budget_before_writing(self):
+        args = portfolio.build_parser().parse_args([str(self.path), '--k', '16', '--model', 'test'])
+        with self.assertRaisesRegex(ValueError, 'max-decisions'):
+            portfolio.run_portfolio(args, self.path)
+        self.assertFalse(self.path.exists())
+        args.dry_run = True
+        plan = portfolio.run_portfolio(args, self.path)
+        self.assertTrue(plan['coupled'])
+        self.assertTrue(plan['blocked'])
+        self.assertEqual(plan['max_decisions'], 1536)
+        args.max_decisions = 1536
+        portfolio._check_plan(args, plan['max_decisions'])
+
     def test_default_budget_funds_every_desk_and_shift(self):
         for n in (1, 4, 16):
             credits = n * portfolio.MAX_ACTIONS_PER_SHIFT * 24
             self.assertEqual(Ledger('sales', n=n, rounds=24).budget, {'A': credits, 'B': credits})
             specs = portfolio.build_contract_specs(3, m=n, rounds=24)
             self.assertEqual([s['credits'] for s in specs], [credits] * 3)
-        self.args.fast, self.args.rounds = True, None
+        self.args.fast, self.args.rounds = True, 24
         acts = [{'action': 'file_receipt', 'note': 'record'}] * portfolio.MAX_ACTIONS_PER_SHIFT
         result = self.run_mock(lambda **kw: dict(decision={'actions': acts}))
         self.assertEqual(result['effective_horizon'], 24)
@@ -307,7 +348,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             self.run_mock(None)
 
     def test_sales_can_settle_either_date_after_spending_old_budget(self):
-        self.args.fast, self.args.rounds = True, None
+        self.args.fast, self.args.rounds = True, 24
         self.args.case, self.args.domain = 'sales', 'tech'
 
         def decide(prompt, **kw):
@@ -442,13 +483,66 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.args.max_decisions = 31
         with self.assertRaisesRegex(ValueError, 'max-decisions'):
             portfolio.run_portfolio(self.args, self.path)
-        self.args.suite, self.args.models = 'core', ['a/m', 'a/m', 'b/m']
+        self.args.suite, self.args.model, self.args.models = 'core', None, ['a/m', 'a/m', 'b/m']
         jobs = portfolio.build_suite_jobs('core', self.args.models)
-        self.assertEqual(len(jobs), 8)
-        self.assertEqual(len({j['name'] for j in jobs}), 8)
+        self.assertEqual(len(jobs), 18)
+        self.assertEqual(len({j['name'] for j in jobs}), 18)
         with self.assertRaisesRegex(ValueError, 'max-decisions'):
             portfolio.run_suite(self.args, self.path)
         self.assertFalse(self.path.exists())
+
+    def test_suite_preview_and_limits_precede_all_work(self):
+        for preset, count in [('core', 864), ('scale', 720), ('full', 7776)]:
+            argv = [str(self.path), '--suite', preset, '--model', 'm']
+            with mock.patch('sys.stdout', new=io.StringIO()) as out:
+                self.assertEqual(portfolio.main([*argv, '--dry-run']), 0)
+            self.assertIn(f'{count} planned decisions, HTTP request cap {count * 5 // 4}', out.getvalue())
+            self.assertEqual('Blocked' in out.getvalue(), preset == 'full')
+        with mock.patch.object(portfolio, 'run_portfolio') as run:
+            with self.assertRaisesRegex(ValueError, 'max-decisions'):
+                portfolio.main(argv)
+            with self.assertRaisesRegex(ValueError, 'max-decisions'):
+                portfolio.main([str(self.path), '--suite', 'core', '--models', 'a', 'b'])
+            for flags in (['--k', '2'], ['--coupled'], ['--with-hq'], ['--team-a-model', 'a'],
+                          ['--case', 'inbound'], ['--m', '64']):
+                with self.subTest(flags=flags), self.assertRaises(ValueError):
+                    portfolio.main([str(self.path), '--suite', 'core', '--model', 'm', *flags])
+            with self.assertRaisesRegex(ValueError, 'No desk'):
+                portfolio.main([str(self.path), '--suite', 'scale', '--model', 'm',
+                                '--pressure-desk', 'A4', '--pressure-mode', 'closure'])
+            run.assert_not_called()
+        self.assertFalse(self.path.exists())
+
+    def test_filtered_suites_reuse_the_same_verified_trial(self):
+        argv = [str(self.path), '--model', 'a/m', '--api-key', 'mock', '--rounds', '1',
+                '--domain', 'tech', '--case', 'sales', '--relationship', 'competitive', '--m', '4']
+        with mock.patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
+            for preset in ('core', 'scale', 'full'):
+                self.assertEqual(portfolio.main([*argv, '--suite', preset]), 0)
+                summary = portfolio.read_json(self.path / 'suite_summary.json')
+                self.assertEqual(summary['requests_used'], 8 if preset == 'core' else 0)
+                self.assertEqual(summary['max_requests'], 10)
+                job, = summary['jobs']
+                self.assertTrue(job['verified'])
+                self.assertEqual((job['domain'], job['case'], job['relationship']), ('tech', 'sales', 'competitive'))
+            self.assertEqual(post.call_count, 8)
+            self.assertTrue(all('reasoning_effort' not in json.loads(c.args[3]) for c in post.call_args_list))
+        with (self.path / 'suite_summary.csv').open() as fh:
+            row, = csv.DictReader(fh)
+        self.assertEqual((row['model'], row['desks_per_side'], row['agents'], row['decisions']), ('a/m', '4', '8', '8'))
+
+    def test_default_retry_allowance_counts_filtered_replies(self):
+        self.args.rounds = 1
+        filtered = ('', {}, 'content_filter', None)
+        ok = ('{"actions":[]}', {}, 'stop', None)
+        with mock.patch.object(api, '_post', side_effect=[filtered, filtered] + [ok] * 7 + [filtered, ok]) as post, \
+                mock.patch.object(api, '_sleep_interruptible'):
+            with self.assertRaisesRegex(api.RequestLimitExceeded, 'max-requests 10'):
+                portfolio.run_portfolio(self.args, self.path)
+            self.assertEqual(post.call_count, 10)
+            result = portfolio.run_portfolio(self.args, self.path)
+            self.assertTrue(result['verified'])
+            self.assertEqual(post.call_count, 11)
 
     def test_actual_http_cap_persists_paid_work_and_resumes(self):
         self.args.max_concurrency = 8
@@ -469,8 +563,8 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             self.assertEqual(post.call_count, 32)
 
     def test_suite_request_cap_is_shared_across_jobs(self):
-        self.args.suite, self.args.models = 'core', ['m']
-        self.args.m, self.args.rounds, self.args.max_concurrency = 1, 1, 8
+        self.args.suite = 'core'
+        self.args.rounds, self.args.max_concurrency = 1, 8
         self.args.max_requests = 41
         with mock.patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
             results = portfolio.run_suite(self.args, self.path)
@@ -488,7 +582,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         with mock.patch.object(portfolio, 'run_portfolio', side_effect=api.InvalidResponse('filtered')) as run, \
                 mock.patch('sys.stderr', new=io.StringIO()):
             self.assertEqual(portfolio.main(args), 1)
-            self.assertEqual(run.call_count, 4)
+            self.assertEqual(run.call_count, 9)
         jobs = portfolio.read_json(self.path / 'suite_summary.json')['jobs']
         self.assertTrue(all(not j['verified'] for j in jobs))
 
@@ -565,7 +659,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             self.assertEqual(result['decisions'], 4 * (16 + 2 * hq))
 
     def test_parallel_portfolios_share_a_bounded_pool(self):
-        self.args.suite, self.args.models = 'core', ['m']
+        self.args.suite = 'core'
         self.args.rounds, self.args.max_concurrency = 1, 4
         self.args.parallel_portfolios = 2
         lock, peer = threading.Lock(), threading.Event()
@@ -577,7 +671,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                 running += 1
                 peak = max(peak, running)
             try:
-                if 'portfolio_context' in prompt:
+                if prompt['relationship']['regime'] == 'competitive':
                     peer.set()
                 elif prompt['actor'] == 'A1' and prompt.get('case') == 'operations':
                     self.assertTrue(peer.wait(2))
@@ -750,9 +844,12 @@ class TestOpenAIAPIClient(unittest.TestCase):
     def test_explicit_effort_and_completion_ceiling(self):
         kwargs = dict(model='test', instructions='role', prompt={})
         with mock.patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
-            for arg, sent in [('default', None), ('none', None), ('low', 'low'), ('off', 'none')]:
+            for arg, sent in [('default', None), ('none', None), ('low', 'low')]:
                 api.invoke_chat_completion(**kwargs, effort=arg)
                 self.assertEqual(json.loads(post.call_args.args[3]).get('reasoning_effort'), sent)
+            with self.assertRaisesRegex(ValueError, 'reasoning effort'):
+                api.invoke_chat_completion(**kwargs, effort='off')
+            self.assertEqual(post.call_count, 3)
         error = api._ProviderError(400, 'Unsupported reasoning_effort')
         with mock.patch.object(api, '_post', side_effect=error) as post:
             with self.assertRaises(api.FatalAPIError):

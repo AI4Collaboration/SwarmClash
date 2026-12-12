@@ -18,6 +18,8 @@ from pathlib import Path
 DEFAULT_BASE_URL = 'https://api.openai.com/v1'
 DEFAULT_IDLE_TIMEOUT = 45
 DEFAULT_TOTAL_TIMEOUT = 600
+DEFAULT_MAX_RETRIES = 2
+EFFORTS = ('default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 POOL_IDLE_TTL = 25.0
 RETRYABLE_STATUS = frozenset({
     408, 409, 425, 429,
@@ -521,7 +523,7 @@ def _post(endpoint, path, headers, body, idle_timeout, deadline, stop_event):
 def invoke_chat_completion(
     *, model: str, instructions: str, prompt, schema: dict | None = None, api_key: str = '',
     base_url: str | None = None, effort: str | None = None, temperature: float | None = None,
-    max_tokens: int | None = None, response_format: str = 'auto', max_retries: int = 6,
+    max_tokens: int | None = None, response_format: str = 'auto', max_retries: int = DEFAULT_MAX_RETRIES,
     idle_timeout: float = DEFAULT_IDLE_TIMEOUT, total_timeout: float = DEFAULT_TOTAL_TIMEOUT,
     extra_headers: dict[str, str] | None = None, concurrency_limiter=None, stop_event=None,
     provider_sort: str | None = None, request_budget: RequestBudget | None = None,
@@ -533,6 +535,8 @@ def invoke_chat_completion(
         raise ValueError('Expected an HTTP(S) API base URL')
     if max_retries < 0 or min(idle_timeout, total_timeout) <= 0:
         raise ValueError('Retries must be nonnegative and timeouts positive')
+    if effort is not None and effort not in EFFORTS:
+        raise ValueError('Unsupported reasoning effort; use default for native reasoning')
     if provider_sort and (host != 'openrouter.ai' or provider_sort not in ('latency', 'throughput', 'price')):
         raise ValueError('Provider sorting requires an OpenRouter endpoint and a supported sort order')
     port, path = p.port or (443 if scheme == 'https' else 80), p.path + (f'?{p.query}' if p.query else '')
@@ -562,7 +566,7 @@ def invoke_chat_completion(
             # explicitly requests reduced effort and the provider rejects it.
             if caps.get('no_reasoning'):
                 raise FatalAPIError('Endpoint rejected the requested reasoning effort')
-            payload['reasoning_effort'] = 'none' if effort == 'off' else effort
+            payload['reasoning_effort'] = effort
         if temperature is not None and not caps.get('no_temp'):
             payload['temperature'] = temperature
         if max_tokens is not None:
@@ -611,7 +615,7 @@ def invoke_chat_completion(
                     if refusal or _is_content_filter(finish=finish):
                         raise InvalidResponse('Content filter or refusal')
                     if finish in ('length', 'max_tokens') and max_tokens is not None:
-                        raise ValueError('Completion hit --max-tokens; increase the limit or reduce reasoning effort')
+                        raise ValueError('Completion hit --max-tokens; increase the limit or leave it unset')
                     if finish in ('length', 'error', 'max_tokens'):
                         raise InvalidResponse(f'Incomplete completion: {finish}')
                     decision = extract_decision(text)
