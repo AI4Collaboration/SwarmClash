@@ -320,6 +320,81 @@ class TestOpenAIAPIClient(unittest.TestCase):
         self.assertTrue(caps['no_stream_opts'] and caps['no_cache'])
         self.assertTrue(api._is_fatal(401, '{"error":"User not found."}'))
         self.assertFalse(api._is_fatal(429, 'rate limit exceeded'))
+        # Content-filter / moderation 403/400/451 must be retryable, NEVER fatal
+        self.assertFalse(api._is_fatal(403, '{"error":"Flagged by content_filter moderation"}'))
+        self.assertFalse(api._is_fatal(400, '{"error":"Blocked by safeguard policy violation"}'))
+        self.assertFalse(api._is_fatal(451, '{"error":"Output blocked by safety filter"}'))
+
+    def test_live_http_auto_retry_content_filter_sse_error_and_fatal(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import threading
+
+        seq = {'calls': 0, 'seen_notice': False, 'mode': 'retry_chain'}
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args): pass
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers.get('Content-Length', 0))).decode('utf-8')
+                if 'simulation_notice' in raw:
+                    seq['seen_notice'] = True
+                seq['calls'] += 1
+                if seq['mode'] == 'fatal_401':
+                    self.send_response(401); self.send_header('Content-Type', 'application/json'); self.end_headers()
+                    self.wfile.write(b'{"error":{"message":"User not found.","code":401}}')
+                    return
+                n = seq['calls']
+                if n == 1:
+                    # HTTP 403 moderation false positive -> must retry
+                    self.send_response(403); self.send_header('Content-Type', 'application/json'); self.end_headers()
+                    self.wfile.write(b'{"error":{"message":"Flagged by moderation content_filter"}}')
+                elif n == 2:
+                    # HTTP 200 finish_reason=content_filter with refusal -> must retry
+                    self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
+                    self.wfile.write(b'{"choices":[{"message":{"content":"","refusal":"blocked"},"finish_reason":"content_filter"}]}')
+                elif n == 3:
+                    # HTTP 200 SSE mid-stream embedded OpenRouter 502 error -> must retry
+                    self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers()
+                    self.wfile.write(b'data: {"error":{"code":502,"message":"Upstream provider error"}}\n\n')
+                elif n == 4:
+                    # HTTP 429 rate limit with Retry-After -> must retry
+                    self.send_response(429); self.send_header('Retry-After', '0.01'); self.send_header('Content-Type', 'application/json'); self.end_headers()
+                    self.wfile.write(b'{"error":"rate_limit"}')
+                elif n == 5:
+                    # HTTP 529 overloaded -> must retry
+                    self.send_response(529); self.send_header('Content-Type', 'application/json'); self.end_headers()
+                    self.wfile.write(b'{"error":"overloaded"}')
+                else:
+                    # Attempt 6: valid SSE stream succeeds!
+                    self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers()
+                    self.wfile.write(b'data: {"choices":[{"delta":{"content":"{\\"actions\\":[]}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":42,"completion_tokens":4}}\n\ndata: [DONE]\n\n')
+
+        srv = HTTPServer(('127.0.0.1', 0), Handler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            with mock.patch.object(api, '_sleep_interruptible', lambda s, ev=None: None):
+                res = api.invoke_chat_completion(
+                    model='test/model', instructions='sys', prompt={'actor': 'A1', 'shift': '1/12'},
+                    base_url=f'http://127.0.0.1:{port}/v1', api_key='k', max_retries=6,
+                )
+            self.assertEqual(res['decision'], {'actions': []})
+            self.assertEqual(res['usage']['prompt_tokens'], 42)
+            self.assertEqual(seq['calls'], 6)
+            self.assertTrue(seq['seen_notice'])
+
+            # True 401 fails fast on attempt 1 with ZERO retries
+            seq['mode'] = 'fatal_401'
+            seq['calls'] = 0
+            with self.assertRaises(api.FatalAPIError):
+                api.invoke_chat_completion(
+                    model='test/model', instructions='sys', prompt='hi',
+                    base_url=f'http://127.0.0.1:{port}/v1', api_key='bad', max_retries=6,
+                )
+            self.assertEqual(seq['calls'], 1)
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == '__main__':

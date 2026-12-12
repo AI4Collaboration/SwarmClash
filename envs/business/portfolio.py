@@ -131,6 +131,9 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
                 lats.append(time.monotonic() - t0)
                 for of, ok in list(inflight.items()):
                     if ok == k: meta[of][0].set()
+            except FatalAPIError:
+                for c, _ in meta.values(): c.set()
+                raise
             except Exception:
                 if not any(ok == k for ok in inflight.values()):
                     for c, _ in meta.values(): c.set()
