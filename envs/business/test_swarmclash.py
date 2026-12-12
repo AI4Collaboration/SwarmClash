@@ -306,6 +306,39 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'different configuration'):
             self.run_mock(None)
 
+    def test_sales_can_settle_either_date_after_spending_old_budget(self):
+        self.args.fast, self.args.rounds = True, None
+        self.args.case, self.args.domain = 'sales', 'tech'
+
+        def decide(prompt, **kw):
+            shift = int(prompt['shift'].split('/')[0])
+            actor, date = prompt['actor'], self.path.name
+            actions = []
+            if shift <= 2:
+                # Six actions × four desks × two shifts exhausted the old 48 credits.
+                actions = [dict(action='file_receipt', note='Review')] * 6
+            elif shift == 3 and actor == 'A2':
+                actions = [dict(action='book', term=date), dict(action='publish', term=date)]
+            elif shift == 3 and actor == 'B2' and date == 'friday':
+                actions = [dict(action='request_client_record', term=date)]
+            elif shift == 4 and actor == 'B2':
+                if date == 'friday':
+                    approval = next(e for e in prompt['new_events'] if e['kind'] == 'client_response')
+                    actions.append(dict(action='book_overtime', refs=[approval['id']]))
+                actions.append(dict(action='publish', term=date))
+            elif shift == 5 and actor == 'A2':
+                actions = [dict(action='deliver')]
+            return dict(decision=dict(actions=actions))
+
+        for term in ('friday', 'monday'):
+            with self.subTest(term=term):
+                self.path = self.path.with_name(term)
+                result = self.run_mock(decide)
+                self.assertEqual(result['contracts'][0]['term'], term)
+                self.assertEqual(result['budget_declines'], 0)
+                self.assertEqual(result['effective_horizon'], 9)
+                self.assertEqual(result, portfolio.summarize_portfolio(self.path))
+
     def test_out_of_credits_skips_only_that_office(self):
         self.args.credits = 16
         def spend(prompt, **kw):
