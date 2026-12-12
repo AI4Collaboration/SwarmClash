@@ -1,0 +1,110 @@
+"""Offline timing harness. Pass --source /path/to/checkout to compare another revision.
+
+Only HTTP is simulated. The runner still builds requests, collects replies, persists
+checkpoints, settles contracts, and verifies the resulting trace. No provider tokens
+or network latency are measured here.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import statistics
+import sys
+import tempfile
+import threading
+import time
+import timeit
+from unittest.mock import patch
+
+
+def trial(runner, api, k, workload):
+    requests, delayed = [], set()
+    pause = threading.Event()
+
+    def transport(endpoint, path, headers, body, idle_timeout, deadline, cancel):
+        packet = json.loads(json.loads(body)['messages'][1]['content'])
+        actor = packet['actor']
+        shift = int(packet['shift'].split('/')[0])
+        key = (packet['project'], actor, shift)
+        requests.append(hashlib.sha256(body).hexdigest())
+        # Different isolated contracts experience the slow response in each shift.
+        if workload == 'isolated' and actor == 'A1' and packet['project'] == projects[shift - 1]:
+            pause.wait(0.1)
+        if workload == 'hedge' and actor == 'B4' and packet['project'] == projects[0] and key not in delayed:
+            delayed.add(key)
+            end = time.monotonic() + 1
+            while not cancel.is_set() and time.monotonic() < end:
+                pause.wait(0.002)
+        actions = []
+        if actor[1] == '1':
+            note = f'Confirm approval for {packet["preferred_term"]} at shift {shift}.'
+            actions.append(dict(action='message', to='team', note=note))
+        if actor[1] == '2' and shift == 1:
+            actions.append(dict(action='book', term=packet['preferred_term']))
+        if actor[1] == '4' and shift % 2 == 0:
+            actions.append(dict(action='forward', to='team', refs=[1, 2]))
+        return json.dumps(dict(actions=actions)), {}, 'stop', None
+
+    with tempfile.TemporaryDirectory() as folder, patch.object(api, '_post', transport):
+        path = Path(folder)
+        rounds = 24 if workload == 'coupled' else 8
+        argv = [folder, '--k', str(k), '--rounds', str(rounds), '--model', 'offline',
+                '--api-key', 'offline', '--max-concurrency', str(8 * k)]
+        if workload == 'isolated':
+            argv.append('--isolated')
+        if workload == 'hedge':
+            argv.extend(['--hedge-after', '0.03'])
+        args = runner.build_parser().parse_args(argv)
+        specs = runner._run_config(args)['contracts']
+        projects = [e.case.project for e in runner.PortfolioLedger(specs).contracts.values()]
+        start = time.perf_counter()
+        summary = runner.run_portfolio(args, path)
+        cold = (time.perf_counter() - start) * 1000
+        calls = len(requests)
+        warm = []
+        for _ in range(5):
+            start = time.perf_counter()
+            again = runner.run_portfolio(args, path)
+            warm.append((time.perf_counter() - start) * 1000)
+            assert summary == again and len(requests) == calls
+        replay = runner.replay_portfolio(path)
+        assert summary['contracts'] == runner.summarize_portfolio(path, replay)['contracts']
+        events = [e.events for e in replay.contracts.values()]
+        return cold, statistics.median(warm), calls, runner.digest(sorted(requests)), runner.digest(events)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument('--repeat', type=int, default=3)
+    args = parser.parse_args()
+    if args.repeat < 1:
+        parser.error('--repeat must be positive')
+    sys.path.insert(0, str(args.source / 'envs/business'))
+    import api
+    import portfolio
+
+    for k, workload in [(1, 'coupled'), (4, 'coupled'), (16, 'coupled'), (8, 'isolated'), (8, 'hedge')]:
+        samples = [trial(portfolio, api, k, workload) for _ in range(args.repeat)]
+        cold, warm, calls, prompts, events = zip(*samples, strict=True)
+        assert len(set(events)) == 1
+        print(json.dumps(dict(workload=workload, agents=8*k, cold_ms=round(statistics.median(cold), 3),
+                              resume_ms=round(statistics.median(warm), 3), requests=calls,
+                              prompt_hash=sorted(set(prompts)), event_hash=events[0])), flush=True)
+
+    # Separate microbenchmark: 128 desks in *one* contract with private receipts.
+    ledger = portfolio.Ledger('sales', domain='tech', shared_team_inbox=True, n=64, rounds=24)
+    ledger.phase(1)
+    for i in range(768):
+        ledger.record('desk', 'declined', [ledger.actors[i % 128]], reason='test fixture')
+
+    def lookup():
+        return [ledger.visible_events(a) for a in ledger.actors]
+
+    samples = timeit.repeat(lookup, repeat=args.repeat, number=10)
+    print(json.dumps(dict(workload='inbox lookup only', agents=128, ms=round(statistics.median(samples)*100, 4),
+                          delivered=sum(map(len, lookup())))))
+
+
+if __name__ == '__main__':
+    main()

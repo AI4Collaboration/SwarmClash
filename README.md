@@ -20,9 +20,11 @@ python3 -B envs/business/portfolio.py runs/demo --verify          # offline dete
 python3 -B -m unittest discover -s envs/business -v              # offline unit tests
 ```
 
-`--dry-run` previews a single run or suite without making requests. `--max-decisions` checks the full plan (agents × shifts) before starting, not the final bill. The runner skips desks with no credits and resumes matching checkpoints. Retries can cost extra; duplicate requests for slow responses are off unless you set `--hedge-after` in seconds.
+`--dry-run` previews the plan without making requests. `--max-decisions` limits planned decisions (agents × shifts), not the bill. `--rounds` defaults to 12, or 24 for `--fast` and suites.
 
-Use `--rounds` to set an explicit shift limit (default 12, or 24 for `--fast` and suites). Start a new folder after changing the prompt or generation settings. `--verify` replays saved decisions and checks ledger events offline.
+- **Speed:** Independent contracts can advance separately. Coupled portfolios and HQ keep the shared shift boundary. On OpenRouter, `--provider-sort latency` prioritizes time to first token and may change pricing.
+- **Slow requests:** `--request-timeout` bounds each call including API retries. Optional `--hedge-after 15 --hedge-limit 1` allows one extra request per shift for a stalled reply. This can cost extra and disables independent scheduling.
+- **Resume:** Rerun the same command. Unchanged, verified local runs reuse their summary; `--verify` always replays the full log. For an [offline speed test](benchmarks/runner.py), run `python3 -B benchmarks/runner.py`.
 
 ## Findings
 
