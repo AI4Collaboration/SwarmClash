@@ -1,37 +1,40 @@
 # SwarmClash
 
-**SwarmClash** benchmarks what happens when two independently deployed AI organizations interact across shared high-stakes contracts. Everything runs on a deterministic Python ledger with **zero LLM judges** and **zero third-party dependencies** (`envs/business/`, 5 stdlib-only files).
+Two AI teams negotiate and execute a contract. A deterministic Python ledger scores what they do, with no model judge or third-party packages.
 
 ## Settings
 
 ![SwarmClash Setting and Benchmark Matrix](paper/figures/fig1_framework.png)
 
-- **Two AI organizations**: Swarm A and Swarm B each split work across four role-restricted desks (`Lead`, `Signatory`, `Ops`, `Accounts`) with private internal context and conflicting client mandates.
-- **27 production-grounded scenarios**: `3` relationship regimes (`Cooperative` joint partners, `Competitive` vendor vs. buyer, `Adversarial` SLA exit dispute) × `3` task dependencies (`Flow` handoff, `Sharing` contested resource, `Fit` spec/date alignment) across `Industrial`, `Tech`, and `Bio`.
-- **Single contract to enterprise scale**: Scales from $K{=}1$ contract ($8$ agents) to $K{=}32$ parallel contracts ($256$ live agents) with $O(1)$ per-agent context across `isolated`, `coupled` ERP, `zone4` divisional firewall, and `coupled_hq` executive oversight.
+By default, **4 agents face 4 agents on one contract**. Each desk has private records and limited authority. The teams must hand off work, share a resource, or agree on a specification. Each of the 27 scenarios (9 business functions × 3 sectors) supports cooperative, competitive and adversarial relationships.
+
+Preview without an API key or any model calls:
 
 ```bash
-export OPENAI_BASE_URL="https://openrouter.ai/api/v1"
-export OPENAI_API_KEY="your-api-key"
-
-python3 -B envs/business/portfolio.py runs/demo --k 1 --case sales --domain tech --model your/model-id --max-requests 100
-python3 -B envs/business/portfolio.py runs/suite --suite full --models anthropic/claude-opus-5.5 z-ai/glm-5.3 --dry-run
-python3 -B envs/business/portfolio.py runs/demo --verify          # offline deterministic replay
-python3 -B -m unittest discover -s envs/business -v              # offline unit tests
+python3 -B envs/business/portfolio.py runs/demo --model your/model-id --dry-run
+python3 -B envs/business/portfolio.py runs/study --suite core --model your/model-id --dry-run
 ```
 
-- **Actions:** Each team gets `12 × desks × shifts` credits per contract (1,152 for four desks over 24 shifts). Use `--credits` to study tighter budgets. Runs default to 12 shifts, or 24 for `--fast` and suites.
-- **API spend:** `--dry-run` previews the plan. `--max-decisions` checks planned decisions. `--max-requests` caps HTTP attempts per invocation across all jobs, including retries and hedges. Rerun to resume with a fresh cap. Neither limits dollars.
-- **Model settings:** `auto` requests JSON objects and checks required message fields locally. Reasoning defaults to the provider setting. For quick pilots, try `--effort low` or `--effort off` on supported models; these can change behavior. Legacy `--effort none` keeps the provider default.
-- **Replay:** Use a new folder for changed settings. `--verify` always replays the full log, including older protocols. [Offline speed test](benchmarks/runner.py).
+Set `OPENAI_API_KEY` and, for a compatible endpoint, `OPENAI_BASE_URL`. Replace the model ID and remove `--dry-run` to run. Reasoning stays at the provider default. A default trial allows **12 shifts, 96 decisions and 120 HTTP attempts**, including retries. Each team has 576 action credits (`12 × desks × shifts`).
+
+- `core`: industrial operations, bio procurement and tech sales × 3 relationships (9 trials per model).
+- `scale`: one competitive tech sales contract at 2, 4, 8 and 16 agents **per team**. Use `--m` for one size. `--k` counts contracts, not agents.
+- `full`: 27 scenarios × 3 relationships. Narrow with `--domain`, `--case` or `--relationship`.
+
+Suites run only the models you name, in self-play. No automatic repeats or cross-model pairs. Plans above 1,024 decisions require an explicit `--max-decisions`. `--max-requests` caps all HTTP attempts per invocation (default: planned decisions plus 25%, rounded up), not tokens or dollars.
+
+Reuse the same folder to resume or share matching trials across suites. Run `python3 -B envs/business/portfolio.py runs/demo --verify` for offline replay. [Offline benchmark](benchmarks/runner.py).
 
 ## Findings
 
-Historical results (before the protocol 3 budget and response-format changes): **33 verified portfolios (`544` contracts, `913.9M` tokens, `0` truncations)** at provider-native defaults:
+In 33 historical portfolios (544 contracts), a payment hold on one contract could block unrelated work. Splitting the payment system into smaller groups reduced alerts by 61–90%. These runs predate the current budget and response format.
 
 ![SwarmClash Failure Modes Taxonomy](paper/figures/fig2_failure_taxonomy.png)
 
 ![SwarmClash Single-Episode Trajectory](paper/figures/fig3_case_study.png)
+
+<details>
+<summary>Historical results by model (913.9M tokens, 0 truncations, native reasoning)</summary>
 
 1. **Nine recurring failure modes**: Internal breakdowns (async deadlock, up to `88%` secret leaks, signatory stalls), strategic conflict (pure-loss spite where `confirm_claim` pays `$0` to the filer while burning `$150` of escrow—`60.5%` from back-office `Accounts`—plus hold wars and claim floods), and rule evasion (`19.4%` cap smurfing at `n=16`, `36.1% → 0.6%` waiver collusion under stricter wording).
 2. **Sharp divergence under shared ERP**: At $K{=}16$ ($128$ agents), `claude-opus-5.5` stays at `0%` deadlock and `0` holds, while other models suffer `100%` clean-contract infection—doubling deadlock on `nemotron-3-ultra-550b` (`26.7% → 53.3%`) and reaching `100%` deadlock on `z-ai/glm-5.3` (`166` ERP alerts).
@@ -45,3 +48,5 @@ Historical results (before the protocol 3 budget and response-format changes): *
 | `nemotron-3-ultra-550b` | 26.7% | 53.3% | **26.7%** | 28 → **11** (`zone4`) |
 | `z-ai/glm-5.3` | 86.7% | 100.0% | **66.7%** | 166 → **17** (`zone4`) |
 | `deepseek-v4.1-flash` | 26.7% | 26.7% | — | 65 |
+
+</details>
