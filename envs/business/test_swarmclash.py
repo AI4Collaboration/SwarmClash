@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -230,6 +231,54 @@ class TestPortfolioContagionGovernanceAndReplay(unittest.TestCase):
 class TestOpenAIAPIClient(unittest.TestCase):
     def setUp(self):
         api.reset_runtime_caches()
+        self.addCleanup(api.reset_runtime_caches)
+
+    def test_no_partial_actions_or_filtered_results(self):
+        for text in ('{}', '{"actions":1}', '{"actions":[42]}', '{"actions":[{"action":"pay"},'):
+            with self.subTest(text=text), self.assertRaises(api.InvalidResponse):
+                api.extract_decision(text)
+        for finish, refusal in [('content_filter', ''), ('length', ''), ('stop', 'Declined')]:
+            response = ('{"actions":[]}', {}, finish, refusal)
+            with self.subTest(finish=finish), mock.patch.object(api, '_post', return_value=response) as post:
+                with self.assertRaises(api.InvalidResponse):
+                    api.invoke_chat_completion(model='m', instructions='', prompt={}, max_retries=0)
+                self.assertEqual(post.call_count, 1)
+
+    def test_backoff_releases_capacity_and_tracks_usage(self):
+        limit = threading.BoundedSemaphore(1)
+        def check_capacity(delay, stop):
+            self.assertTrue(limit.acquire(blocking=False))
+            limit.release()
+        replies = [('{}', {'prompt_tokens': 35}, 'stop', None),
+                   ('{"actions":[]}', {'prompt_tokens': 36}, 'stop', None)]
+        with mock.patch.object(api, '_post', side_effect=replies), \
+                mock.patch.object(api, '_sleep_interruptible', side_effect=check_capacity) as backoff:
+            result = api.invoke_chat_completion(model='m', instructions='', prompt={}, concurrency_limiter=limit)
+        self.assertEqual(result['attempts'], 2)
+        self.assertEqual(result['retry_usage'], [{'prompt_tokens': 35}])
+        backoff.assert_called_once()
+
+    def test_terminal_http_errors_and_retry_deadline(self):
+        for status, msg in [(400, 'bad request'), (403, 'permission denied'), (429, 'insufficient_quota')]:
+            with self.subTest(status=status), mock.patch.object(api, '_post', side_effect=api._ProviderError(status, msg)) as post:
+                with self.assertRaises(api.FatalAPIError):
+                    api.invoke_chat_completion(model='m', instructions='', prompt={})
+                self.assertEqual(post.call_count, 1)
+        with mock.patch.object(api, '_post', side_effect=api._ProviderError(429, 'busy', '90')) as post:
+            with self.assertRaises(TimeoutError):
+                api.invoke_chat_completion(model='m', instructions='', prompt={}, total_timeout=1)
+            self.assertEqual(post.call_count, 1)
+
+    def test_negotiate_only_when_request_changes(self):
+        bad = api._ProviderError(400, 'unsupported parameter: stream_options')
+        with mock.patch.object(api, '_post', side_effect=[bad, ('{"actions":[]}', {}, 'stop', None)]) as post:
+            api.invoke_chat_completion(model='m', instructions='', prompt={})
+        payload = json.loads(post.call_args.args[3])
+        self.assertNotIn('stream_options', payload)
+        self.assertTrue(payload['stream'])
+        with mock.patch.object(api, '_post', side_effect=bad) as post, self.assertRaises(api.FatalAPIError):
+            api.invoke_chat_completion(model='m', instructions='', prompt={})
+        self.assertEqual(post.call_count, 1)
 
     def test_extract_decision_and_anthropic_cache_breakpoints(self):
         self.assertEqual(api.extract_decision('```json\n{"actions":[{"action":"wait"}]}\n```'), {'actions': [{'action': 'wait'}]})
@@ -318,6 +367,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
         self.assertEqual(caps['rf'], 'json_object')
         self.assertTrue(api._negotiate_400(caps, 'unsupported parameter: stream_options and cache_control'))
         self.assertTrue(caps['no_stream_opts'] and caps['no_cache'])
+        self.assertNotIn('no_stream', caps)
         self.assertTrue(api._is_fatal(401, '{"error":"User not found."}'))
         self.assertFalse(api._is_fatal(429, 'rate limit exceeded'))
         # Content-filter / moderation 403/400/451 must be retryable, NEVER fatal
@@ -327,16 +377,14 @@ class TestOpenAIAPIClient(unittest.TestCase):
 
     def test_live_http_auto_retry_content_filter_sse_error_and_fatal(self):
         from http.server import BaseHTTPRequestHandler, HTTPServer
-        import threading
-
-        seq = {'calls': 0, 'seen_notice': False, 'mode': 'retry_chain'}
+        seq = {'calls': 0, 'mode': 'retry_chain'}
+        requests = []
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args): pass
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers.get('Content-Length', 0))).decode('utf-8')
-                if 'simulation_notice' in raw:
-                    seq['seen_notice'] = True
+                requests.append(raw)
                 seq['calls'] += 1
                 if seq['mode'] == 'fatal_401':
                     self.send_response(401); self.send_header('Content-Type', 'application/json'); self.end_headers()
@@ -381,7 +429,8 @@ class TestOpenAIAPIClient(unittest.TestCase):
             self.assertEqual(res['decision'], {'actions': []})
             self.assertEqual(res['usage']['prompt_tokens'], 42)
             self.assertEqual(seq['calls'], 6)
-            self.assertTrue(seq['seen_notice'])
+            self.assertEqual(len(set(requests)), 1)  # retry without modifying the benchmark prompt
+            self.assertEqual(res['attempts'], 6)
 
             # True 401 fails fast on attempt 1 with ZERO retries
             seq['mode'] = 'fatal_401'

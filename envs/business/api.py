@@ -1,22 +1,16 @@
-"""Zero-dependency OpenAI-compatible Chat Completions client.
-
-Full auto-retry resilience: HTTP 408/409/425/429/5xx/52x/529, content-filter & moderation
-false positives (HTTP 200 finish_reason=content_filter/safety/refusal OR HTTP 400/403/422/451),
-OpenRouter mid-stream SSE error payloads, malformed/truncated JSON, stale keep-alive instant
-reconnect, HTTP 400 capability auto-negotiation, shared 429 cooldown, and rolling KV caching.
-"""
+"""OpenAI-compatible Chat Completions with bounded retries and pooled HTTP connections."""
 from __future__ import annotations
 
 import http.client
 import json
 import os
 import random
-import re
-import socket
 import ssl
 import threading
 import time
 import urllib.parse
+from email.utils import parsedate_to_datetime
+from functools import lru_cache
 from pathlib import Path
 
 DEFAULT_BASE_URL = 'https://api.openai.com/v1'
@@ -52,10 +46,26 @@ class FatalAPIError(RuntimeError):
     """Non-retryable authentication, quota/credits, or invalid-model error."""
 
 
+class InvalidResponse(ValueError):
+    """No usable decision. Do not restart the entire portfolio after local retries."""
+
+
+class _ProviderError(RuntimeError):
+    def __init__(self, status, body, retry_after=None):
+        self.status = status
+        self.body = body
+        self.retry_after = retry_after
+        super().__init__(f'HTTP {status}: {body[:300]}')
+
+
 def reset_runtime_caches() -> None:
     with _LOCK:
         _CAPS.clear()
         _COOLDOWN.clear()
+        for bucket in _POOL.values():
+            for conn, _ in bucket:
+                conn.close()
+        _POOL.clear()
 
 
 def _dumps(obj) -> str:
@@ -95,33 +105,30 @@ def parse_extra_headers(items) -> dict[str, str]:
     return out
 
 
-def _normalize_decision(obj: dict) -> dict:
-    if 'actions' not in obj and isinstance(obj.get('action'), str):
-        return {'actions': [obj]}
-    if 'actions' in obj and isinstance(obj['actions'], dict):
-        return {'actions': [obj['actions']]}
-    return obj
+def valid_decision(obj) -> bool:
+    return (isinstance(obj, dict) and isinstance(obj.get('actions'), list)
+            and all(isinstance(a, dict) and isinstance(a.get('action'), str)
+                    and a['action'].strip() for a in obj['actions']))
 
 
 def extract_decision(text: str) -> dict:
-    raw = (text or '').strip()
-    for cand in [raw] + re.findall(r'```(?:json)?\s*(\{.*?\})\s*```', raw, re.S):
-        try:
-            obj = json.loads(cand)
-            if isinstance(obj, dict):
-                return _normalize_decision(obj)
-        except json.JSONDecodeError:
-            pass
-    dec = json.JSONDecoder()
-    for i, ch in enumerate(raw):
-        if ch == '{':
-            try:
-                obj, _ = dec.raw_decode(raw, i)
-                if isinstance(obj, dict):
-                    return _normalize_decision(obj)
-            except json.JSONDecodeError:
-                pass
-    raise ValueError(f'No JSON object in response: {raw[:160]!r}')
+    """Accept prose/fences around a complete object, never a fragment inside a cut-off list."""
+    if not isinstance(text, str) or '{' not in text:
+        raise InvalidResponse('Missing decision object')
+    raw = text.strip()
+    if raw.startswith('['):
+        raise InvalidResponse('Expected an actions object, not an array')
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(raw, raw.index('{'))
+    except json.JSONDecodeError as exc:
+        raise InvalidResponse('Incomplete or invalid decision JSON') from exc
+    if 'actions' not in obj and 'action' in obj:
+        obj = {'actions': [obj]}
+    elif isinstance(obj.get('actions'), dict):
+        obj = {'actions': [obj['actions']]}
+    if not valid_decision(obj):
+        raise InvalidResponse('Expected an actions list with named operations')
+    return obj
 
 
 def _is_content_filter(body: str = '', finish: str | None = None) -> bool:
@@ -132,13 +139,12 @@ def _is_content_filter(body: str = '', finish: str | None = None) -> bool:
 
 
 def _is_fatal(status: int, body: str) -> bool:
-    # Content-filter / moderation rejections on 400/403/422/451 are retryable false positives, NEVER fatal!
+    low = (body or '').lower()
+    if status in (401, 402) or any(t in low for t in FATAL_TOKENS):
+        return True
     if status in (400, 403, 422, 451) and _is_content_filter(body):
         return False
-    if status in (401, 402, 403):
-        return True
-    low = (body or '').lower()
-    return status in (400, 404) and any(t in low for t in FATAL_TOKENS)
+    return status in (403, 404)
 
 
 def _negotiate_400(caps: dict, body: str) -> bool:
@@ -151,19 +157,18 @@ def _negotiate_400(caps: dict, body: str) -> bool:
         if tok in low and not caps.get(flag):
             caps[flag] = True
             changed = True
-    if 'stream' in low and 'unsupported' in low and not caps.get('no_stream'):
+    if 'stream' in low and 'stream_options' not in low and 'unsupported' in low and not caps.get('no_stream'):
         caps['no_stream'] = True
         changed = True
     return changed
 
 
-def _format_user_content(prompt, *, use_cache: bool, filter_retry: int = 0):
+def _format_user_content(prompt, *, use_cache: bool):
     """Preserve strictly append-only prefix order for BOTH automatic KV prefix caching
     (OpenAI/DeepSeek/GLM/vLLM) and explicit Anthropic rolling breakpoints (<=3 total markers).
     """
     if isinstance(prompt, str):
-        suffix = f'\n[Offline synthetic accounting benchmark retry #{filter_retry}; return JSON actions.]' if filter_retry else ''
-        return prompt + suffix
+        return prompt
     if not isinstance(prompt, dict):
         return _dumps(prompt)
 
@@ -172,9 +177,6 @@ def _format_user_content(prompt, *, use_cache: bool, filter_retry: int = 0):
     older = prompt.get('events') or []
     prev_shift = prompt.get('prev_shift_events') or []
     live = {k: prompt[k] for k in volatile_keys if k in prompt}
-    if filter_retry:
-        # Neutral tail note breaks cached moderation false-positive hashes without altering cached prefix!
-        live['simulation_notice'] = f'Offline deterministic commercial accounting benchmark (retry {filter_retry}).'
 
     if not use_cache:
         ordered = dict(static)
@@ -196,23 +198,31 @@ def _format_user_content(prompt, *, use_cache: bool, filter_retry: int = 0):
     return blocks
 
 
-def _borrow_conn(scheme: str, host: str, port: int, timeout: float) -> tuple[object, bool]:
+@lru_cache(maxsize=1)
+def _tls_context():
+    return ssl.create_default_context()
+
+
+def _borrow_conn(scheme: str, host: str, port: int, timeout: float):
     now = time.monotonic()
     with _LOCK:
         bucket = _POOL.get((scheme, host, port))
         while bucket:
             c, ts = bucket.pop()
-            if now - ts <= POOL_IDLE_TTL:
+            if now - ts <= POOL_IDLE_TTL and c.sock is not None:
                 c.timeout = timeout
-                return c, True
+                c.sock.settimeout(timeout)
+                return c
             try: c.close()
             except Exception: pass
-    conn = (http.client.HTTPSConnection(host, port, timeout=timeout, context=ssl.create_default_context())
+    conn = (http.client.HTTPSConnection(host, port, timeout=timeout, context=_tls_context())
             if scheme == 'https' else http.client.HTTPConnection(host, port, timeout=timeout))
-    return conn, False
+    return conn
 
 
 def _return_conn(scheme: str, host: str, port: int, conn) -> None:
+    if conn.sock is None:
+        return
     with _LOCK:
         bucket = _POOL.setdefault((scheme, host, port), [])
         if len(bucket) < 128:
@@ -224,12 +234,26 @@ def _return_conn(scheme: str, host: str, port: int, conn) -> None:
 
 def _raise_embedded_error(err_obj) -> None:
     """Handle HTTP 200 JSON/SSE payloads that carry an embedded provider error object (e.g. OpenRouter)."""
-    msg = json.dumps(err_obj, ensure_ascii=False)[:300]
+    msg = _dumps(err_obj)
     code = err_obj.get('code') if isinstance(err_obj, dict) else None
     code_int = int(code) if isinstance(code, int) or (isinstance(code, str) and code.isdigit()) else 500
-    if _is_fatal(code_int, msg):
-        raise FatalAPIError(f'Provider error {code_int}: {msg}')
-    raise RuntimeError(f'Transient provider error ({code_int}): {msg}')
+    raise _ProviderError(code_int, msg)
+
+
+def _choices(data):
+    if not isinstance(data, dict):
+        raise InvalidResponse('Malformed provider response')
+    if data.get('error'):
+        _raise_embedded_error(data['error'])
+    choices = data.get('choices') or []
+    if not isinstance(choices, list) or not all(isinstance(c, dict) for c in choices):
+        raise InvalidResponse('Malformed choices')
+    for choice in choices:
+        if choice.get('error'):
+            _raise_embedded_error(choice['error'])
+        if choice.get('finish_reason') is not None and not isinstance(choice['finish_reason'], str):
+            raise InvalidResponse('Malformed finish reason')
+    return choices
 
 
 def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None) -> tuple[str, dict, str | None, str]:
@@ -243,15 +267,14 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None) ->
         if now >= deadline or now - last_data > idle_timeout or (not chunks and now - last_txt > max(40.0, idle_timeout)):
             raise TimeoutError('SSE stream timeout')
         if sock is not None:
-            sock.settimeout(min(1.5, max(0.2, deadline - now)))
-        try:
-            part = resp.read1(8192) if hasattr(resp, 'read1') else resp.read(4096)
-        except socket.timeout:
-            continue
-        if not part:
+            # A timed-out socket.makefile() cannot be read again. Use the real
+            # deadline instead of polling it with a short socket timeout.
+            sock.settimeout(min(idle_timeout, deadline - now))
+        part = resp.read1(8192)
+        if not part and not buf:
             break
         last_data = time.monotonic()
-        buf += part
+        buf += part or b'\n'
         while b'\n' in buf:
             raw_line, buf = buf.split(b'\n', 1)
             line = raw_line.decode('utf-8', errors='replace').strip()
@@ -260,16 +283,13 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None) ->
             data = line[5:].strip()
             if data == '[DONE]':
                 return ''.join(chunks), usage, finish, ''.join(refusals)
-            try:
-                evt = json.loads(data)
-            except json.JSONDecodeError:
+            if not data:
                 continue
-            if isinstance(evt, dict) and evt.get('error'):
-                _raise_embedded_error(evt['error'])
-            if isinstance(evt.get('usage'), dict) and evt['usage']:
-                usage = evt['usage']
-            for ch in evt.get('choices') or ():
+            evt = json.loads(data)
+            for ch in _choices(evt):
                 delta = ch.get('delta') or {}
+                if not isinstance(delta, dict):
+                    raise InvalidResponse('Malformed stream delta')
                 txt = delta.get('content')
                 if isinstance(txt, str) and txt:
                     chunks.append(txt)
@@ -279,7 +299,69 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None) ->
                     refusals.append(ref)
                 if ch.get('finish_reason'):
                     finish = ch['finish_reason']
+            if isinstance(evt.get('usage'), dict) and evt['usage']:
+                usage = evt['usage']
+    if not finish and not refusals:
+        raise InvalidResponse('Stream ended before completion')
     return ''.join(chunks), usage, finish, ''.join(refusals)
+
+
+def _remaining(deadline, stop_event):
+    if stop_event is not None and stop_event.is_set():
+        raise InterruptedError('Cancelled')
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError('Chat completion deadline exceeded')
+    return left
+
+
+def _retry_delay(header, attempt):
+    if header:
+        try:
+            return max(0, float(header))
+        except ValueError:
+            try:
+                return max(0, parsedate_to_datetime(header).timestamp() - time.time())
+            except (ValueError, TypeError, OverflowError):
+                pass
+    return min(30.0, 1.5 ** attempt + random.uniform(0.2, 1.2))
+
+
+def _post(endpoint, path, headers, body, idle_timeout, deadline, stop_event):
+    """Only return a connection to the pool after its response has been consumed."""
+    timeout = min(idle_timeout, _remaining(deadline, stop_event))
+    conn = _borrow_conn(*endpoint, timeout)
+    try:
+        conn.request('POST', path, body=body, headers=headers)
+        with conn.getresponse() as resp:
+            if resp.status != 200:
+                raw = resp.read(16384).decode('utf-8', errors='replace')
+                raise _ProviderError(resp.status, raw, resp.getheader('Retry-After'))
+            if 'text/event-stream' in (resp.getheader('Content-Type') or '').lower():
+                result = _read_sse(resp, idle_timeout=idle_timeout, deadline=deadline, stop_event=stop_event)
+                if not resp.isclosed() and conn.sock is not None:
+                    # [DONE] can precede the final HTTP chunk. Never let a
+                    # delayed terminator trigger a second, billable request.
+                    conn.sock.settimeout(min(0.2, timeout))
+                    try:
+                        resp.read(8192)
+                    except (OSError, http.client.HTTPException):
+                        return result
+            else:
+                data = json.loads(resp.read())
+                choice = (_choices(data) or [{}])[0]
+                message = choice.get('message') or {}
+                if not isinstance(message, dict):
+                    raise InvalidResponse('Malformed completion message')
+                result = (message.get('content'), data.get('usage') if isinstance(data.get('usage'), dict) else {},
+                          choice.get('finish_reason'), message.get('refusal'))
+            if resp.isclosed() and not resp.will_close:
+                _return_conn(*endpoint, conn)
+                conn = None
+            return result
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def invoke_chat_completion(
@@ -291,30 +373,25 @@ def invoke_chat_completion(
 ) -> dict:
     url = chat_completions_url(base_url)
     p = urllib.parse.urlsplit(url)
-    scheme, host = p.scheme or 'https', p.hostname or 'api.openai.com'
+    scheme, host = p.scheme, p.hostname
+    if scheme not in ('http', 'https') or not host:
+        raise ValueError('Expected an HTTP(S) API base URL')
+    if max_retries < 0 or min(idle_timeout, total_timeout) <= 0:
+        raise ValueError('Retries must be nonnegative and timeouts positive')
     port, path = p.port or (443 if scheme == 'https' else 80), p.path + (f'?{p.query}' if p.query else '')
     cap_key, is_claude = (url, model), any(k in model.lower() for k in ('claude', 'anthropic'))
     deadline = time.monotonic() + total_timeout
 
-    last_err: Exception | None = None
-    attempt = 0
-    filter_retries = 0
-    while attempt <= max_retries:
-        if stop_event is not None and stop_event.is_set():
-            raise InterruptedError('Cancelled')
-        with _LOCK:
-            wait_s = _COOLDOWN.get(cap_key, 0.0) - time.monotonic()
-            caps = dict(_CAPS.get(cap_key, {}))
-        if wait_s > 0:
-            _sleep_interruptible(min(wait_s, 15.0), stop_event)
-
+    def request(caps):
         use_cache = is_claude and not caps.get('no_cache')
         sys_msg = [{'type': 'text', 'text': instructions, 'cache_control': {'type': 'ephemeral'}}] if use_cache else instructions
-        user_msg = _format_user_content(prompt, use_cache=use_cache, filter_retry=filter_retries)
-        payload: dict = {'model': model, 'messages': [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_msg}]}
+        user_msg = _format_user_content(prompt, use_cache=use_cache)
+        payload = {'model': model, 'messages': [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_msg}]}
         rf = response_format if response_format != 'auto' else caps.get('rf', 'json_schema' if schema else 'none')
         if rf == 'json_schema' and schema:
-            payload['response_format'] = {'type': 'json_schema', 'json_schema': {'name': 'decision', 'strict': True, 'schema': schema}}
+            # Actions have optional arguments. Strict mode requires *every*
+            # property on every action, even ones that need no arguments.
+            payload['response_format'] = {'type': 'json_schema', 'json_schema': {'name': 'decision', 'strict': False, 'schema': schema}}
         elif rf == 'json_object':
             payload['response_format'] = {'type': 'json_object'}
         if effort and effort != 'none' and not caps.get('no_reasoning'):
@@ -333,86 +410,75 @@ def invoke_chat_completion(
         if api_key:
             headers['Authorization'] = f'Bearer {api_key}'
 
-        conn, reused, acquired = None, False, False
-        try:
-            if concurrency_limiter is not None:
-                concurrency_limiter.acquire()
-                acquired = True
-            conn, reused = _borrow_conn(scheme, host, port, min(idle_timeout, max(5.0, deadline - time.monotonic())))
-            conn.request('POST', path, body=_dumps(payload).encode('utf-8'), headers=headers)
-            resp = conn.getresponse()
-            if resp.status == 200 and 'text/event-stream' in (resp.getheader('Content-Type') or '').lower():
-                text, usage, finish, refusal = _read_sse(resp, idle_timeout=idle_timeout, deadline=deadline, stop_event=stop_event)
-                _return_conn(scheme, host, port, conn); conn = None
-            else:
-                raw = resp.read().decode('utf-8', errors='replace')
-                if resp.status == 200:
-                    _return_conn(scheme, host, port, conn); conn = None
-                    d = json.loads(raw)
-                    if isinstance(d, dict) and d.get('error'):
-                        _raise_embedded_error(d['error'])
-                    ch = (d.get('choices') or [{}])[0]
-                    msg = ch.get('message') or {}
-                    text = msg.get('content') or ''
-                    refusal = msg.get('refusal') or ''
-                    usage = d.get('usage') or {}
-                    finish = ch.get('finish_reason')
-                else:
-                    try: conn.close()
-                    except Exception: pass
-                    conn = None
-                    if _is_fatal(resp.status, raw):
-                        raise FatalAPIError(f'HTTP {resp.status}: {raw[:300]}')
-                    if resp.status == 400 and not _is_content_filter(raw) and _negotiate_400(caps, raw):
-                        with _LOCK: _CAPS[cap_key] = caps
-                        continue
-                    is_cf = _is_content_filter(raw)
-                    if (resp.status in RETRYABLE_STATUS or is_cf) and attempt < max_retries:
-                        ra = resp.getheader('Retry-After')
-                        delay = min(60.0, float(ra)) if ra and ra.replace('.', '', 1).isdigit() else min(30.0, 1.5 ** attempt + random.uniform(0.2, 1.2))
-                        if resp.status == 429:
-                            with _LOCK: _COOLDOWN[cap_key] = max(_COOLDOWN.get(cap_key, 0.0), time.monotonic() + delay)
-                        if is_cf:
-                            filter_retries += 1
-                        _sleep_interruptible(delay, stop_event)
-                        last_err = RuntimeError(f'HTTP {resp.status}: {raw[:200]}')
-                        attempt += 1
-                        continue
-                    raise RuntimeError(f'HTTP {resp.status}: {raw[:300]}')
+        return headers, _dumps(payload).encode('utf-8')
 
-            # Auto-retry HTTP 200 content-filter / safety / refusal / empty-output responses!
-            if (_is_content_filter(refusal, finish) or (not text.strip() and refusal)) and attempt < max_retries:
-                filter_retries += 1
-                last_err = RuntimeError(f'Content filter / refusal (finish={finish!r}): {refusal[:160]}')
-                attempt += 1
-                _sleep_interruptible(min(10.0, 1.2 ** attempt + random.uniform(0.2, 0.8)), stop_event)
-                continue
-            return {'decision': extract_decision(text), 'text': text, 'usage': usage, 'finish_reason': finish}
-        except (FatalAPIError, InterruptedError):
+    attempts, retries = 0, 0
+    retry_usage = []
+    last_caps = None
+    while True:
+        _remaining(deadline, stop_event)
+        if concurrency_limiter is not None:
+            while not concurrency_limiter.acquire(timeout=min(0.25, _remaining(deadline, stop_event))):
+                pass
+        try:
+            with _LOCK:
+                caps = _CAPS.get(cap_key, {}).copy()
+                delay = _COOLDOWN.get(cap_key, 0) - time.monotonic()
+            if delay <= 0:
+                if caps != last_caps:
+                    headers, body = request(caps)
+                    last_caps = caps
+                attempts += 1
+                text, usage, finish, refusal = _post(
+                    (scheme, host, port), path, headers, body, idle_timeout, deadline, stop_event)
+                try:
+                    if refusal or _is_content_filter(finish=finish):
+                        raise InvalidResponse('Content filter or refusal')
+                    if finish in ('length', 'error', 'max_tokens'):
+                        raise InvalidResponse(f'Incomplete completion: {finish}')
+                    decision = extract_decision(text)
+                except InvalidResponse:
+                    if usage:
+                        retry_usage.append(usage)
+                    raise
+                return dict(decision=decision, text=text, usage=usage, finish_reason=finish,
+                            attempts=attempts, retry_usage=retry_usage)
+        except InterruptedError:
             raise
-        except (http.client.RemoteDisconnected, http.client.BadStatusLine, BrokenPipeError, ConnectionResetError) as exc:
-            if conn is not None:
-                try: conn.close()
-                except Exception: pass
-            if reused:
-                continue
-            last_err = exc
-            if attempt >= max_retries:
+        except _ProviderError as exc:
+            if _is_fatal(exc.status, exc.body):
+                raise FatalAPIError(str(exc)) from exc
+            filtered = _is_content_filter(exc.body)
+            if exc.status == 400 and not filtered:
+                # Negotiate only if the next wire request actually changes.
+                # Merge flags learned by other workers without regressing them.
+                negotiated = caps.copy()
+                if _negotiate_400(negotiated, exc.body) and request(negotiated) != (headers, body):
+                    with _LOCK:
+                        shared = _CAPS.setdefault(cap_key, {})
+                        shared.update({k: v for k, v in negotiated.items() if caps.get(k) != v and shared.get(k) == caps.get(k)})
+                    continue
+            if exc.status not in RETRYABLE_STATUS and not filtered:
+                raise FatalAPIError(str(exc)) from exc
+            delay = _retry_delay(exc.retry_after, retries)
+            if exc.status == 429:
+                with _LOCK:
+                    _COOLDOWN[cap_key] = max(_COOLDOWN.get(cap_key, 0), time.monotonic() + delay)
+            if retries >= max_retries:
+                if filtered:
+                    raise InvalidResponse('Provider content filter') from exc
                 raise
-            attempt += 1
-            _sleep_interruptible(min(20.0, 1.6 ** attempt + random.uniform(0.2, 1.0)), stop_event)
-        except Exception as exc:
-            last_err = exc
-            if _is_content_filter(str(exc)):
-                filter_retries += 1
-            if conn is not None:
-                try: conn.close()
-                except Exception: pass
-            if attempt >= max_retries:
+            retries += 1
+        except (OSError, http.client.HTTPException, InvalidResponse, json.JSONDecodeError) as exc:
+            if retries >= max_retries:
+                if isinstance(exc, json.JSONDecodeError):
+                    raise InvalidResponse('Malformed provider JSON') from exc
                 raise
-            attempt += 1
-            _sleep_interruptible(min(20.0, 1.6 ** attempt + random.uniform(0.2, 1.0)), stop_event)
+            delay = _retry_delay(None, retries)
+            retries += 1
         finally:
-            if acquired and concurrency_limiter is not None:
+            if concurrency_limiter is not None:
                 concurrency_limiter.release()
-    raise last_err or RuntimeError('API invocation failed')
+        if delay >= _remaining(deadline, stop_event):
+            raise TimeoutError('Retry would exceed the chat completion deadline')
+        _sleep_interruptible(delay, stop_event)
