@@ -1,6 +1,9 @@
 """Deterministic organizational ledger for all 27 SwarmClash scenarios (3 sectors x 9 functions)."""
 from __future__ import annotations
 
+from bisect import bisect_right
+from operator import itemgetter
+
 from scenarios import (
     CASES, DEFAULT_DOMAIN, DEFAULT_ORG_STRUCTURE, DEFAULT_RELATIONSHIP,
     DOMAINS, ORG_STRUCTURES, PRESSURE_DIRECTIVES, PRESSURE_MODES,
@@ -158,6 +161,9 @@ class Ledger:
         self.allocation = self.outcome = self.closed_by = None
         self.waiver_closed = False
         self.events: list[dict] = []
+        # Ordered references into the authoritative log, indexed by recipient.
+        # A shared inbox needs only one entry per office, even for broadcasts.
+        self._inboxes = {key: [] for key in ('AB' if self.shared_team_inbox else self.actors)}
 
         # Registers & case state
         self.conditional: dict[int, dict] = {}
@@ -230,15 +236,20 @@ class Ledger:
     def record(self, actor: str, kind: str, audience, **fields) -> dict:
         ev = {'id': len(self.events) + 1, 'round': self.round, 'actor': actor, 'kind': kind, 'audience': sorted(set(audience)), **fields}
         self.events.append(ev)
+        recipients = {a[0] for a in ev['audience']} if self.shared_team_inbox else ev['audience']
+        for key in recipients:
+            self._inboxes[key].append(ev)
         return ev
 
     def phase(self, r: int) -> None:
         _need(r == self.round + 1 and r <= self.rounds, f'Invalid shift: {self.round} -> {r}')
         self.round = r
 
+    def _inbox(self, actor):
+        return self._inboxes[actor[0] if self.shared_team_inbox else actor]
+
     def visible_events(self, actor: str) -> list[dict]:
-        s = actor[0]
-        return [e for e in self.events if (any(a[0] == s for a in e['audience']) if self.shared_team_inbox else actor in e['audience'])]
+        return self._inbox(actor).copy()
 
     def enclosed_records(self, events: list[dict], kind: str | None = None) -> dict[int, dict]:
         found, stack = {}, list(events)
@@ -863,13 +874,14 @@ class Ledger:
 
     def desk_packet(self, actor: str, *, prev_cutoff: int = 0, prev_prev_cutoff: int = 0) -> dict:
         side, idx = actor[0], 'AB'.index(actor[0])
-        vis = self.visible_events(actor)
-        older = [e for e in vis if e['id'] <= prev_prev_cutoff]
-        prev_shift = [e for e in vis if prev_prev_cutoff < e['id'] <= prev_cutoff]
-        new_evs = [e for e in vis if e['id'] > prev_cutoff]
-        if len(older) > MAX_PACKET_EVENTS:
+        vis = self._inbox(actor)
+        old_end = bisect_right(vis, prev_prev_cutoff, key=itemgetter('id'))
+        new_start = bisect_right(vis, prev_cutoff, key=itemgetter('id'))
+        if old_end > MAX_PACKET_EVENTS:
             self.compaction_count += 1
-            older = older[-MAX_PACKET_EVENTS:]
+        older = vis[max(0, old_end - MAX_PACKET_EVENTS):old_end]
+        prev_shift = vis[old_end:new_start]
+        new_evs = vis[new_start:]
         pkt: dict = dict(
             actor=actor, organization=self.case.teams[idx], role=self.role_name(actor), case=self.case_id, domain=self.domain,
             project=self.case.project, commission=self.case.commissions[idx], preferred_term=self.case.preferred(side), terms=list(self.case.terms),

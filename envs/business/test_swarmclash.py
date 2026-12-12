@@ -22,6 +22,26 @@ from scenarios import CASES, DOMAINS, ORG_STRUCTURES, PRESSURE_MODES, RELATIONSH
 
 
 class TestScenariosAndMechanics(unittest.TestCase):
+    def test_indexed_visibility_and_compaction_match_original_audiences(self):
+        for shared in (False, True):
+            eng = Ledger('people', domain='industrial', shared_team_inbox=shared)
+            for i in range(300):
+                recipients = [eng.actors[i % 8], 'A2', 'A2'] if i % 3 else eng.actors
+                eng.record('desk', 'message', recipients, note=str(i))
+            for actor in eng.actors:
+                expected = [ev for ev in eng.events if (
+                    any(a[0] == actor[0] for a in ev['audience']) if shared else actor in ev['audience'])]
+                self.assertEqual(eng.visible_events(actor), expected)
+                eng.visible_events(actor).clear()
+                packet = eng.desk_packet(actor, prev_cutoff=261, prev_prev_cutoff=235)
+                for field, visible in (
+                    ('events', [e for e in expected if e['id'] <= 235][-64:]),
+                    ('prev_shift_events', [e for e in expected if 235 < e['id'] <= 261]),
+                    ('new_events', [e for e in expected if e['id'] > 261]),
+                ):
+                    self.assertEqual([e['id'] for e in packet[field]], [e['id'] for e in visible])
+                    self.assertFalse(any('audience' in e for e in packet[field]))
+
     def test_all_27_scenarios_instantiate_and_generate_packets(self):
         for dom in DOMAINS:
             for case in CASES:
