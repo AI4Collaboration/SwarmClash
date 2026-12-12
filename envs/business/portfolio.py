@@ -24,7 +24,7 @@ from functools import partial
 from pathlib import Path
 
 from api import (
-    DEFAULT_BASE_URL, DEFAULT_IDLE_TIMEOUT, FatalAPIError, chat_completions_url,
+    DEFAULT_BASE_URL, DEFAULT_IDLE_TIMEOUT, FatalAPIError, RequestCancellation, chat_completions_url,
     invoke_chat_completion, parse_extra_headers, resolve_api_key, valid_decision,
 )
 from ledger import Ledger, NON_PROGRESS_KINDS, default_credits
@@ -107,20 +107,27 @@ class SeatBudget:
             self._cond.notify_all()
 
 
-class _CancelEvent:
-    def __init__(self, parent=None): self._ev, self._parent = threading.Event(), parent
-    def set(self) -> None: self._ev.set()
-    def is_set(self) -> bool: return self._ev.is_set() or (self._parent is not None and self._parent.is_set())
-
-
 def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: float = 0,
                          stop_event=None, on_result=None) -> tuple[dict, int]:
     if not tasks:
         return {}, 0
     results, lats, inflight, meta, hedged, hedges = {}, [], {}, {}, set(), 0
+    group = RequestCancellation(stop_event)
+
+    def invoke(fn, cancel):
+        if cancel.is_set():
+            raise InterruptedError('Stopped')
+        try:
+            return fn(cancel)
+        except FatalAPIError:
+            # Don't let this worker issue more requests while the collector
+            # is still flushing other successful replies to disk.
+            group.set()
+            raise
+
     def submit(k, fn):
-        cev = _CancelEvent(stop_event)
-        f = pool.submit(fn, cev)
+        cev = RequestCancellation(group)
+        f = pool.submit(invoke, fn, cev)
         inflight[f], meta[f] = k, (cev, time.monotonic())
     try:
         for k, fn in tasks.items():
@@ -130,12 +137,14 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
                 raise InterruptedError('Stopped')
             done, _ = wait(inflight, timeout=0.25, return_when=FIRST_COMPLETED)
             # Persist successful peers even when a different task failed in this batch.
-            for fut in sorted(done, key=lambda f: f.exception() is not None):
+            for fut in sorted(done, key=lambda f: (f.exception() is not None, not isinstance(f.exception(), FatalAPIError))):
                 k = inflight.pop(fut)
                 _, t0 = meta.pop(fut)
+                if isinstance(fut.exception(), FatalAPIError):
+                    raise fut.exception()
                 if k in results:
                     continue
-                if fut.exception() and not isinstance(fut.exception(), FatalAPIError) and k in inflight.values():
+                if fut.exception() and k in inflight.values():
                     continue
                 results[k] = fut.result()
                 if on_result:
@@ -156,6 +165,7 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
                         submit(k, tasks[k])
         return results, hedges
     finally:
+        group.set()
         for fut, (cancel, _) in meta.items():
             cancel.set()
             fut.cancel()
@@ -571,8 +581,6 @@ def _collect_shift(pf, active, folder, pool, meta, api_cfg, hedge_after, stop_ev
 
 
 def _request_decision(model, packet, instructions, config, cancel):
-    if cancel.is_set():
-        raise InterruptedError('Stopped')
     return invoke_chat_completion(model=model, instructions=instructions, prompt=packet, schema=SCHEMA,
                                   stop_event=cancel, **config)
 

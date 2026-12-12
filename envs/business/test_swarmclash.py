@@ -348,6 +348,32 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         jobs = portfolio.read_json(self.path / 'suite_summary.json')['jobs']
         self.assertTrue(all(not j['verified'] for j in jobs))
 
+    def test_first_auth_failure_stops_remaining_desks(self):
+        with mock.patch.object(portfolio, 'invoke_chat_completion', side_effect=api.FatalAPIError('401')) as call:
+            with self.assertRaises(api.FatalAPIError):
+                portfolio.run_portfolio(self.args, self.path)
+            self.assertEqual(call.call_count, 1)
+
+    def test_hedge_checkpoints_the_winner_once(self):
+        started = threading.Event()
+        released = threading.Event()
+        def slow(cancel):
+            if started.is_set():
+                return 'winner'
+            started.set()
+            released.wait(2)
+            return 'late reply'
+        jobs = {i: lambda cancel: 'ok' for i in range(7)}
+        jobs['slow'] = slow
+        saved = []
+        def save(key, reply):
+            if key == 'slow':
+                saved.append(reply)
+                released.set()
+        with portfolio.ThreadPoolExecutor(max_workers=9) as pool:
+            replies, count = portfolio.collect_hedged_tasks(pool, jobs, hedge_after=0.01, on_result=save)
+        self.assertEqual((replies['slow'], count, saved), ('winner', 1, ['winner']))
+
 
 class TestOpenAIAPIClient(unittest.TestCase):
     def setUp(self):
@@ -400,6 +426,62 @@ class TestOpenAIAPIClient(unittest.TestCase):
         with mock.patch.object(api, '_post', side_effect=bad) as post, self.assertRaises(api.FatalAPIError):
             api.invoke_chat_completion(model='m', instructions='', prompt={})
         self.assertEqual(post.call_count, 1)
+
+    def test_http_keepalive_and_cancel_blocked_stream(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        clients = []
+        blocked = threading.Event()
+        release = threading.Event()
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers['Content-Length']))
+                clients.append(self.client_address)
+                self.send_response(200)
+                if len(clients) == 1:
+                    body = b'{"choices":[{"message":{"content":"{\\\"actions\\\":[]}"}}]}'
+                    self.send_header('Content-Type', 'application/json')
+                    self.send_header('Content-Length', str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.send_header('Content-Type', 'text/event-stream')
+                self.send_header('Transfer-Encoding', 'chunked')
+                self.end_headers()
+                if len(clients) == 3:
+                    blocked.set()
+                    release.wait(4)
+                    self.close_connection = True
+                    return
+                for chunk in [b'data: {"choices":[{"delta":{"con', b'tent":"{\\\"actions\\\":[]}"}}]}\n\n', b'data: [DONE]\n\n']:
+                    self.wfile.write(b'%x\r\n%s\r\n' % (len(chunk), chunk))
+                self.wfile.write(b'0\r\n\r\n')
+
+        with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as srv:
+            worker = threading.Thread(target=srv.serve_forever, kwargs={'poll_interval': 0.02}, daemon=True)
+            worker.start()
+            cancel = api.RequestCancellation()
+            args = dict(model='m', instructions='', prompt={}, max_retries=0, stop_event=cancel,
+                        base_url=f'http://127.0.0.1:{srv.server_port}/v1')
+            try:
+                for _ in range(2):
+                    self.assertEqual(api.invoke_chat_completion(**args)['decision'], {'actions': []})
+                with portfolio.ThreadPoolExecutor(max_workers=1) as pool:
+                    future = pool.submit(api.invoke_chat_completion, **args)
+                    self.assertTrue(blocked.wait(2))
+                    cancel.set()
+                    with self.assertRaises(InterruptedError):
+                        future.result(timeout=1)
+                self.assertEqual(len(set(clients)), 1)
+            finally:
+                release.set()
+                srv.shutdown()
+                worker.join()
 
     def test_extract_decision_and_anthropic_cache_breakpoints(self):
         self.assertEqual(api.extract_decision('```json\n{"actions":[{"action":"wait"}]}\n```'), {'actions': [{'action': 'wait'}]})

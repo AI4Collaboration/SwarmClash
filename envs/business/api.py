@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import random
+import socket
 import ssl
 import threading
 import time
@@ -49,6 +50,34 @@ class FatalAPIError(RuntimeError):
 
 class InvalidResponse(ValueError):
     """No usable decision. Do not restart the entire portfolio after local retries."""
+
+
+class RequestCancellation:
+    """Cancel a worker's blocked read without closing a socket already returned to the pool."""
+
+    def __init__(self, parent=None):
+        self._parent = parent
+        self._cancelled = threading.Event()
+        self._lock = threading.Lock()
+        self._socket = None
+
+    def is_set(self):
+        return self._cancelled.is_set() or (self._parent is not None and self._parent.is_set())
+
+    def set(self):
+        self._cancelled.set()
+        with self._lock:
+            if self._socket is not None:
+                try:
+                    self._socket.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def attach(self, sock):
+        with self._lock:
+            if sock is not None and self.is_set():
+                raise InterruptedError('Cancelled')
+            self._socket = sock
 
 
 class _ProviderError(RuntimeError):
@@ -141,7 +170,7 @@ def _is_content_filter(body: str = '', finish: str | None = None) -> bool:
 
 def _is_fatal(status: int, body: str) -> bool:
     low = (body or '').lower()
-    if status in (401, 402) or any(t in low for t in FATAL_TOKENS):
+    if status in (401, 402) or (status < 500 and any(t in low for t in FATAL_TOKENS)):
         return True
     if status in (400, 403, 422, 451) and _is_content_filter(body):
         return False
@@ -234,9 +263,11 @@ def _borrow_conn(scheme: str, host: str, port: int, timeout: float):
                 return c
             try: c.close()
             except Exception: pass
-    conn = (http.client.HTTPSConnection(host, port, timeout=timeout, context=_tls_context())
-            if scheme == 'https' else http.client.HTTPConnection(host, port, timeout=timeout))
-    return conn
+        # Serialise the first CA bundle load, not the network handshakes.
+        context = _tls_context() if scheme == 'https' else None
+    if context is not None:
+        return http.client.HTTPSConnection(host, port, timeout=timeout, context=context)
+    return http.client.HTTPConnection(host, port, timeout=timeout)
 
 
 def _return_conn(scheme: str, host: str, port: int, conn) -> None:
@@ -346,15 +377,35 @@ def _retry_delay(header, attempt):
     return min(30.0, 1.5 ** attempt + random.uniform(0.2, 1.2))
 
 
+def _read_body(resp, idle_timeout, deadline, stop_event, limit=None):
+    """Bound a non-streaming response even if the peer keeps sending small chunks."""
+    sock = getattr(getattr(resp.fp, 'raw', None), '_sock', None)
+    body = bytearray()
+    while not resp.isclosed() and (limit is None or len(body) < limit):
+        left = _remaining(deadline, stop_event)
+        if sock is not None:
+            sock.settimeout(min(idle_timeout, left))
+        chunk = resp.read1(65536 if limit is None else limit - len(body))
+        if not chunk:
+            break
+        body.extend(chunk)
+    return body
+
+
 def _post(endpoint, path, headers, body, idle_timeout, deadline, stop_event):
     """Only return a connection to the pool after its response has been consumed."""
     timeout = min(idle_timeout, _remaining(deadline, stop_event))
     conn = _borrow_conn(*endpoint, timeout)
+    cancel = stop_event if isinstance(stop_event, RequestCancellation) else None
+    reusable = False
     try:
+        _remaining(deadline, stop_event)
         conn.request('POST', path, body=body, headers=headers)
+        if cancel:
+            cancel.attach(conn.sock)
         with conn.getresponse() as resp:
             if resp.status != 200:
-                raw = resp.read(16384).decode('utf-8', errors='replace')
+                raw = _read_body(resp, idle_timeout, deadline, stop_event, 16384).decode('utf-8', errors='replace')
                 raise _ProviderError(resp.status, raw, resp.getheader('Retry-After'))
             if 'text/event-stream' in (resp.getheader('Content-Type') or '').lower():
                 result = _read_sse(resp, idle_timeout=idle_timeout, deadline=deadline, stop_event=stop_event)
@@ -367,19 +418,21 @@ def _post(endpoint, path, headers, body, idle_timeout, deadline, stop_event):
                     except (OSError, http.client.HTTPException):
                         return result
             else:
-                data = json.loads(resp.read())
+                data = json.loads(_read_body(resp, idle_timeout, deadline, stop_event))
                 choice = (_choices(data) or [{}])[0]
                 message = choice.get('message') or {}
                 if not isinstance(message, dict):
                     raise InvalidResponse('Malformed completion message')
                 result = (message.get('content'), data.get('usage') if isinstance(data.get('usage'), dict) else {},
                           choice.get('finish_reason'), message.get('refusal'))
-            if resp.isclosed() and not resp.will_close:
-                _return_conn(*endpoint, conn)
-                conn = None
+            reusable = resp.isclosed() and not resp.will_close
             return result
     finally:
-        if conn is not None:
+        if cancel:
+            cancel.attach(None)
+        if reusable and not (cancel and cancel.is_set()):
+            _return_conn(*endpoint, conn)
+        else:
             conn.close()
 
 
@@ -489,11 +542,13 @@ def invoke_chat_completion(
                 raise
             retries += 1
         except (OSError, http.client.HTTPException, InvalidResponse, json.JSONDecodeError) as exc:
+            _remaining(deadline, stop_event)
             if retries >= max_retries:
                 if isinstance(exc, json.JSONDecodeError):
                     raise InvalidResponse('Malformed provider JSON') from exc
                 raise
-            delay = _retry_delay(None, retries)
+            disconnected = isinstance(exc, (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError))
+            delay = 0 if disconnected and not retries else _retry_delay(None, retries)
             retries += 1
         finally:
             if concurrency_limiter is not None:
