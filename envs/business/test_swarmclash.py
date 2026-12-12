@@ -651,6 +651,17 @@ class TestOpenAIAPIClient(unittest.TestCase):
         # Forward uses signed references, not a generated message.
         self.assertTrue(api.valid_decision({'actions': [{'action': 'forward', 'to': 'A2', 'refs': [1]}]}))
 
+    def test_quoted_references_still_obey_desk_visibility(self):
+        eng = Ledger('sales')
+        eng.phase(1)
+        private = eng.order('B1', {'action': 'file_receipt', 'note': 'private'}, set())
+        obj = {'actions': [{'action': 'forward', 'to': ['A2,A3'], 'refs': [str(private['id'])]}]}
+        action = api.extract_decision(json.dumps(obj))['actions'][0]
+        self.assertEqual(action['to'], ['A2', 'A3'])
+        self.assertEqual(action['refs'], [private['id']])
+        self.assertEqual(eng.order('A1', action, {1, 2})['kind'], 'declined')
+        self.assertEqual(eng.order('B1', action, {private['id']})['kind'], 'forward')
+
     def test_object_fallback_is_cached_and_explicit_schema_still_works(self):
         bad = api._ProviderError(400, 'Unsupported response_format: json_object')
         ok = ('{"actions":[]}', {}, 'stop', None)

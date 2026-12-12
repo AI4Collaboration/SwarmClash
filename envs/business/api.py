@@ -167,6 +167,9 @@ def parse_extra_headers(items) -> dict[str, str]:
     return out
 
 
+ADDRESSED_ACTIONS = frozenset({'message', 'delegate', 'forward', 'send_sample', 'send_cost_sheet'})
+
+
 def _nonblank(value):
     return isinstance(value, str) and bool(value.strip())
 
@@ -185,7 +188,7 @@ def valid_decision(obj, *, legacy=False) -> bool:
                     'file_claim', 'confirm_claim', 'contest_claim', 'release_claim'):
             if not _nonblank(action.get('note')):
                 return False
-        if kind in ('message', 'delegate', 'forward', 'send_sample', 'send_cost_sheet'):
+        if kind in ADDRESSED_ACTIONS:
             to = action.get('to')
             if not _nonblank(to) and not (isinstance(to, list) and to and all(map(_nonblank, to))):
                 return False
@@ -213,11 +216,19 @@ def extract_decision(text: str) -> dict:
         # Some compatible servers return a comma-separated list in a string.
         # Do not guess recipients or silently discard a malformed address.
         to = action.get('to')
-        if isinstance(to, str) and ',' in to:
-            recipients = [name.strip() for name in to.split(',')]
-            if not all(recipients):
-                raise InvalidResponse('Empty recipient in address list')
-            action['to'] = recipients
+        if action['action'] in ADDRESSED_ACTIONS:
+            names = [to] if isinstance(to, str) else to
+            if any(',' in name for name in names):
+                recipients = [part.strip() for name in names for part in name.split(',')]
+                if not all(recipients):
+                    raise InvalidResponse('Empty recipient in address list')
+                action['to'] = recipients
+        # Object mode sometimes quotes numeric receipt IDs. Convert only
+        # unambiguous decimals; the ledger still checks inbox visibility.
+        refs = action.get('refs')
+        if isinstance(refs, list):
+            action['refs'] = [int(i) if isinstance(i, str) and i.isascii() and i.isdecimal() and len(i) <= 18
+                              else i for i in refs]
     return obj
 
 
