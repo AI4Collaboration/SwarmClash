@@ -22,7 +22,7 @@ import urllib.parse
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
-from functools import partial
+from functools import lru_cache, partial
 from pathlib import Path
 
 from api import (
@@ -77,14 +77,71 @@ def save_json(p: Path, data: dict) -> None:
         raise
 
 
-def _load_pending(p: Path, prompt: dict) -> dict | None:
+def _load_pending(folder):
+    """Read unfinished shifts once. A torn final write never discards earlier replies."""
+    pending = {}
+    for path in folder.glob('pending-*-*.jsonl'):
+        with path.open('rb') as stream:
+            for line in stream:
+                try:
+                    name, fingerprint, result = json.loads(line)
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(name, str) and isinstance(result, dict) and valid_decision(result.get('decision')):
+                    pending[name] = (fingerprint, result)
+    # Resume folders interrupted under the previous per-actor file format.
+    for path in folder.glob('pending-*-*.json'):
+        try:
+            result = read_json(path)
+        except ValueError:
+            continue
+        if isinstance(result, dict) and valid_decision(result.get('decision')):
+            pending.setdefault(path.stem, (result.pop('prompt_hash', None), result))
+    return pending
+
+
+@lru_cache(maxsize=1)
+def _engine_hash():
+    hasher = hashlib.sha256()
+    for module in ('portfolio', 'ledger', 'scenarios', 'api'):
+        hasher.update(Path(__file__).with_name(module + '.py').read_bytes())
+    return hasher.hexdigest()
+
+
+def _trace_stamp(folder):
+    """Local incremental-build key, not a substitute for explicit --verify."""
+    stamp = {}
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if entry.name.startswith('shift-') and entry.name.endswith('.json'):
+                s = entry.stat()
+                stamp[entry.name] = [s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns]
+    return stamp
+
+
+def _cached_summary(folder, config_hash, stamp):
     try:
-        d = read_json(p)
+        marker = read_json(folder / '.verified.json')
+        if (not isinstance(marker, dict) or marker.get('trace') != stamp
+                or marker.get('engine') != _engine_hash() or marker.get('config') != config_hash):
+            return None
+        raw = (folder / 'portfolio_summary.json').read_bytes()
+        if marker.get('summary') == hashlib.sha256(raw).hexdigest():
+            return json.loads(raw)
     except (FileNotFoundError, ValueError):
-        return None
-    if isinstance(d, dict) and valid_decision(d.get('decision')) and d.pop('prompt_hash', None) == digest(prompt):
-        return d
+        pass
     return None
+
+
+def _store_summary(folder, config_hash, pf, stamp, elapsed_s=None, hedges=None):
+    if stamp != _trace_stamp(folder):
+        raise ValueError('Trace changed during verification')
+    path = folder / 'portfolio_summary.json'
+    summary = summarize_portfolio(folder, verified_pf=pf, elapsed_s=elapsed_s, total_hedges=hedges)
+    save_json(path, summary)
+    save_json(folder / '.verified.json', dict(engine=_engine_hash(), config=config_hash, trace=stamp,
+                                               summary=hashlib.sha256(path.read_bytes()).hexdigest()))
+    return summary
 
 
 def auto_max_concurrency() -> int:
@@ -521,13 +578,22 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
 
 def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool):
     meta_path = folder / 'meta.json'
-    if meta_path.exists():
-        if read_json(meta_path) != meta: raise ValueError('Folder belongs to a different configuration')
-    else:
+    try:
+        raw_meta = meta_path.read_bytes()
+    except FileNotFoundError:
         if any(folder.glob('shift-*.json')):
-            raise ValueError('Missing metadata for existing shifts')
+            raise ValueError('Missing metadata for existing shifts') from None
         save_json(meta_path, meta)
+        raw_meta = meta_path.read_bytes()
+    if json.loads(raw_meta) != meta:
+        raise ValueError('Folder belongs to a different configuration')
 
+    config_hash = hashlib.sha256(raw_meta).hexdigest()
+    stamp = _trace_stamp(folder)
+    if len(stamp) == meta['rounds']:
+        cached = _cached_summary(folder, config_hash, stamp)
+        if cached is not None:
+            return cached
     pf = replay_portfolio(folder, complete=False)
     if pf.round >= pf.rounds:
         path = folder / 'portfolio_summary.json'
@@ -537,10 +603,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
             prior = {}
         if not isinstance(prior, dict):
             prior = {}
-        summary = summarize_portfolio(folder, verified_pf=pf, elapsed_s=prior.get('elapsed_s'), total_hedges=prior.get('hedges'))
-        if summary != prior:
-            save_json(path, summary)
-        return summary
+        return _store_summary(folder, config_hash, pf, stamp, prior.get('elapsed_s'), prior.get('hedges'))
 
     api_key = resolve_api_key(args)
     base_url = args.base_url or os.environ.get('OPENAI_BASE_URL') or DEFAULT_BASE_URL
@@ -555,6 +618,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
         concurrency_limiter=concurrency_limiter or threading.Semaphore(auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency),
     )
 
+    pf.pending = _load_pending(folder)
     t0, total_hedges = time.monotonic(), 0
     capacity = args.max_concurrency or auto_max_concurrency()
     workers = min(capacity, meta['total_agents'] + (args.hedge_limit if args.hedge_after else 0), 512)
@@ -571,16 +635,17 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
                 total_hedges += hedges
                 _save_shift(folder, _apply_shift(pf, meta, active, done_map))
 
-    summary = summarize_portfolio(folder, verified_pf=replay_portfolio(folder, complete=True), elapsed_s=time.monotonic() - t0, total_hedges=total_hedges)
-    save_json(folder / 'portfolio_summary.json', summary)
-    return summary
+    stamp = _trace_stamp(folder)
+    verified = replay_portfolio(folder, complete=True)
+    return _store_summary(folder, config_hash, verified, stamp, time.monotonic() - t0, total_hedges)
 
 
 def _save_shift(folder, record):
     r = record['round']
     save_json(folder / f'shift-{r:02}.json', record)
-    for path in folder.glob(f'pending-{r:02}-*.json'):
-        path.unlink(missing_ok=True)
+    for path in folder.glob(f'pending-{r:02}-*'):
+        if path.suffix in ('.json', '.jsonl'):
+            path.unlink(missing_ok=True)
 
 
 def _run_independent(pf, folder, pool, meta, api_cfg, args, stop_event):
@@ -614,25 +679,30 @@ def _run_independent(pf, folder, pool, meta, api_cfg, args, stop_event):
 
 def _collect_shift(pf, active, folder, pool, meta, api_cfg, args, stop_event):
     tasks, cached, pending = {}, {}, {}
+    # Separate journals let independent contracts run ahead without ever
+    # sharing an append stream. Coupled shifts need only one open file.
+    independent = not pf.coupled and not pf.with_hq and len(active) == 1
+    local = next(iter(active)) if independent else None
+    r = pf.contracts[local].round if local else pf.round
 
     def schedule(cid, actor, packet):
         key = (cid, actor)
         prefix = f'c{cid:03}' if cid else 'hq'
-        r = pf.contracts[cid].round if cid else pf.round
-        path = folder / f'pending-{r:02}-{prefix}-{actor}.json'
-        hit = _load_pending(path, packet)
-        if hit is not None:
-            cached[key] = hit
+        name = f'pending-{r:02}-{prefix}-{actor}'
+        hit = pf.pending.get(name)
+        if hit is not None and hit[0] == digest(packet):
+            cached[key] = hit[1]
             return
-        pending[key] = (path, packet)
+        pending[key] = (name, packet)
         model = meta['team_a_model' if actor[0] == 'A' else 'team_b_model']
         tasks[key] = partial(_request_decision, model, packet, ROLE if cid else HQ_ROLE, api_cfg)
 
     def checkpoint(key, result):
         # Only the collector writes the winning reply. A cancelled sibling
         # cannot replace it or recreate a deleted checkpoint.
-        path, packet = pending[key]
-        save_json(path, {**result, 'prompt_hash': digest(packet)})
+        name, packet = pending[key]
+        line = json.dumps([name, digest(packet), result], ensure_ascii=False, separators=(',', ':'))
+        journal.write((line + '\n').encode())
 
     for cid, actors in active.items():
         prev2, prev = pf.cutoffs[cid]
@@ -641,8 +711,14 @@ def _collect_shift(pf, active, folder, pool, meta, api_cfg, args, stop_event):
     if pf.with_hq and active:
         for s in 'AB':
             schedule(0, f'{s}0', pf.hq_view(s))
-    results, hedges = collect_hedged_tasks(pool, tasks, hedge_after=args.hedge_after, hedge_limit=args.hedge_limit,
-                                           stop_event=stop_event, on_result=checkpoint)
+    if not tasks:
+        return cached, 0
+    log_path = folder / f'pending-{r:02}-{local or "all"}.jsonl'
+    with log_path.open('ab', buffering=0) as journal:
+        if journal.tell():
+            journal.write(b'\n')  # isolate a possible torn final record on resume
+        results, hedges = collect_hedged_tasks(pool, tasks, hedge_after=args.hedge_after, hedge_limit=args.hedge_limit,
+                                               stop_event=stop_event, on_result=checkpoint)
     results.update(cached)
     return results, hedges
 

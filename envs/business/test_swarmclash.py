@@ -323,11 +323,13 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             return dict(self.reply, attempts=2, retry_usage=[{'prompt_tokens': 5}])
         with self.assertRaises(InterruptedError):
             self.run_mock(decide)
-        pending = sorted(self.path.glob('pending-02-*.json'))
-        self.assertEqual(len(pending), 3)
-        bad = portfolio.read_json(pending[0])
-        bad['prompt_hash'] = 'stale'
-        portfolio.save_json(pending[0], bad)
+        pending = next(self.path.glob('pending-02-*.jsonl'))
+        lines = pending.read_text().splitlines()
+        self.assertEqual(len(lines), 3)
+        bad = json.loads(lines[0])
+        bad[1] = 'stale'
+        lines[0] = json.dumps(bad)
+        pending.write_text('\n'.join(lines) + '\n["torn')
         calls.clear()
         result = self.run_mock(lambda prompt, **kw: calls.append(prompt['actor']) or self.reply)
         self.assertEqual(len(calls), 24 - 2)
@@ -337,6 +339,24 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.args.temperature = 0.8
         with self.assertRaisesRegex(ValueError, 'different configuration'):
             self.run_mock(lambda **kw: self.fail('mismatched config'))
+
+    def test_completed_resume_checks_trace_and_summary_but_verify_always_replays(self):
+        result = self.run_mock(lambda **kw: self.reply)
+        fail = lambda **kw: self.fail('no API calls expected')
+        with mock.patch.object(portfolio, '_apply_shift', wraps=portfolio._apply_shift) as apply:
+            self.assertEqual(self.run_mock(fail), result)
+            self.assertEqual(apply.call_count, 0)
+            portfolio.summarize_portfolio(self.path)
+            self.assertEqual(apply.call_count, 4)
+        summary = self.path / 'portfolio_summary.json'
+        portfolio.save_json(summary, {**result, 'decisions': -1})
+        self.assertEqual(self.run_mock(fail), result)
+        shift = self.path / 'shift-04.json'
+        changed = portfolio.read_json(shift)
+        changed['contracts']['1']['events'][-1]['cash']['A'] += 1
+        portfolio.save_json(shift, changed)
+        with self.assertRaisesRegex(ValueError, 'mismatch'):
+            self.run_mock(fail)
 
     def test_plan_guard_single_and_suite(self):
         self.args.dry_run = self.args.fast = True
@@ -399,7 +419,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         with self.assertRaises(InterruptedError):
             self.run_mock(interrupted)
         self.assertFalse((self.path / 'shift-01.json').exists())
-        self.assertEqual(len(list(self.path.glob('pending-02-c002-*.json'))), 8)
+        self.assertEqual(len((self.path / 'pending-02-2.jsonl').read_text().splitlines()), 8)
         resumed_calls = []
         def resume(prompt, **kw):
             resumed_calls.append((prompt['case'], prompt['shift']))
@@ -408,7 +428,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         result = self.run_mock(resume)
         self.assertFalse(any(c == 'procurement' and s.startswith(('1/', '2/')) for c, s in resumed_calls))
         self.assertEqual(result['decisions'], 64)
-        self.assertFalse(list(self.path.glob('pending-*.json')))
+        self.assertFalse(list(self.path.glob('pending-*')))
         # Serial execution is the reference for prompts and all ledger events.
         original = self.path
         self.path = original.with_name('serial')
