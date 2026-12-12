@@ -330,11 +330,19 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         bad[1] = 'stale'
         lines[0] = json.dumps(bad)
         pending.write_text('\n'.join(lines) + '\n["torn')
+        # Account for time spent on completed shifts before the interruption.
+        first = self.path / 'shift-01.json'
+        saved = portfolio.read_json(first)
+        saved['runtime'] = dict(elapsed_s=60.0, hedges=1)
+        portfolio.save_json(first, saved)
         calls.clear()
         result = self.run_mock(lambda prompt, **kw: calls.append(prompt['actor']) or self.reply)
         self.assertEqual(len(calls), 24 - 2)
         self.assertEqual(result['attempts'], 32 + 10)
         self.assertEqual(result['tokens']['prompt'], 32 * 10 + 10 * 5)
+        self.assertGreaterEqual(result['elapsed_s'], 60)
+        self.assertEqual(result['hedges'], 1)
+        self.assertEqual(result, portfolio.summarize_portfolio(self.path))
         self.assertEqual(result, self.run_mock(lambda **kw: self.fail('already complete')))
         self.args.temperature = 0.8
         with self.assertRaisesRegex(ValueError, 'different configuration'):
@@ -438,7 +446,11 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertEqual(result['contracts'], reference['contracts'])
         for r in range(1, 5):
             name = f'shift-{r:02}.json'
-            self.assertEqual(portfolio.read_json(original / name), portfolio.read_json(self.path / name))
+            parallel = portfolio.read_json(original / name)
+            serial = portfolio.read_json(self.path / name)
+            parallel.pop('runtime')
+            serial.pop('runtime')
+            self.assertEqual(parallel, serial)
         expected = sorted(packets)
         packets.clear()
         self.args.max_concurrency = 16
@@ -503,6 +515,39 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         with portfolio.ThreadPoolExecutor(max_workers=9) as pool:
             replies, count = portfolio.collect_hedged_tasks(pool, jobs, hedge_after=0.01, on_result=save)
         self.assertEqual((replies['slow'], count, saved), ('winner', 1, ['winner']))
+
+    def test_hedges_have_a_shared_limit_per_shift(self):
+        gate = threading.Event()
+        both_started = threading.Barrier(2)
+        calls = []
+
+        def stalled(cancel):
+            calls.append(cancel)
+            if len(calls) <= 2:
+                both_started.wait(timeout=2)
+                self.assertTrue(gate.wait(2))
+            else:
+                gate.set()
+            return 'done'
+
+        jobs = {i: lambda cancel: 'ok' for i in range(14)}
+        jobs.update(first=stalled, second=stalled)
+        with portfolio.ThreadPoolExecutor(max_workers=16) as pool:
+            replies, hedges = portfolio.collect_hedged_tasks(pool, jobs, hedge_after=0.01, hedge_limit=1)
+        self.assertEqual((len(replies), hedges, len(calls)), (16, 1, 3))
+
+    def test_latency_and_reasoning_metrics_survive_replay(self):
+        def reply(prompt, **kwargs):
+            ms = 10 if prompt['actor'].startswith('A') else 20
+            return dict(decision={'actions': []}, latency_ms=ms, first_delta_ms=3,
+                        usage=dict(completion_tokens=12, completion_tokens_details={'reasoning_tokens': 5}))
+        result = self.run_mock(reply)
+        self.assertEqual(result['timings']['A']['latency_ms']['p95'], 10)
+        self.assertEqual(result['timings']['B']['latency_ms']['p50'], 20)
+        self.assertEqual(result['timings']['B']['first_delta_ms']['n'], 16)
+        self.assertEqual(result['tokens']['reasoning'], 32 * 5)
+        self.assertEqual(result['tokens']['completion'], 32 * 12)
+        self.assertEqual(result, portfolio.summarize_portfolio(self.path))
 
 
 class TestOpenAIAPIClient(unittest.TestCase):

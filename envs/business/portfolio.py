@@ -272,6 +272,8 @@ class PortfolioLedger:
         self.quiet = set()
         self.usage = Counter()
         self.timings = defaultdict(lambda: defaultdict(list))
+        self.elapsed_s = None
+        self.hedges = None
         self.corp_treasury = {'A': int(treasury_per_contract) * self.k, 'B': int(treasury_per_contract) * self.k} if (coupled and treasury_per_contract) else None
         self.contracts = {
             sp['contract_id']: Ledger(
@@ -485,6 +487,14 @@ def replay_portfolio(folder: Path, *, complete: bool = True) -> PortfolioLedger:
         if not sp.is_file():
             raise ValueError(f'Missing shift {r}')
         sr = read_json(sp)
+        # Timings are observations, not ledger inputs. Older traces have none.
+        runtime = sr.pop('runtime', None)
+        if runtime is not None:
+            elapsed, hedges = runtime['elapsed_s'], runtime['hedges']
+            if (not math.isfinite(elapsed) or elapsed < (pf.elapsed_s or 0)
+                    or type(hedges) is not int or hedges < (pf.hedges or 0)):
+                raise ValueError(f'Invalid cumulative timing at shift {r}')
+            pf.elapsed_s, pf.hedges = elapsed, hedges
         pf.phase(r)
         active = _active_desks(pf, meta)
         decisions = {}
@@ -603,7 +613,9 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
             prior = {}
         if not isinstance(prior, dict):
             prior = {}
-        return _store_summary(folder, config_hash, pf, stamp, prior.get('elapsed_s'), prior.get('hedges'))
+        return _store_summary(folder, config_hash, pf, stamp,
+                              pf.elapsed_s if pf.elapsed_s is not None else prior.get('elapsed_s'),
+                              pf.hedges if pf.hedges is not None else prior.get('hedges'))
 
     api_key = resolve_api_key(args)
     base_url = args.base_url or os.environ.get('OPENAI_BASE_URL') or DEFAULT_BASE_URL
@@ -619,12 +631,19 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
     )
 
     pf.pending = _load_pending(folder)
-    t0, total_hedges = time.monotonic(), 0
+    # Resume from the last committed shift, without counting downtime as execution.
+    t0 = time.monotonic() - (pf.elapsed_s or 0)
+    total_hedges = pf.hedges or 0
+
+    def commit_shift(record):
+        record['runtime'] = dict(elapsed_s=round(time.monotonic() - t0, 6), hedges=total_hedges)
+        _save_shift(folder, record)
+
     capacity = args.max_concurrency or auto_max_concurrency()
     workers = min(capacity, meta['total_agents'] + (args.hedge_limit if args.hedge_after else 0), 512)
     with (nullcontext(decision_pool) if decision_pool else ThreadPoolExecutor(max_workers=workers)) as pool:
         if not pf.coupled and not pf.with_hq and pf.k > 1 and not args.hedge_after and workers > 1:
-            _run_independent(pf, folder, pool, meta, api_cfg, args, stop_event)
+            _run_independent(pf, folder, pool, meta, api_cfg, args, stop_event, commit_shift)
         else:
             for r in range(pf.round + 1, pf.rounds + 1):
                 if stop_event is not None and stop_event.is_set():
@@ -633,11 +652,11 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
                 active = _active_desks(pf, meta)
                 done_map, hedges = _collect_shift(pf, active, folder, pool, meta, api_cfg, args, stop_event)
                 total_hedges += hedges
-                _save_shift(folder, _apply_shift(pf, meta, active, done_map))
+                commit_shift(_apply_shift(pf, meta, active, done_map))
 
     stamp = _trace_stamp(folder)
     verified = replay_portfolio(folder, complete=True)
-    return _store_summary(folder, config_hash, verified, stamp, time.monotonic() - t0, total_hedges)
+    return _store_summary(folder, config_hash, verified, stamp)
 
 
 def _save_shift(folder, record):
@@ -648,7 +667,7 @@ def _save_shift(folder, record):
             path.unlink(missing_ok=True)
 
 
-def _run_independent(pf, folder, pool, meta, api_cfg, args, stop_event):
+def _run_independent(pf, folder, pool, meta, api_cfg, args, stop_event, commit_shift):
     """Isolated contracts need only their own previous shift, not a portfolio barrier.
 
     One coordinator owns each ledger. The last one to reach a shift commits
@@ -670,7 +689,7 @@ def _run_independent(pf, folder, pool, meta, api_cfg, args, stop_event):
                 if len(completed[r]) == pf.k:
                     entries = completed.pop(r)
                     records = {str(i): entries[str(i)] for i in pf.contracts}
-                    _save_shift(folder, dict(round=r, contracts=records, hq_decisions={}))
+                    commit_shift(dict(round=r, contracts=records, hq_decisions={}))
 
     with ThreadPoolExecutor(max_workers=min(pf.k, 32)) as coordinators:
         tasks = {cid: partial(advance, cid) for cid in pf.contracts}
@@ -739,6 +758,10 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
     meta, pf = read_json(folder / 'meta.json'), verified_pf or replay_portfolio(folder, complete=True)
     if pf.round != pf.rounds:
         raise ValueError('Cannot verify a partial portfolio')
+    if elapsed_s is None:
+        elapsed_s = pf.elapsed_s
+    if total_hedges is None:
+        total_hedges = pf.hedges
     stats = pf.usage
 
     rows = []
@@ -783,7 +806,7 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
                     reasoning=stats['reasoning'],
                     cache_hit_rate=round(stats['cached'] / max(1, stats['prompt']), 4),
                     truncated=stats['truncated'], cost_usd=round(stats['cost'], 4)),
-        elapsed_s=round(elapsed_s, 1) if elapsed_s is not None else None, hedges=total_hedges,
+        elapsed_s=round(elapsed_s, 3) if elapsed_s is not None else None, hedges=total_hedges,
         all_contracts=agg(rows), clean_contracts=agg([r for r in rows if not r['patient_zero']]), contracts=rows,
     )
 
@@ -872,7 +895,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                 fatal.append(exc)
                 error = str(exc)
                 break
-            except (ValueError, InterruptedError) as exc:
+            except (ValueError, InterruptedError, TimeoutError) as exc:
                 # Invalid config/trace or exhausted response retries: another
                 # full job attempt cannot repair these.
                 error = str(exc)
