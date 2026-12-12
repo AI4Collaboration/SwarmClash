@@ -14,11 +14,15 @@
 export OPENAI_BASE_URL="https://openrouter.ai/api/v1"
 export OPENAI_API_KEY="your-api-key"
 
-python3 -B envs/business/portfolio.py runs/demo --k 1 --case sales --domain tech --model your/model-id
-python3 -B envs/business/portfolio.py runs/suite --suite full --models anthropic/claude-opus-5.5 z-ai/glm-5.3
+python3 -B envs/business/portfolio.py runs/demo --k 1 --case sales --domain tech --model your/model-id --max-decisions 96
+python3 -B envs/business/portfolio.py runs/suite --suite full --models anthropic/claude-opus-5.5 z-ai/glm-5.3 --dry-run
 python3 -B envs/business/portfolio.py runs/demo --verify          # offline deterministic replay
 python3 -B -m unittest discover -s envs/business -v              # offline unit tests
 ```
+
+`--dry-run` previews a single run or suite without making requests. `--max-decisions` checks the full plan (agents × shifts) before starting, not the final bill. The runner skips desks with no credits and resumes matching checkpoints. Retries can cost extra; duplicate requests for slow responses are off unless you set `--hedge-after` in seconds.
+
+Use `--rounds` to set an explicit shift limit (default 12, or 24 for `--fast` and suites). Start a new folder after changing the prompt or generation settings. `--verify` replays saved decisions and checks ledger events offline.
 
 ## Findings
 
