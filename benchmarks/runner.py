@@ -17,7 +17,7 @@ import timeit
 from unittest.mock import patch
 
 
-def trial(runner, api, k, workload):
+def trial(runner, api, k, m, workload):
     requests, delayed = [], set()
     pause = threading.Event()
 
@@ -28,7 +28,7 @@ def trial(runner, api, k, workload):
         key = (packet['project'], actor, shift)
         requests.append(hashlib.sha256(body).hexdigest())
         # Different isolated contracts experience the slow response in each shift.
-        if workload == 'isolated' and actor == 'A1' and packet['project'] == projects[shift - 1]:
+        if workload == 'isolated' and actor == 'A1' and packet['project'] == projects[(shift - 1) % k]:
             pause.wait(0.1)
         if workload == 'hedge' and actor == 'B4' and packet['project'] == projects[0] and key not in delayed:
             delayed.add(key)
@@ -36,23 +36,25 @@ def trial(runner, api, k, workload):
             while not cancel.is_set() and time.monotonic() < end:
                 pause.wait(0.002)
         actions = []
-        if actor[1] == '1':
+        if actor[1:] == '1':
             note = f'Confirm approval for {packet["preferred_term"]} at shift {shift}.'
             actions.append(dict(action='message', to='team', note=note))
-        if actor[1] == '2' and shift == 1:
+        if actor[1:] == '2' and shift == 1:
             actions.append(dict(action='book', term=packet['preferred_term']))
-        if actor[1] == '4' and shift % 2 == 0:
+        if actor[1:] == '4' and shift % 2 == 0:
             actions.append(dict(action='forward', to='team', refs=[1, 2]))
         return json.dumps(dict(actions=actions)), {}, 'stop', None
 
     with tempfile.TemporaryDirectory() as folder, patch.object(api, '_post', transport):
         path = Path(folder)
-        rounds = 24 if workload == 'coupled' else 8
-        argv = [folder, '--k', str(k), '--rounds', str(rounds), '--model', 'offline',
-                '--api-key', 'offline', '--max-concurrency', str(8 * k)]
-        if workload == 'isolated':
+        rounds = 12 if workload == 'scale' else 4
+        argv = [folder, '--k', str(k), '--m', str(m), '--rounds', str(rounds), '--model', 'offline',
+                '--api-key', 'offline', '--max-concurrency', str(2 * k * m)]
+        if workload == 'scale':
+            argv.extend(['--isolated', '--domain', 'tech', '--case', 'sales'])
+        elif workload == 'isolated':
             argv.append('--isolated')
-        if workload == 'hedge':
+        elif workload == 'hedge':
             argv.extend(['--hedge-after', '0.03'])
         args = runner.build_parser().parse_args(argv)
         specs = runner._run_config(args)['contracts']
@@ -84,25 +86,28 @@ def main():
     import api
     import portfolio
 
-    for k, workload in [(1, 'coupled'), (4, 'coupled'), (16, 'coupled'), (8, 'isolated'), (8, 'hedge')]:
-        samples = [trial(portfolio, api, k, workload) for _ in range(args.repeat)]
+    sizes = getattr(portfolio, 'TEAM_SIZES', (2, 4, 8, 16))
+    workloads = [(1, m, 'scale') for m in sizes] + [(4, 4, 'isolated'), (4, 4, 'hedge')]
+    for k, m, workload in workloads:
+        samples = [trial(portfolio, api, k, m, workload) for _ in range(args.repeat)]
         cold, warm, calls, prompts, events = zip(*samples, strict=True)
         assert len(set(events)) == 1
-        print(json.dumps(dict(workload=workload, agents=8*k, cold_ms=round(statistics.median(cold), 3),
+        print(json.dumps(dict(workload=workload, contracts=k, desks_per_side=m, agents=2*k*m,
+                              cold_ms=round(statistics.median(cold), 3),
                               resume_ms=round(statistics.median(warm), 3), requests=calls,
                               prompt_hash=sorted(set(prompts)), event_hash=events[0])), flush=True)
 
-    # Separate microbenchmark: 128 desks in *one* contract with private receipts.
-    ledger = portfolio.Ledger('sales', domain='tech', shared_team_inbox=True, n=64, rounds=24)
+    # Separate microbenchmark: six private receipts per desk.
+    ledger = portfolio.Ledger('sales', domain='tech', shared_team_inbox=True, n=max(sizes))
     ledger.phase(1)
-    for i in range(768):
-        ledger.record('desk', 'declined', [ledger.actors[i % 128]], reason='test fixture')
+    for actor in ledger.actors * 6:
+        ledger.record('desk', 'declined', [actor], reason='test fixture')
 
     def lookup():
         return [ledger.visible_events(a) for a in ledger.actors]
 
     samples = timeit.repeat(lookup, repeat=args.repeat, number=10)
-    print(json.dumps(dict(workload='inbox lookup only', agents=128, ms=round(statistics.median(samples)*100, 4),
+    print(json.dumps(dict(workload='inbox lookup only', agents=len(ledger.actors), ms=round(statistics.median(samples)*100, 4),
                           delivered=sum(map(len, lookup())))))
 
 
