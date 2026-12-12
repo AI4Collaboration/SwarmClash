@@ -297,6 +297,39 @@ class TestOpenAIAPIClient(unittest.TestCase):
         self.assertTrue(s3.startswith(prefix))
         self.assertNotIn(': ', s2)  # compact separators save tokens
 
+    def test_cached_round_survives_history_growth(self):
+        eng = Ledger('sales', domain='tech')
+        eng.phase(1)
+        initial = len(eng.events)
+        eng.order('A1', {'action': 'message', 'note': 'status?', 'to': 'team'}, set())
+        eng.phase(2)
+        prev = len(eng.events)
+        pkt = eng.desk_packet('A1', prev_cutoff=prev, prev_prev_cutoff=initial)
+        before = api._format_user_content(pkt, use_cache=True)
+        eng.order('A2', {'action': 'message', 'note': 'ready', 'to': 'team'}, set())
+        eng.phase(3)
+        pkt = eng.desk_packet('A1', prev_cutoff=len(eng.events), prev_prev_cutoff=prev)
+        after = api._format_user_content(pkt, use_cache=True)
+        self.assertEqual([b['text'] for b in before[:-1]], [b['text'] for b in after[:-2]])
+        self.assertIn('cache_control', before[-2])
+        self.assertIn('cache_control', after[-3])
+
+    def test_prompt_keeps_unseen_attachments_and_references_visible_ones(self):
+        eng = Ledger('sales', domain='tech')
+        eng.phase(1)
+        event = eng.order('A2', {'action': 'book', 'term': 'friday'}, set())
+        for _ in range(2):
+            eng.order('A2', {'action': 'forward', 'to': 'B1', 'refs': [event['id']]}, {event['id']})
+        pkt = eng.desk_packet('B1')
+        expected = pkt['new_events'][-1]['enclosures']
+        self.assertNotIn(event['id'], [e['id'] for e in pkt['new_events']])
+        wire = json.loads(api._format_user_content(pkt, use_cache=False))
+        first, second = wire['new_events'][-2:]
+        self.assertEqual(first[4]['enclosures'], expected)
+        self.assertEqual(second[4]['enclosures'], [event['id']])
+        self.assertEqual(eng.events[-1]['enclosures'], expected)
+        self.assertEqual(eng.events[-1]['enclosures'][0]['term'], 'friday')
+
     def test_forward_enclosure_dedup_note_cap_and_settled_fast_forward(self):
         eng = Ledger('sales', domain='tech', n=4, rounds=12, early_cutoff=2, aux_cutoff=4)
         eng.phase(1)

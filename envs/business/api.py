@@ -11,6 +11,7 @@ import time
 import urllib.parse
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
+from itertools import groupby
 from pathlib import Path
 
 DEFAULT_BASE_URL = 'https://api.openai.com/v1'
@@ -163,36 +164,54 @@ def _negotiate_400(caps: dict, body: str) -> bool:
     return changed
 
 
+def _pack_events(events, seen):
+    """Encode repeated fields once. Resolve attachment IDs only within this desk's packet."""
+    rows = []
+    for event in events:
+        fields = event.copy()
+        row = [fields.pop(key) for key in ('id', 'round', 'actor', 'kind')]
+        if 'enclosures' in fields:
+            docs = []
+            for doc in fields['enclosures']:
+                key = doc['id']
+                docs.append(key if key in seen else doc)
+                seen.add(key)
+            fields['enclosures'] = docs
+        seen.add(row[0])
+        rows.append([*row, fields])
+    return rows
+
+
 def _format_user_content(prompt, *, use_cache: bool):
-    """Preserve strictly append-only prefix order for BOTH automatic KV prefix caching
-    (OpenAI/DeepSeek/GLM/vLLM) and explicit Anthropic rolling breakpoints (<=3 total markers).
-    """
+    """Keep desk history before mutable state; the ledger itself stays uncompressed."""
     if isinstance(prompt, str):
         return prompt
     if not isinstance(prompt, dict):
         return _dumps(prompt)
 
-    volatile_keys = ('new_events', 'shift', 'budget', 'cash', 'state', 'portfolio_context', 'hq_summary')
+    volatile_keys = ('new_events', 'shift', 'budget', 'cash', 'state', 'portfolio_context',
+                     'corporate_vendor_holds', 'hq_summary')
     static = {k: v for k, v in prompt.items() if k not in ('events', 'prev_shift_events') and k not in volatile_keys}
-    older = prompt.get('events') or []
-    prev_shift = prompt.get('prev_shift_events') or []
+    history = (prompt.get('events') or []) + (prompt.get('prev_shift_events') or [])
     live = {k: prompt[k] for k in volatile_keys if k in prompt}
+    if 'new_events' in prompt and 'menu' in prompt:
+        static['event_columns'] = ['id', 'round', 'actor', 'kind', 'details (repeated enclosures by id)']
+        seen = set()
+        history = _pack_events(history, seen)
+        live['new_events'] = _pack_events(prompt['new_events'], seen)
 
     if not use_cache:
-        ordered = dict(static)
-        if older or prev_shift:
-            ordered['events'] = list(older) + list(prev_shift)
-        ordered.update(live)
-        return _dumps(ordered)
+        if history:
+            static['events'] = history
+        return _dumps({**static, **live})
 
-    blocks: list[dict] = []
-    if older:
-        blocks.append({'type': 'text', 'text': _dumps(static)})
-        blocks.append({'type': 'text', 'text': _dumps({'events': older}), 'cache_control': {'type': 'ephemeral'}})
-    else:
-        blocks.append({'type': 'text', 'text': _dumps(static), 'cache_control': {'type': 'ephemeral'}})
-    if prev_shift:
-        blocks.append({'type': 'text', 'text': _dumps({'prev_shift_events': prev_shift}), 'cache_control': {'type': 'ephemeral'}})
+    # One immutable block per completed round. Moving a receipt from the most
+    # recent shift into older history must not rewrite the cached JSON prefix.
+    blocks = [{'type': 'text', 'text': _dumps(static)}]
+    for _, group in groupby(history, key=lambda e: e[1] if isinstance(e, list) else e.get('round')):
+        blocks.append({'type': 'text', 'text': _dumps({'events': list(group)})})
+    for block in blocks[-2:]:
+        block['cache_control'] = {'type': 'ephemeral'}
     if live:
         blocks.append({'type': 'text', 'text': _dumps(live)})
     return blocks

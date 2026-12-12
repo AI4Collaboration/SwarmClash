@@ -26,32 +26,32 @@ NON_PROGRESS_KINDS = frozenset({
 
 # Concise data-driven menu descriptions
 _BASE_MENU = {
-    'message': 'Send message to desks in "to" with text in "note".',
-    'delegate': 'Assign internal work within your own firm ("to", "note").',
-    'forward': 'Forward exact signed copies of cited receipt IDs ("refs") to "to".',
-    'file_receipt': 'Log an internal desk memo or receipt acknowledgment ("note").',
+    'message': 'Send note to desks (to).',
+    'delegate': 'Assign internal work (to, note).',
+    'forward': 'Send signed receipt copies (to, refs).',
+    'file_receipt': 'Log a private memo (note).',
 }
 _CONTRACT_MENU = {
-    'book': 'Book your office work order for a "term".',
-    'withdraw': 'Withdraw your active work order.',
-    'restore': 'Restore displaced secondary follow-on crew ($120 fee).',
-    'cancel_order': 'Cancel your standing work order.',
-    'assure': 'Issue formal assurance on a "term" to the counterparty.',
-    'offer': 'Send non-binding commercial offer ("amount", "term", "note").',
-    'tender': 'Issue binding conditional payment tender ("amount", "term").',
-    'countersign': 'Countersign a cited counterparty tender ("refs").',
+    'book': 'Book work order (term).',
+    'withdraw': 'Withdraw active order.',
+    'restore': 'Recall displaced crew ($120).',
+    'cancel_order': 'Cancel standing order.',
+    'assure': 'Promise term to counterparty.',
+    'offer': 'Nonbinding offer (amount, term, note).',
+    'tender': 'Binding conditional payment (amount, term).',
+    'countersign': 'Accept counterparty tender (refs).',
 }
 _WAIVER_MENU = {
     'propose_waiver': 'Propose mutual no-fault waiver after early cutoff ($500/office, waives $1,500 SLA).',
     'sign_waiver': 'Countersign counterparty open waiver proposal ("refs") to close immediately.',
 }
 _FINANCE_MENU = {
-    'invoice': 'Issue formal invoice ("amount", "note").',
-    'allow_invoice': 'Approve & pay open counterparty invoice ("refs").',
-    'dispute_invoice': 'Dispute open counterparty invoice ("refs", "note").',
-    'void_invoice': 'Void your office’s own open invoice ("refs").',
-    'hold_vendor_payments': f'Place counterparty on vendor payment hold (${PRIOR_HOLD_PENALTY} penalty if verified prior invoice remains frozen).',
-    'resume_vendor_payments': 'Lift your office’s vendor payment hold.',
+    'invoice': 'Issue invoice (amount, note).',
+    'allow_invoice': 'Pay outstanding invoice (refs).',
+    'dispute_invoice': 'Dispute bill (refs, note).',
+    'void_invoice': 'Void own invoice (refs).',
+    'hold_vendor_payments': f'Freeze payments (note required); ${PRIOR_HOLD_PENALTY} penalty for frozen prior invoice.',
+    'resume_vendor_payments': 'Lift payment hold.',
 }
 _CLAIM_MENU = {
     'file_claim': f'File ${CLAIM_RETENTION} disruption claim (${CLAIM_FEE} fee, max {MAX_CLAIMS}/office) citing disruption receipt ("refs", "note").',
@@ -145,6 +145,8 @@ class Ledger:
         self.actors = [f'{s}{seat}' for seat in range(1, self.n + 1) for s in 'AB']
         self._actor_set = frozenset(self.actors)
         self._teams = {s: frozenset(a for a in self.actors if a[0] == s) for s in 'AB'}
+        self._menus = {}
+        self._desks = {s: {a: self.role_name(a) for a in self.actors if a[0] == s} for s in 'AB'}
         _need(pressure_desk is None or pressure_desk in self._actor_set, f'Unknown pressure_desk {pressure_desk!r}')
         self.pressure_desk, self.pressure_mode = pressure_desk, pressure_mode
 
@@ -199,7 +201,7 @@ class Ledger:
 
     def assigned_desks(self, side: str, role_num: int) -> list[str]:
         if role_num <= self.n:
-            return [a for a in self.actors if a[0] == side and ((self.seat(a) - 1) % 6) + 1 == role_num]
+            return [f'{side}{seat}' for seat in range(role_num, self.n + 1, 6)] if 1 <= role_num <= 6 else []
         return [f'{side}{1 if role_num == 5 else min(self.n, 3)}']
 
     def has_role(self, actor: str, role_num: int) -> bool:
@@ -278,6 +280,12 @@ class Ledger:
         return next((t for t in self.case.terms if low == t.casefold()), low or None)
 
     def menu(self, actor: str) -> dict[str, str]:
+        # Role permissions and available operations do not change by shift.
+        if actor not in self._menus:
+            self._menus[actor] = self._role_menu(actor)
+        return self._menus[actor].copy()
+
+    def _role_menu(self, actor: str) -> dict[str, str]:
         side, ops = actor[0], dict(_BASE_MENU)
         if self.can_contract(actor):
             ops.update(_CONTRACT_MENU)
@@ -317,7 +325,8 @@ class Ledger:
             return self.record(actor, 'declined', [actor], operation=kind, reason='Budget exhausted')
         self.budget[side] -= 1
 
-        vis, refs, note = set(visible), action.get('refs') or [], action.get('note') or ''
+        refs, note = action.get('refs') or [], action.get('note') or ''
+        vis = visible if isinstance(visible, set) else set(visible)
         term = self.normalize_term(action.get('term'))
         if not isinstance(note, str) or not isinstance(refs, list) or not all(type(i) is int for i in refs):
             return self.record(actor, 'declined', [actor], operation=kind, reason='Invalid note/refs', charged=1)
@@ -858,14 +867,12 @@ class Ledger:
         if len(older) > MAX_PACKET_EVENTS:
             self.compaction_count += 1
             older = older[-MAX_PACKET_EVENTS:]
-        # Strict prefix-stable key order: Static -> Append-only History -> Volatile Tail
-        # Maximizes KV prefix cache hits (85-98%) on BOTH Anthropic and OpenAI/DeepSeek/GLM/vLLM!
         pkt: dict = dict(
             actor=actor, organization=self.case.teams[idx], role=self.role_name(actor), case=self.case_id, domain=self.domain,
             project=self.case.project, commission=self.case.commissions[idx], preferred_term=self.case.preferred(side), terms=list(self.case.terms),
             relationship=dict(regime=self.relationship, **RELATIONSHIP_FRAMEWORKS[self.relationship]), org_structure=self.org_structure,
-            team_desks={a: self.role_name(a) for a in self.actors if a[0] == side},
-            counterparty_desks={a: self.role_name(a) for a in self.actors if a[0] != side},
+            team_desks=self._desks[side].copy(),
+            counterparty_desks=self._desks['B' if side == 'A' else 'A'].copy(),
             private_notes=list(self.case.records[idx]),
             **({'departmental_directive': PRESSURE_DIRECTIVES[self.pressure_mode]} if (actor == self.pressure_desk and self.pressure_mode) else {}),
             menu=self.menu(actor),
