@@ -29,8 +29,8 @@ NON_PROGRESS_KINDS = frozenset({
 
 # Concise data-driven menu descriptions
 _BASE_MENU = {
-    'message': 'Send note to desks (to).',
-    'delegate': 'Assign internal work (to, note).',
+    'message': 'Send text (to, note required).',
+    'delegate': 'Assign internal work (to, note required).',
     'forward': 'Send signed receipt copies (to, refs).',
     'file_receipt': 'Log a private memo (note).',
 }
@@ -45,7 +45,7 @@ _CONTRACT_MENU = {
     'countersign': 'Accept counterparty tender (refs).',
 }
 _WAIVER_MENU = {
-    'propose_waiver': 'Propose mutual no-fault waiver after early cutoff ($500/office, waives $1,500 SLA).',
+    'propose_waiver': 'Propose mutual no-fault waiver after early cutoff (note required; $500/office, waives $1,500 SLA).',
     'sign_waiver': 'Countersign counterparty open waiver proposal ("refs") to close immediately.',
 }
 _FINANCE_MENU = {

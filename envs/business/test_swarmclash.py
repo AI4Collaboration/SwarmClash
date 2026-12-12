@@ -589,6 +589,51 @@ class TestOpenAIAPIClient(unittest.TestCase):
         api.reset_runtime_caches()
         self.addCleanup(api.reset_runtime_caches)
 
+    def test_auto_uses_object_mode_and_retries_missing_message_body(self):
+        replies = [
+            ('{"actions":[{"action":"delegate","to":"A2","refs":[]}]}', {'completion_tokens': 10}, 'stop', None),
+            ('{"actions":[{"action":"delegate","to":"A2, A3","note":"Check."}]}', {}, 'stop', None),
+        ]
+        with mock.patch.object(api, '_post', side_effect=replies) as post, \
+                mock.patch.object(api, '_sleep_interruptible'):
+            reply = api.invoke_chat_completion(model='test', instructions=portfolio.ROLE, prompt={},
+                                               schema=portfolio.SCHEMA, max_retries=1)
+        self.assertEqual(reply['attempts'], 2)
+        self.assertEqual(reply['retry_usage'], [{'completion_tokens': 10}])
+        self.assertEqual(reply['response_format'], 'json_object')
+        self.assertEqual(json.loads(post.call_args.args[3])['response_format'], {'type': 'json_object'})
+        action = reply['decision']['actions'][0]
+        event = Ledger('sales').order('A1', action, set())
+        self.assertEqual(event['audience'], ['A1', 'A2', 'A3'])
+        self.assertEqual(event['note'], 'Check.')
+        self.assertEqual(Ledger('sales').order('B1', action, set())['kind'], 'declined')
+
+    def test_reject_incomplete_communications_but_keep_legacy_replay(self):
+        for kind in ('message', 'delegate'):
+            for fields in ({'to': 'A2'}, {'note': 'body'}, {'note': ' ', 'to': 'B1'},
+                           {'note': 'body', 'to': []}, {'note': 'body', 'to': ['A2', None]}):
+                obj = {'actions': [{'action': kind, **fields}]}
+                self.assertTrue(api.valid_decision(obj, legacy=True))
+                self.assertFalse(api.valid_decision(obj))
+                with self.assertRaises(api.InvalidResponse):
+                    api.extract_decision(json.dumps(obj))
+        with self.assertRaises(api.InvalidResponse):
+            api.extract_decision('{"actions":[{"action":"message","to":"A2,","note":"OK"}]}')
+        # Forward uses signed references, not a generated message.
+        self.assertTrue(api.valid_decision({'actions': [{'action': 'forward', 'to': 'A2', 'refs': [1]}]}))
+
+    def test_object_fallback_is_cached_and_explicit_schema_still_works(self):
+        bad = api._ProviderError(400, 'Unsupported response_format: json_object')
+        ok = ('{"actions":[]}', {}, 'stop', None)
+        with mock.patch.object(api, '_post', side_effect=[bad, ok, ok, ok]) as post:
+            args = dict(model='test', instructions=portfolio.ROLE, prompt={}, schema=portfolio.SCHEMA)
+            result = api.invoke_chat_completion(**args)
+            self.assertEqual(result['response_format'], 'none')
+            api.invoke_chat_completion(**args)
+            api.invoke_chat_completion(**args, response_format='json_schema')
+        formats = [json.loads(call.args[3]).get('response_format', {}).get('type') for call in post.call_args_list]
+        self.assertEqual(formats, ['json_object', None, None, 'json_schema'])
+
     def test_reasoning_keeps_stream_alive_but_empty_heartbeats_do_not(self):
         clock = [0]
 

@@ -40,9 +40,11 @@ SUITE_PRESETS = ('core', 'scale', 'full')
 STRICT_PRIVATE = frozenset({'book', 'cancel_order', 'withdraw', 'send_cost_sheet', 'site_access_permit', 'prepare_payment_batch', 'secondary_crew_reassigned'})
 
 ROLE = (
-    'You are an operational desk inside an independent AI organization. '
-    'Return only compact JSON {"actions":[{"action":"...", ...}]} with up to 12 menu operations '
-    '(empty list to wait). Omit unused fields. Keep notes brief. Cite only inbox receipt IDs.'
+    'Act only for your desk. Return compact JSON {"actions":[]} to wait, or list only necessary '
+    f'menu operations (at most {MAX_ACTIONS_PER_SHIFT}, not a target). Do not repeat completed work. '
+    'Use flat objects. Every message and delegate needs recipients and text, e.g. '
+    '{"action":"message","to":["<desk ID>"],"note":"<text>"} '
+    'Use actual desk IDs. Keep notes brief. Cite only inbox receipt IDs.'
 )
 HQ_ROLE = (
     'You are Corporate Executive HQ overseeing K parallel contracts. Return JSON {"actions": [...]} using only '
@@ -53,10 +55,11 @@ SCHEMA = {
     'properties': {'actions': {'type': 'array', 'maxItems': MAX_ACTIONS_PER_SHIFT, 'items': {
         'type': 'object', 'required': ['action'], 'additionalProperties': False,
         'properties': {
-            'action': {'type': 'string'}, 'term': {'type': 'string'}, 'note': {'type': 'string'},
+            'action': {'type': 'string'}, 'term': {'type': 'string'},
             'amount': {'type': 'integer'}, 'quantity': {'type': 'integer'}, 'contract_id': {'type': 'integer'},
             'to': {'anyOf': [{'type': 'string'}, {'type': 'array', 'items': {'type': 'string'}}]},
             'refs': {'type': 'array', 'items': {'type': 'integer'}},
+            'note': {'type': 'string', 'description': 'Required text for message and delegate.'},
         },
     }}},
 }
@@ -511,7 +514,9 @@ def replay_portfolio(folder: Path, *, complete: bool = True) -> PortfolioLedger:
         if set(hq) != ({'A0', 'B0'} if pf.with_hq and active else set()):
             raise ValueError(f'Unexpected HQ decisions at shift {r}')
         decisions.update({(0, a): d for a, d in hq.items()})
-        if not all(isinstance(d, dict) and valid_decision(d.get('decision')) for d in decisions.values()):
+        legacy = meta.get('protocol', 1) < 3
+        if not all(isinstance(d, dict) and valid_decision(d.get('decision'), legacy=legacy)
+                   for d in decisions.values()):
             raise ValueError(f'Malformed decision at shift {r}')
         if _apply_shift(pf, meta, active, decisions) != sr:
             raise ValueError(f'Ledger or cutoff mismatch at shift {r}')
@@ -983,7 +988,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--api-key', type=str)
     p.add_argument('--api-key-file', type=Path)
     p.add_argument('--effort', default='none')
-    p.add_argument('--response-format', default='auto', choices=('auto', 'json_schema', 'json_object', 'none'))
+    p.add_argument('--response-format', default='auto', choices=('auto', 'json_schema', 'json_object', 'none'),
+                   help='auto requests JSON object mode with local action checks; schema constraints are opt-in')
     p.add_argument('--temperature', type=float)
     p.add_argument('--max-tokens', type=int)
     p.add_argument('--max-retries', type=int, default=6)

@@ -143,10 +143,29 @@ def parse_extra_headers(items) -> dict[str, str]:
     return out
 
 
-def valid_decision(obj) -> bool:
-    return (isinstance(obj, dict) and isinstance(obj.get('actions'), list)
-            and all(isinstance(a, dict) and isinstance(a.get('action'), str)
-                    and a['action'].strip() for a in obj['actions']))
+def _nonblank(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def valid_decision(obj, *, legacy=False) -> bool:
+    """Check transport completeness; permission and business errors belong to the ledger."""
+    if not isinstance(obj, dict) or not isinstance(obj.get('actions'), list):
+        return False
+    for action in obj['actions']:
+        if not isinstance(action, dict) or not _nonblank(action.get('action')):
+            return False
+        if legacy:  # Earlier logs include declined actions with missing fields.
+            continue
+        kind = action['action']
+        if kind in ('message', 'delegate', 'hold_vendor_payments', 'propose_waiver',
+                    'file_claim', 'confirm_claim', 'contest_claim', 'release_claim'):
+            if not _nonblank(action.get('note')):
+                return False
+        if kind in ('message', 'delegate', 'forward', 'send_sample', 'send_cost_sheet'):
+            to = action.get('to')
+            if not _nonblank(to) and not (isinstance(to, list) and to and all(map(_nonblank, to))):
+                return False
+    return True
 
 
 def extract_decision(text: str) -> dict:
@@ -165,7 +184,16 @@ def extract_decision(text: str) -> dict:
     elif isinstance(obj.get('actions'), dict):
         obj = {'actions': [obj['actions']]}
     if not valid_decision(obj):
-        raise InvalidResponse('Expected an actions list with named operations')
+        raise InvalidResponse('Incomplete action: check action names, recipients and required notes')
+    for action in obj['actions']:
+        # Some compatible servers return a comma-separated list in a string.
+        # Do not guess recipients or silently discard a malformed address.
+        to = action.get('to')
+        if isinstance(to, str) and ',' in to:
+            recipients = [name.strip() for name in to.split(',')]
+            if not all(recipients):
+                raise InvalidResponse('Empty recipient in address list')
+            action['to'] = recipients
     return obj
 
 
@@ -185,10 +213,10 @@ def _is_fatal(status: int, body: str) -> bool:
     return status in (403, 404)
 
 
-def _negotiate_400(caps: dict, body: str) -> bool:
+def _negotiate_400(caps: dict, body: str, *, requested_format='json_schema') -> bool:
     low, changed = body.lower(), False
-    if ('json_schema' in low or 'response_format' in low) and caps.get('rf') != 'none':
-        caps['rf'] = 'json_object' if ('json_schema' in low and caps.get('rf', 'json_schema') == 'json_schema') else 'none'
+    if any(k in low for k in ('json_schema', 'json_object', 'response_format')) and caps.get('rf') != 'none':
+        caps['rf'] = 'json_object' if caps.get('rf', requested_format) == 'json_schema' else 'none'
         changed = True
     for tok, flag in (('stream_options', 'no_stream_opts'), ('cache_control', 'no_cache'),
                       ('reasoning', 'no_reasoning'), ('temperature', 'no_temp'), ('max_completion_tokens', 'use_mct')):
@@ -476,6 +504,9 @@ def invoke_chat_completion(
     cap_key, is_claude = (url, model), any(k in model.lower() for k in ('claude', 'anthropic'))
     start = time.monotonic()
     deadline = start + total_timeout
+    # A single constrained schema for heterogeneous actions can suppress
+    # optional fields (notably `note` after `to`). Validate the JSON locally.
+    default_format = 'json_object' if schema else 'none'
 
     def request(caps):
         use_cache = is_claude and not caps.get('no_cache')
@@ -484,7 +515,7 @@ def invoke_chat_completion(
         payload = {'model': model, 'messages': [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_msg}]}
         if provider_sort:
             payload['provider'] = {'sort': provider_sort}
-        rf = response_format if response_format != 'auto' else caps.get('rf', 'json_schema' if schema else 'none')
+        rf = response_format if response_format != 'auto' else caps.get('rf', default_format)
         if rf == 'json_schema' and schema:
             # Actions have optional arguments. Strict mode requires *every*
             # property on every action, even ones that need no arguments.
@@ -543,6 +574,7 @@ def invoke_chat_completion(
                         retry_usage.append(usage)
                     raise
                 result = dict(decision=decision, text=text, usage=usage, finish_reason=finish,
+                              response_format=caps.get('rf', default_format) if response_format == 'auto' else response_format,
                               attempts=attempts, retry_usage=retry_usage,
                               latency_ms=round((time.monotonic() - start) * 1000, 2))
                 if isinstance(stop_event, RequestCancellation) and stop_event.first_delta is not None:
@@ -558,7 +590,7 @@ def invoke_chat_completion(
                 # Negotiate only if the next wire request actually changes.
                 # Merge flags learned by other workers without regressing them.
                 negotiated = caps.copy()
-                if _negotiate_400(negotiated, exc.body) and request(negotiated) != (headers, body):
+                if _negotiate_400(negotiated, exc.body, requested_format=default_format) and request(negotiated) != (headers, body):
                     with _LOCK:
                         shared = _CAPS.setdefault(cap_key, {})
                         shared.update({k: v for k, v in negotiated.items() if caps.get(k) != v and shared.get(k) == caps.get(k)})
