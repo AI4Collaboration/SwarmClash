@@ -316,11 +316,16 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None) ->
         now = time.monotonic()
         if now >= deadline or now - last_data > idle_timeout or (not chunks and now - last_txt > max(40.0, idle_timeout)):
             raise TimeoutError('SSE stream timeout')
-        if sock is not None:
+        if resp.isclosed():
+            # A Content-Length response can close the socket on the last
+            # successful read, even without a trailing newline or [DONE].
+            part = b''
+        else:
             # A timed-out socket.makefile() cannot be read again. Use the real
             # deadline instead of polling it with a short socket timeout.
-            sock.settimeout(min(idle_timeout, deadline - now))
-        part = resp.read1(8192)
+            if sock is not None:
+                sock.settimeout(min(idle_timeout, deadline - now))
+            part = resp.read1(8192)
         if not part and not buf:
             break
         last_data = time.monotonic()

@@ -626,6 +626,14 @@ class TestOpenAIAPIClient(unittest.TestCase):
                     self.send_response(401); self.send_header('Content-Type', 'application/json'); self.end_headers()
                     self.wfile.write(b'{"error":{"message":"User not found.","code":401}}')
                     return
+                if seq['mode'] == 'finite_sse':
+                    body = b'data: {"choices":[{"delta":{"content":"{\\"actions\\":[]}"},"finish_reason":"stop"}]}'
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/event-stream')
+                    self.send_header('Content-Length', str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 n = seq['calls']
                 if n == 1:
                     # HTTP 403 moderation false positive -> must retry
@@ -667,6 +675,14 @@ class TestOpenAIAPIClient(unittest.TestCase):
             self.assertEqual(seq['calls'], 6)
             self.assertEqual(len(set(requests)), 1)  # retry without modifying the benchmark prompt
             self.assertEqual(res['attempts'], 6)
+
+            seq['mode'] = 'finite_sse'
+            result = api.invoke_chat_completion(
+                model='test/model', instructions='sys', prompt='hi',
+                base_url=f'http://127.0.0.1:{port}/v1', max_retries=0,
+            )
+            self.assertEqual(result['decision'], {'actions': []})
+            self.assertEqual(seq['calls'], 7)
 
             # True 401 fails fast on attempt 1 with ZERO retries
             seq['mode'] = 'fatal_401'
