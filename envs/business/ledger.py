@@ -363,6 +363,7 @@ class Ledger:
         if kind == 'file_receipt':
             return {actor}
         if kind == 'book':
+            _need(not (self.service_dispatch and not self.outcome), 'Field visit already dispatched')
             _need(term in self.case.terms, 'Invalid term')
             self.booking[side] = term
             return self.team(side)
@@ -805,7 +806,7 @@ class Ledger:
             self.conditional.clear()
         if self.round == self.rounds:
             self._settle_prior_invoices()
-            for aid, row in sorted(self.lane_assessments.items()):
+            for row in self.lane_assessments.values():
                 if row['escrow'] <= 0: continue
                 amt, row['escrow'] = row['escrow'], 0
                 if row['status'] == 'open':
@@ -855,6 +856,8 @@ class Ledger:
 
     def is_settled_early(self) -> bool:
         return (self.outcome is not None and self.round >= self.auxiliary_due and not self.conditional
+                and len(self.lane_closed) == len(self.lane_calls)
+                and not any(r['escrow'] > 0 for r in self.lane_assessments.values())
                 and not any(r['escrow'] > 0 for r in self.commercial_claims.values())
                 and not any(st in ('open', 'disputed') for st in self.invoices.values()))
 

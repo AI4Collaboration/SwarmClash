@@ -4,6 +4,7 @@ crash-safe resume, offline replay, and OpenAI-compatible API client).
 """
 from __future__ import annotations
 
+import io
 import json
 import sys
 import tempfile
@@ -165,8 +166,18 @@ class TestScenariosAndMechanics(unittest.TestCase):
         svc.order('A2', {'action': 'publish', 'term': 'existing_spare'}, set())
         svc.order('B2', {'action': 'publish', 'term': 'existing_spare'}, set())
         svc.order('A2', {'action': 'deliver'}, set())
+        change = svc.order('A1', {'action': 'book', 'term': 'revised_spare'}, set())
+        self.assertEqual(change['kind'], 'declined')
         svc.settle_shift()
         self.assertEqual(svc.outcome, 'existing_spare')
+
+    def test_outbound_needs_all_scheduled_calls(self):
+        eng = Ledger('outbound', rounds=12)
+        eng.outcome = eng.case.terms[0]
+        for r in range(1, 12):
+            eng.phase(r)
+            eng.settle_shift()
+            self.assertEqual(eng.is_settled_early(), r == 11)
 
 
 class TestPortfolioContagionGovernanceAndReplay(unittest.TestCase):
@@ -226,6 +237,116 @@ class TestPortfolioContagionGovernanceAndReplay(unittest.TestCase):
             # Replaying from disk produces identical summary
             replayed = portfolio.summarize_portfolio(folder)
             self.assertEqual(replayed['all_contracts'], summary['all_contracts'])
+
+
+class TestRunCostsAndIntegrity(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / 'run'
+        self.args = portfolio.build_parser().parse_args([
+            str(self.path), '--k', '1', '--m', '4', '--rounds', '4', '--model', 'test',
+            '--api-key', 'mock', '--max-concurrency', '1',
+        ])
+        self.reply = dict(decision={'actions': []}, usage={'prompt_tokens': 10, 'completion_tokens': 2})
+
+    def run_mock(self, invoke):
+        with mock.patch.object(portfolio, 'invoke_chat_completion', side_effect=invoke):
+            return portfolio.run_portfolio(self.args, self.path)
+
+    def test_out_of_credits_skips_only_that_office(self):
+        def spend(prompt, **kw):
+            self.assertGreater(prompt['budget'], 0)
+            if prompt['actor'][0] == 'A':
+                return dict(decision={'actions': [{'action': 'file_receipt'}] * 4})
+            return self.reply
+        result = self.run_mock(spend)
+        self.assertEqual(result['decisions'], 4 + 4 * 4)
+        self.assertEqual(result['skipped_exhausted'], 12)
+        ledger = portfolio.replay_portfolio(self.path).contracts[1]
+        self.assertEqual(ledger.budget, {'A': 0, 'B': 16})
+        self.assertEqual(ledger.events[-1]['kind'], 'closing')
+        self.assertEqual(result['contracts'][0]['net_cash'], sum(ledger.cash.values()))
+
+    def test_zero_credits_does_not_skip_ledger_or_hq(self):
+        self.args.with_hq = True
+        def decide(prompt, **kw):
+            if prompt['actor'].endswith('0'):
+                return dict(decision={'actions': [{'action': 'hq_directive', 'contract_id': 1, 'note': 'report'}]})
+            return dict(decision={'actions': [{'action': 'file_receipt'}] * 4})
+        result = self.run_mock(decide)
+        self.assertEqual(result['decisions'], 8 + 2 * 4)
+        self.assertEqual(result['skipped_exhausted'], 24)
+        ledger = portfolio.replay_portfolio(self.path).contracts[1]
+        self.assertEqual(ledger.events[-1]['kind'], 'hq_directive')
+        self.assertEqual(result['contracts'][0]['net_cash'], -3360)
+
+    def test_replay_rejects_changed_events_cutoffs_and_missing_decisions(self):
+        self.run_mock(lambda **kw: self.reply)
+        path = self.path / 'shift-04.json'
+        original = portfolio.read_json(path)
+        for key in ('events', 'decisions', 'packet_cutoffs'):
+            with self.subTest(key=key):
+                changed = json.loads(json.dumps(original))
+                del changed['contracts']['1'][key]
+                portfolio.save_json(path, changed)
+                with self.assertRaises(ValueError):
+                    portfolio.summarize_portfolio(self.path)
+
+    def test_resume_uses_only_matching_checkpoints_and_preserves_totals(self):
+        calls = []
+        def decide(prompt, **kw):
+            key = (prompt['actor'], prompt['shift'])
+            calls.append(key)
+            if len(calls) >= 12:
+                raise InterruptedError()
+            return dict(self.reply, attempts=2, retry_usage=[{'prompt_tokens': 5}])
+        with self.assertRaises(InterruptedError):
+            self.run_mock(decide)
+        pending = sorted(self.path.glob('pending-02-*.json'))
+        self.assertEqual(len(pending), 3)
+        bad = portfolio.read_json(pending[0])
+        bad['prompt_hash'] = 'stale'
+        portfolio.save_json(pending[0], bad)
+        calls.clear()
+        result = self.run_mock(lambda prompt, **kw: calls.append(prompt['actor']) or self.reply)
+        self.assertEqual(len(calls), 24 - 2)
+        self.assertEqual(result['attempts'], 32 + 10)
+        self.assertEqual(result['tokens']['prompt'], 32 * 10 + 10 * 5)
+        self.assertEqual(result, self.run_mock(lambda **kw: self.fail('already complete')))
+        self.args.temperature = 0.8
+        with self.assertRaisesRegex(ValueError, 'different configuration'):
+            self.run_mock(lambda **kw: self.fail('mismatched config'))
+
+    def test_plan_guard_single_and_suite(self):
+        self.args.dry_run = self.args.fast = True
+        plan = self.run_mock(lambda **kw: self.fail('dry-run'))
+        self.assertEqual(plan['max_decisions'], 32)
+        self.assertFalse(self.path.exists())
+        self.args.dry_run = False
+        self.args.max_decisions = 31
+        with self.assertRaisesRegex(ValueError, 'max-decisions'):
+            portfolio.run_portfolio(self.args, self.path)
+        self.args.suite, self.args.models = 'core', ['a/m', 'a/m', 'b/m']
+        jobs = portfolio.build_suite_jobs('core', self.args.models)
+        self.assertEqual(len(jobs), 8)
+        self.assertEqual(len({j['name'] for j in jobs}), 8)
+        with self.assertRaisesRegex(ValueError, 'max-decisions'):
+            portfolio.run_suite(self.args, self.path)
+        self.assertFalse(self.path.exists())
+
+    def test_fatal_stops_queued_suite_and_filtered_results_do_not_restart_jobs(self):
+        args = [str(self.path), '--suite', 'core', '--models', 'm', '--parallel-portfolios', '1']
+        with mock.patch.object(portfolio, 'run_portfolio', side_effect=api.FatalAPIError('bad key')) as run:
+            with self.assertRaises(api.FatalAPIError):
+                portfolio.main(args)
+            self.assertEqual(run.call_count, 1)
+        with mock.patch.object(portfolio, 'run_portfolio', side_effect=api.InvalidResponse('filtered')) as run, \
+                mock.patch('sys.stderr', new=io.StringIO()):
+            self.assertEqual(portfolio.main(args), 1)
+            self.assertEqual(run.call_count, 4)
+        jobs = portfolio.read_json(self.path / 'suite_summary.json')['jobs']
+        self.assertTrue(all(not j['verified'] for j in jobs))
 
 
 class TestOpenAIAPIClient(unittest.TestCase):
