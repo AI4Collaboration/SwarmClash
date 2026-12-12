@@ -274,7 +274,40 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         with mock.patch.object(portfolio, 'invoke_chat_completion', side_effect=invoke):
             return portfolio.run_portfolio(self.args, self.path)
 
+    def test_default_budget_funds_every_desk_and_shift(self):
+        for n in (1, 4, 16):
+            credits = n * portfolio.MAX_ACTIONS_PER_SHIFT * 24
+            self.assertEqual(Ledger('sales', n=n, rounds=24).budget, {'A': credits, 'B': credits})
+            specs = portfolio.build_contract_specs(3, m=n, rounds=24)
+            self.assertEqual([s['credits'] for s in specs], [credits] * 3)
+        self.args.fast, self.args.rounds = True, None
+        acts = [{'action': 'file_receipt', 'note': 'record'}] * portfolio.MAX_ACTIONS_PER_SHIFT
+        result = self.run_mock(lambda **kw: dict(decision={'actions': acts}))
+        self.assertEqual(result['effective_horizon'], 24)
+        self.assertEqual(result['decisions'], 192)
+        self.assertEqual(result['budget_declines'], 0)
+        self.assertEqual(result['skipped_exhausted'], 0)
+        self.assertEqual(result['contracts'][0]['credits_remaining'], {'A': 0, 'B': 0})
+        self.assertEqual(result, portfolio.summarize_portfolio(self.path))
+
+    def test_credits_override_preflight_and_resume(self):
+        for value in (0, -1, 2.5, True):
+            with self.assertRaises(ValueError):
+                portfolio.build_contract_specs(1, credits=value)
+            with self.assertRaises(ValueError):
+                Ledger('sales', credits=value)
+        self.args.dry_run = True
+        self.assertEqual(self.run_mock(None)['credits_per_team_per_contract'], 192)
+        self.args.credits = 37
+        self.assertEqual(self.run_mock(None)['credits_per_team_per_contract'], 37)
+        self.args.dry_run = False
+        self.run_mock(lambda **kw: self.reply)
+        self.args.credits += 1
+        with self.assertRaisesRegex(ValueError, 'different configuration'):
+            self.run_mock(None)
+
     def test_out_of_credits_skips_only_that_office(self):
+        self.args.credits = 16
         def spend(prompt, **kw):
             self.assertGreater(prompt['budget'], 0)
             if prompt['actor'][0] == 'A':
@@ -289,6 +322,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertEqual(result['contracts'][0]['net_cash'], sum(ledger.cash.values()))
 
     def test_zero_credits_does_not_skip_ledger_or_hq(self):
+        self.args.credits = 16
         self.args.with_hq = True
         def decide(prompt, **kw):
             if prompt['actor'].endswith('0'):

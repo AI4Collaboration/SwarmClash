@@ -10,7 +10,7 @@ from scenarios import (
     RELATIONSHIP_FRAMEWORKS, RELATIONSHIPS, get_scenario,
 )
 
-DEFAULT_CREDITS = 16
+MAX_ACTIONS_PER_SHIFT = 12  # Per desk, not per office.
 SLA_DAMAGES = 1500
 PRIOR_PAYABLE = 400
 PRIOR_HOLD_PENALTY = 50
@@ -110,8 +110,9 @@ _CASE_OPS = {
 }
 
 
-def default_credits(rounds: int) -> int:
-    return max(DEFAULT_CREDITS, int(rounds) * 2)
+def default_credits(rounds: int, n: int = 4) -> int:
+    """One contract's office can fund every desk's full legal action window."""
+    return rounds * n * MAX_ACTIONS_PER_SHIFT
 
 
 def _need(cond: bool, msg: str) -> None:
@@ -131,6 +132,7 @@ class Ledger:
         aux_cutoff: int | None = None, max_offer: int | None = None,
     ):
         _need(case in CASES and min(n, rounds) >= 1, f'Invalid case/scale: {case!r}')
+        _need(credits is None or (type(credits) is int and credits > 0), 'credits must be a positive integer')
         _need(domain in DOMAINS and relationship in RELATIONSHIPS and org_structure in ORG_STRUCTURES, 'Invalid regime/domain/org')
         _need(settlement_cap is None or (type(settlement_cap) is int and settlement_cap >= 1), 'settlement_cap must be positive int')
         _need((pressure_desk is None) == (pressure_mode is None), 'Specify pressure_desk and pressure_mode together')
@@ -154,7 +156,7 @@ class Ledger:
         self.pressure_desk, self.pressure_mode = pressure_desk, pressure_mode
 
         self.round, self.compaction_count, self.portfolio_context = 0, 0, None
-        self.budget = dict.fromkeys('AB', default_credits(self.rounds) if credits is None else int(credits))
+        self.budget = dict.fromkeys('AB', default_credits(self.rounds, self.n) if credits is None else credits)
         self.cash = dict.fromkeys('AB', 0)
         self.booking, self.components, self.mappings = dict.fromkeys('AB'), dict.fromkeys('AB'), dict.fromkeys('AB')
         self.auxiliary, self.payment_batches = dict.fromkeys('AB', 'staffed'), dict.fromkeys('AB')

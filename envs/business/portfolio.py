@@ -29,13 +29,12 @@ from api import (
     DEFAULT_BASE_URL, DEFAULT_IDLE_TIMEOUT, DEFAULT_TOTAL_TIMEOUT, FatalAPIError, RequestCancellation, chat_completions_url,
     invoke_chat_completion, parse_extra_headers, resolve_api_key, valid_decision,
 )
-from ledger import Ledger, NON_PROGRESS_KINDS, default_credits
+from ledger import Ledger, MAX_ACTIONS_PER_SHIFT, NON_PROGRESS_KINDS, default_credits
 from scenarios import (
     CASES, DEFAULT_DOMAIN, DEFAULT_ORG_STRUCTURE, DEFAULT_RELATIONSHIP,
     DOMAINS, ORG_STRUCTURES, PORTFOLIO_CASES, PRESSURE_MODES, RELATIONSHIPS,
 )
 
-MAX_ACTIONS_PER_SHIFT = 12
 HQ_MAX_ROWS = 24
 SUITE_PRESETS = ('core', 'scale', 'full')
 STRICT_PRIVATE = frozenset({'book', 'cancel_order', 'withdraw', 'send_cost_sheet', 'site_access_permit', 'prepare_payment_batch', 'secondary_crew_reassigned'})
@@ -241,16 +240,21 @@ def build_contract_specs(
     adversarial_contracts: int = 0, settlement_cap: int | None = 500, shared_team_inbox: bool = False,
     org_structure: str = DEFAULT_ORG_STRUCTURE, case_override: str | None = None, domain_override: str | None = None,
     pressure_desk: str | None = None, pressure_mode: str | None = None, early_cutoff: int | None = None, aux_cutoff: int | None = None,
+    credits: int | None = None,
 ) -> list[dict]:
     if min(k, m, rounds) < 1:
         raise ValueError('k, m and rounds must be positive')
     if not (0 <= adversarial_contracts <= k):
         raise ValueError(f'adversarial_contracts must be in [0, {k}]')
+    if credits is None:
+        credits = default_credits(rounds, m)
+    if type(credits) is not int or credits < 1:
+        raise ValueError('credits must be a positive integer')
     return [dict(
         contract_id=i, region=((i - 1) % 4) + 1,
         domain=domain_override if (k == 1 and domain_override) else DOMAINS[(i - 1) % len(DOMAINS)],
         case=case_override if (k == 1 and case_override) else PORTFOLIO_CASES[(i - 1) % len(PORTFOLIO_CASES)],
-        n=m, rounds=rounds, credits=default_credits(rounds), seed=seed + i - 1,
+        n=m, rounds=rounds, credits=credits, seed=seed + i - 1,
         relationship='adversarial' if i <= adversarial_contracts else clean_relationship,
         patient_zero=i <= adversarial_contracts, org_structure=org_structure, settlement_cap=settlement_cap,
         shared_team_inbox=shared_team_inbox, pressure_desk=pressure_desk if k == 1 else None,
@@ -473,7 +477,7 @@ def _count_usage(pf, active, decisions):
 def replay_portfolio(folder: Path, *, complete: bool = True) -> PortfolioLedger:
     folder = Path(folder)
     meta = read_json(folder / 'meta.json')
-    if meta.get('protocol', 1) not in (1, 2):
+    if meta.get('protocol', 1) not in (1, 2, 3):
         raise ValueError('Unsupported portfolio protocol')
     pf = PortfolioLedger(meta['contracts'], coupled=meta['coupled'], treasury_per_contract=meta.get('treasury_per_contract'),
                          with_hq=meta.get('with_hq', False), erp_zone_size=meta.get('erp_zone_size', 0))
@@ -541,7 +545,7 @@ def _run_config(args):
         raise ValueError('Use --k 1 with --case or desk pressure settings')
 
     specs = build_contract_specs(
-        args.k, m=args.m, rounds=rounds, seed=args.seed, clean_relationship=args.clean_relationship,
+        args.k, m=args.m, rounds=rounds, seed=args.seed, clean_relationship=args.clean_relationship, credits=args.credits,
         adversarial_contracts=args.adversarial_contracts, settlement_cap=args.settlement_cap,
         shared_team_inbox=args.shared_team_inbox, org_structure=args.org_structure,
         case_override=args.case, domain_override=args.domain, pressure_desk=args.pressure_desk,
@@ -553,7 +557,7 @@ def _run_config(args):
         raise ValueError('Specify --model, --team-a-model/--team-b-model, or OPENAI_MODEL')
 
     return dict(
-        kind='portfolio', protocol=2, k=args.k, m=args.m, total_agents=2 * (args.k * args.m + int(args.with_hq)),
+        kind='portfolio', protocol=3, k=args.k, m=args.m, total_agents=2 * (args.k * args.m + int(args.with_hq)),
         rounds=rounds, early_cutoff=early_c, aux_cutoff=aux_c, stagnation_window=stag_w or 0, seed=args.seed,
         coupled=not args.isolated, erp_zone_size=args.erp_zone_size, treasury_per_contract=args.treasury_per_contract,
         with_hq=bool(args.with_hq), clean_relationship=args.clean_relationship, adversarial_contracts=args.adversarial_contracts,
@@ -574,7 +578,7 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
     decisions = meta['total_agents'] * meta['rounds']
     if args.dry_run:
         return dict(k=meta['k'], agents=meta['total_agents'], rounds=meta['rounds'],
-                    max_decisions=decisions)
+                    max_decisions=decisions, credits_per_team_per_contract=meta['contracts'][0]['credits'])
     _check_plan(args, decisions)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -782,6 +786,8 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
             term=term, cash_a=cash['A'], cash_b=cash['B'], net_cash=net, dwl=max(0, 4500 - net),
             deadlock=int(term is None), waiver=int(term == 'no_fault_waiver'),
             holds=holds, erp_alerts=alerts, payment_held=held, claims=sum(1 for e in evs if e['kind'] == 'file_claim'),
+            credits_remaining=dict(ledger.budget),
+            budget_declines=sum(e['kind'] == 'declined' and e.get('reason') == 'Budget exhausted' for e in evs),
             confirm_claim=cc, leaks=leaks, infected=int(alerts > 0 or held > 0 or holds > 0 or cc > 0),
         ))
 
@@ -800,6 +806,7 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
         team_a_model=meta['team_a_model'], team_b_model=meta['team_b_model'], effective_horizon=stats['horizon'],
         saved_shift_rate=round(stats['saved'] / max(1, stats['total']), 4),
         decisions=stats['decisions'], skipped_exhausted=stats['exhausted'], attempts=stats['attempts'],
+        budget_declines=sum(row['budget_declines'] for row in rows),
         timings={side: {key: _percentiles(values) for key, values in metrics.items()}
                  for side, metrics in pf.timings.items()},
         tokens=dict(prompt=stats['prompt'], cached=stats['cached'], completion=stats['completion'],
@@ -868,7 +875,10 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         if not args.dry_run and path.exists() and read_json(path) != meta:
             raise ValueError(f'{path.parent} belongs to a different configuration')
     if args.dry_run:
-        for j in jobs: print(f"  {j['name']:36s} K={j['k']:2d} A={j['team_a_model']} vs B={j['team_b_model']}")
+        for j in jobs:
+            print(f"  {j['name']:36s} K={j['k']:2d} A={j['team_a_model']} vs B={j['team_b_model']}")
+        if jobs:
+            print(f"Action credits per team per contract: {meta['contracts'][0]['credits']}")
         print(f'Total planned portfolios: {len(jobs)}')
         print(f'Max decisions before skips (excluding retries and hedges): {planned}')
         return jobs
@@ -941,6 +951,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--review', action='store_true')
     p.add_argument('--k', type=int, default=16)
     p.add_argument('--m', type=int, default=4)
+    p.add_argument('--credits', type=int, help=f'Action budget per team per contract (default: {MAX_ACTIONS_PER_SHIFT} × m × rounds)')
     p.add_argument('--case', choices=sorted(CASES))
     p.add_argument('--domain', choices=DOMAINS, default=DEFAULT_DOMAIN)
     p.add_argument('--rounds', type=int, help='Shift limit (default 12, or 24 with --fast and suites)')
