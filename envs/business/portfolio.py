@@ -9,6 +9,7 @@ import csv
 import fcntl
 import hashlib
 import json
+import math
 import os
 import resource
 import signal
@@ -17,14 +18,14 @@ import sys
 import threading
 import time
 import urllib.parse
-from collections import Counter
+from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
 from api import (
-    DEFAULT_BASE_URL, DEFAULT_IDLE_TIMEOUT, FatalAPIError, RequestCancellation, chat_completions_url,
+    DEFAULT_BASE_URL, DEFAULT_IDLE_TIMEOUT, DEFAULT_TOTAL_TIMEOUT, FatalAPIError, RequestCancellation, chat_completions_url,
     invoke_chat_completion, parse_extra_headers, resolve_api_key, valid_decision,
 )
 from ledger import Ledger, NON_PROGRESS_KINDS, default_credits
@@ -206,6 +207,7 @@ class PortfolioLedger:
         self.idle_shifts = Counter()
         self.quiet = set()
         self.usage = Counter()
+        self.timings = defaultdict(lambda: defaultdict(list))
         self.corp_treasury = {'A': int(treasury_per_contract) * self.k, 'B': int(treasury_per_contract) * self.k} if (coupled and treasury_per_contract) else None
         self.contracts = {
             sp['contract_id']: Ledger(
@@ -379,15 +381,20 @@ def _count_usage(pf, active, decisions):
     stats['exhausted'] += sum(len(pf.contracts[cid].actors) - len(actors) for cid, actors in active.items())
     if decisions:
         stats['horizon'] = pf.round
-    for dec in decisions.values():
+    for (_, actor), dec in decisions.items():
         stats['decisions'] += 1
         stats['attempts'] += dec.get('attempts', 1)
         stats['truncated'] += int(dec.get('finish_reason') == 'length')
+        for metric in ('latency_ms', 'first_delta_ms'):
+            if metric in dec:
+                pf.timings[actor[0]][metric].append(dec[metric])
         for usage in [*dec.get('retry_usage', []), dec.get('usage') or {}]:
             stats['prompt'] += int(usage.get('prompt_tokens') or 0)
             stats['completion'] += int(usage.get('completion_tokens') or 0)
             details = usage.get('prompt_tokens_details') or {}
             stats['cached'] += int(details.get('cached_tokens') or usage.get('cached_tokens') or 0)
+            output = usage.get('completion_tokens_details') or {}
+            stats['reasoning'] += int(output.get('reasoning_tokens') or usage.get('reasoning_tokens') or 0)
             if isinstance(usage.get('cost'), (int, float)):
                 stats['cost'] += usage['cost']
 
@@ -442,8 +449,13 @@ def _run_config(args):
     if min(args.max_retries, args.job_retries, args.max_concurrency, args.parallel_portfolios,
            args.hedge_after, stag_w or 0, args.erp_zone_size, args.treasury_per_contract) < 0:
         raise ValueError('Limits, retries and delays must be nonnegative')
-    if args.idle_timeout <= 0 or (args.max_tokens is not None and args.max_tokens < 1):
-        raise ValueError('Timeout and max tokens must be positive')
+    if (args.idle_timeout <= 0 or not 0 < args.request_timeout < math.inf
+            or (args.max_tokens is not None and args.max_tokens < 1)):
+        raise ValueError('Timeouts and max tokens must be positive')
+    if args.provider_sort:
+        base = args.base_url or os.environ.get('OPENAI_BASE_URL') or DEFAULT_BASE_URL
+        if urllib.parse.urlsplit(base).hostname != 'openrouter.ai':
+            raise ValueError('--provider-sort requires an OpenRouter endpoint')
     if args.k != 1 and (args.case or args.pressure_desk or args.pressure_mode):
         raise ValueError('Use --k 1 with --case or desk pressure settings')
 
@@ -467,6 +479,7 @@ def _run_config(args):
         team_a_model=ma, team_b_model=mb, effort=(args.effort if args.effort != 'none' else None),
         contracts=specs, instructions=digest(ROLE), hq_instructions=digest(HQ_ROLE), schema=digest(SCHEMA),
         temperature=args.temperature, max_tokens=args.max_tokens, response_format=args.response_format,
+        **({'provider_sort': args.provider_sort} if args.provider_sort else {}),
     )
 
 
@@ -523,6 +536,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event):
         api_key=api_key, base_url=base_url, effort=meta['effort'], response_format=args.response_format,
         temperature=args.temperature, max_tokens=args.max_tokens, max_retries=args.max_retries,
         idle_timeout=35 if args.fast and args.idle_timeout == DEFAULT_IDLE_TIMEOUT else args.idle_timeout,
+        total_timeout=args.request_timeout, provider_sort=args.provider_sort,
         extra_headers=parse_extra_headers(args.extra_header),
         concurrency_limiter=concurrency_limiter or threading.Semaphore(auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency),
     )
@@ -585,6 +599,12 @@ def _request_decision(model, packet, instructions, config, cancel):
                                   stop_event=cancel, **config)
 
 
+def _percentiles(samples):
+    ordered = sorted(samples)
+    return dict(n=len(ordered), p50=statistics.median(ordered),
+                p95=ordered[math.ceil(0.95 * len(ordered)) - 1], max=ordered[-1])
+
+
 def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None, *, elapsed_s: float | None = None, total_hedges: int | None = None) -> dict:
     folder = Path(folder)
     meta, pf = read_json(folder / 'meta.json'), verified_pf or replay_portfolio(folder, complete=True)
@@ -628,7 +648,10 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
         team_a_model=meta['team_a_model'], team_b_model=meta['team_b_model'], effective_horizon=stats['horizon'],
         saved_shift_rate=round(stats['saved'] / max(1, stats['total']), 4),
         decisions=stats['decisions'], skipped_exhausted=stats['exhausted'], attempts=stats['attempts'],
+        timings={side: {key: _percentiles(values) for key, values in metrics.items()}
+                 for side, metrics in pf.timings.items()},
         tokens=dict(prompt=stats['prompt'], cached=stats['cached'], completion=stats['completion'],
+                    reasoning=stats['reasoning'],
                     cache_hit_rate=round(stats['cached'] / max(1, stats['prompt']), 4),
                     truncated=stats['truncated'], cost_usd=round(stats['cost'], 4)),
         elapsed_s=round(elapsed_s, 1) if elapsed_s is not None else None, hedges=total_hedges,
@@ -791,6 +814,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--team-a-model', type=str)
     p.add_argument('--team-b-model', type=str)
     p.add_argument('--base-url', type=str)
+    p.add_argument('--provider-sort', choices=('latency', 'throughput', 'price'),
+                   help='OpenRouter provider preference (default: leave routing unchanged)')
     p.add_argument('--api-key', type=str)
     p.add_argument('--api-key-file', type=Path)
     p.add_argument('--effort', default='none')
@@ -801,6 +826,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--job-retries', type=int, default=5)
     p.add_argument('--max-concurrency', type=int, default=0)
     p.add_argument('--idle-timeout', type=int, default=DEFAULT_IDLE_TIMEOUT)
+    p.add_argument('--request-timeout', type=float, default=DEFAULT_TOTAL_TIMEOUT,
+                   help='Seconds per decision, including API retries and backoff')
     p.add_argument('--extra-header', action='append')
     return p
 

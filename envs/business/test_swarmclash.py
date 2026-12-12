@@ -380,6 +380,46 @@ class TestOpenAIAPIClient(unittest.TestCase):
         api.reset_runtime_caches()
         self.addCleanup(api.reset_runtime_caches)
 
+    def test_reasoning_keeps_stream_alive_but_empty_heartbeats_do_not(self):
+        clock = [0]
+
+        class Stream(io.BytesIO):
+            fp = None
+
+            def isclosed(self):
+                return False
+
+            def read1(self, n):
+                clock[0] += 15
+                return self.readline()
+
+        end = b'data: {"choices":[{"delta":{"content":"{\\"actions\\":[]}"},"finish_reason":"stop"}]}\ndata: [DONE]\n'
+        reasoning = b'data: {"choices":[{"delta":{"reasoning_content":"private reasoning"}}]}\n'
+        with mock.patch.object(api.time, 'monotonic', lambda: clock[0]):
+            cancel = api.RequestCancellation()
+            result = api._read_sse(Stream(reasoning * 4 + end), idle_timeout=35, deadline=120, stop_event=cancel)
+            self.assertEqual(result[0], '{"actions":[]}')
+            self.assertEqual(cancel.first_delta, 15)
+            clock[0] = 0
+            with self.assertRaises(TimeoutError):
+                api._read_sse(Stream(b': ping\n' * 4 + end), idle_timeout=35, deadline=120)
+            clock[0] = 0
+            with self.assertRaises(TimeoutError):
+                api._read_sse(Stream(reasoning * 4 + end), idle_timeout=35, deadline=41)
+
+    def test_routing_is_explicit_and_does_not_override_reasoning(self):
+        with mock.patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
+            kwargs = dict(model='m', instructions='', prompt={}, base_url='https://openrouter.ai/api/v1')
+            api.invoke_chat_completion(**kwargs)
+            self.assertNotIn('provider', json.loads(post.call_args.args[3]))
+            reply = api.invoke_chat_completion(provider_sort='latency', **kwargs)
+            body = json.loads(post.call_args.args[3])
+            self.assertEqual(body['provider'], {'sort': 'latency'})
+            self.assertNotIn('reasoning_effort', body)
+            self.assertGreaterEqual(reply['latency_ms'], 0)
+            with self.assertRaises(ValueError):
+                api.invoke_chat_completion(model='m', instructions='', prompt={}, provider_sort='latency')
+
     def test_no_partial_actions_or_filtered_results(self):
         for text in ('{}', '{"actions":1}', '{"actions":[42]}', '{"actions":[{"action":"pay"},'):
             with self.subTest(text=text), self.assertRaises(api.InvalidResponse):
