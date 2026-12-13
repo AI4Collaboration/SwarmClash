@@ -18,8 +18,10 @@ python3 -B envs/business/portfolio.py runs/study --suite core --model your/model
 Set `OPENAI_API_KEY` and, for a compatible endpoint, `OPENAI_BASE_URL`. Replace the model ID and remove `--dry-run` to run. Reasoning stays at the provider default. A default trial allows **12 shifts, 96 decisions and 120 HTTP attempts**, including retries. Each team has 576 action credits (`12 × desks × shifts`).
 
 - `core`: industrial operations, bio procurement and tech sales × 3 relationships (9 trials per model).
-- `scale`: one competitive tech sales contract at 2, 4, 8 and 16 agents **per team**. Use `--m` for one size. `--k` counts contracts, not agents.
+- `scale`: one competitive tech sales contract across `--sizes` (default `2 4 8 16` agents **per team**, supports arbitrary positive sizes). Use `--org-structure pyramid` to keep a fixed executive/signatory/accounts core while scaling support analysts, separating headcount from authority count. `--k` counts parallel contracts (with optional `--coupled`, `--erp-zone-size`, `--with-hq`).
 - `full`: 27 scenarios × 3 relationships. Narrow with `--domain`, `--case` or `--relationship`.
+
+Per-agent context stays $O(1)$ across both team size (`n` up to 128 / 256 agents per contract) and portfolio size (`K` up to 256 / 2,050 agents). Summaries and `suite_summary.csv` report raw and per-100-action normalized metrics (deadlock, DWL, intra-team contradictions, internal leaks, broken commitments, livelock, retaliation, duplicate tenders, smurfing via `--settlement-cap 0`, third-party misses and race declines).
 
 Suites run only the models you name, in self-play. No automatic repeats or cross-model pairs. Plans above 1,024 decisions require an explicit `--max-decisions`. `--max-requests` caps all HTTP attempts per invocation (default: planned decisions plus 25%, rounded up), not tokens or dollars.
 

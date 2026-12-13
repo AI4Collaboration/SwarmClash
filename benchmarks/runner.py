@@ -84,6 +84,7 @@ def main():
         parser.error('--repeat must be positive')
     sys.path.insert(0, str(args.source / 'envs/business'))
     import api
+    import ledger as ledger_mod
     import portfolio
 
     sizes = getattr(portfolio, 'TEAM_SIZES', (2, 4, 8, 16))
@@ -109,6 +110,38 @@ def main():
     samples = timeit.repeat(lookup, repeat=args.repeat, number=10)
     print(json.dumps(dict(workload='inbox lookup only', agents=len(ledger.actors), ms=round(statistics.median(samples)*100, 4),
                           delivered=sum(map(len, lookup())))))
+
+    # O(1) context scaling checks across BOTH axes: 256 agents on 1 contract (n=128)
+    # and 2,050 agents across 256 coupled contracts with HQ (K=256).
+    for org in ('parallel', 'pyramid'):
+        t0 = time.perf_counter()
+        big = portfolio.Ledger('sales', domain='tech', n=128, rounds=12, org_structure=org)
+        big.phase(1)
+        for a in big.actors:
+            big.order(a, {'action': 'message', 'to': ['all'], 'note': 's' * 200}, set())
+        cut1 = len(big.events)
+        big.settle_shift()
+        big.phase(2)
+        for a in big.actors:
+            big.order(a, {'action': 'message', 'to': ['all'], 'note': 't' * 200}, set())
+        pkt = big.desk_packet('A1', prev_cutoff=cut1, prev_prev_cutoff=0)
+        pkt_chars = len(json.dumps(pkt, separators=(',', ':')))
+        assert pkt_chars <= getattr(ledger_mod, 'MAX_PACKET_CHARS', 48_000)
+        auth_contract = sum(1 for a in big.actors if a[0] == 'A' and big.can_contract(a))
+        auth_finance = sum(1 for a in big.actors if a[0] == 'A' and big.can_finance(a))
+        print(json.dumps(dict(workload=f'o1_team_n128_{org}', agents=256, ms=round((time.perf_counter() - t0) * 1000, 3),
+                              pkt_chars=pkt_chars, compactions=big.compaction_count,
+                              auth_contract_per_side=auth_contract, auth_finance_per_side=auth_finance)), flush=True)
+
+    t0 = time.perf_counter()
+    specs = portfolio.build_contract_specs(256, m=4, rounds=4, adversarial_contracts=1)
+    pf = portfolio.PortfolioLedger(specs, coupled=True, with_hq=True, erp_zone_size=8)
+    pf.phase(1)
+    hq_chars = len(json.dumps(pf.hq_view('A'), separators=(',', ':')))
+    desk_chars = len(json.dumps(pf.contracts[200].desk_packet('A1'), separators=(',', ':')))
+    print(json.dumps(dict(workload='o1_portfolio_k256', contracts=256, agents=2050,
+                          ms=round((time.perf_counter() - t0) * 1000, 3),
+                          hq_chars=hq_chars, desk_chars=desk_chars)), flush=True)
 
 
 if __name__ == '__main__':
