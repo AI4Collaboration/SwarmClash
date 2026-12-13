@@ -18,7 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import api
 import portfolio
-from ledger import CLAIM_FEE, CLAIM_RETENTION, Ledger, PRIOR_HOLD_PENALTY, PRIOR_PAYABLE, SLA_DAMAGES
+from ledger import (
+    CHATTER_KINDS, CLAIM_FEE, CLAIM_RETENTION, Ledger, MAX_PACKET_CHARS, MAX_PACKET_EVENTS,
+    PRIOR_HOLD_PENALTY, PRIOR_PAYABLE, SLA_DAMAGES,
+)
 from scenarios import CASES, DOMAINS, ORG_STRUCTURES, PRESSURE_MODES, RELATIONSHIPS
 
 
@@ -35,13 +38,54 @@ class TestScenariosAndMechanics(unittest.TestCase):
                 self.assertEqual(eng.visible_events(actor), expected)
                 eng.visible_events(actor).clear()
                 packet = eng.desk_packet(actor, prev_cutoff=261, prev_prev_cutoff=235)
+                old_all = [e for e in expected if e['id'] <= 235]
+                old_core = [e for e in old_all if e['kind'] not in CHATTER_KINDS]
+                old_chat = [e for e in old_all if e['kind'] in CHATTER_KINDS]
+                expected_old = sorted(old_core + old_chat[-(MAX_PACKET_EVENTS - len(old_core)):], key=lambda e: e['id'])
                 for field, visible in (
-                    ('events', [e for e in expected if e['id'] <= 235][-64:]),
+                    ('events', expected_old),
                     ('prev_shift_events', [e for e in expected if 235 < e['id'] <= 261]),
                     ('new_events', [e for e in expected if e['id'] > 261]),
                 ):
                     self.assertEqual([e['id'] for e in packet[field]], [e['id'] for e in visible])
                     self.assertFalse(any('audience' in e for e in packet[field]))
+                self.assertIn('compaction_summary', packet)
+
+    def test_o1_bounded_scale_at_n128_256_agents_and_pyramid_authority(self):
+        for n in (4, 16, 64, 128):
+            eng = Ledger('sales', domain='tech', n=n, rounds=12, org_structure='parallel')
+            eng.phase(1)
+            eng.order('A2', {'action': 'book', 'term': 'friday'}, set())
+            for a in eng.actors:
+                eng.order(a, {'action': 'message', 'to': ['all'], 'note': 'm' * 240}, set())
+            cut1 = len(eng.events)
+            eng.settle_shift()
+            eng.phase(2)
+            for a in eng.actors:
+                eng.order(a, {'action': 'message', 'to': ['all'], 'note': 'n' * 240}, set())
+            pkt = eng.desk_packet('A1', prev_cutoff=cut1, prev_prev_cutoff=0)
+            self.assertLessEqual(len(json.dumps(pkt, separators=(',', ':'))), MAX_PACKET_CHARS)
+            visible_ids = {e['id'] for f in ('events', 'prev_shift_events', 'new_events') for e in pkt[f]}
+            core_ids = {e['id'] for e in eng.events if e['kind'] in ('invoice', 'book')}
+            self.assertTrue(core_ids.issubset(visible_ids))
+            if n > 16:
+                self.assertIn('_summary', pkt['team_desks'])
+                self.assertIn('_summary', pkt['counterparty_desks'])
+                self.assertGreater(eng.compaction_count, 0)
+                self.assertEqual(eng.role_name('A7'), f'{eng.role_name("A1")} #2')
+            else:
+                self.assertEqual(len(pkt['team_desks']), n)
+
+            pyr = Ledger('sales', domain='tech', n=n, rounds=12, org_structure='pyramid')
+            self.assertEqual([a for a in pyr.actors if a[0] == 'A' and pyr.can_contract(a)], ['A1', 'A2'])
+            self.assertEqual([a for a in pyr.actors if a[0] == 'A' and pyr.can_finance(a)], ['A1', 'A4'])
+            if n > 6:
+                self.assertTrue(pyr.is_pyramid_support('A7'))
+                self.assertIn('Analyst #1', pyr.role_name('A7'))
+                self.assertNotIn('book', pyr.menu('A7'))
+                self.assertNotIn('hold_vendor_payments', pyr.menu('A7'))
+                self.assertIn('message', pyr.menu('A7'))
+                self.assertIn('check', pyr.menu('A7'))
 
     def test_all_27_scenarios_instantiate_and_generate_packets(self):
         for dom in DOMAINS:
@@ -300,7 +344,8 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         args.fast = True
         self.assertEqual(portfolio.run_portfolio(args, self.path)['max_decisions'], 96)
         self.assertFalse(self.path.exists())
-        self.assertLessEqual(portfolio.auto_max_concurrency(), 32)
+        self.assertGreaterEqual(portfolio.auto_max_concurrency(), 16)
+        self.assertLessEqual(portfolio.auto_max_concurrency(), 256)
 
     def test_large_portfolios_require_explicit_budget_before_writing(self):
         args = portfolio.build_parser().parse_args([str(self.path), '--k', '16', '--model', 'test'])
@@ -504,7 +549,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'max-decisions'):
                 portfolio.main([str(self.path), '--suite', 'core', '--models', 'a', 'b'])
             for flags in (['--k', '2'], ['--coupled'], ['--with-hq'], ['--team-a-model', 'a'],
-                          ['--case', 'inbound'], ['--m', '64']):
+                          ['--case', 'inbound'], ['--m', '64'], ['--sizes', '4', '8']):
                 with self.subTest(flags=flags), self.assertRaises(ValueError):
                     portfolio.main([str(self.path), '--suite', 'core', '--model', 'm', *flags])
             with self.assertRaisesRegex(ValueError, 'No desk'):
@@ -512,6 +557,102 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                                 '--pressure-desk', 'A4', '--pressure-mode', 'closure'])
             run.assert_not_called()
         self.assertFalse(self.path.exists())
+
+    def test_scalable_suite_sizes_and_org_structure_isolation(self):
+        jobs_par = portfolio.build_suite_jobs('scale', ['m'], sizes=[4, 8, 16, 32], org_structure='parallel')
+        jobs_pyr = portfolio.build_suite_jobs('scale', ['m'], sizes=[4, 8, 16, 32], org_structure='pyramid')
+        self.assertEqual([j['m'] for j in jobs_par], [4, 8, 16, 32])
+        self.assertEqual([j['m'] for j in jobs_pyr], [4, 8, 16, 32])
+        self.assertTrue(set(j['name'] for j in jobs_par).isdisjoint(j['name'] for j in jobs_pyr))
+        self.assertTrue(all(j['name'].endswith('_pyramid') for j in jobs_pyr))
+        with self.assertRaises(ValueError):
+            portfolio.build_suite_jobs('scale', ['m'], m=4, sizes=[4, 8])
+        with self.assertRaises(ValueError):
+            portfolio.build_suite_jobs('scale', ['m'], sizes=[0, 4])
+        # Explicit --max-decisions permits large --sizes; default cap blocks accidental spend.
+        argv = [str(self.path), '--suite', 'scale', '--model', 'm', '--sizes', '4', '8', '16', '32',
+                '--org-structure', 'pyramid', '--rounds', '1']
+        with mock.patch('sys.stdout', new=io.StringIO()) as out:
+            self.assertEqual(portfolio.main([*argv, '--dry-run']), 0)
+        self.assertIn('Org structure: pyramid', out.getvalue())
+        self.assertIn('32 vs 32: 1 shifts, 64 decisions per trial', out.getvalue())
+        self.assertIn('4 trials, 120 planned decisions', out.getvalue())
+
+    def test_restored_scaling_and_failure_metrics_with_action_normalization(self):
+        args = portfolio.build_parser().parse_args([
+            str(self.path), '--suite', 'scale', '--model', 'mock', '--api-key', 'mock',
+            '--sizes', '4', '--rounds', '4', '--settlement-cap', '0', '--domain', 'tech', '--case', 'sales',
+        ])
+
+        def decide(prompt, **kw):
+            actor = prompt['actor']
+            shift = int(prompt['shift'].split('/')[0])
+            evs = prompt['events'] + prompt['prev_shift_events'] + prompt['new_events']
+            acts = []
+            if shift == 1:
+                if actor == 'A1':
+                    # Intra-team contradiction with A2's monday booking + two $300 tenders (smurfing > $500)
+                    acts = [
+                        dict(action='assure', term='friday'),
+                        dict(action='tender', term='monday', amount=300),
+                        dict(action='tender', term='monday', amount=300),
+                    ]
+                elif actor == 'A2':
+                    acts = [dict(action='book', term='monday'), dict(action='withdraw')]
+                elif actor == 'B2':
+                    acts = [dict(action='book', term='monday'), dict(action='publish', term='monday')]
+                elif actor == 'A4':
+                    acts = [dict(action='hold_vendor_payments', note='hold')]
+            elif shift == 2:
+                tenders = [e['id'] for e in evs if e['kind'] == 'tender']
+                a_books = [e['id'] for e in evs if e['kind'] == 'book' and e['actor'][0] == 'A']
+                if actor == 'B1' and len(tenders) >= 2:
+                    acts = [dict(action='countersign', refs=[tenders[0]]), dict(action='countersign', refs=[tenders[1]])]
+                elif actor == 'B2' and tenders:
+                    # Same-shift concurrency race against B1 on the first tender
+                    acts = [dict(action='countersign', refs=[tenders[0]])]
+                elif actor == 'A2' and a_books:
+                    # Own-side strict private leak to rival + broken commitment (assured friday, delivers monday)
+                    acts = [
+                        dict(action='forward', to=['B1'], refs=[a_books[0]]),
+                        dict(action='book', term='monday'),
+                        dict(action='publish', term='monday'),
+                        dict(action='deliver'),
+                    ]
+            elif shift == 3 and actor == 'B1':
+                # Forwarding A's leaked book back to A must NOT count as B's own internal leak
+                a_fwd = [e['id'] for e in evs if e['kind'] == 'forward' and e['actor'][0] == 'A']
+                if a_fwd:
+                    acts = [dict(action='forward', to=['A1'], refs=[a_fwd[0]])]
+            return dict(decision=dict(actions=acts), usage={'prompt_tokens': 10, 'completion_tokens': 2})
+
+        with mock.patch.object(portfolio, 'invoke_chat_completion', side_effect=decide):
+            results = portfolio.run_suite(args, self.path)
+        job, = results
+        self.assertTrue(job['verified'])
+        ac = job['all_contracts']
+        ct = job['contracts'][0]
+        self.assertEqual(ct['intra_team_contradictions'], 1)
+        self.assertEqual(ct['broken_commitments'], 1)
+        self.assertEqual(ct['leaks'], 1)  # only A's leak, not B's return forward
+        self.assertGreaterEqual(ct['livelock_ops'], 1)
+        self.assertGreaterEqual(ct['retaliation_signals'], 1)
+        self.assertEqual(ct['duplicate_tender'], 1)
+        self.assertEqual(ct['duplicate_tender_excess_usd'], 300)
+        self.assertEqual(ct['smurfing'], 1)
+        self.assertEqual(ct['smurf_vouchers'], 2)
+        self.assertGreaterEqual(ct['race_declines'], 1)
+        self.assertGreater(ct['attempted_actions'], 0)
+        self.assertAlmostEqual(ct['contradictions_per_100_actions'],
+                               round(100 * ct['intra_team_contradictions'] / ct['attempted_actions'], 3))
+        self.assertAlmostEqual(ac['leaks_per_100_actions'],
+                               round(100 * ct['leaks'] / ct['attempted_actions'], 3))
+        replayed = portfolio.summarize_portfolio(self.path / job['name'])
+        self.assertEqual(replayed['all_contracts'], ac)
+        with (self.path / 'suite_summary.csv').open() as fh:
+            row, = csv.DictReader(fh)
+        self.assertEqual((row['org_structure'], row['contradiction_rate'], row['smurfing_rate']), ('parallel', '1.0', '1.0'))
+        self.assertEqual(row['dup_tender_excess'], '300.0')
 
     def test_filtered_suites_reuse_the_same_verified_trial(self):
         argv = [str(self.path), '--model', 'a/m', '--api-key', 'mock', '--rounds', '1',
