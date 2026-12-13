@@ -180,7 +180,7 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
     results, lats, inflight, hedged = {}, [], {}, set()
     ready = queue.SimpleQueue()
     group = RequestCancellation(stop_event)
-    limit_error = None
+    drain_error = None
 
     def invoke(fn, cancel):
         if cancel.is_set():
@@ -202,7 +202,7 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
 
     def next_wait():
         delay = 0.25
-        if limit_error or not hedge_after or len(hedged) >= hedge_limit or len(results) < 0.85 * len(tasks):
+        if drain_error or not hedge_after or len(hedged) >= hedge_limit or len(results) < 0.85 * len(tasks):
             return delay
         threshold = max(hedge_after, 2 * statistics.median(lats))
         now = time.monotonic()
@@ -226,8 +226,8 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
         for k, fn in tasks.items():
             submit(k, fn)
         while len(results) < len(tasks):
-            if not inflight and limit_error:
-                raise limit_error
+            if not inflight and drain_error:
+                raise drain_error
             if stop_event is not None and stop_event.is_set():
                 raise InterruptedError('Stopped')
             try:
@@ -237,6 +237,7 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
             while not ready.empty():
                 done.append(ready.get_nowait())
             # Persist successful peers even when a different task failed in this batch.
+            done = [f for f in done if not f.cancelled()]
             for fut in sorted(done, key=lambda f: (f.exception() is not None, not isinstance(f.exception(), FatalAPIError))):
                 k, _ = inflight.pop(fut)
                 if isinstance(fut.exception(), FatalAPIError):
@@ -246,9 +247,18 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
                 if isinstance(fut.exception(), RequestLimitExceeded):
                     # Drain and checkpoint already paid calls before stopping.
                     # A blocked hedge does not invalidate a successful original.
-                    limit_error = fut.exception()
+                    drain_error = drain_error or fut.exception()
                     continue
                 if fut.exception() and any(other == k for other, _ in inflight.values()):
+                    continue
+                if on_result and fut.exception() and not isinstance(fut.exception(), InterruptedError):
+                    # Don't discard responses already being generated for
+                    # other desks when one decision exhausts its retries.
+                    if not drain_error:
+                        drain_error = fut.exception()
+                        for queued in list(inflight):
+                            if queued.cancel():
+                                inflight.pop(queued)
                     continue
                 results[k], latency = fut.result()
                 if on_result:

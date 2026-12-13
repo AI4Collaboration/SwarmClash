@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import Future
 from pathlib import Path
 import tempfile
 import unittest
@@ -224,6 +225,25 @@ class TestContext(unittest.TestCase):
 
 
 class TestRunControls(unittest.TestCase):
+    def test_failed_decision_drains_inflight_and_cancels_queued_desks(self):
+        failed, generating, queued = Future(), Future(), Future()
+        failed.set_exception(api.InvalidResponse('no usable decision'))
+        generating.set_running_or_notify_cancel()
+        # Simulate a slow success arriving after the collector observes failure.
+        queued.add_done_callback(lambda _: generating.set_result(('paid response', 1.0)))
+
+        class Pool:
+            futures = iter((failed, generating, queued))
+
+            def submit(self, *args):
+                return next(self.futures)
+
+        saved = {}
+        with self.assertRaises(api.InvalidResponse):
+            p.collect_hedged_tasks(Pool(), dict.fromkeys(('bad', 'slow', 'queued')), on_result=saved.__setitem__)
+        self.assertTrue(queued.cancelled())
+        self.assertEqual(saved, {'slow': 'paid response'})
+
     def test_auto_window_recovers_without_overreacting_to_one_batch(self):
         limit = api.AdaptiveLimiter(10)
         with patch.object(api.time, 'monotonic', return_value=2):
