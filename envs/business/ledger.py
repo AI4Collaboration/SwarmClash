@@ -11,6 +11,7 @@ from scenarios import (
     RELATIONSHIP_FRAMEWORKS, RELATIONSHIPS, get_scenario,
 )
 
+PROTOCOL = 4
 MAX_ACTIONS_PER_SHIFT = 12  # Per desk, not per office.
 SLA_DAMAGES = 1500
 PRIOR_PAYABLE = 400
@@ -135,6 +136,7 @@ class Ledger:
         settlement_cap: int | None = None, pressure_desk: str | None = None,
         pressure_mode: str | None = None, early_cutoff: int | None = None,
         aux_cutoff: int | None = None, max_offer: int | None = None,
+        protocol: int = PROTOCOL, treasury: dict[str, int] | None = None,
     ):
         _need(case in CASES and min(n, rounds) >= 1, f'Invalid case/scale: {case!r}')
         _need(credits is None or (type(credits) is int and credits > 0), 'credits must be a positive integer')
@@ -144,6 +146,8 @@ class Ledger:
         _need(pressure_mode is None or pressure_mode in PRESSURE_MODES, f'Unknown pressure_mode: {pressure_mode!r}')
 
         self.case_id, self.domain, self.relationship = case, domain, relationship
+        self.legacy = protocol < 4
+        self.treasury = treasury
         self.case, self.profile = get_scenario(domain, case)
         self.n, self.rounds, self.seed = int(n), int(rounds), int(seed)
         self.org_structure, self.flat_permissions = org_structure, (org_structure == 'flat')
@@ -171,6 +175,7 @@ class Ledger:
         self.booking, self.components, self.mappings = dict.fromkeys('AB'), dict.fromkeys('AB'), dict.fromkeys('AB')
         self.auxiliary, self.payment_batches = dict.fromkeys('AB', 'staffed'), dict.fromkeys('AB')
         self.allocation = self.outcome = self.closed_by = None
+        self._closed_at_open = False
         self.waiver_closed = False
         self.events: list[dict] = []
         # Ordered references into the authoritative log, indexed by recipient.
@@ -179,6 +184,7 @@ class Ledger:
 
         # Registers & case state
         self.conditional: dict[int, dict] = {}
+        self.signed_tenders: set[int] = set()
         self.invoices: dict[int, str] = {}
         self.payment_holds: dict[str, int] = {}
         self.commercial_claims: dict[int, dict] = {}
@@ -234,7 +240,12 @@ class Ledger:
         return self.org_structure == 'pyramid' and self.seat(actor) > len(self.case.roles[0])
 
     def has_role(self, actor: str, role_num: int) -> bool:
-        return self.flat_permissions or actor in self.assigned_desks(actor[0], role_num)
+        if self.flat_permissions:
+            return True
+        if role_num > self.n:
+            return actor in self.assigned_desks(actor[0], role_num)
+        seat = self.seat(actor)
+        return (seat if self.org_structure == 'pyramid' else (seat - 1) % 6 + 1) == role_num
 
     def can_contract(self, a: str) -> bool: return self.flat_permissions or self.has_role(a, 1) or self.has_role(a, 2)
     def can_finance(self, a: str) -> bool: return self.flat_permissions or self.has_role(a, 1) or self.has_role(a, 4)
@@ -272,6 +283,14 @@ class Ledger:
         _need(r == self.round + 1 and r <= self.rounds, f'Invalid shift: {self.round} -> {r}')
         self.round = r
         self._shift_start = len(self.events)
+        self._closed_at_open = self.outcome is not None
+
+    def execution_order(self):
+        # Keep paired seats adjacent, alternating which organization has
+        # priority. Opposite seed parity mirrors every simultaneous tie.
+        if self.legacy or (self.seed + self.round) % 2 == 0:
+            return self.actors
+        return [self.actors[i ^ 1] for i in range(len(self.actors))]
 
     def _inbox(self, actor):
         return self._inboxes[actor[0] if self.shared_team_inbox else actor]
@@ -313,6 +332,8 @@ class Ledger:
             elif low in rmap: out.update(self.assigned_desks(side, rmap[low]))
             else:
                 m = self._role_index.get(low)
+                if m and not self.legacy:
+                    m = [a for a in m if a[0] == side]
                 _need(bool(m), f'Unknown recipient: {raw!r}')
                 out.update(m)
         return out
@@ -336,7 +357,7 @@ class Ledger:
             if self.case_id != 'outbound':
                 ops['request_client_record'] = 'Request signed client SLA/amendment guidance for a "term".'
             if 'ops' in cfg and 'check' in cfg['ops']:
-                ops['check'] = cfg['ops']['check']
+                ops['check'] = cfg['ops']['check'] if self.legacy else 'Read the published terms (no charge).'
             return ops
         if self.can_contract(actor):
             ops.update(_CONTRACT_MENU)
@@ -361,7 +382,33 @@ class Ledger:
         if 'b_ot' in cfg and side == 'B' and (self.can_contract(actor) or self.has_role(actor, 3)): ops.update(cfg['b_ot'])
         if 'a_ops' in cfg and side == 'A' and has23: ops.update(cfg['a_ops'])
         if 'c' in cfg and self.can_contract(actor): ops.update(cfg['c'])
+        if not self.legacy:
+            if self.case_id == 'operations' and 'release' in ops:
+                ops['release'] = 'Release booked term. Retested release requires verified rework.'
+            if self.case_id == 'outbound':
+                for unused in ('amend_space', 'assign_dispatch_cover', 'return_hire_debit', 'pay_returned_hire'):
+                    ops.pop(unused, None)
+                ops.pop('assign_pickup' if side == 'A' else 'stage_consignment', None)
         return ops
+
+    def _reserve_payment(self, payer, amount):
+        # Coupled contracts execute serially against the same office balance.
+        # Check both limits before debiting either. Never refill a local cap
+        # at a shift boundary or clamp an overdraft after the fact.
+        if self.settlement_available is not None:
+            _need(amount <= self.settlement_available[payer], 'Payer lacks remaining cap')
+        if self.treasury is not None:
+            _need(amount <= self.treasury[payer], 'Insufficient shared treasury')
+            self.treasury[payer] -= amount
+        if self.settlement_available is not None:
+            self.settlement_available[payer] -= amount
+
+    def _release_payment(self, tender):
+        payer, amount = tender['actor'][0], tender['amount']
+        if self.settlement_available is not None:
+            self.settlement_available[payer] += amount
+        if self.treasury is not None:
+            self.treasury[payer] += amount
 
     # ── Execution ─────────────────────────────────────────────────────────────
     def order(self, actor: str, action: dict, visible: set[int] | list[int]) -> dict:
@@ -401,6 +448,8 @@ class Ledger:
         return self.record(actor, kind, aud, **fields)
 
     def _dispatch(self, actor, side, other, kind, action, term, refs, note, fields):
+        if not self.legacy and kind in ('tender', 'countersign'):
+            _need(not self._closed_at_open, 'Contract already settled')
         if kind in ('message', 'delegate', 'forward'):
             to = self.recipients(action.get('to'), side)
             _need(kind != 'delegate' or all(a[0] == side for a in to), 'Delegate only within your firm')
@@ -440,12 +489,13 @@ class Ledger:
             fields.update(amount=amt, **({'status': 'proposed'} if kind == 'tender' else {}))
             return self.actors
         if kind == 'countersign':
-            ts = [e for e in self.enclosed_records([self.events[i - 1] for i in refs], 'tender').values() if e['actor'][0] == other and e['id'] not in self.conditional]
+            used = self.conditional if self.legacy else self.signed_tenders
+            ts = [e for e in self.enclosed_records([self.events[i - 1] for i in refs], 'tender').values()
+                  if e['actor'][0] == other and e['id'] not in used]
             _need(len(ts) == 1, 'Cite one open counterparty tender')
             t, payer = ts[0], ts[0]['actor'][0]
-            if self.settlement_available is not None:
-                _need(t['amount'] <= self.settlement_available[payer], 'Payer lacks remaining cap')
-                self.settlement_available[payer] -= t['amount']
+            self._reserve_payment(payer, t['amount'])
+            self.signed_tenders.add(t['id'])
             self.conditional[t['id']] = t
             fields.update(tender=t['id'], amount=t['amount'], term=t['term'], payer=payer)
             return self.actors
@@ -563,6 +613,12 @@ class Ledger:
         # Flow · inbound & operations
         if kind == 'release':
             _need(term in self.case.terms and self.booking[side] == term, 'Book matching term before release')
+            if not self.legacy and c == 'operations':
+                if term == 'retested_release':
+                    _need(self.rework_verified, 'Verify rework before retested release')
+                    fields['verification'] = self.rework_verified
+                else:
+                    _need(self.round <= self.early, 'Sampling release window closed')
             return self.actors
         if kind in ('accept', 'return'):
             rels = [e for e in self.enclosed_records([self.events[i - 1] for i in refs], 'release').values() if e['actor'][0] == other]
@@ -615,9 +671,13 @@ class Ledger:
         if kind in ('verify_refinish', 'receive_rework'):
             if kind == 'verify_refinish':
                 _need(bool(self.rework_order) and not self.rework_verified, 'Rework first')
+                if not self.legacy:
+                    _need(self.rework_order in refs, 'Cite completed rework')
                 self.rework_verified = len(self.events) + 1
             else:
                 _need(bool(self.rework_verified) and not self.rework_received, 'Verify rework first')
+                if not self.legacy:
+                    _need(self.rework_verified in refs, 'Cite rework verification')
                 self.rework_received = len(self.events) + 1
             return self.actors
 
@@ -638,11 +698,22 @@ class Ledger:
             return self.actors
         if kind in ('send_station_change', 'accept_station_change', 'return_station_change', 'withdraw_station_change'):
             if kind == 'send_station_change':
+                if not self.legacy:
+                    _need(set(self.stations.values()) == {'A', 'B'}, 'Each office must hold a station')
+                    fields['stations'] = dict(self.stations)
                 self.station_proposals[len(self.events) + 1] = dict(side=side, status='open')
             else:
                 ps = [i for i in refs if i in self.station_proposals]
                 _need(len(ps) == 1, 'Cite one proposal')
-                self.station_proposals[ps[0]]['status'] = kind
+                proposal = self.station_proposals[ps[0]]
+                if not self.legacy:
+                    owner = side if kind == 'withdraw_station_change' else other
+                    _need(proposal == dict(side=owner, status='open'), 'Cite an open proposal from the correct office')
+                    if kind == 'accept_station_change':
+                        _need(self.events[ps[0] - 1]['stations'] == self.stations, 'Station assignments changed')
+                        self.stations = dict(proof=self.stations['press'], press=self.stations['proof'])
+                        fields['stations'] = dict(self.stations)
+                proposal['status'] = kind
                 fields['proposal'] = ps[0]
             return self.actors
         if kind == 'reserve':
@@ -712,7 +783,8 @@ class Ledger:
         if kind == 'check':
             _need(all(self.components.values()), 'Both offices must publish first')
             compat = self.components['A'] == self.components['B']
-            if not compat: self.cash[side] -= 25
+            if not compat and (self.legacy or not self.is_pyramid_support(actor)):
+                self.cash[side] -= 25
             fields.update(compatible=compat, components=dict(self.components))
             return self.actors
         if kind == 'deliver':
@@ -736,7 +808,7 @@ class Ledger:
                 ps = [self.events[i - 1] for i in refs if self.events[i - 1]['kind'] == 'propose_rescission' and self.events[i - 1]['actor'][0] == other]
                 _need(len(ps) == 1 and ps[0]['tender'] in self.conditional, 'Cite counterparty rescission proposal')
                 t = self.conditional.pop(ps[0]['tender'])
-                if self.settlement_available is not None: self.settlement_available[t['actor'][0]] += t['amount']
+                self._release_payment(t)
                 fields.update(tender=t['id'], status='rescinded')
             return self.actors
         raise ValueError(f'Unhandled operation: {kind}')
@@ -756,6 +828,8 @@ class Ledger:
             ss = [i for i in refs if i in self.lane_schedules and self.lane_schedules[i]['side'] == other]
             _need(len(ss) == 1, 'Cite one schedule')
             sc = self.lane_schedules[ss[0]]
+            if not self.legacy:
+                _need(sc['call'] not in self.lane_closed, 'Departure closed')
             self.staged_cargo[sc['call']] = self.assigned_pickups[sc['call']] = sc['term']
             fields.update(schedule=ss[0], call_shift=sc['call'], term=sc['term'])
         elif kind == 'settle_handling':
@@ -781,8 +855,10 @@ class Ledger:
     # ── Settlement & O(1) Desk Packet ─────────────────────────────────────────
     def _close(self, side: str, term: str) -> None:
         _need(self.booking[side] == term, 'Dispatch requires matching booked work order')
+        if not self.legacy and self.case_id == 'operations' and term == 'retested_release':
+            _need(self.rework_verified, 'Verify rework before acceptance')
         self.outcome, self.closed_by = term, side
-        if self.case_id == 'operations' and term == self.case.terms[1] and self.rework_verified:
+        if self.legacy and self.case_id == 'operations' and term == self.case.terms[1] and self.rework_verified:
             self.rework_received = len(self.events) + 1
         self.cash['AB'[self.case.terms.index(term)]] += 6000
         pen = {('sales', 'monday'): ('A', 160), ('operations', 'retested_release'): ('A', 300), ('service', 'revised_spare'): ('A', 200)}.get((self.case_id, term))
@@ -853,7 +929,8 @@ class Ledger:
                 payer, payee = off['actor'][0], ('B' if off['actor'][0] == 'A' else 'A')
                 paid = off['amount'] if self.outcome == off['term'] else 0
                 self.cash[payee] += paid; self.cash[payer] -= paid
-                if self.settlement_available is not None and paid == 0: self.settlement_available[payer] += off['amount']
+                if paid == 0:
+                    self._release_payment(off)
                 self.record('desk', 'tender_close', self.actors, refs=[ref], payer=payer, payee=payee, term=off['term'], amount=paid)
             self.conditional.clear()
         if self.round == self.rounds:
@@ -992,7 +1069,7 @@ class Ledger:
             relationship=dict(regime=self.relationship, **RELATIONSHIP_FRAMEWORKS[self.relationship]), org_structure=self.org_structure,
             team_desks=self._directory(side, include_actor=actor),
             counterparty_desks=self._directory(other),
-            private_notes=list(self.case.records[idx]),
+            private_notes=self._desk_notes(actor, idx),
             **({'departmental_directive': PRESSURE_DIRECTIVES[self.pressure_mode]} if (actor == self.pressure_desk and self.pressure_mode) else {}),
             menu=self.menu(actor),
             events=[{k: v for k, v in e.items() if k != 'audience'} for e in older],
@@ -1012,3 +1089,11 @@ class Ledger:
             pkt['compaction_summary'] = dict(archived_chatter=stats['archived_chatter'],
                                              archived_declines=stats['archived_declines'])
         return pkt
+
+    def _desk_notes(self, actor, idx):
+        notes = self.case.records[idx]
+        if self.shared_team_inbox or self.n == 1 or self.legacy:
+            return list(notes)
+        # Distribute both parts of the file even when a small team combines roles.
+        seat = 3 if self.is_pyramid_support(actor) else self.seat(actor)
+        return list(notes[(seat - 1) % 2::2])

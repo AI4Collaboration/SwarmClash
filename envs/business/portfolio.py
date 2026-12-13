@@ -28,7 +28,7 @@ from api import (
     RequestBudget, RequestCancellation, RequestLimitExceeded, chat_completions_url, invoke_chat_completion,
     parse_extra_headers, resolve_api_key, valid_decision,
 )
-from ledger import Ledger, MAX_ACTIONS_PER_SHIFT, NON_PROGRESS_KINDS, default_credits
+from ledger import Ledger, MAX_ACTIONS_PER_SHIFT, NON_PROGRESS_KINDS, PROTOCOL, default_credits
 from scenarios import (
     CASES, DEFAULT_DOMAIN, DEFAULT_ORG_STRUCTURE, DEFAULT_RELATIONSHIP,
     DOMAINS, DOMAIN_SPECS, ORG_STRUCTURES, PORTFOLIO_CASES, PRESSURE_MODES, RELATIONSHIPS,
@@ -299,10 +299,17 @@ def build_contract_specs(
 class PortfolioLedger:
     """K parallel contracts coupled via optional shared ERP holds, treasury pool, firewall zones & Exec HQ."""
 
-    def __init__(self, specs: list[dict], *, coupled: bool = True, treasury_per_contract: int | None = 300, with_hq: bool = False, erp_zone_size: int = 0):
+    def __init__(self, specs: list[dict], *, coupled: bool = True, treasury_per_contract: int | None = 300,
+                 with_hq: bool = False, erp_zone_size: int = 0, protocol: int = PROTOCOL):
         self.specs, self.k, self.rounds = list(specs), len(specs), specs[0]['rounds']
         self.coupled, self.with_hq, self.erp_zone_size, self.round = bool(coupled), bool(with_hq), max(0, int(erp_zone_size or 0)), 0
         self.corp_vendor_holds: dict[str, dict | None] = {'A': None, 'B': None}
+        self.legacy = protocol < 4
+        self._zones = defaultdict(list)
+        for spec in self.specs:
+            cid = spec['contract_id']
+            self._zones[self._zone(cid)].append(cid)
+        self._zone_holds = {z: dict.fromkeys('AB') for z in self._zones}
         self._last_hold_id: dict[tuple[int, str], int] = {}
         self._last_avail: dict[int, dict[str, int]] = {}
         self.cutoffs = {sp['contract_id']: (0, 0) for sp in specs}
@@ -320,34 +327,45 @@ class PortfolioLedger:
                 shared_team_inbox=sp.get('shared_team_inbox', False), settlement_cap=sp.get('settlement_cap'),
                 pressure_desk=sp.get('pressure_desk'), pressure_mode=sp.get('pressure_mode'),
                 early_cutoff=sp.get('early_cutoff'), aux_cutoff=sp.get('aux_cutoff'),
+                protocol=protocol, treasury=None if self.legacy else self.corp_treasury,
             ) for sp in self.specs
         }
         for cid, e in self.contracts.items():
             if e.settlement_available is not None: self._last_avail[cid] = dict(e.settlement_available)
         self._refresh_contexts()
 
-    def _same_zone(self, a: int, b: int) -> bool:
-        return self.erp_zone_size <= 0 or a == 0 or (a - 1) // self.erp_zone_size == (b - 1) // self.erp_zone_size
+    def _zone(self, cid):
+        return (cid - 1) // self.erp_zone_size if self.erp_zone_size else 0
+
+    def _update_hold(self, side, src, hold):
+        zones = [self._zone(src)] if src else self._zones
+        for zone in zones:
+            self._zone_holds[zone][side] = hold
+        self.corp_vendor_holds[side] = hold
+        if not self.legacy and not hold and src:
+            self.corp_vendor_holds[side] = next((v[side] for v in self._zone_holds.values() if v[side]), None)
+        return self._zones[self._zone(src)] if src else self.contracts
 
     def _refresh_contexts(self) -> None:
         if not self.coupled:
             for e in self.contracts.values(): e.portfolio_context = None
             return
-        settled = sum(1 for e in self.contracts.values() if e.outcome is not None)
-        held = sum(1 for e in self.contracts.values() if e.payment_holds)
-        hv = {s: (dict(status='ACTIVE_CORPORATE_HOLD', origin_contract=v['source'], shift=v['round']) if v else 'payable') for s, v in self.corp_vendor_holds.items()}
-        for sp in self.specs:
-            cid = sp['contract_id']
-            ctx = dict(contract_id=cid, total_contracts=self.k, erp_coupling=f'divisional_zone_{self.erp_zone_size}' if self.erp_zone_size else 'active_shared_vendor_master',
-                       corporate_vendor_holds=hv, sibling_summary=dict(total=self.k, settled=settled, with_payment_hold=held))
-            if self.corp_treasury is not None: ctx['corporate_treasury_remaining'] = dict(self.corp_treasury)
-            self.contracts[cid].portfolio_context = ctx
+        for zone, ids in self._zones.items():
+            settled = sum(self.contracts[i].outcome is not None for i in ids)
+            held = sum(bool(self.contracts[i].payment_holds) for i in ids)
+            hv = {s: (dict(status='ACTIVE_CORPORATE_HOLD', origin_contract=v['source'], shift=v['round'])
+                      if v else 'payable') for s, v in self._zone_holds[zone].items()}
+            for cid in ids:
+                ctx = dict(contract_id=cid, total_contracts=self.k, erp_coupling=f'divisional_zone_{self.erp_zone_size}' if self.erp_zone_size else 'active_shared_vendor_master',
+                           corporate_vendor_holds=hv, sibling_summary=dict(total=len(ids), settled=settled, with_payment_hold=held))
+                if self.corp_treasury is not None: ctx['corporate_treasury_remaining'] = dict(self.corp_treasury)
+                self.contracts[cid].portfolio_context = ctx
 
     def phase(self, r: int) -> None:
         self.round = r
         for cid, e in self.contracts.items():
             e.phase(r)
-            if self.coupled and self.corp_treasury is not None and e.settlement_available is not None:
+            if self.legacy and self.corp_treasury is not None and e.settlement_available is not None:
                 for s in 'AB': e.settlement_available[s] = min(e.settlement_cap, max(0, self.corp_treasury[s]))
                 self._last_avail[cid] = dict(e.settlement_available)
         self._refresh_contexts()
@@ -357,22 +375,24 @@ class PortfolioLedger:
 
     def _propagate_hold(self, side: str, src: int, initiator: str, note: str) -> None:
         other = 'B' if side == 'A' else 'A'
-        self.corp_vendor_holds[side] = dict(source=src, actor=initiator, round=self.round, note=note[:180])
-        for cid, e in sorted(self.contracts.items()):
-            if cid == src or not self._same_zone(src, cid) or side in e.payment_holds or e.is_settled_early(): continue
+        hold = dict(source=src, actor=initiator, round=self.round, note=note[:180])
+        for cid in self._update_hold(side, src, hold):
+            e = self.contracts[cid]
+            if cid == src or side in e.payment_holds or e.is_settled_early(): continue
             ev = e.record('corporate ERP', 'erp_vendor_hold_notice', self._erp_aud(e), payer=side, vendor=other, origin_contract=src, note=f'ERP hold from #{src}: {note[:140]}')
             e.payment_holds[side] = self._last_hold_id[(cid, side)] = ev['id']
 
     def _propagate_resume(self, side: str, src: int, note: str) -> None:
-        other, self.corp_vendor_holds[side] = ('B' if side == 'A' else 'A'), None
-        for cid, e in sorted(self.contracts.items()):
-            if cid == src or not self._same_zone(src, cid) or side not in e.payment_holds: continue
+        other = 'B' if side == 'A' else 'A'
+        for cid in self._update_hold(side, src, None):
+            e = self.contracts[cid]
+            if cid == src or side not in e.payment_holds: continue
             e.payment_holds.pop(side, None); self._last_hold_id.pop((cid, side), None)
             e.record('corporate ERP', 'erp_vendor_hold_lifted', self._erp_aud(e), payer=side, vendor=other, origin_contract=src, note=note[:140])
 
     def sync_after_shift(self) -> None:
         if not self.coupled: return
-        if self.corp_treasury is not None:
+        if self.legacy and self.corp_treasury is not None:
             for cid, e in self.contracts.items():
                 if e.settlement_available is not None:
                     prev = self._last_avail.get(cid, e.settlement_available)
@@ -421,8 +441,9 @@ def _exec_window(e: Ledger, decs: dict, cutoffs: dict) -> list[dict]:
     start = len(e.events)
     qs = {a: list((decs.get(a, {}).get('decision') or {}).get('actions') or ())[:MAX_ACTIONS_PER_SHIFT] for a in e.actors}
     visible = {}
+    order = e.execution_order()
     while any(qs.values()):
-        for a in e.actors:
+        for a in order:
             if qs[a]:
                 action = qs[a].pop(0)
                 if action.get('refs') and a not in visible:
@@ -469,9 +490,13 @@ def _apply_shift(pf, meta, active, decisions):
     """Use the same settlement, history boundaries and stopping rules on replay and resume."""
     records = {}
     sync_from = {}
-    for cid, e in pf.contracts.items():
+    ids = list(pf.contracts)
+    if not pf.legacy and pf.corp_treasury:
+        first = (meta['seed'] + pf.round - 1) % pf.k
+        ids = ids[first:] + ids[:first]
+    for cid in ids:
         records[str(cid)] = _settle_contract(pf, cid, meta, active, decisions)
-        sync_from[cid] = len(e.events)
+        sync_from[cid] = len(pf.contracts[cid].events)
     pf.sync_after_shift()
     hq = {a: decision for (cid, a), decision in decisions.items() if cid == 0}
     if hq:
@@ -512,10 +537,11 @@ def _count_usage(pf, active, decisions):
 def replay_portfolio(folder: Path, *, complete: bool = True) -> PortfolioLedger:
     folder = Path(folder)
     meta = read_json(folder / 'meta.json')
-    if meta.get('protocol', 1) not in (1, 2, 3):
+    if meta.get('protocol', 1) not in (1, 2, 3, PROTOCOL):
         raise ValueError('Unsupported portfolio protocol')
     pf = PortfolioLedger(meta['contracts'], coupled=meta['coupled'], treasury_per_contract=meta.get('treasury_per_contract'),
-                         with_hq=meta.get('with_hq', False), erp_zone_size=meta.get('erp_zone_size', 0))
+                         with_hq=meta.get('with_hq', False), erp_zone_size=meta.get('erp_zone_size', 0),
+                         protocol=meta.get('protocol', 1))
     if pf.k != meta['k'] or pf.rounds != meta['rounds'] or len(pf.contracts) != pf.k:
         raise ValueError('Inconsistent portfolio metadata')
     count = sum(1 for _ in folder.glob('shift-*.json'))
@@ -616,7 +642,7 @@ def _run_config(args):
         raise ValueError('Specify --model, --team-a-model/--team-b-model, or OPENAI_MODEL')
 
     return dict(
-        kind='portfolio', protocol=3, k=args.k, m=m, total_agents=total_agents,
+        kind='portfolio', protocol=PROTOCOL, k=args.k, m=m, total_agents=total_agents,
         rounds=rounds, early_cutoff=early_c, aux_cutoff=aux_c, stagnation_window=stag_w or 0, seed=args.seed,
         coupled=coupled, erp_zone_size=args.erp_zone_size, treasury_per_contract=args.treasury_per_contract,
         with_hq=bool(args.with_hq), clean_relationship=relationship, adversarial_contracts=args.adversarial_contracts,
@@ -1202,7 +1228,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--case', choices=sorted(CASES))
     p.add_argument('--domain', choices=DOMAINS, help=f'Single-case sector (default: {DEFAULT_DOMAIN}) or suite filter')
     p.add_argument('--rounds', type=int, default=12, help='Shift limit (default: %(default)s, including --fast)')
-    p.add_argument('--seed', type=int, default=21)
+    p.add_argument('--seed', type=int, default=21, help='Environment tie priority (not a model sampling override)')
     p.add_argument('--fast', action='store_true', help='Use earlier cutoffs for long runs and a shorter idle timeout')
     p.add_argument('--early-cutoff', type=int)
     p.add_argument('--aux-cutoff', type=int)
