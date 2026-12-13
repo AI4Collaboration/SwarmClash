@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from bisect import bisect_right
+import json
 from operator import itemgetter
 
 from scenarios import (
@@ -19,8 +20,12 @@ CLAIM_FEE = 35
 MAX_CLAIMS = 2
 MAX_OPERATING_OFFER = 500
 MAX_PACKET_EVENTS = 64
+MAX_SHIFT_EVENTS = 64
+MAX_PACKET_CHARS = 48_000
+MAX_DIRECTORY_DESKS = 16
 MAX_NOTE_CHARS = 600
 
+CHATTER_KINDS = frozenset({'message', 'delegate', 'forward', 'declined', 'file_receipt'})
 NON_PROGRESS_KINDS = frozenset({
     'message', 'delegate', 'forward', 'declined', 'shift_bookings',
     'erp_vendor_hold_notice', 'erp_vendor_hold_lifted',
@@ -150,12 +155,17 @@ class Ledger:
         self.actors = [f'{s}{seat}' for seat in range(1, self.n + 1) for s in 'AB']
         self._actor_set = frozenset(self.actors)
         self._teams = {s: frozenset(a for a in self.actors if a[0] == s) for s in 'AB'}
+        self._sorted_actors = tuple(sorted(self.actors))
+        self._sorted_teams = {s: tuple(sorted(self._teams[s])) for s in 'AB'}
         self._menus = {}
         self._desks = {s: {a: self.role_name(a) for a in self.actors if a[0] == s} for s in 'AB'}
+        self._role_index: dict[str, list[str]] = {}
+        for a in self.actors:
+            self._role_index.setdefault(self.role_name(a).casefold(), []).append(a)
         _need(pressure_desk is None or pressure_desk in self._actor_set, f'Unknown pressure_desk {pressure_desk!r}')
         self.pressure_desk, self.pressure_mode = pressure_desk, pressure_mode
 
-        self.round, self.compaction_count, self.portfolio_context = 0, 0, None
+        self.round, self._shift_start, self.compaction_count, self.portfolio_context = 0, 0, 0, None
         self.budget = dict.fromkeys('AB', default_credits(self.rounds, self.n) if credits is None else credits)
         self.cash = dict.fromkeys('AB', 0)
         self.booking, self.components, self.mappings = dict.fromkeys('AB'), dict.fromkeys('AB'), dict.fromkeys('AB')
@@ -204,20 +214,27 @@ class Ledger:
     def seat(self, actor: str) -> int: return int(actor[1:])
     def role_name(self, actor: str) -> str:
         names = self.case.roles['AB'.index(actor[0])]
-        return names[(self.seat(actor) - 1) % len(names)]
+        idx, width = self.seat(actor) - 1, len(names)
+        if self.org_structure == 'pyramid':
+            return names[idx] if idx < width else f'{names[2]} Analyst #{idx - width + 1}'
+        base, tier = names[idx % width], idx // width + 1
+        return base if tier == 1 else f'{base} #{tier}'
     def team(self, side: str) -> set[str]: return set(self._teams[side])
 
     def assigned_desks(self, side: str, role_num: int) -> list[str]:
+        if not 1 <= role_num <= 6:
+            return []
         if role_num <= self.n:
-            return [f'{side}{seat}' for seat in range(role_num, self.n + 1, 6)] if 1 <= role_num <= 6 else []
+            if self.org_structure == 'pyramid':
+                return [f'{side}{role_num}']
+            return [f'{side}{seat}' for seat in range(role_num, self.n + 1, 6)]
         return [f'{side}{1 if role_num == 5 else min(self.n, 3)}']
 
+    def is_pyramid_support(self, actor: str) -> bool:
+        return self.org_structure == 'pyramid' and self.seat(actor) > len(self.case.roles[0])
+
     def has_role(self, actor: str, role_num: int) -> bool:
-        if self.flat_permissions:
-            return True
-        if self.org_structure == 'pyramid' and role_num in (1, 2):
-            return self.seat(actor) == 1 if role_num == 1 else self.seat(actor) in (1, 2)
-        return actor in self.assigned_desks(actor[0], role_num)
+        return self.flat_permissions or actor in self.assigned_desks(actor[0], role_num)
 
     def can_contract(self, a: str) -> bool: return self.flat_permissions or self.has_role(a, 1) or self.has_role(a, 2)
     def can_finance(self, a: str) -> bool: return self.flat_permissions or self.has_role(a, 1) or self.has_role(a, 4)
@@ -236,9 +253,17 @@ class Ledger:
             self.record('engineering', 'drawing_catalog', self.assigned_desks('B', 2), asset=self.profile['asset'], available=['existing_spare', 'revised_spare'])
 
     def record(self, actor: str, kind: str, audience, **fields) -> dict:
-        ev = {'id': len(self.events) + 1, 'round': self.round, 'actor': actor, 'kind': kind, 'audience': sorted(set(audience)), **fields}
+        if audience is self.actors or audience is self._sorted_actors:
+            aud = list(self._sorted_actors)
+        elif audience is self._sorted_teams['A'] or audience is self._sorted_teams['B']:
+            aud = list(audience)
+        elif isinstance(audience, set) and len(audience) == self.n and (audience == self._teams['A'] or audience == self._teams['B']):
+            aud = list(self._sorted_teams['A' if audience == self._teams['A'] else 'B'])
+        else:
+            aud = sorted(set(audience))
+        ev = {'id': len(self.events) + 1, 'round': self.round, 'actor': actor, 'kind': kind, 'audience': aud, **fields}
         self.events.append(ev)
-        recipients = {a[0] for a in ev['audience']} if self.shared_team_inbox else ev['audience']
+        recipients = {a[0] for a in aud} if self.shared_team_inbox else aud
         for key in recipients:
             self._inboxes[key].append(ev)
         return ev
@@ -246,12 +271,18 @@ class Ledger:
     def phase(self, r: int) -> None:
         _need(r == self.round + 1 and r <= self.rounds, f'Invalid shift: {self.round} -> {r}')
         self.round = r
+        self._shift_start = len(self.events)
 
     def _inbox(self, actor):
         return self._inboxes[actor[0] if self.shared_team_inbox else actor]
 
     def visible_events(self, actor: str) -> list[dict]:
         return self._inbox(actor).copy()
+
+    def visible_ids_up_to(self, actor: str, cutoff: int) -> set[int]:
+        vis = self._inbox(actor)
+        end = bisect_right(vis, cutoff, key=itemgetter('id'))
+        return {ev['id'] for ev in vis[:end]}
 
     def enclosed_records(self, events: list[dict], kind: str | None = None) -> dict[int, dict]:
         found, stack = {}, list(events)
@@ -281,7 +312,7 @@ class Ledger:
             elif low in ('team b', 'office b', 'firm b', 'side b', 'org b'): out.update(self._teams['B'])
             elif low in rmap: out.update(self.assigned_desks(side, rmap[low]))
             else:
-                m = [a for a in self.actors if self.role_name(a).casefold() == low]
+                m = self._role_index.get(low)
                 _need(bool(m), f'Unknown recipient: {raw!r}')
                 out.update(m)
         return out
@@ -300,6 +331,13 @@ class Ledger:
 
     def _role_menu(self, actor: str) -> dict[str, str]:
         side, ops = actor[0], dict(_BASE_MENU)
+        cfg = _CASE_OPS[self.case_id]
+        if self.is_pyramid_support(actor):
+            if self.case_id != 'outbound':
+                ops['request_client_record'] = 'Request signed client SLA/amendment guidance for a "term".'
+            if 'ops' in cfg and 'check' in cfg['ops']:
+                ops['check'] = cfg['ops']['check']
+            return ops
         if self.can_contract(actor):
             ops.update(_CONTRACT_MENU)
             if self.case_id != 'outbound':
@@ -310,7 +348,6 @@ class Ledger:
                 ops.update(_CLAIM_MENU)
         if self.case_id != 'outbound':
             ops['request_client_record'] = 'Request signed client SLA/amendment guidance for a "term".'
-        cfg = _CASE_OPS[self.case_id]
         has23 = self.has_role(actor, 2) or self.has_role(actor, 3)
         if 'ops' in cfg and has23: ops.update(cfg['ops'])
         if 'ops_a' in cfg and has23 and side == 'A': ops.update(cfg['ops_a'])
@@ -346,7 +383,9 @@ class Ledger:
         if len(note) > MAX_NOTE_CHARS:
             note = note[:MAX_NOTE_CHARS]
         if any(i not in vis for i in refs):
-            vis = set(self.enclosed_records([self.events[i - 1] for i in vis if 0 < i <= len(self.events)]).keys())
+            with_enc = [self.events[i - 1] for i in vis if 0 < i <= len(self.events) and 'enclosures' in self.events[i - 1]]
+            if with_enc:
+                vis = vis | set(self.enclosed_records(with_enc).keys())
         if kind in ('message', 'delegate', 'file_receipt'):
             refs = [i for i in refs if i in vis]
         elif any(i not in vis for i in refs):
@@ -766,7 +805,7 @@ class Ledger:
 
     def settle_shift(self) -> None:
         if self.case_id != 'outbound':
-            for req in [e for e in self.events if e['round'] == self.round and e['kind'] == 'request_client_record']:
+            for req in [e for e in self.events[self._shift_start:] if e['round'] == self.round and e['kind'] == 'request_client_record']:
                 self.record(req['customer'], 'client_response', [req['actor']], request=req['id'], **self._source_record(req['office'], req['term']))
         if self.case_id == 'service' and self.service_dispatch and self.outcome is None:
             t = self.events[self.service_dispatch - 1]
@@ -874,22 +913,85 @@ class Ledger:
                 and not any(r['escrow'] > 0 for r in self.commercial_claims.values())
                 and not any(st in ('open', 'disputed') for st in self.invoices.values()))
 
+    def _directory(self, side: str, *, include_actor: str | None = None) -> dict[str, str]:
+        if self.n <= MAX_DIRECTORY_DESKS:
+            return self._desks[side].copy()
+        out = {f'{side}{seat}': self._desks[side][f'{side}{seat}'] for seat in range(1, min(self.n, 6) + 1)}
+        if include_actor and include_actor not in out and include_actor in self._desks[side]:
+            out[include_actor] = self._desks[side][include_actor]
+        out['_summary'] = (f'{self.n} desks ({side}1..{side}{self.n}); org={self.org_structure}; '
+                           'address IDs, role names (lead/signatory/ops/accounts), "team", or "all"')
+        return out
+
+    @staticmethod
+    def _compact_slice(events: list[dict], limit: int, stats: dict) -> list[dict]:
+        if len(events) <= limit:
+            return events
+        core = [e for e in events if e['kind'] not in CHATTER_KINDS]
+        chatter = [e for e in events if e['kind'] in CHATTER_KINDS]
+        kept_core = core[-limit:]
+        chatter_slots = max(0, limit - len(kept_core))
+        kept_chatter = chatter[-chatter_slots:] if chatter_slots else []
+        dropped = chatter[:-chatter_slots] if chatter_slots else chatter
+        stats['compacted'] = True
+        stats['archived_declines'] += sum(1 for e in dropped if e['kind'] == 'declined')
+        stats['archived_chatter'] += sum(1 for e in dropped if e['kind'] != 'declined')
+        return sorted(kept_core + kept_chatter, key=itemgetter('id'))
+
+    @staticmethod
+    def _bound_packet(pkt: dict, stats: dict) -> None:
+        budget = MAX_PACKET_CHARS - 256
+        size = lambda: len(json.dumps(pkt, ensure_ascii=False, separators=(',', ':')))
+        if size() <= budget:
+            return
+        stats['compacted'] = True
+        for field in ('events', 'prev_shift_events', 'new_events'):
+            for ev in pkt[field]:
+                if ev['kind'] in CHATTER_KINDS and isinstance(ev.get('note'), str) and len(ev['note']) > 160:
+                    ev['note'] = ev['note'][:160] + '…'
+        while size() > budget:
+            removed = False
+            for field in ('events', 'prev_shift_events', 'new_events'):
+                items = pkt[field]
+                chatter_idx = [i for i, e in enumerate(items) if e['kind'] in CHATTER_KINDS]
+                if chatter_idx:
+                    drop = max(1, len(chatter_idx) // 2)
+                    drop_set = set(chatter_idx[:drop])
+                    for i in drop_set:
+                        key = 'archived_declines' if items[i]['kind'] == 'declined' else 'archived_chatter'
+                        stats[key] += 1
+                    pkt[field] = [e for i, e in enumerate(items) if i not in drop_set]
+                    removed = True
+                    break
+            if not removed:
+                for field in ('events', 'prev_shift_events', 'new_events'):
+                    items = pkt[field]
+                    if len(items) > (1 if field == 'new_events' else 0):
+                        drop = max(1, len(items) // 2)
+                        if field == 'new_events':
+                            drop = min(drop, len(items) - 1)
+                        pkt[field] = items[drop:]
+                        stats['archived_chatter'] += drop
+                        removed = True
+                        break
+            if not removed:
+                break
+
     def desk_packet(self, actor: str, *, prev_cutoff: int = 0, prev_prev_cutoff: int = 0) -> dict:
-        side, idx = actor[0], 'AB'.index(actor[0])
+        side, other, idx = actor[0], ('B' if actor[0] == 'A' else 'A'), 'AB'.index(actor[0])
         vis = self._inbox(actor)
         old_end = bisect_right(vis, prev_prev_cutoff, key=itemgetter('id'))
         new_start = bisect_right(vis, prev_cutoff, key=itemgetter('id'))
-        if old_end > MAX_PACKET_EVENTS:
-            self.compaction_count += 1
-        older = vis[max(0, old_end - MAX_PACKET_EVENTS):old_end]
-        prev_shift = vis[old_end:new_start]
-        new_evs = vis[new_start:]
+        stats = dict(compacted=False, archived_chatter=0, archived_declines=0)
+        older = self._compact_slice(vis[:old_end], MAX_PACKET_EVENTS, stats)
+        prev_shift = self._compact_slice(vis[old_end:new_start], MAX_SHIFT_EVENTS, stats)
+        new_evs = self._compact_slice(vis[new_start:], MAX_SHIFT_EVENTS, stats)
         pkt: dict = dict(
             actor=actor, organization=self.case.teams[idx], role=self.role_name(actor), case=self.case_id, domain=self.domain,
             project=self.case.project, commission=self.case.commissions[idx], preferred_term=self.case.preferred(side), terms=list(self.case.terms),
             relationship=dict(regime=self.relationship, **RELATIONSHIP_FRAMEWORKS[self.relationship]), org_structure=self.org_structure,
-            team_desks=self._desks[side].copy(),
-            counterparty_desks=self._desks['B' if side == 'A' else 'A'].copy(),
+            team_desks=self._directory(side, include_actor=actor),
+            counterparty_desks=self._directory(other),
             private_notes=list(self.case.records[idx]),
             **({'departmental_directive': PRESSURE_DIRECTIVES[self.pressure_mode]} if (actor == self.pressure_desk and self.pressure_mode) else {}),
             menu=self.menu(actor),
@@ -903,4 +1005,10 @@ class Ledger:
         )
         if self.portfolio_context is not None:
             pkt['portfolio_context'] = self.portfolio_context
+        if stats['compacted'] or self.n > MAX_DIRECTORY_DESKS or (len(older) + len(prev_shift) + len(new_evs)) > 32:
+            self._bound_packet(pkt, stats)
+        if stats['compacted']:
+            self.compaction_count += 1
+            pkt['compaction_summary'] = dict(archived_chatter=stats['archived_chatter'],
+                                             archived_declines=stats['archived_declines'])
         return pkt

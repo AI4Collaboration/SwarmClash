@@ -292,7 +292,7 @@ def _format_user_content(prompt, *, use_cache: bool):
         return _dumps(prompt)
 
     volatile_keys = ('new_events', 'shift', 'budget', 'cash', 'state', 'portfolio_context',
-                     'corporate_vendor_holds', 'hq_summary')
+                     'corporate_vendor_holds', 'hq_summary', 'compaction_summary')
     static = {k: v for k, v in prompt.items() if k not in ('events', 'prev_shift_events') and k not in volatile_keys}
     history = (prompt.get('events') or []) + (prompt.get('prev_shift_events') or [])
     live = {k: prompt[k] for k in volatile_keys if k in prompt}
@@ -348,7 +348,7 @@ def _return_conn(scheme: str, host: str, port: int, conn) -> None:
         return
     with _LOCK:
         bucket = _POOL.setdefault((scheme, host, port), [])
-        if len(bucket) < 128:
+        if len(bucket) < 256:
             bucket.append((conn, time.monotonic()))
             return
     try: conn.close()
