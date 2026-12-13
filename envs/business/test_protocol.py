@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -219,3 +221,75 @@ class TestContext(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'byte limit'):
                 api.invoke_chat_completion(model='mock', prompt=pkt, instructions=p.ROLE, max_request_bytes=128)
             self.assertEqual(post.call_count, 2)
+
+
+class TestRunControls(unittest.TestCase):
+    def test_auto_window_recovers_without_overreacting_to_one_batch(self):
+        limit = api.AdaptiveLimiter(10)
+        with patch.object(api.time, 'monotonic', return_value=2):
+            limit.feedback(1, congested=True)
+            limit.feedback(1, congested=True)
+            self.assertEqual(limit.window, 4)
+        for _ in range(100):
+            limit.feedback(3, congested=False)
+        self.assertEqual(limit.window, 10)
+        with patch.object(api, '_post', side_effect=api._ProviderError(503, 'busy')):
+            with self.assertRaises(api._ProviderError):
+                api.invoke_chat_completion(model='mock', instructions='', prompt={}, max_retries=0,
+                                           concurrency_limiter=limit)
+        self.assertEqual((limit.active, limit.window), (0, 5))
+
+    def test_failed_responses_are_counted_across_resumes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            args = p.build_parser().parse_args([tmp, '--model', 'mock', '--api-key', 'test', '--rounds', '1',
+                                                '--max-concurrency', '1', '--max-requests', '1'])
+            usage = dict(prompt_tokens=50, completion_tokens=30, completion_tokens_details={'reasoning_tokens': 20})
+            with patch.object(api, '_post', return_value=('', usage, 'content_filter', None)):
+                with self.assertRaises(api.RequestLimitExceeded):
+                    p.run_portfolio(args, folder)
+            args.max_requests = 8
+            with patch.object(api, '_post', return_value=('{"actions":[]}', usage, 'stop', None)) as post:
+                self.assertTrue(p.run_portfolio(args, folder)['verified'])
+                self.assertTrue(p.run_portfolio(args, folder)['verified'])
+                self.assertEqual(post.call_count, 8)
+            records = [json.loads(line) for line in (folder / 'request_usage.jsonl').read_text().splitlines()]
+            self.assertEqual([s['attempts'] for s in records], [1, 8])
+            self.assertEqual(sum(s['reasoning'] for s in records), 180)
+            self.assertEqual(sum(s['missing_usage'] for s in records), 0)
+
+    def test_sleep_wakes_on_mail_and_deadlines_and_replays(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            args = p.build_parser().parse_args([tmp, '--model', 'mock', '--api-key', 'test',
+                                                '--event-driven', '--case', 'sales'])
+            def reply(prompt, **kwargs):
+                acts = []
+                if prompt['actor'] == 'A1' and prompt['shift'].startswith('1/'):
+                    acts = [dict(action='message', to='B2', note='review')]
+                return dict(decision=dict(actions=acts))
+
+            with patch.object(p, 'invoke_chat_completion', side_effect=reply):
+                s = p.run_portfolio(args, folder)
+            self.assertEqual(s['skipped_exhausted'], 0)
+            self.assertGreater(s['skipped_waiting'], 0)
+            self.assertEqual(s['skipped_waiting'] + s['decisions'], 96)
+            def decisions(r):
+                return p.read_json(folder / f'shift-{r:02}.json')['contracts']['1']['decisions']
+            self.assertIn('B2', decisions(2))
+            self.assertNotIn('B1', decisions(2))
+            for r in (4, 5, 8, 9, 12):
+                self.assertEqual(len(decisions(r)), 8)
+            self.assertEqual(p.summarize_portfolio(folder), s)
+            args.event_driven = False
+            with self.assertRaisesRegex(ValueError, 'different configuration'):
+                p.run_portfolio(args, folder)
+
+    def test_endpoint_fingerprint_never_persists_an_endpoint_url(self):
+        def config(host):
+            args = p.build_parser().parse_args(['preview', '--dry-run', '--base-url', host])
+            return p._run_config(args)
+        a = config('https://one.example/v1')
+        self.assertEqual(a, config('https://one.example/v1/chat/completions'))
+        self.assertNotEqual(a, config('https://two.example/v1'))
+        self.assertNotIn('one.example', json.dumps(a))

@@ -67,6 +67,7 @@ class RequestBudget:
             raise ValueError('Request limit must be a nonnegative integer')
         self.limit = limit
         self.used = 0
+        self.reported = self.prompt = self.completion = self.reasoning = 0
         self._lock = threading.Lock()
 
     def check(self):
@@ -77,6 +78,61 @@ class RequestBudget:
         with self._lock:
             self.check()
             self.used += 1
+
+    def observe(self, usage):
+        # Count a provider response even if parsing fails, a hedge loses,
+        # or the decision never reaches a committed shift.
+        if 'prompt_tokens' not in usage or 'completion_tokens' not in usage:
+            return
+        details = usage.get('completion_tokens_details') or {}
+        with self._lock:
+            self.reported += 1
+            self.prompt += int(usage['prompt_tokens'] or 0)
+            self.completion += int(usage['completion_tokens'] or 0)
+            self.reasoning += int(details.get('reasoning_tokens') or usage.get('reasoning_tokens') or 0)
+
+    def summary(self):
+        with self._lock:
+            return dict(attempts=self.used, missing_usage=self.used-self.reported,
+                        prompt=self.prompt, completion=self.completion, reasoning=self.reasoning)
+
+
+class AdaptiveLimiter:
+    """Share a bounded request window. Back off once per congested cohort."""
+
+    def __init__(self, maximum):
+        self.maximum = maximum
+        self.window = min(8, maximum)
+        self.active = self.successes = 0
+        self.last_cut = -1
+        self.condition = threading.Condition()
+
+    def acquire(self, timeout):
+        with self.condition:
+            if not self.condition.wait_for(lambda: self.active < self.window, timeout):
+                return False
+            self.active += 1
+            return True
+
+    def release(self):
+        with self.condition:
+            self.active -= 1
+            self.condition.notify()
+
+    def feedback(self, sent, congested):
+        with self.condition:
+            if sent <= self.last_cut:
+                return
+            if congested:
+                self.window = max(1, self.window // 2)
+                self.last_cut = time.monotonic()
+                self.successes = 0
+            else:
+                self.successes += 1
+                if self.successes >= self.window and self.window < self.maximum:
+                    self.window += 1
+                    self.successes = 0
+                    self.condition.notify()
 
 
 class RequestCancellation:
@@ -643,10 +699,21 @@ def invoke_chat_completion(
                 if request_budget is not None:
                     request_budget.reserve()
                 attempts += 1
+                sent = time.monotonic()
                 if isinstance(stop_event, RequestCancellation):
-                    stop_event.started_at = time.monotonic()
-                text, usage, finish, refusal = _post(
-                    (scheme, host, port), path, headers, body, idle_timeout, deadline, stop_event)
+                    stop_event.started_at = sent
+                try:
+                    text, usage, finish, refusal = _post(
+                        (scheme, host, port), path, headers, body, idle_timeout, deadline, stop_event)
+                except (_ProviderError, TimeoutError) as exc:
+                    if isinstance(concurrency_limiter, AdaptiveLimiter) and (
+                            isinstance(exc, TimeoutError) or exc.status in (429, 503, 529)):
+                        concurrency_limiter.feedback(sent, congested=True)
+                    raise
+                if isinstance(concurrency_limiter, AdaptiveLimiter):
+                    concurrency_limiter.feedback(sent, congested=False)
+                if request_budget is not None:
+                    request_budget.observe(usage)
                 try:
                     if refusal or _is_content_filter(finish=finish):
                         raise InvalidResponse('Content filter or refusal')

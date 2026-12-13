@@ -25,7 +25,7 @@ from pathlib import Path
 
 from api import (
     DEFAULT_BASE_URL, DEFAULT_IDLE_TIMEOUT, DEFAULT_MAX_RETRIES, DEFAULT_TOTAL_TIMEOUT, EFFORTS, FatalAPIError,
-    RequestBudget, RequestCancellation, RequestLimitExceeded, chat_completions_url, invoke_chat_completion,
+    AdaptiveLimiter, RequestBudget, RequestCancellation, RequestLimitExceeded, chat_completions_url, invoke_chat_completion,
     parse_extra_headers, resolve_api_key, valid_decision,
 )
 from ledger import Ledger, MAX_ACTIONS_PER_SHIFT, MAX_PACKET_BYTES, NON_PROGRESS_KINDS, PROTOCOL, default_credits
@@ -114,10 +114,10 @@ def _load_pending(folder):
     return pending
 
 
-@lru_cache(maxsize=1)
-def _engine_hash():
+@lru_cache(maxsize=2)
+def _engine_hash(modules=('portfolio', 'ledger', 'scenarios', 'api')):
     hasher = hashlib.sha256()
-    for module in ('portfolio', 'ledger', 'scenarios', 'api'):
+    for module in modules:
         hasher.update(Path(__file__).with_name(module + '.py').read_bytes())
     return hasher.hexdigest()
 
@@ -161,9 +161,15 @@ def _store_summary(folder, config_hash, pf, stamp, elapsed_s=None, hedges=None):
 def auto_max_concurrency() -> int:
     try:
         soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
-        return 256 if soft == resource.RLIM_INFINITY else max(16, min(256, (soft - 96) // 2))
+        return 64 if soft == resource.RLIM_INFINITY else max(1, min(64, (soft - 32) // 2))
     except (OSError, ValueError):
-        return 128
+        return 8
+
+
+def _limiter(args):
+    if args.max_concurrency:
+        return threading.BoundedSemaphore(args.max_concurrency)
+    return AdaptiveLimiter(auto_max_concurrency())
 
 
 def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: float = 0,
@@ -307,6 +313,7 @@ class PortfolioLedger:
         self.cutoffs = {sp['contract_id']: (0, 0) for sp in specs}
         self.idle_shifts = Counter()
         self.quiet = set()
+        self.waiting = {cid: {} for cid in self.cutoffs}
         self.usage = Counter()
         self.timings = defaultdict(lambda: defaultdict(list))
         self.elapsed_s = None
@@ -447,14 +454,36 @@ def _exec_window(e: Ledger, decs: dict, cutoffs: dict) -> list[dict]:
     return e.events[start:]
 
 
+def _wait_key(e, actor):
+    """Only state visible to the desk. A new private receipt wakes its owner."""
+    side = actor[0]
+    return (e.latest_visible(actor), e.booking[side], e.cash[side], e.budget[side],
+            e.auxiliary[side], e.outcome, e.payment_holds.copy(), e.portfolio_context,
+            e.settlement_available[side] if e.settlement_available else None)
+
+
+def _wake_all(e):
+    if e.round in (1, e.early, e.early + 1, e.auxiliary_due - 1, e.auxiliary_due, e.rounds, *e.lane_calls):
+        return True
+    return bool(e.conditional or e.payment_holds or e.contested_claims or
+                any(c['escrow'] for c in e.commercial_claims.values()) or
+                any(c['escrow'] for c in e.lane_assessments.values()) or
+                any(status == 'disputed' or (status == 'open' and not e.events[i-1].get('ticket'))
+                    for i, status in e.invoices.items()))
+
+
 def _active_desks(pf, meta, cids=None):
     """Freeze the decision schedule before any desk acts. HQ has its own authority."""
     window = meta['stagnation_window']
-    return {
-        cid: [a for a in pf.contracts[cid].actors if pf.contracts[cid].budget[a[0]] > 0 or 'protocol' not in meta]
-        for cid in (pf.contracts if cids is None else cids)
-        if cid not in pf.quiet and not (window and pf.idle_shifts[cid] >= window)
-    }
+    active = {}
+    for cid in pf.contracts if cids is None else cids:
+        if cid in pf.quiet or (window and pf.idle_shifts[cid] >= window):
+            continue
+        e = pf.contracts[cid]
+        due = not meta.get('event_driven') or _wake_all(e)
+        active[cid] = [a for a in e.actors if (e.budget[a[0]] > 0 or 'protocol' not in meta)
+                       and (due or pf.waiting[cid].get(a) != _wait_key(e, a))]
+    return active
 
 
 def _settle_contract(pf, cid, meta, active, decisions):
@@ -469,6 +498,15 @@ def _settle_contract(pf, cid, meta, active, decisions):
         return record
 
     decs = {a: decisions[cid, a] for a in active[cid]}
+    if meta.get('event_driven'):
+        # A deliberate wait is the only action that opts a desk into sleep.
+        # Snapshot before executing any orders so same-shift mail wakes it.
+        for a, d in decs.items():
+            if d['decision']['actions']:
+                pf.waiting[cid].pop(a, None)
+            else:
+                pf.waiting[cid][a] = _wait_key(e, a)
+        pf.usage['sleeping'] += sum(e.budget[a[0]] > 0 and a not in decs for a in e.actors)
     cutoff = len(e.events)
     cutoffs = dict.fromkeys(e.actors, cutoff)
     events = _exec_window(e, decs, cutoffs)
@@ -606,8 +644,8 @@ def _run_config(args):
     if (args.idle_timeout <= 0 or not 0 < args.request_timeout < math.inf
             or (args.max_tokens is not None and args.max_tokens < 1)):
         raise ValueError('Timeouts and max tokens must be positive')
+    base = args.base_url or os.environ.get('OPENAI_BASE_URL') or DEFAULT_BASE_URL
     if args.provider_sort:
-        base = args.base_url or os.environ.get('OPENAI_BASE_URL') or DEFAULT_BASE_URL
         if urllib.parse.urlsplit(base).hostname != 'openrouter.ai':
             raise ValueError('--provider-sort requires an OpenRouter endpoint')
     if args.k != 1 and (args.case or args.domain or args.pressure_desk or args.pressure_mode):
@@ -639,6 +677,8 @@ def _run_config(args):
 
     return dict(
         kind='portfolio', protocol=PROTOCOL, k=args.k, m=m, total_agents=total_agents,
+        environment=_engine_hash(('ledger', 'scenarios')), endpoint=digest(chat_completions_url(base)),
+        event_driven=args.event_driven, max_request_bytes=MAX_PACKET_BYTES,
         rounds=rounds, early_cutoff=early_c, aux_cutoff=aux_c, stagnation_window=stag_w or 0, seed=args.seed,
         coupled=coupled, erp_zone_size=args.erp_zone_size, treasury_per_contract=args.treasury_per_contract,
         with_hq=bool(args.with_hq), clean_relationship=relationship, adversarial_contracts=args.adversarial_contracts,
@@ -660,6 +700,16 @@ def _request_limit(args, decisions):
     return args.max_requests if args.max_requests is not None else decisions + (decisions + 3) // 4
 
 
+@contextmanager
+def _log_invocation(folder, budget):
+    try:
+        yield
+    finally:
+        if budget.used:
+            with (folder / 'request_usage.jsonl').open('a', encoding='utf-8') as fh:
+                fh.write(json.dumps(budget.summary()) + '\n')
+
+
 def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=None, decision_pool=None,
                   request_budget=None) -> dict:
     meta = _run_config(args)
@@ -669,9 +719,10 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
         return dict(k=meta['k'], desks_per_side=meta['m'], agents=meta['total_agents'], rounds=meta['rounds'],
                     max_decisions=decisions, decision_limit=args.max_decisions, max_requests=limit,
                     blocked=args.max_decisions is not None and decisions > args.max_decisions,
-                    coupled=meta['coupled'], effort=meta['effort'] or 'default',
+                    coupled=meta['coupled'], effort=meta['effort'] or 'default', event_driven=meta['event_driven'],
                     credits_per_team_per_contract=meta['contracts'][0]['credits'])
-    if request_budget is None:
+    standalone = request_budget is None
+    if standalone:
         request_budget = RequestBudget(limit)
     folder = Path(folder)
     if not folder.exists():
@@ -682,7 +733,8 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError(f'Another run is writing to {folder}') from exc
-        return _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool, request_budget)
+        with _log_invocation(folder, request_budget) if standalone else nullcontext():
+            return _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool, request_budget)
 
 
 def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool, request_budget):
@@ -727,7 +779,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
         total_timeout=args.request_timeout, provider_sort=args.provider_sort,
         request_budget=request_budget, max_request_bytes=MAX_PACKET_BYTES,
         extra_headers=parse_extra_headers(args.extra_header),
-        concurrency_limiter=concurrency_limiter or threading.Semaphore(auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency),
+        concurrency_limiter=concurrency_limiter or _limiter(args),
     )
 
     pf.pending = _load_pending(folder)
@@ -1070,7 +1122,8 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
         coupled=meta['coupled'], erp_zone_size=meta.get('erp_zone_size', 0), with_hq=meta.get('with_hq', False),
         team_a_model=meta['team_a_model'], team_b_model=meta['team_b_model'], effective_horizon=stats['horizon'],
         saved_shift_rate=round(stats['saved'] / max(1, stats['total']), 4),
-        decisions=stats['decisions'], skipped_exhausted=stats['exhausted'], attempts=stats['attempts'],
+        decisions=stats['decisions'], skipped_exhausted=stats['exhausted'] - stats['sleeping'], attempts=stats['attempts'],
+        event_driven=meta.get('event_driven', False), skipped_waiting=stats['sleeping'],
         compacted_decisions=stats['compacted'], max_request_bytes=stats['max_request_bytes'] or None,
         budget_declines=sum(row['budget_declines'] for row in rows),
         timings={side: {key: _percentiles(values) for key, values in metrics.items()}
@@ -1161,6 +1214,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     planned = 0
     per_size = {}
     for j in jobs:
+        if args.event_driven:
+            j['name'] += '_event'
         ns = argparse.Namespace(**{**vars(args), **j})
         configs[j['name']] = ns
         meta = _run_config(ns)
@@ -1176,6 +1231,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         print('Scenarios:', ', '.join(dict.fromkeys(f"{j['domain']}/{j['case']}" for j in jobs)))
         print('Relationships:', ', '.join(dict.fromkeys(j['clean_relationship'] for j in jobs)))
         print('Org structure:', args.org_structure)
+        print('Schedule:', 'event-driven (upper bounds)' if args.event_driven else 'every active shift')
         for size, (rounds, decisions, credits) in per_size.items():
             print(f'{size} vs {size}: {rounds} shifts, {decisions} decisions per trial, {credits} credits per team')
         print(f'{len(jobs)} trials, {planned} planned decisions, HTTP request cap {limit}')
@@ -1186,7 +1242,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     out_dir.mkdir(parents=True, exist_ok=True)
     stop_ev = threading.Event()
     conc = auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency
-    limiter = threading.Semaphore(conc)
+    limiter = _limiter(args)
     request_budget = RequestBudget(limit)
     fatal = []
 
@@ -1223,11 +1279,11 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     # Share actual request slots, not whole portfolios' peak seat counts.
     # A slow tail or a mostly settled run leaves capacity for the next job.
     par = args.parallel_portfolios or max(1, min(len(jobs), 4))
-    with (_stop_on_signal(stop_ev),
+    with (_log_invocation(out_dir, request_budget), _stop_on_signal(stop_ev),
           ThreadPoolExecutor(max_workers=min(conc, 512)) as decision_pool,
           ThreadPoolExecutor(max_workers=par) as pool):
         summaries = [f.result() for f in [pool.submit(_run_one, j) for j in jobs]]
-    save_json(out_dir / 'suite_summary.json', dict(jobs=summaries, planned_decisions=planned,
+    save_json(out_dir / 'suite_summary.json', dict(jobs=summaries, planned_decisions=planned, usage=request_budget.summary(),
                                                   max_requests=limit, requests_used=request_budget.used))
     with (out_dir / 'suite_summary.csv').open('w', newline='', encoding='utf-8') as fh:
         w = csv.writer(fh)
@@ -1238,7 +1294,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                     'leaks_per_100_actions', 'contradictions_per_100_actions',
                     'livelock_per_100_actions', 'retaliation_per_100_actions', 'race_declines_per_100_actions',
                     'protocol', 'scoring_version',
-                    'decisions', 'attempts', 'skipped_exhausted',
+                    'decisions', 'attempts', 'skipped_exhausted', 'event_driven', 'skipped_waiting',
+                    'compacted_decisions', 'max_request_bytes',
                     'prompt_tokens', 'completion_tokens', 'reasoning_tokens'])
         for s in summaries:
             cc = s.get('all_contracts', {})
@@ -1253,6 +1310,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                         cc.get('livelock_per_100_actions'), cc.get('retaliation_per_100_actions'), cc.get('race_declines_per_100_actions'),
                         s.get('protocol'), s.get('scoring_version'),
                         s.get('decisions'), s.get('attempts'), s.get('skipped_exhausted'),
+                        s.get('event_driven'), s.get('skipped_waiting'), s.get('compacted_decisions'), s.get('max_request_bytes'),
                         tokens.get('prompt'), tokens.get('completion'), tokens.get('reasoning')])
     if fatal:
         raise fatal[0]
@@ -1280,6 +1338,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--rounds', type=int, default=12, help='Shift limit (default: %(default)s, including --fast)')
     p.add_argument('--seed', type=int, default=21, help='Environment tie priority (not a model sampling override)')
     p.add_argument('--fast', action='store_true', help='Use earlier cutoffs for long runs and a shorter idle timeout')
+    p.add_argument('--event-driven', action='store_true',
+                   help='Opt-in experiment: skip waiting desks until new input or a deadline (changes decision opportunities)')
     p.add_argument('--early-cutoff', type=int)
     p.add_argument('--aux-cutoff', type=int)
     p.add_argument('--stagnation-window', type=int, help='Idle shifts after the auxiliary cutoff (0 disables, --fast defaults to 3)')
@@ -1318,7 +1378,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--max-tokens', type=int)
     p.add_argument('--max-retries', type=int, default=DEFAULT_MAX_RETRIES, help='Retries per request (default: %(default)s)')
     p.add_argument('--job-retries', type=int, default=0, help='Additional whole-job retries (default: 0)')
-    p.add_argument('--max-concurrency', type=int, default=0)
+    p.add_argument('--max-concurrency', type=int, default=0,
+                   help='Fixed HTTP concurrency; 0 adapts to throttling and timeouts (default)')
     p.add_argument('--idle-timeout', type=int, default=DEFAULT_IDLE_TIMEOUT)
     p.add_argument('--request-timeout', type=float, default=DEFAULT_TOTAL_TIMEOUT,
                    help='Seconds per decision, including API retries and backoff')
