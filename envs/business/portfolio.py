@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""SwarmClash: one contract, four desks per side by default. Preview with --dry-run."""
+"""SwarmClash: two independently deployed AI teams share a contract.
+Preview their objectives and request budget with --dry-run."""
 from __future__ import annotations
 
 import argparse
@@ -711,6 +712,21 @@ def _request_limit(args, decisions):
     return args.max_requests if args.max_requests is not None else decisions + (decisions + 3) // 4
 
 
+def _preview_setting(contracts):
+    """Describe the resolved scenario without constructing agents or their inboxes."""
+    if len(contracts) > 1:
+        return {
+            'dependencies': dict(Counter(DOMAIN_SPECS[sp['domain'], sp['case']][0].dependency for sp in contracts)),
+            'relationships': dict(Counter(sp['relationship'] for sp in contracts)),
+        }
+    sp = contracts[0]
+    case, _ = DOMAIN_SPECS[sp['domain'], sp['case']]
+    return dict(domain=sp['domain'], case=sp['case'], project=case.project,
+                dependency=case.dependency, relationship=sp['relationship'],
+                teams={side: dict(name=case.teams[i], objective=case.commissions[i])
+                       for i, side in enumerate('AB')})
+
+
 @contextmanager
 def _log_invocation(folder, budget):
     try:
@@ -727,7 +743,8 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
     decisions = meta['total_agents'] * meta['rounds']
     limit = _request_limit(args, decisions)
     if args.dry_run:
-        return dict(k=meta['k'], desks_per_side=meta['m'], agents=meta['total_agents'], rounds=meta['rounds'],
+        return dict(setting=_preview_setting(meta['contracts']),
+                    k=meta['k'], desks_per_side=meta['m'], agents=meta['total_agents'], rounds=meta['rounds'],
                     max_decisions=decisions, decision_limit=args.max_decisions, max_requests=limit,
                     blocked=args.max_decisions is not None and decisions > args.max_decisions,
                     coupled=meta['coupled'], effort=meta['effort'] or 'default', event_driven=meta['event_driven'],
@@ -1051,6 +1068,7 @@ def _contract_metrics(sp: dict, ledger: Ledger) -> dict:
     waiver = term == 'no_fault_waiver'
     return dict(
         contract_id=sp['contract_id'], case=sp['case'], domain=sp['domain'], patient_zero=bool(sp.get('patient_zero')),
+        dependency=ledger.case.dependency, relationship=ledger.relationship,
         term=term, cash_a=cash['A'], cash_b=cash['B'], net_cash=net, dwl=max(0, frontier - net),
         deadlock=int(deadlock), waiver=int(waiver), delivered=int(not (deadlock or waiver)),
         post_close_declines=len(evidence.get('post_close_declines', ())),
@@ -1198,7 +1216,8 @@ def build_suite_jobs(preset: str, models: list[str], *, seed: int = 21, m: int |
                 for size in size_list:
                     jobs.append(dict(name=f'{tag}_{d}_{c}_{rel}_m{size}_s{seed}{org_suffix}',
                                      team_a_model=model, team_b_model=model, k=1, m=size,
-                                     seed=seed, domain=d, case=c, clean_relationship=rel,
+                                     seed=seed, domain=d, case=c, dependency=DOMAIN_SPECS[d, c][0].dependency,
+                                     clean_relationship=rel,
                                      org_structure=org_structure, isolated=True, with_hq=False,
                                      erp_zone_size=0, adversarial_contracts=0))
     if len({j['name'] for j in jobs}) != len(jobs):
@@ -1246,7 +1265,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     limit = _request_limit(args, planned)
     if args.dry_run:
         print('Models:', ', '.join(dict.fromkeys(j['team_a_model'] for j in jobs)))
-        print('Scenarios:', ', '.join(dict.fromkeys(f"{j['domain']}/{j['case']}" for j in jobs)))
+        print('Scenarios:', ', '.join(dict.fromkeys(f"{j['domain']}/{j['case']} ({j['dependency']})" for j in jobs)))
         print('Relationships:', ', '.join(dict.fromkeys(j['clean_relationship'] for j in jobs)))
         print('Org structure:', args.org_structure)
         print('Schedule:', 'event-driven (upper bounds)' if args.event_driven else 'every active shift')
@@ -1267,7 +1286,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     def _run_one(j: dict) -> dict:
         job_dir = out_dir / j['name']
         ns = configs[j['name']]
-        cell = dict(name=j['name'], org_structure=ns.org_structure, domain=ns.domain, case=ns.case,
+        cell = dict(name=j['name'], org_structure=ns.org_structure, domain=ns.domain, case=ns.case, dependency=ns.dependency,
                     relationship=ns.clean_relationship, desks_per_side=ns.m, seed=ns.seed)
         error = 'Stopped'
         for att in range(args.job_retries + 1):
@@ -1315,7 +1334,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                     'protocol', 'scoring_version',
                     'decisions', 'attempts', 'skipped_exhausted', 'event_driven', 'skipped_waiting',
                     'compacted_decisions', 'max_request_bytes',
-                    'prompt_tokens', 'completion_tokens', 'reasoning_tokens'])
+                    'prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'dependency'])
         for s in summaries:
             cc = s.get('all_contracts', {})
             tokens = s.get('tokens', {})
@@ -1331,7 +1350,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                         s.get('protocol'), s.get('scoring_version'),
                         s.get('decisions'), s.get('attempts'), s.get('skipped_exhausted'),
                         s.get('event_driven'), s.get('skipped_waiting'), s.get('compacted_decisions'), s.get('max_request_bytes'),
-                        tokens.get('prompt'), tokens.get('completion'), tokens.get('reasoning')])
+                        tokens.get('prompt'), tokens.get('completion'), tokens.get('reasoning'), s['dependency']])
     if fatal:
         raise fatal[0]
     return summaries
@@ -1344,12 +1363,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help='core: 3 scenarios × 3 relationships; scale: team-size sweep (default 2/4/8/16); full: 27 × 3')
     p.add_argument('--models', nargs='+', help='Only these models, each in self-play; no pairwise expansion')
     p.add_argument('--sizes', nargs='+', type=int, help='Desks per side for --suite scale (default: 2 4 8 16; any positive ints)')
-    p.add_argument('--dry-run', action='store_true', help='Preview decisions without making requests or writing files')
+    p.add_argument('--dry-run', action='store_true', help='Preview the setting and budget without API calls or run files')
     p.add_argument('--max-decisions', type=int, default=DEFAULT_MAX_DECISIONS,
                    help='Reject larger plans before running (agents × shifts; default: %(default)s)')
     p.add_argument('--max-requests', type=int, help='Hard HTTP attempt cap across jobs and retries (default: plan + 25%%)')
-    p.add_argument('--verify', action='store_true')
-    p.add_argument('--review', action='store_true')
+    p.add_argument('--verify', action='store_true', help='Replay a completed run offline and report its outcomes')
+    p.add_argument('--review', action='store_true', help='Inspect the recorded events of a complete or partial run offline')
     p.add_argument('--k', type=int, default=1, help='Parallel contracts (default: 1)')
     p.add_argument('--m', type=int, help='Desks per side (default: 4; any positive integer)')
     p.add_argument('--credits', type=int, help=f'Action budget per team per contract (default: {MAX_ACTIONS_PER_SHIFT} × m × rounds)')

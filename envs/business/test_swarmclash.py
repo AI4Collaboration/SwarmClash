@@ -317,6 +317,8 @@ class TestPortfolioContagionGovernanceAndReplay(unittest.TestCase):
             # Replaying from disk produces identical summary
             replayed = portfolio.summarize_portfolio(folder)
             self.assertEqual(replayed['all_contracts'], summary['all_contracts'])
+            self.assertEqual([(c['dependency'], c['relationship']) for c in replayed['contracts']],
+                             [('flow', 'adversarial'), ('sharing', 'competitive')])
 
 
 class TestRunCostsAndIntegrity(unittest.TestCase):
@@ -347,6 +349,19 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertGreaterEqual(portfolio.auto_max_concurrency(), 16)
         self.assertLessEqual(portfolio.auto_max_concurrency(), 256)
 
+    def test_demo_preview_matches_the_actual_teams_without_api_calls(self):
+        with mock.patch.object(portfolio, 'invoke_chat_completion') as request, \
+                mock.patch('sys.stdout', new=io.StringIO()) as out:
+            self.assertEqual(portfolio.main([str(self.path), '--domain', 'tech', '--case', 'sales', '--dry-run']), 0)
+            request.assert_not_called()
+        self.assertFalse(self.path.exists())
+        setting = json.loads(out.getvalue())['setting']
+        self.assertEqual((setting['dependency'], setting['relationship']), ('fit', 'competitive'))
+        ledger = Ledger('sales', domain='tech')
+        for side in 'AB':
+            packet = ledger.desk_packet(side + '1')
+            self.assertEqual(setting['teams'][side], dict(name=packet['organization'], objective=packet['commission']))
+
     def test_large_portfolios_require_explicit_budget_before_writing(self):
         args = portfolio.build_parser().parse_args([str(self.path), '--k', '16', '--model', 'test'])
         with self.assertRaisesRegex(ValueError, 'max-decisions'):
@@ -357,6 +372,8 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertTrue(plan['coupled'])
         self.assertTrue(plan['blocked'])
         self.assertEqual(plan['max_decisions'], 1536)
+        self.assertEqual(sum(plan['setting']['dependencies'].values()), 16)
+        self.assertEqual(plan['setting']['relationships'], {'competitive': 16})
         args.max_decisions = 1536
         portfolio._check_plan(args, plan['max_decisions'])
 
@@ -668,11 +685,13 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                 job, = summary['jobs']
                 self.assertTrue(job['verified'])
                 self.assertEqual((job['domain'], job['case'], job['relationship']), ('tech', 'sales', 'competitive'))
+                self.assertEqual(job['dependency'], 'fit')
             self.assertEqual(post.call_count, 8)
             self.assertTrue(all('reasoning_effort' not in json.loads(c.args[3]) for c in post.call_args_list))
         with (self.path / 'suite_summary.csv').open() as fh:
             row, = csv.DictReader(fh)
         self.assertEqual((row['model'], row['desks_per_side'], row['agents'], row['decisions']), ('a/m', '4', '8', '8'))
+        self.assertEqual(row['dependency'], 'fit')
 
     def test_default_retry_allowance_counts_filtered_replies(self):
         self.args.rounds = 1
