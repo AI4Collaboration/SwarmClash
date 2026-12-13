@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import os
 import random
 import socket
@@ -319,6 +320,39 @@ def _format_user_content(prompt, *, use_cache: bool):
     return blocks
 
 
+def _encode_request(payload, prompt, use_cache, limit):
+    """Enforce the byte budget *after* JSON escaping, schema and cache blocks."""
+    body = _dumps(payload).encode('utf-8')
+    if not limit or len(body) <= limit:
+        return body, 0
+    if not isinstance(prompt, dict) or 'new_events' not in prompt:
+        raise ValueError('Static request exceeds the request byte limit')
+    fields = ('events', 'prev_shift_events', 'new_events')
+    reduced = {**prompt, **{key: list(prompt.get(key, ())) for key in fields}}
+    summary = reduced['compaction_summary'] = dict(prompt.get('compaction_summary', {}))
+    removed = 0
+    # Extra escaping (e.g. quotes in notes) may consume more than the
+    # envelope reserve. Only drop whole receipts, never truncate JSON.
+    for chatter in (True, False):
+        for key in fields:
+            while len(body) > limit:
+                records = reduced[key]
+                eligible = [row['id'] for row in records if not chatter or
+                            row['kind'] in ('message', 'delegate', 'declined', 'file_receipt')]
+                if not eligible:
+                    break
+                count = max(1, math.ceil(len(eligible) * (len(body) - limit) / len(body)))
+                omit = set(eligible[:count])
+                reduced[key] = [row for row in records if row['id'] not in omit]
+                removed += count
+                summary['wire_omitted'] = removed
+                payload['messages'][1]['content'] = _format_user_content(reduced, use_cache=use_cache)
+                body = _dumps(payload).encode('utf-8')
+    if len(body) > limit:
+        raise ValueError('Static request exceeds the request byte limit')
+    return body, removed
+
+
 @lru_cache(maxsize=1)
 def _tls_context():
     return ssl.create_default_context()
@@ -527,6 +561,7 @@ def invoke_chat_completion(
     idle_timeout: float = DEFAULT_IDLE_TIMEOUT, total_timeout: float = DEFAULT_TOTAL_TIMEOUT,
     extra_headers: dict[str, str] | None = None, concurrency_limiter=None, stop_event=None,
     provider_sort: str | None = None, request_budget: RequestBudget | None = None,
+    max_request_bytes: int | None = None,
 ) -> dict:
     url = chat_completions_url(base_url)
     p = urllib.parse.urlsplit(url)
@@ -581,7 +616,8 @@ def invoke_chat_completion(
         if api_key:
             headers['Authorization'] = f'Bearer {api_key}'
 
-        return headers, _dumps(payload).encode('utf-8')
+        body, omitted = _encode_request(payload, prompt, use_cache, max_request_bytes)
+        return headers, body, omitted
 
     attempts, retries = 0, 0
     retry_usage = []
@@ -601,7 +637,7 @@ def invoke_chat_completion(
                 delay = _COOLDOWN.get(cap_key, 0) - time.monotonic()
             if delay <= 0:
                 if caps != last_caps:
-                    headers, body = request(caps)
+                    headers, body, omitted = request(caps)
                     last_caps = caps
                 _remaining(deadline, stop_event)
                 if request_budget is not None:
@@ -624,6 +660,7 @@ def invoke_chat_completion(
                         retry_usage.append(usage)
                     raise
                 result = dict(decision=decision, text=text, usage=usage, finish_reason=finish,
+                              request_bytes=len(body), wire_omitted=omitted,
                               response_format=caps.get('rf', default_format) if response_format == 'auto' else response_format,
                               attempts=attempts, retry_usage=retry_usage,
                               latency_ms=round((time.monotonic() - start) * 1000, 2))
@@ -640,7 +677,7 @@ def invoke_chat_completion(
                 # Negotiate only if the next wire request actually changes.
                 # Merge flags learned by other workers without regressing them.
                 negotiated = caps.copy()
-                if _negotiate_400(negotiated, exc.body, requested_format=default_format) and request(negotiated) != (headers, body):
+                if _negotiate_400(negotiated, exc.body, requested_format=default_format) and request(negotiated)[:2] != (headers, body):
                     with _LOCK:
                         shared = _CAPS.setdefault(cap_key, {})
                         shared.update({k: v for k, v in negotiated.items() if caps.get(k) != v and shared.get(k) == caps.get(k)})

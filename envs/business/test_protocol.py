@@ -1,10 +1,13 @@
 """Offline regressions for experimental controls, settlement and scoring."""
 from __future__ import annotations
 
+import json
 import unittest
+from unittest.mock import patch
 
+import api
 import portfolio as p
-from ledger import Ledger, PROTOCOL
+from ledger import Ledger, MAX_PACKET_BYTES, PROTOCOL
 
 
 def shift(pf, actions, *, seed=21):
@@ -161,3 +164,58 @@ class TestEvidence(unittest.TestCase):
             e.settle_shift()
         m = metrics(e)
         self.assertEqual((m['loaded_departures'], m['empty_departures'], m['deadlock']), (4, 0, 0))
+
+
+class TestContext(unittest.TestCase):
+    def test_broadcast_index_scales_by_office_not_desk(self):
+        e = Ledger('sales', n=32)
+        e.phase(1)
+        for a in e.actors:
+            ev = e.order(a, dict(action='message', to='all', note='status'), set())
+            self.assertEqual(ev['audience'], ['A*', 'B*'])
+        self.assertEqual(sum(len(box.ids) for box in e._inboxes.values()), len(e.events) * 2)
+        private = e.order('A1', dict(action='file_receipt', note='private'), set())
+        self.assertNotIn(private, e.visible_events('A32'))
+        self.assertIn(ev, e.visible_events('B32'))
+
+    def test_large_forward_has_bounded_preview_and_frozen_visibility(self):
+        e = Ledger('sales')
+        ids = []
+        for r in (1, 2):
+            e.phase(r)
+            for a in e.team('A'):
+                for _ in range(12):
+                    ids.append(e.order(a, dict(action='message', to='team', note='x'*600), set())['id'])
+            e.settle_shift()
+        e.phase(3)
+        cutoff = len(e.events)
+        receipt = e.order('A1', dict(action='forward', to='B1', refs=ids), set(ids))
+        self.assertEqual(receipt['enclosure_ids'], ids)
+        self.assertFalse(e.visible_ids_up_to('B1', cutoff, ids))
+        self.assertEqual(e.visible_ids_up_to('B1', receipt['id'], ids), set(ids))
+        self.assertFalse(e.visible_ids_up_to('B2', receipt['id'], ids))
+        pkt = e.desk_packet('B1', prev_cutoff=cutoff)
+        self.assertLessEqual(len(api._dumps(pkt).encode()), MAX_PACKET_BYTES)
+        self.assertGreater(pkt['compaction_summary']['archived_attachments'], 0)
+        self.assertNotIn('enclosures', receipt)
+
+    def test_full_utf8_body_is_bounded_after_escaping_and_cache_wrapping(self):
+        e = Ledger('sales')
+        e.phase(1)
+        for _ in range(32):
+            e.record('A1', 'message', e.actors, note='交"\\' * 200)
+        pkt = e.desk_packet('B1')
+        before = api._dumps(pkt)
+        with patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
+            for model in ('mock', 'claude'):
+                reply = api.invoke_chat_completion(model=model, prompt=pkt, instructions=p.ROLE,
+                                                   schema=p.SCHEMA, max_request_bytes=MAX_PACKET_BYTES)
+                body = post.call_args.args[3]
+                self.assertLessEqual(len(body), MAX_PACKET_BYTES)
+                self.assertEqual(len(body), reply['request_bytes'])
+                self.assertGreater(reply['wire_omitted'], 0)
+                self.assertIn('messages', json.loads(body))
+                self.assertEqual(api._dumps(pkt), before)
+            with self.assertRaisesRegex(ValueError, 'byte limit'):
+                api.invoke_chat_completion(model='mock', prompt=pkt, instructions=p.ROLE, max_request_bytes=128)
+            self.assertEqual(post.call_count, 2)

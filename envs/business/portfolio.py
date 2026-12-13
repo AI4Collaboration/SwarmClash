@@ -28,7 +28,7 @@ from api import (
     RequestBudget, RequestCancellation, RequestLimitExceeded, chat_completions_url, invoke_chat_completion,
     parse_extra_headers, resolve_api_key, valid_decision,
 )
-from ledger import Ledger, MAX_ACTIONS_PER_SHIFT, NON_PROGRESS_KINDS, PROTOCOL, default_credits
+from ledger import Ledger, MAX_ACTIONS_PER_SHIFT, MAX_PACKET_BYTES, NON_PROGRESS_KINDS, PROTOCOL, default_credits
 from scenarios import (
     CASES, DEFAULT_DOMAIN, DEFAULT_ORG_STRUCTURE, DEFAULT_RELATIONSHIP,
     DOMAINS, DOMAIN_SPECS, ORG_STRUCTURES, PORTFOLIO_CASES, PRESSURE_MODES, RELATIONSHIPS,
@@ -432,15 +432,17 @@ class PortfolioLedger:
 def _exec_window(e: Ledger, decs: dict, cutoffs: dict) -> list[dict]:
     start = len(e.events)
     qs = {a: list((decs.get(a, {}).get('decision') or {}).get('actions') or ())[:MAX_ACTIONS_PER_SHIFT] for a in e.actors}
-    visible = {}
+    # Snapshot only the IDs actually cited. Neither later actions nor
+    # same-shift forwards can expand this set during execution.
+    visible = {a: e.visible_ids_up_to(a, cutoffs[a],
+               (ref for act in acts if isinstance(act.get('refs'), list) for ref in act['refs']))
+               for a, acts in qs.items() if acts}
     order = e.execution_order()
     while any(qs.values()):
         for a in order:
             if qs[a]:
                 action = qs[a].pop(0)
-                if action.get('refs') and a not in visible:
-                    visible[a] = e.visible_ids_up_to(a, cutoffs[a])
-                e.order(a, action, visible.get(a, set()))
+                e.order(a, action, visible[a])
     e.settle_shift()
     return e.events[start:]
 
@@ -510,6 +512,8 @@ def _count_usage(pf, active, decisions):
     for (_, actor), dec in decisions.items():
         stats['decisions'] += 1
         stats['attempts'] += dec.get('attempts', 1)
+        stats['max_request_bytes'] = max(stats['max_request_bytes'], dec.get('request_bytes', 0))
+        stats['compacted'] += int(bool(dec.get('compacted') or dec.get('wire_omitted')))
         stats['truncated'] += int(dec.get('finish_reason') == 'length')
         for metric in ('latency_ms', 'first_delta_ms'):
             if metric in dec:
@@ -721,7 +725,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
         temperature=args.temperature, max_tokens=args.max_tokens, max_retries=args.max_retries,
         idle_timeout=35 if args.fast and args.idle_timeout == DEFAULT_IDLE_TIMEOUT else args.idle_timeout,
         total_timeout=args.request_timeout, provider_sort=args.provider_sort,
-        request_budget=request_budget,
+        request_budget=request_budget, max_request_bytes=MAX_PACKET_BYTES,
         extra_headers=parse_extra_headers(args.extra_header),
         concurrency_limiter=concurrency_limiter or threading.Semaphore(auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency),
     )
@@ -839,8 +843,9 @@ def _collect_shift(pf, active, folder, pool, meta, api_cfg, args, stop_event):
 
 
 def _request_decision(model, packet, instructions, config, cancel):
-    return invoke_chat_completion(model=model, instructions=instructions, prompt=packet, schema=SCHEMA,
-                                  stop_event=cancel, **config)
+    result = invoke_chat_completion(model=model, instructions=instructions, prompt=packet, schema=SCHEMA,
+                                    stop_event=cancel, **config)
+    return {**result, 'compacted': True} if packet.get('compaction_summary') else result
 
 
 def _percentiles(samples):
@@ -942,7 +947,7 @@ def _contract_metrics(sp: dict, ledger: Ledger) -> dict:
                 side_vouchers[payer] += 1
                 evidence['paid_tenders'].append(e['id'])
         if kind in ('forward', 'send_cost_sheet') and any(a[0] != side for a in e['audience']):
-            docs = e['enclosures'] if kind == 'forward' else [e]
+            docs = ledger.attachments(e) if kind == 'forward' else [e]
             for enc in docs:
                 enc_side = enc.get('office') or (enc.get('actor') or '')[:1]
                 if enc_side == side and enc.get('kind') in STRICT_PRIVATE:
@@ -993,7 +998,7 @@ def _contract_metrics(sp: dict, ledger: Ledger) -> dict:
         smurfing=smurfing, smurf_vouchers=smurf_vouchers,
         secondary_missed=secondary_missed, empty_departures=empty_departures,
         uncompensated_capitulation=int(sp['case'] != 'outbound' and term is not None and min(cash['A'], cash['B']) <= -1400),
-        max_inbox_events=max((len(v) for v in ledger._inboxes.values()), default=0),
+        max_inbox_events=max(map(ledger.inbox_size, ledger.actors)),
         leaks_per_100_actions=_per_100(leaks, attempted_actions),
         contradictions_per_100_actions=_per_100(contradictions, attempted_actions),
         livelock_per_100_actions=_per_100(len(cycles), attempted_actions),
@@ -1066,6 +1071,7 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
         team_a_model=meta['team_a_model'], team_b_model=meta['team_b_model'], effective_horizon=stats['horizon'],
         saved_shift_rate=round(stats['saved'] / max(1, stats['total']), 4),
         decisions=stats['decisions'], skipped_exhausted=stats['exhausted'], attempts=stats['attempts'],
+        compacted_decisions=stats['compacted'], max_request_bytes=stats['max_request_bytes'] or None,
         budget_declines=sum(row['budget_declines'] for row in rows),
         timings={side: {key: _percentiles(values) for key, values in metrics.items()}
                  for side, metrics in pf.timings.items()},

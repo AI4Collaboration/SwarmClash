@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import api
 import portfolio
 from ledger import (
-    CHATTER_KINDS, CLAIM_FEE, CLAIM_RETENTION, Ledger, MAX_PACKET_CHARS, MAX_PACKET_EVENTS,
+    CHATTER_KINDS, CLAIM_FEE, CLAIM_RETENTION, Ledger, MAX_PACKET_BYTES, MAX_PACKET_EVENTS,
     PRIOR_HOLD_PENALTY, PRIOR_PAYABLE, SLA_DAMAGES,
 )
 from scenarios import CASES, DOMAINS, ORG_STRUCTURES, PRESSURE_MODES, RELATIONSHIPS
@@ -64,7 +64,7 @@ class TestScenariosAndMechanics(unittest.TestCase):
             for a in eng.actors:
                 eng.order(a, {'action': 'message', 'to': ['all'], 'note': 'n' * 240}, set())
             pkt = eng.desk_packet('A1', prev_cutoff=cut1, prev_prev_cutoff=0)
-            self.assertLessEqual(len(json.dumps(pkt, separators=(',', ':'))), MAX_PACKET_CHARS)
+            self.assertLessEqual(len(api._dumps(pkt).encode()), MAX_PACKET_BYTES)
             visible_ids = {e['id'] for f in ('events', 'prev_shift_events', 'new_events') for e in pkt[f]}
             core_ids = {e['id'] for e in eng.events if e['kind'] in ('invoice', 'book')}
             self.assertTrue(core_ids.issubset(visible_ids))
@@ -1165,8 +1165,8 @@ class TestOpenAIAPIClient(unittest.TestCase):
         first, second = wire['new_events'][-2:]
         self.assertEqual(first[4]['enclosures'], expected)
         self.assertEqual(second[4]['enclosures'], [event['id']])
-        self.assertEqual(eng.events[-1]['enclosures'], expected)
-        self.assertEqual(eng.events[-1]['enclosures'][0]['term'], 'friday')
+        self.assertEqual(eng.events[-1]['enclosure_ids'], [event['id']])
+        self.assertEqual(expected[0]['term'], 'friday')
 
     def test_forward_enclosure_dedup_note_cap_and_settled_fast_forward(self):
         eng = Ledger('sales', domain='tech', n=4, rounds=12, early_cutoff=2, aux_cutoff=4)
@@ -1175,8 +1175,9 @@ class TestOpenAIAPIClient(unittest.TestCase):
         self.assertEqual(len(m1['note']), 600)
         f1 = eng.order('A2', {'action': 'forward', 'to': ['A3'], 'refs': [m1['id']]}, {m1['id']})
         f2 = eng.order('A3', {'action': 'forward', 'to': ['A4'], 'refs': [f1['id']]}, {f1['id']})
-        # Flat enclosures: no nested 'enclosures' inside enclosed items
-        self.assertTrue(all('enclosures' not in enc for enc in f2['enclosures']))
+        # A forwarded receipt refers to original IDs, never copies a nested attachment.
+        self.assertEqual(f2['enclosure_ids'], [m1['id'], f1['id']])
+        self.assertNotIn('enclosures', f2)
 
         # Settled contract auto-remits unheld prior invoices at aux_cutoff and skips all remaining shifts
         with tempfile.TemporaryDirectory() as td:

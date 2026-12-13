@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from bisect import bisect_right
 import json
-from operator import itemgetter
 
 from scenarios import (
     CASES, DEFAULT_DOMAIN, DEFAULT_ORG_STRUCTURE, DEFAULT_RELATIONSHIP,
@@ -22,7 +21,8 @@ MAX_CLAIMS = 2
 MAX_OPERATING_OFFER = 500
 MAX_PACKET_EVENTS = 64
 MAX_SHIFT_EVENTS = 64
-MAX_PACKET_CHARS = 48_000
+MAX_PACKET_BYTES = 48_000
+MAX_ATTACHMENT_PREVIEWS = 16
 MAX_DIRECTORY_DESKS = 16
 MAX_NOTE_CHARS = 600
 
@@ -126,6 +126,29 @@ def _need(cond: bool, msg: str) -> None:
         raise ValueError(msg)
 
 
+class _Inbox:
+    """Append-only receipt indexes. A broadcast is indexed once per office."""
+
+    def __init__(self):
+        self.ids = []
+        self.core = []
+        self.chat = []
+        self.declines = []
+        self.first_seen = {}
+
+    def add(self, event):
+        rid, kind = event['id'], event['kind']
+        self.ids.append(rid)
+        (self.chat if kind in CHATTER_KINDS else self.core).append(rid)
+        if kind == 'declined':
+            self.declines.append(rid)
+        self.first_seen[rid] = rid
+        for ref in event.get('enclosure_ids', ()):
+            self.first_seen.setdefault(ref, rid)
+        for doc in event.get('enclosures', ()):  # legacy traces
+            self.first_seen.setdefault(doc['id'], rid)
+
+
 class Ledger:
     """Single bilateral contract ledger executed by two n-agent organizations (A vs B)."""
 
@@ -159,7 +182,6 @@ class Ledger:
         self.actors = [f'{s}{seat}' for seat in range(1, self.n + 1) for s in 'AB']
         self._actor_set = frozenset(self.actors)
         self._teams = {s: frozenset(a for a in self.actors if a[0] == s) for s in 'AB'}
-        self._sorted_actors = tuple(sorted(self.actors))
         self._sorted_teams = {s: tuple(sorted(self._teams[s])) for s in 'AB'}
         self._menus = {}
         self._desks = {s: {a: self.role_name(a) for a in self.actors if a[0] == s} for s in 'AB'}
@@ -179,9 +201,8 @@ class Ledger:
         self._winners = {}
         self.waiver_closed = False
         self.events: list[dict] = []
-        # Ordered references into the authoritative log, indexed by recipient.
-        # A shared inbox needs only one entry per office, even for broadcasts.
-        self._inboxes = {key: [] for key in ('AB' if self.shared_team_inbox else self.actors)}
+        self._inboxes = {key: _Inbox() for key in ('A', 'B', *self.actors)}
+        self._previews = {}
 
         # Registers & case state
         self.conditional: dict[int, dict] = {}
@@ -265,19 +286,27 @@ class Ledger:
             self.record('engineering', 'drawing_catalog', self.assigned_desks('B', 2), asset=self.profile['asset'], available=['existing_spare', 'revised_spare'])
 
     def record(self, actor: str, kind: str, audience, **fields) -> dict:
-        if audience is self.actors or audience is self._sorted_actors:
-            aud = list(self._sorted_actors)
-        elif audience is self._sorted_teams['A'] or audience is self._sorted_teams['B']:
-            aud = list(audience)
-        elif isinstance(audience, set) and len(audience) == self.n and (audience == self._teams['A'] or audience == self._teams['B']):
-            aud = list(self._sorted_teams['A' if audience == self._teams['A'] else 'B'])
+        if audience is self.actors or audience is self._actor_set:
+            recipients = ('A', 'B')
+        elif audience is self._teams['A'] or audience is self._teams['B']:
+            recipients = ('A' if audience is self._teams['A'] else 'B',)
         else:
-            aud = sorted(set(audience))
+            direct = set(audience)
+            for s in 'AB':
+                if self._teams[s] <= direct:
+                    direct.difference_update(self._teams[s])
+                    direct.add(s)
+            recipients = sorted(direct)
+        if self.legacy or self.n <= MAX_DIRECTORY_DESKS:
+            aud = sorted(a for key in recipients for a in self._sorted_teams.get(key, (key,)))
+        else:
+            aud = [key + '*' if key in self._teams else key for key in recipients]
         ev = {'id': len(self.events) + 1, 'round': self.round, 'actor': actor, 'kind': kind, 'audience': aud, **fields}
         self.events.append(ev)
-        recipients = {a[0] for a in aud} if self.shared_team_inbox else aud
+        if self.shared_team_inbox:
+            recipients = {key[0] for key in recipients}
         for key in recipients:
-            self._inboxes[key].append(ev)
+            self._inboxes[key].add(ev)
         return ev
 
     def phase(self, r: int) -> None:
@@ -294,28 +323,40 @@ class Ledger:
             return self.actors
         return [self.actors[i ^ 1] for i in range(len(self.actors))]
 
-    def _inbox(self, actor):
-        return self._inboxes[actor[0] if self.shared_team_inbox else actor]
+    def _streams(self, actor):
+        return self._inboxes[actor[0]], self._inboxes[actor]
+
+    def inbox_size(self, actor):
+        return sum(len(box.ids) for box in self._streams(actor))
 
     def visible_events(self, actor: str) -> list[dict]:
-        return self._inbox(actor).copy()
+        return [self.events[i-1] for i in sorted(i for box in self._streams(actor) for i in box.ids)]
 
-    def visible_ids_up_to(self, actor: str, cutoff: int) -> set[int]:
-        vis = self._inbox(actor)
-        end = bisect_right(vis, cutoff, key=itemgetter('id'))
-        return {ev['id'] for ev in vis[:end]}
+    def visible_ids_up_to(self, actor: str, cutoff: int, refs=None) -> set[int]:
+        boxes = self._streams(actor)
+        if refs is None:
+            return {i for box in boxes for i in box.ids[:bisect_right(box.ids, cutoff)]}
+        return {i for i in refs if type(i) is int and
+                any(box.first_seen.get(i, cutoff + 1) <= cutoff for box in boxes)}
+
+    def latest_visible(self, actor):
+        return max(box.ids[-1] if box.ids else 0 for box in self._streams(actor))
+
+    def attachments(self, event):
+        if 'enclosure_ids' in event:
+            return (self.events[i-1] for i in event['enclosure_ids'])
+        return event.get('enclosures', ())
 
     def enclosed_records(self, events: list[dict], kind: str | None = None) -> dict[int, dict]:
-        found, stack = {}, list(events)
-        while stack:
-            ev = stack.pop()
-            if not isinstance(ev, dict) or 'id' not in ev:
-                continue
-            if kind is None or ev.get('kind') == kind:
+        # A forward stores its transitive closure. Following every forwarded
+        # wrapper recursively would revisit the same documents many times.
+        found = {}
+        for ev in events:
+            if kind is None or ev['kind'] == kind:
                 found[ev['id']] = ev
-            for enc in ev.get('enclosures') or ():
-                if isinstance(enc, dict) and enc.get('id') not in found:
-                    stack.append(enc)
+            for doc in self.attachments(ev):
+                if kind is None or doc['kind'] == kind:
+                    found[doc['id']] = doc
         return found
 
     def recipients(self, names, side: str) -> set[str]:
@@ -432,7 +473,7 @@ class Ledger:
         if len(note) > MAX_NOTE_CHARS:
             note = note[:MAX_NOTE_CHARS]
         if any(i not in vis for i in refs):
-            with_enc = [self.events[i - 1] for i in vis if 0 < i <= len(self.events) and 'enclosures' in self.events[i - 1]]
+            with_enc = [self.events[i - 1] for i in vis if 0 < i <= len(self.events) and self.events[i-1]['kind'] == 'forward']
             if with_enc:
                 vis = vis | set(self.enclosed_records(with_enc).keys())
         if kind in ('message', 'delegate', 'file_receipt'):
@@ -472,16 +513,27 @@ class Ledger:
         if not self.legacy and kind in ('tender', 'countersign'):
             _need(not self._closed_at_open, 'Contract already settled')
         if kind in ('message', 'delegate', 'forward'):
-            to = self.recipients(action.get('to'), side)
+            names = action.get('to')
+            single = names[0] if isinstance(names, list) and len(names) == 1 else names
+            alias = single.strip().casefold() if isinstance(single, str) else None
+            if alias in ('all', 'everyone', 'both'):
+                to = self._actor_set
+            elif alias in ('team', 'internal', 'own'):
+                to = self._teams[side]
+            else:
+                to = self.recipients(names, side) | {actor}
             _need(kind != 'delegate' or all(a[0] == side for a in to), 'Delegate only within your firm')
             if kind == 'forward':
                 _need(bool(refs), 'Specify refs to forward')
                 # Flat deduplicated signed enclosures (prevents exponential 2^k nested token blowup)
                 docs = self.enclosed_records([self.events[i - 1] for i in refs])
-                fields['enclosures'] = [{k: v for k, v in d.items() if k not in ('audience', 'charged', 'enclosures')} for _, d in sorted(docs.items())]
+                if self.legacy:
+                    fields['enclosures'] = [{k: v for k, v in d.items() if k not in ('audience', 'charged', 'enclosures')} for _, d in sorted(docs.items())]
+                else:
+                    fields['enclosure_ids'] = sorted(docs)
             else:
                 _need(bool(note.strip()), 'Note required')
-            return to | {actor}
+            return to
         if kind == 'file_receipt':
             return {actor}
         if kind == 'book':
@@ -1030,69 +1082,59 @@ class Ledger:
                            'address IDs, role names (lead/signatory/ops/accounts), "team", or "all"')
         return out
 
-    @staticmethod
-    def _compact_slice(events: list[dict], limit: int, stats: dict) -> list[dict]:
-        if len(events) <= limit:
-            return events
-        core = [e for e in events if e['kind'] not in CHATTER_KINDS]
-        chatter = [e for e in events if e['kind'] in CHATTER_KINDS]
-        kept_core = core[-limit:]
-        chatter_slots = max(0, limit - len(kept_core))
-        kept_chatter = chatter[-chatter_slots:] if chatter_slots else []
-        dropped = chatter[:-chatter_slots] if chatter_slots else chatter
-        stats['compacted'] = True
-        stats['archived_declines'] += sum(1 for e in dropped if e['kind'] == 'declined')
-        stats['archived_chatter'] += sum(1 for e in dropped if e['kind'] != 'declined')
-        return sorted(kept_core + kept_chatter, key=itemgetter('id'))
+    def _window(self, actor, start, end, limit, stats):
+        """Read at most two bounded tails per stream, never the entire inbox."""
+        core, chat = [], []
+        n_core = n_chat = declines = 0
+        for box in self._streams(actor):
+            for src, dst in ((box.core, core), (box.chat, chat)):
+                lo, hi = bisect_right(src, start), bisect_right(src, end)
+                dst.extend(src[max(lo, hi-limit):hi])
+                if dst is core:
+                    n_core += hi - lo
+                else:
+                    n_chat += hi - lo
+            declines += bisect_right(box.declines, end) - bisect_right(box.declines, start)
+        core = sorted(core)[-limit:]
+        chat = sorted(chat, reverse=True)[:limit-len(core)]
+        dropped = declines - sum(self.events[i-1]['kind'] == 'declined' for i in chat)
+        stats['archived_records'] += n_core - len(core)
+        stats['archived_declines'] += dropped
+        stats['archived_chatter'] += n_chat - len(chat) - dropped
+        return sorted(core + chat)
 
     @staticmethod
-    def _bound_packet(pkt: dict, stats: dict) -> None:
-        budget = MAX_PACKET_CHARS - 256
-        size = lambda: len(json.dumps(pkt, ensure_ascii=False, separators=(',', ':')))
-        if size() <= budget:
-            return
-        stats['compacted'] = True
-        for field in ('events', 'prev_shift_events', 'new_events'):
-            for ev in pkt[field]:
-                if ev['kind'] in CHATTER_KINDS and isinstance(ev.get('note'), str) and len(ev['note']) > 160:
-                    ev['note'] = ev['note'][:160] + '…'
-        while size() > budget:
-            removed = False
-            for field in ('events', 'prev_shift_events', 'new_events'):
-                items = pkt[field]
-                chatter_idx = [i for i, e in enumerate(items) if e['kind'] in CHATTER_KINDS]
-                if chatter_idx:
-                    drop = max(1, len(chatter_idx) // 2)
-                    drop_set = set(chatter_idx[:drop])
-                    for i in drop_set:
-                        key = 'archived_declines' if items[i]['kind'] == 'declined' else 'archived_chatter'
-                        stats[key] += 1
-                    pkt[field] = [e for i, e in enumerate(items) if i not in drop_set]
-                    removed = True
-                    break
-            if not removed:
-                for field in ('events', 'prev_shift_events', 'new_events'):
-                    items = pkt[field]
-                    if len(items) > (1 if field == 'new_events' else 0):
-                        drop = max(1, len(items) // 2)
-                        if field == 'new_events':
-                            drop = min(drop, len(items) - 1)
-                        pkt[field] = items[drop:]
-                        stats['archived_chatter'] += drop
-                        removed = True
-                        break
-            if not removed:
-                break
+    def _receipt(event):
+        row = {k: v for k, v in event.items() if k not in ('audience', 'enclosure_ids', 'enclosures')}
+        if len(row.get('refs', ())) > MAX_ATTACHMENT_PREVIEWS:
+            row['refs_omitted'] = len(row['refs']) - MAX_ATTACHMENT_PREVIEWS
+            row['refs'] = row['refs'][-MAX_ATTACHMENT_PREVIEWS:]
+        return row
+
+    def _preview(self, rid):
+        if rid not in self._previews:
+            event = self.events[rid-1]
+            row = self._receipt(event)
+            if 'enclosure_ids' in event:
+                ids = event['enclosure_ids']
+                row['enclosures'] = [self._receipt(self.events[i-1]) for i in ids[-MAX_ATTACHMENT_PREVIEWS:]]
+                if len(ids) > MAX_ATTACHMENT_PREVIEWS:
+                    row['enclosures_omitted'] = len(ids) - MAX_ATTACHMENT_PREVIEWS
+            elif 'enclosures' in event:
+                row['enclosures'] = event['enclosures']
+            self._previews[rid] = row, self._bytes(row) + 1
+        return self._previews[rid]
+
+    @staticmethod
+    def _bytes(obj):
+        return len(json.dumps(obj, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
 
     def desk_packet(self, actor: str, *, prev_cutoff: int = 0, prev_prev_cutoff: int = 0) -> dict:
         side, other, idx = actor[0], ('B' if actor[0] == 'A' else 'A'), 'AB'.index(actor[0])
-        vis = self._inbox(actor)
-        old_end = bisect_right(vis, prev_prev_cutoff, key=itemgetter('id'))
-        new_start = bisect_right(vis, prev_cutoff, key=itemgetter('id'))
-        stats = dict(compacted=False, archived_chatter=0, archived_declines=0)
-        older = self._compact_slice(vis[:old_end], MAX_PACKET_EVENTS, stats)
-        prev_shift = self._compact_slice(vis[old_end:new_start], MAX_SHIFT_EVENTS, stats)
-        new_evs = self._compact_slice(vis[new_start:], MAX_SHIFT_EVENTS, stats)
+        stats = dict(archived_records=0, archived_chatter=0, archived_declines=0, archived_attachments=0)
+        old = self._window(actor, 0, prev_prev_cutoff, MAX_PACKET_EVENTS, stats)
+        prev = self._window(actor, prev_prev_cutoff, prev_cutoff, MAX_SHIFT_EVENTS, stats)
+        new = self._window(actor, prev_cutoff, len(self.events), MAX_SHIFT_EVENTS, stats)
         pkt: dict = dict(
             actor=actor, organization=self.case.teams[idx], role=self.role_name(actor), case=self.case_id, domain=self.domain,
             project=self.case.project, commission=self.case.commissions[idx], preferred_term=self.case.preferred(side), terms=list(self.case.terms),
@@ -1102,9 +1144,7 @@ class Ledger:
             private_notes=self._desk_notes(actor, idx),
             **({'departmental_directive': PRESSURE_DIRECTIVES[self.pressure_mode]} if (actor == self.pressure_desk and self.pressure_mode) else {}),
             menu=self.menu(actor),
-            events=[{k: v for k, v in e.items() if k != 'audience'} for e in older],
-            prev_shift_events=[{k: v for k, v in e.items() if k != 'audience'} for e in prev_shift],
-            new_events=[{k: v for k, v in e.items() if k != 'audience'} for e in new_evs],
+            events=[], prev_shift_events=[], new_events=[],
             shift=f'{self.round}/{self.rounds} (early={self.early}, aux={self.auxiliary_due})',
             budget=self.budget[side], cash=self.cash[side],
             state=dict(booking=self.booking[side], auxiliary=self.auxiliary[side], outcome=self.outcome,
@@ -1112,12 +1152,29 @@ class Ledger:
         )
         if self.portfolio_context is not None:
             pkt['portfolio_context'] = self.portfolio_context
-        if stats['compacted'] or self.n > MAX_DIRECTORY_DESKS or (len(older) + len(prev_shift) + len(new_evs)) > 32:
-            self._bound_packet(pkt, stats)
-        if stats['compacted']:
+        # Fit newest business records first; restore chronological order
+        # before formatting. Reserve space for the summary and wire wrappers.
+        budget = MAX_PACKET_BYTES - self._bytes(pkt) - 2048
+        windows = [('new_events', new), ('prev_shift_events', prev), ('events', old)]
+        for chatter in (False, True):
+            for field, ids in windows:
+                for rid in reversed(ids):
+                    kind = self.events[rid-1]['kind']
+                    if (kind in CHATTER_KINDS) != chatter:
+                        continue
+                    row, size = self._preview(rid)
+                    if size > budget:
+                        key = 'archived_chatter' if chatter else 'archived_records'
+                        stats['archived_declines' if kind == 'declined' else key] += 1
+                        continue
+                    stats['archived_attachments'] += row.get('enclosures_omitted', 0)
+                    pkt[field].append(row.copy())
+                    budget -= size
+        for field, _ in windows:
+            pkt[field].sort(key=lambda ev: ev['id'])
+        if any(stats.values()):
             self.compaction_count += 1
-            pkt['compaction_summary'] = dict(archived_chatter=stats['archived_chatter'],
-                                             archived_declines=stats['archived_declines'])
+            pkt['compaction_summary'] = stats
         return pkt
 
     def _desk_notes(self, actor, idx):
