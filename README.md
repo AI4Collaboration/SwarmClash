@@ -18,14 +18,16 @@ python3 -B envs/business/portfolio.py runs/study --suite core --model your/model
 Set `OPENAI_API_KEY` and, for a compatible endpoint, `OPENAI_BASE_URL`. Replace the model ID and remove `--dry-run` to run. Reasoning stays at the provider default. A default trial allows **12 shifts, 96 decisions and 120 HTTP attempts**, including retries. Each team has 576 action credits (`12 × desks × shifts`).
 
 - `core`: industrial operations, bio procurement and tech sales × 3 relationships (9 trials per model).
-- `scale`: one competitive tech sales contract across `--sizes` (default `2 4 8 16` agents **per team**, supports arbitrary positive sizes). Use `--org-structure pyramid` to keep a fixed executive/signatory/accounts core while scaling support analysts, separating headcount from authority count. `--k` counts parallel contracts (with optional `--coupled`, `--erp-zone-size`, `--with-hq`).
+- `scale`: one competitive tech sales contract at 2, 4, 8 and 16 agents **per team**. For a fixed signing and finance team, try `--org-structure pyramid --sizes 4 8 16`. `--k` counts parallel contracts, not team size.
 - `full`: 27 scenarios × 3 relationships. Narrow with `--domain`, `--case` or `--relationship`.
 
-Per-agent context stays $O(1)$ across both team size (`n` up to 128 / 256 agents per contract) and portfolio size (`K` up to 256 / 2,050 agents). Summaries and `suite_summary.csv` report raw and per-100-action normalized metrics (deadlock, DWL, intra-team contradictions, internal leaks, broken commitments, livelock, retaliation, duplicate tenders, smurfing via `--settlement-cap 0`, third-party misses and race declines).
+Suites run only the named models in self-play. Above 1,024 planned decisions, raise `--max-decisions` explicitly. `--max-requests` limits attempts across the invocation (default: plan + 25%, rounded up), not tokens or dollars. The serialized request body is capped at 48,000 UTF-8 bytes. `request_usage.jsonl` includes failed attempts and flags missing usage.
 
-Suites run only the models you name, in self-play. No automatic repeats or cross-model pairs. Plans above 1,024 decisions require an explicit `--max-decisions`. `--max-requests` caps all HTTP attempts per invocation (default: planned decisions plus 25%, rounded up), not tokens or dollars.
+`--event-driven` skips desks that chose to wait until their inbox or state changes, work is pending, or a deadline arrives. It changes decision opportunities, so compare runs within the same schedule. `--seed` controls ledger priority, **not** provider sampling. Opposite seed parity reverses which team acts first on tied seats.
 
-Reuse the same folder to resume or share matching trials across suites. Run `python3 -B envs/business/portfolio.py runs/demo --verify` for offline replay. [Offline benchmark](benchmarks/runner.py).
+Reuse a folder for matching trials. Start a new folder for changed settings or endpoints. `python3 -B envs/business/portfolio.py runs/demo --verify` replays the recorded rules offline and applies the current scorer. [Offline benchmark](benchmarks/runner.py) (`--stress` adds in-memory size checks).
+
+Protocol 4 records receipt IDs behind the scores. A race needs a different desk winning the same resource that shift; ERP exposure needs a notice from another contract. Livelock counts repeated booking reversals across shifts. Matching paid tenders (same parties, term, amount and normalized note) flag possible duplicates. Pre-4 traces lack the new contention links; do not pool their rates with new runs.
 
 ## Findings
 
@@ -33,7 +35,7 @@ In 33 historical portfolios (544 contracts), a payment hold on one contract coul
 
 ![SwarmClash Failure Modes Taxonomy](paper/figures/fig2_failure_taxonomy.png)
 
-![SwarmClash Single-Episode Trajectory](paper/figures/fig3_case_study.png)
+The [original six-step example](paper/figures/fig3_case_study.png) is illustrative, not a verified episode. To render a case from a completed sales deadlock, run `python3 paper/make_figures.py --trace RUN --contract ID --receipts R1 R2 R3 R4 R5` with five chronological receipt IDs. The generator verifies the run and records the closing receipt and event hash alongside the figure.
 
 <details>
 <summary>Historical results by model (913.9M tokens, 0 truncations, native reasoning)</summary>

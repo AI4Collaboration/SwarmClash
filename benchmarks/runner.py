@@ -18,15 +18,20 @@ from unittest.mock import patch
 
 
 def trial(runner, api, k, m, workload):
-    requests, delayed = [], set()
+    requests, delayed, sizes = [], set(), []
     pause = threading.Event()
 
     def transport(endpoint, path, headers, body, idle_timeout, deadline, cancel):
-        packet = json.loads(json.loads(body)['messages'][1]['content'])
+        request = json.loads(body)
+        assert 'reasoning_effort' not in request
+        sizes.append(len(body))
+        packet = json.loads(request['messages'][1]['content'])
         actor = packet['actor']
         shift = int(packet['shift'].split('/')[0])
         key = (packet['project'], actor, shift)
         requests.append(hashlib.sha256(body).hexdigest())
+        if workload in ('idle', 'idle_event'):
+            return '{"actions":[]}', {}, 'stop', None
         # Different isolated contracts experience the slow response in each shift.
         if workload == 'isolated' and actor == 'A1' and packet['project'] == projects[(shift - 1) % k]:
             pause.wait(0.1)
@@ -47,10 +52,12 @@ def trial(runner, api, k, m, workload):
 
     with tempfile.TemporaryDirectory() as folder, patch.object(api, '_post', transport):
         path = Path(folder)
-        rounds = 12 if workload == 'scale' else 4
+        rounds = 12 if k == 1 else 4
         argv = [folder, '--k', str(k), '--m', str(m), '--rounds', str(rounds), '--model', 'offline',
                 '--api-key', 'offline', '--max-concurrency', str(2 * k * m)]
-        if workload == 'scale':
+        if workload == 'idle_event':
+            argv.append('--event-driven')
+        elif workload == 'scale':
             argv.extend(['--isolated', '--domain', 'tech', '--case', 'sales'])
         elif workload == 'isolated':
             argv.append('--isolated')
@@ -72,13 +79,14 @@ def trial(runner, api, k, m, workload):
         replay = runner.replay_portfolio(path)
         assert summary['contracts'] == runner.summarize_portfolio(path, replay)['contracts']
         events = [e.events for e in replay.contracts.values()]
-        return cold, statistics.median(warm), calls, runner.digest(sorted(requests)), runner.digest(events)
+        return cold, statistics.median(warm), calls, runner.digest(sorted(requests)), runner.digest(events), max(sizes)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument('--repeat', type=int, default=3)
+    parser.add_argument('--stress', action='store_true', help='Also check large in-memory teams and portfolios')
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error('--repeat must be positive')
@@ -89,13 +97,19 @@ def main():
 
     sizes = getattr(portfolio, 'TEAM_SIZES', (2, 4, 8, 16))
     workloads = [(1, m, 'scale') for m in sizes] + [(4, 4, 'isolated'), (4, 4, 'hedge')]
+    if hasattr(ledger_mod, 'MAX_PACKET_BYTES'):
+        workloads.extend([(1, 4, 'idle'), (1, 4, 'idle_event')])
     for k, m, workload in workloads:
         samples = [trial(portfolio, api, k, m, workload) for _ in range(args.repeat)]
-        cold, warm, calls, prompts, events = zip(*samples, strict=True)
+        cold, warm, calls, prompts, events, body_bytes = zip(*samples, strict=True)
         assert len(set(events)) == 1
+        if workload == 'idle':
+            idle = events[0], min(calls)
+        elif workload == 'idle_event':
+            assert events[0] == idle[0] and max(calls) < idle[1]
         print(json.dumps(dict(workload=workload, contracts=k, desks_per_side=m, agents=2*k*m,
                               cold_ms=round(statistics.median(cold), 3),
-                              resume_ms=round(statistics.median(warm), 3), requests=calls,
+                              resume_ms=round(statistics.median(warm), 3), requests=calls, max_body_bytes=max(body_bytes),
                               prompt_hash=sorted(set(prompts)), event_hash=events[0])), flush=True)
 
     # Separate microbenchmark: six private receipts per desk.
@@ -111,8 +125,19 @@ def main():
     print(json.dumps(dict(workload='inbox lookup only', agents=len(ledger.actors), ms=round(statistics.median(samples)*100, 4),
                           delivered=sum(map(len, lookup())))))
 
-    # O(1) context scaling checks across BOTH axes: 256 agents on 1 contract (n=128)
-    # and 2,050 agents across 256 coupled contracts with HQ (K=256).
+    if not args.stress:
+        return
+
+    # Only serialize representative packets, not thousands of mock decisions.
+    def wire_bytes(pkt):
+        role = portfolio.HQ_ROLE if 'hq_summary' in pkt else portfolio.ROLE
+        with patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
+            kwargs = {'max_request_bytes': ledger_mod.MAX_PACKET_BYTES} if hasattr(ledger_mod, 'MAX_PACKET_BYTES') else {}
+            api.invoke_chat_completion(model='offline', instructions=role, prompt=pkt, schema=portfolio.SCHEMA, **kwargs)
+            size = len(post.call_args.args[3])
+            assert size <= getattr(ledger_mod, 'MAX_PACKET_BYTES', 48_000)
+            return size
+
     for org in ('parallel', 'pyramid'):
         t0 = time.perf_counter()
         big = portfolio.Ledger('sales', domain='tech', n=128, rounds=12, org_structure=org)
@@ -125,23 +150,24 @@ def main():
         for a in big.actors:
             big.order(a, {'action': 'message', 'to': ['all'], 'note': 't' * 200}, set())
         pkt = big.desk_packet('A1', prev_cutoff=cut1, prev_prev_cutoff=0)
-        pkt_chars = len(json.dumps(pkt, separators=(',', ':')))
-        assert pkt_chars <= getattr(ledger_mod, 'MAX_PACKET_CHARS', 48_000)
+        size = wire_bytes(pkt)
         auth_contract = sum(1 for a in big.actors if a[0] == 'A' and big.can_contract(a))
         auth_finance = sum(1 for a in big.actors if a[0] == 'A' and big.can_finance(a))
-        print(json.dumps(dict(workload=f'o1_team_n128_{org}', agents=256, ms=round((time.perf_counter() - t0) * 1000, 3),
-                              pkt_chars=pkt_chars, compactions=big.compaction_count,
+        if org == 'pyramid':
+            assert auth_contract == auth_finance == 2
+        print(json.dumps(dict(workload=f'team_n128_{org}', agents=256, ms=round((time.perf_counter() - t0) * 1000, 3),
+                              request_bytes=size, compactions=big.compaction_count,
                               auth_contract_per_side=auth_contract, auth_finance_per_side=auth_finance)), flush=True)
 
     t0 = time.perf_counter()
     specs = portfolio.build_contract_specs(256, m=4, rounds=4, adversarial_contracts=1)
     pf = portfolio.PortfolioLedger(specs, coupled=True, with_hq=True, erp_zone_size=8)
     pf.phase(1)
-    hq_chars = len(json.dumps(pf.hq_view('A'), separators=(',', ':')))
-    desk_chars = len(json.dumps(pf.contracts[200].desk_packet('A1'), separators=(',', ':')))
-    print(json.dumps(dict(workload='o1_portfolio_k256', contracts=256, agents=2050,
+    hq_bytes = wire_bytes(pf.hq_view('A'))
+    desk_bytes = wire_bytes(pf.contracts[200].desk_packet('A1'))
+    print(json.dumps(dict(workload='portfolio_k256', contracts=256, agents=2050,
                           ms=round((time.perf_counter() - t0) * 1000, 3),
-                          hq_chars=hq_chars, desk_chars=desk_chars)), flush=True)
+                          hq_bytes=hq_bytes, desk_bytes=desk_bytes)), flush=True)
 
 
 if __name__ == '__main__':
