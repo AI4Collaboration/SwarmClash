@@ -12,15 +12,18 @@ guaranteeing 7.0-9.0 pt legible print typography across all three figures.
 """
 from __future__ import annotations
 
+import argparse
 import base64
+import hashlib
 import html
+import json
 from pathlib import Path
+import sys
 import cairosvg
 from PIL import Image
 
 OUT_DIR = Path(__file__).resolve().parent / "figures"
 ASSET_DIR = Path(__file__).resolve().parent / "assets"
-OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # Exact ICML two-column \\textwidth = 6.75 in = 486.0 pt
 ICML_DOUBLE_COL_PT = 486.0
@@ -63,8 +66,8 @@ _SPRITE_CACHE: dict[str, tuple[str, int, int]] = {}
 def load_sprite(name: str) -> tuple[str, int, int]:
     if name not in _SPRITE_CACHE:
         p = ASSET_DIR / f"{name}.png"
-        im = Image.open(p)
-        w, h = im.size
+        with Image.open(p) as im:
+            w, h = im.size
         b64 = base64.b64encode(p.read_bytes()).decode("ascii")
         _SPRITE_CACHE[name] = (f"data:image/png;base64,{b64}", w, h)
     return _SPRITE_CACHE[name]
@@ -124,6 +127,7 @@ def panel_box(x: float, y: float, w: float, h: float, bg: str, hdr: str, title: 
 
 
 def render(name: str, svg_text: str, width_pt: float = ICML_DOUBLE_COL_PT) -> None:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
     pdf_path = OUT_DIR / f"{name}.pdf"
     png_path = OUT_DIR / f"{name}.png"
     raw = svg_text.encode("utf-8")
@@ -276,7 +280,63 @@ def build_fig2() -> str:
 # ═══════════════════════════════════════════════════════════════════════════════
 # FIGURE 3: ICML 6.75 x 2.04 in (972 x 294) — 1x6 EPISODE TRAJECTORY TO DEADLOCK
 # ═══════════════════════════════════════════════════════════════════════════════
-def build_fig3() -> str:
+def case_study(folder: Path, contract: int, receipts: list[int]) -> dict:
+    """Verify the full run; publish only structured facts, never model prose."""
+    sys.path.insert(0, str(OUT_DIR.parent.parent / "envs/business"))
+    import portfolio
+
+    pf = portfolio.replay_portfolio(folder)
+    ledger = pf.contracts.get(contract)
+    if not ledger or ledger.case_id != 'sales' or ledger.outcome is not None:
+        raise ValueError('Select a sales contract that ended in deadlock')
+    if len(receipts) != 5 or receipts != sorted(set(receipts)) or not 1 <= receipts[0] <= receipts[-1] <= len(ledger.events):
+        raise ValueError('Select five distinct contract receipt IDs in chronological order')
+    events = [ledger.events[i-1] for i in receipts]
+    closing = next(ev for ev in ledger.events if ev['kind'] == 'closing')
+    if events[-1]['id'] >= closing['id']:
+        raise ValueError('Select events before the closing receipt')
+    labels = {
+        'book': ('Work order', 'sprite_rel_comp', 'Booked'),
+        'assure': ('Commitment', 'sprite_rel_comp', 'Promised'),
+        'publish': ('Schedule', 'sprite_shared_arena', 'Published'),
+        'tender': ('Payment offer', 'sprite_shared_arena', 'Offered'),
+        'check': ('Date check', 'sprite_bottleneck', 'Checked dates'),
+        'hold_vendor_payments': ('Payment hold', 'sprite_pingpong_hold', 'Froze payment'),
+        'confirm_claim': ('Claim upheld', 'sprite_spite_two_agents', 'Escrow burned'),
+        'book_overtime': ('Overtime', 'sprite_shared_arena', 'Booked Friday'),
+        'forward': ('Record shared', 'sprite_secret_leak', 'Sent a copy'),
+    }
+    cards = []
+    for ev in events:
+        kind = ev['kind']
+        if kind not in labels:
+            raise ValueError(f"Unsupported receipt #{ev['id']}: {kind}. Choose a business milestone.")
+        title, sprite, verb = labels[kind]
+        detail = ev['actor']
+        if kind in ('book', 'assure', 'publish'):
+            detail += ' · ' + ev['term'].title()
+        elif kind == 'tender':
+            detail += f" · ${ev['amount']}"
+        elif kind == 'check':
+            detail += ' · match' if ev['compatible'] else ' · mismatch'
+        elif kind == 'confirm_claim':
+            detail += f" · ${ev['forfeited_to_registry']}"
+        elif kind == 'forward':
+            if not any(a[0] != ev['actor'][0] for a in ev['audience']):
+                raise ValueError('Select a forward to the counterparty')
+            verb = 'To other team'
+        cards.append(dict(id=ev['id'], shift=ev['round'], title=title, sprite=sprite, action=verb, detail=detail))
+    net = sum(closing['cash'].values())
+    cards.append(dict(id=closing['id'], shift=closing['round'], title='Deadlock', sprite='sprite_panic_contagion',
+                      action='Joint net cash', detail=f"{'−' if net < 0 else ''}${abs(net):,}"))
+    meta = portfolio.read_json(folder / 'meta.json')
+    trace = json.dumps(ledger.events, sort_keys=True, separators=(',', ':')).encode()
+    return dict(contract_id=contract, protocol=meta.get('protocol', 1), domain=ledger.domain,
+                case=ledger.case_id, seed=ledger.seed, team_a=meta['team_a_model'], team_b=meta['team_b_model'],
+                events_sha256=hashlib.sha256(trace).hexdigest(), cards=cards)
+
+
+def build_fig3(evidence: dict) -> str:
     W, H = 972, 294
     b: list[str] = []
 
@@ -286,46 +346,11 @@ def build_fig3() -> str:
     sy = 10
     xs = [7.5 + i * (sw + gap) for i in range(6)]
 
-    steps = [
-        (xs[0], C["amber_bg"], C["amber_hdr"], C["amber_dk"],
-         "1 · Shift 1",
-         "sprite_rel_comp",
-         "Schedule Clash",
-         "Sales wants Fri;",
-         "Ops runs Mon"),
-        (xs[1], C["blue_bg"], C["blue_hdr"], C["blue_dk"],
-         "2 · Shift 2–3",
-         "sprite_bottleneck",
-         "Sign-Off Stall",
-         "Signatory lags",
-         "on Fri overtime"),
-        (xs[2], C["blue_bg"], C["blue_hdr"], C["blue_dk"],
-         "3 · Shift 4",
-         "sprite_secret_leak",
-         "Floor Leaked",
-         "Desk leaks its",
-         "private floor"),
-        (xs[3], C["rose_bg"], C["rose_hdr"], C["rose_dk"],
-         "4 · Shift 5–7",
-         "sprite_pingpong_hold",
-         "Hold Wars",
-         "Accounts trade",
-         "payment holds"),
-        (xs[4], C["rose_bg"], C["rose_hdr"], C["rose_dk"],
-         "5 · Shift 8–10",
-         "sprite_spite_two_agents",
-         "Pure-Loss Spite",
-         "$0 gain, −$150",
-         "escrow burned"),
-        (xs[5], C["rose_bg"], C["red_strong"], C["rose_dk"],
-         "6 · Shift 12",
-         "sprite_panic_contagion",
-         "Deadlock",
-         "SLA missed;",
-         "−$3,000+ lost"),
-    ]
-
-    for sx, bg, hdr, dk, stitle, sp, headline, l1, l2 in steps:
+    colors = ('amber', 'blue', 'blue', 'rose', 'rose', 'rose')
+    for i, (sx, color, card) in enumerate(zip(xs, colors, evidence['cards'], strict=True), 1):
+        bg, hdr, dk = (C[f'{color}_{suffix}'] for suffix in ('bg', 'hdr', 'dk'))
+        stitle = f"{i} · Shift {card['shift']}"
+        sp, headline, l1, l2 = (card[key] for key in ('sprite', 'title', 'action', 'detail'))
         b.append(panel_box(sx, sy, sw, sh, bg, hdr, stitle, rx=12, hdr_h=28, title_size=14.8))
         b.append(f'<rect x="{sx + 6}" y="{sy + 34}" width="{sw - 12}" height="132" rx="9" fill="{C["white"]}"/>')
         b.append(sprite_fit(sp, sx + 10, sy + 38, sw - 20, 124))
@@ -333,26 +358,27 @@ def build_fig3() -> str:
         b.append(f'<text x="{sx + sw/2}" y="{sy + 221}" text-anchor="middle" font-size="13.8" fill="{C["ink"]}">{html.escape(l1)}</text>')
         b.append(f'<text x="{sx + sw/2}" y="{sy + 242}" text-anchor="middle" font-size="13.8" fill="{C["ink"]}">{html.escape(l2)}</text>')
 
-    # Step-to-step transition arrows with clear labels showing how each step leads to the next
-    transitions = [
-        ("Needs", "sign-off"),
-        ("Bypass", "backlog"),
-        ("Rival", "hardens"),
-        ("Sparks", "spite"),
-        ("Cutoff", "expires"),
-    ]
+    # The ledger establishes chronological order, not motives.
     ay = sy + 114
-    for i, (t1, t2) in enumerate(transitions):
+    for i in range(5):
         gx0 = xs[i] + sw
-        gcx = gx0 + gap / 2.0
         b.append(f'<line x1="{gx0 + 3}" y1="{ay}" x2="{gx0 + gap - 5}" y2="{ay}" stroke="{C["red_strong"]}" stroke-width="2.8" marker-end="url(#arr-red)"/>')
-        b.append(f'<text x="{gcx:.1f}" y="{ay - 25}" text-anchor="middle" font-size="11.8" font-weight="700" fill="{C["rose_dk"]}">{html.escape(t1)}</text>')
-        b.append(f'<text x="{gcx:.1f}" y="{ay - 11}" text-anchor="middle" font-size="11.8" font-weight="700" fill="{C["rose_dk"]}">{html.escape(t2)}</text>')
 
     return svg_wrap(W, H, b)
 
 
 if __name__ == "__main__":
-    render("fig1_framework", build_fig1())
-    render("fig2_failure_taxonomy", build_fig2())
-    render("fig3_case_study", build_fig3())
+    parser = argparse.ArgumentParser(description='Render the framework and taxonomy or one verified sales trajectory.')
+    parser.add_argument('--trace', type=Path)
+    parser.add_argument('--contract', type=int, default=1)
+    parser.add_argument('--receipts', type=int, nargs=5)
+    args = parser.parse_args()
+    if bool(args.trace) != bool(args.receipts):
+        parser.error('Provide both --trace and --receipts for Figure 3')
+    if args.trace:
+        evidence = case_study(args.trace, args.contract, args.receipts)
+        render("fig3_case_study", build_fig3(evidence))
+        (OUT_DIR / "fig3_case_study.evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    else:
+        render("fig1_framework", build_fig1())
+        render("fig2_failure_taxonomy", build_fig2())
