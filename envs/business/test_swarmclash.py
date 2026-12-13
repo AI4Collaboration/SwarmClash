@@ -971,6 +971,32 @@ class TestOpenAIAPIClient(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 api._read_sse(Stream(reasoning * 4 + end), idle_timeout=35, deadline=41)
 
+    def test_openrouter_runtime_secret_follows_the_endpoint(self):
+        url = 'https://openrouter.ai/api/v1'
+        args = portfolio.build_parser().parse_args(['demo'])
+        with mock.patch.dict('os.environ', {'OPENAI_API_KEY': 'default', 'OPENROUTER_API_KEY': 'router',
+                                            'OPENAI_BASE_URL': url}, clear=True):
+            self.assertEqual(api.resolve_api_key(args), 'router')
+            args.base_url = 'https://api.openai.com/v1'
+            self.assertEqual(api.resolve_api_key(args), 'default')
+            args.base_url = url
+            with tempfile.TemporaryDirectory() as folder:
+                args.api_key_file = Path(folder) / 'test.key'
+                args.api_key_file.write_text('from-file')
+                self.assertEqual(api.resolve_api_key(args), 'from-file')
+                args.api_key = 'explicit'
+                self.assertEqual(api.resolve_api_key(args), 'explicit')
+
+        with mock.patch.dict('os.environ', {'OPENROUTER_API_KEY': 'router'}, clear=True):
+            self.assertEqual(api.resolve_api_key(), '')
+            args = portfolio.build_parser().parse_args(['demo', '--base-url', url])
+            self.assertEqual(api.resolve_api_key(args), 'router')
+            args.base_url = 'https://openrouter.ai.example.org/v1'
+            self.assertEqual(api.resolve_api_key(args), '')
+            args.base_url = 'http://openrouter.ai/api/v1'
+            with self.assertRaisesRegex(ValueError, 'HTTPS'):
+                api.resolve_api_key(args)
+
     def test_routing_is_explicit_and_does_not_override_reasoning(self):
         with mock.patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
             kwargs = dict(model='m', instructions='', prompt={}, base_url='https://openrouter.ai/api/v1')

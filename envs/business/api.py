@@ -209,11 +209,25 @@ def chat_completions_url(base_url: str | None) -> str:
     return base if base.endswith('/chat/completions') else f'{base}/chat/completions'
 
 
+def resolve_base_url(args=None) -> str:
+    return getattr(args, 'base_url', None) or os.environ.get('OPENAI_BASE_URL') or DEFAULT_BASE_URL
+
+
 def resolve_api_key(args=None) -> str:
-    key = (getattr(args, 'api_key', None) or '').strip() if args else ''
-    if not key and args and getattr(args, 'api_key_file', None):
+    key = (getattr(args, 'api_key', None) or '').strip()
+    if not key and getattr(args, 'api_key_file', None):
         key = Path(args.api_key_file).read_text(encoding='utf-8').strip()
-    return key or (os.environ.get('OPENAI_API_KEY') or os.environ.get('OPENROUTER_API_KEY') or '').strip()
+    if key:
+        return key
+
+    # A personal OpenRouter secret may be present in every workspace.
+    # Never use it as a fallback for OpenAI or a custom gateway.
+    endpoint = urllib.parse.urlsplit(chat_completions_url(resolve_base_url(args)))
+    if endpoint.hostname == 'openrouter.ai':
+        if endpoint.scheme != 'https' or endpoint.port not in (None, 443):
+            raise ValueError('Use the HTTPS OpenRouter endpoint on port 443')
+        key = os.environ.get('OPENROUTER_API_KEY', '').strip()
+    return key or os.environ.get('OPENAI_API_KEY', '').strip()
 
 
 def parse_extra_headers(items) -> dict[str, str]:

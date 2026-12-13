@@ -14,7 +14,7 @@ Preview the example without API calls:
 python3 envs/business/portfolio.py runs/demo --domain tech --case sales --dry-run
 ```
 
-To run, set `OPENAI_API_KEY` and replace `--dry-run` with `--model your/model-id`. Use `--verify` for offline replay.
+Replace `--dry-run` with `--model your/model-id` to run. Use `OPENAI_API_KEY` for OpenAI or `OPENROUTER_API_KEY` with `--base-url https://openrouter.ai/api/v1` for OpenRouter. Use `--verify` for offline replay.
 
 ## Findings
 

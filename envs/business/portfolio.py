@@ -24,9 +24,9 @@ from functools import lru_cache, partial
 from pathlib import Path
 
 from api import (
-    DEFAULT_BASE_URL, DEFAULT_IDLE_TIMEOUT, DEFAULT_MAX_RETRIES, DEFAULT_TOTAL_TIMEOUT, EFFORTS, FatalAPIError,
+    DEFAULT_IDLE_TIMEOUT, DEFAULT_MAX_RETRIES, DEFAULT_TOTAL_TIMEOUT, EFFORTS, FatalAPIError,
     AdaptiveLimiter, RequestBudget, RequestCancellation, RequestLimitExceeded, chat_completions_url, invoke_chat_completion,
-    parse_extra_headers, resolve_api_key, valid_decision,
+    parse_extra_headers, resolve_api_key, resolve_base_url, valid_decision,
 )
 from ledger import Ledger, MAX_ACTIONS_PER_SHIFT, MAX_PACKET_BYTES, NON_PROGRESS_KINDS, PROTOCOL, default_credits
 from scenarios import (
@@ -655,7 +655,7 @@ def _run_config(args):
     if (args.idle_timeout <= 0 or not 0 < args.request_timeout < math.inf
             or (args.max_tokens is not None and args.max_tokens < 1)):
         raise ValueError('Timeouts and max tokens must be positive')
-    base = args.base_url or os.environ.get('OPENAI_BASE_URL') or DEFAULT_BASE_URL
+    base = resolve_base_url(args)
     if args.provider_sort:
         if urllib.parse.urlsplit(base).hostname != 'openrouter.ai':
             raise ValueError('--provider-sort requires an OpenRouter endpoint')
@@ -780,8 +780,8 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
                               pf.hedges if pf.hedges is not None else prior.get('hedges'))
 
     api_key = resolve_api_key(args)
-    base_url = args.base_url or os.environ.get('OPENAI_BASE_URL') or DEFAULT_BASE_URL
-    if not api_key and urllib.parse.urlsplit(chat_completions_url(base_url)).hostname == 'api.openai.com':
+    base_url = resolve_base_url(args)
+    if not api_key and urllib.parse.urlsplit(chat_completions_url(base_url)).hostname in ('api.openai.com', 'openrouter.ai'):
         raise ValueError('Missing API key')
     api_cfg = dict(
         api_key=api_key, base_url=base_url, effort=meta['effort'], response_format=args.response_format,
