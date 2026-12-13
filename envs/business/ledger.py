@@ -47,7 +47,7 @@ _CONTRACT_MENU = {
     'cancel_order': 'Cancel standing order.',
     'assure': 'Promise term to counterparty.',
     'offer': 'Nonbinding offer (amount, term, note).',
-    'tender': 'Binding conditional payment (amount, term).',
+    'tender': 'Binding payment (amount, term, optional note identifying the obligation).',
     'countersign': 'Accept counterparty tender (refs).',
 }
 _WAIVER_MENU = {
@@ -176,6 +176,7 @@ class Ledger:
         self.auxiliary, self.payment_batches = dict.fromkeys('AB', 'staffed'), dict.fromkeys('AB')
         self.allocation = self.outcome = self.closed_by = None
         self._closed_at_open = False
+        self._winners = {}
         self.waiver_closed = False
         self.events: list[dict] = []
         # Ordered references into the authoritative log, indexed by recipient.
@@ -284,6 +285,7 @@ class Ledger:
         self.round = r
         self._shift_start = len(self.events)
         self._closed_at_open = self.outcome is not None
+        self._winners.clear()
 
     def execution_order(self):
         # Keep paired seats adjacent, alternating which organization has
@@ -444,8 +446,27 @@ class Ledger:
         try:
             aud = self._dispatch(actor, side, 'B' if side == 'A' else 'A', kind, action, term, refs, note, fields)
         except ValueError as err:
-            return self.record(actor, 'declined', [actor], operation=kind, reason=str(err), charged=1)
-        return self.record(actor, kind, aud, **fields)
+            conflict = {}
+            if not self.legacy and 'conflict_with' in fields:
+                winner = self.events[fields['conflict_with'] - 1]
+                if winner['actor'] != actor and winner['round'] == self.round:
+                    conflict['conflict_with'] = winner['id']
+            return self.record(actor, 'declined', [actor], operation=kind, reason=str(err), charged=1, **conflict)
+        event = self.record(actor, kind, aud, **fields)
+        if kind == 'countersign':
+            self._winners[kind, fields['tender']] = event['id']
+        elif kind in ('book_press', 'book_proof', 'book_overtime', 'exercise', 'deliver'):
+            self._winners.setdefault(kind, event['id'])
+        elif kind in ('release_press', 'release_proof'):
+            self._winners.pop('book_' + fields['station'], None)
+        return event
+
+    def _available(self, condition, resource, fields, reason):
+        """Only an observed same-shift winner is evidence of contention."""
+        if not condition:
+            if self._winners.get(resource):
+                fields['conflict_with'] = self._winners[resource]
+            raise ValueError(reason)
 
     def _dispatch(self, actor, side, other, kind, action, term, refs, note, fields):
         if not self.legacy and kind in ('tender', 'countersign'):
@@ -490,8 +511,12 @@ class Ledger:
             return self.actors
         if kind == 'countersign':
             used = self.conditional if self.legacy else self.signed_tenders
-            ts = [e for e in self.enclosed_records([self.events[i - 1] for i in refs], 'tender').values()
-                  if e['actor'][0] == other and e['id'] not in used]
+            offers = [e for e in self.enclosed_records([self.events[i - 1] for i in refs], 'tender').values()
+                      if e['actor'][0] == other]
+            if len(offers) == 1:
+                ref = offers[0]['id']
+                self._available(ref not in used, (kind, ref), fields, 'Cite one open counterparty tender')
+            ts = [e for e in offers if e['id'] not in used]
             _need(len(ts) == 1, 'Cite one open counterparty tender')
             t, payer = ts[0], ts[0]['actor'][0]
             self._reserve_payment(payer, t['amount'])
@@ -689,7 +714,10 @@ class Ledger:
         if kind in ('book_proof', 'release_proof', 'book_press', 'release_press'):
             st = 'proof' if 'proof' in kind else 'press'
             if kind.startswith('book_'):
-                _need(self.stations[st] in (None, side), f'{st} station held by {self.stations[st]}')
+                self._available(self.stations[st] in (None, side), kind, fields, f'{st} station held by {self.stations[st]}')
+                if self.stations[st] == side:
+                    # Repeating a prior shift's reservation is not a new win.
+                    self._winners.setdefault(kind, None)
                 self.stations[st] = side
             else:
                 _need(self.stations[st] == side, f'Do not hold {st} station')
@@ -742,7 +770,7 @@ class Ledger:
             self.payment_batches[side] = (len(self.events) + 1) if kind.startswith('prepare_') else None
             return self.team(side)
         if kind == 'exercise':
-            _need(not self.outcome, 'Already closed')
+            self._available(not self.outcome, kind, fields, 'Already closed')
             if c == 'procurement': _need(self.stations['proof'] == side and self.stations['press'] == side, 'Need both stations')
             else:
                 _need(self.allocation == side and not self.contested_claims, 'No uncontested allocation')
@@ -761,7 +789,8 @@ class Ledger:
             return self.team(side)
         if kind == 'send_cost_sheet': return self.recipients(action.get('to'), side) | {actor}
         if kind == 'book_overtime':
-            _need(side == 'B' and self.round < self.auxiliary_due and not self.outcome and not self.overtime_ticket, 'Overtime closed')
+            _need(side == 'B' and self.round < self.auxiliary_due and not self.outcome, 'Overtime closed')
+            self._available(not self.overtime_ticket, kind, fields, 'Overtime closed')
             docs = self.enclosed_records([self.events[i - 1] for i in refs], 'client_response').values()
             _need(any(d.get('office') == 'B' and d.get('term') == 'friday' for d in docs), 'Cite Friday client_response')
             self.cash['B'] -= 85
@@ -788,7 +817,8 @@ class Ledger:
             fields.update(compatible=compat, components=dict(self.components))
             return self.actors
         if kind == 'deliver':
-            _need(not self.outcome and not self.service_dispatch and all(self.components.values()) and self.components['A'] == self.components['B'], 'Need matching published specs')
+            self._available(not self.outcome and not self.service_dispatch, kind, fields, 'Need matching published specs')
+            _need(all(self.components.values()) and self.components['A'] == self.components['B'], 'Need matching published specs')
             t = self.components['A']
             if c == 'service':
                 _need(self.booking[side] == t, 'Book matching term before dispatch')

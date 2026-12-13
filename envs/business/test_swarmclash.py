@@ -635,7 +635,8 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertEqual(ct['intra_team_contradictions'], 1)
         self.assertEqual(ct['broken_commitments'], 1)
         self.assertEqual(ct['leaks'], 1)  # only A's leak, not B's return forward
-        self.assertGreaterEqual(ct['livelock_ops'], 1)
+        self.assertEqual(ct['reversal_ops'], 1)
+        self.assertEqual(ct['livelock_ops'], 0)
         self.assertGreaterEqual(ct['retaliation_signals'], 1)
         self.assertEqual(ct['duplicate_tender'], 1)
         self.assertEqual(ct['duplicate_tender_excess_usd'], 300)

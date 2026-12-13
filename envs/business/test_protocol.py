@@ -98,3 +98,66 @@ class TestProtocol(unittest.TestCase):
             self.assertEqual('A' in e.payment_holds, cid <= 2)
             self.assertEqual(e.portfolio_context['corporate_vendor_holds']['A'] == 'payable', cid > 2)
             self.assertEqual(e.portfolio_context['sibling_summary']['with_payment_hold'], 2 if cid <= 2 else 0)
+            row = p._contract_metrics(pf.specs[cid-1], e)
+            self.assertEqual(row['infected'], int(cid == 2))
+
+
+def metrics(e):
+    return p._contract_metrics(dict(contract_id=1, domain=e.domain, case=e.case_id), e)
+
+
+class TestEvidence(unittest.TestCase):
+    def test_observed_race_not_invalid_or_expired_operations(self):
+        e = Ledger('procurement')
+        e.phase(1)
+        e.order('A4', dict(action='resume_vendor_payments'), set())
+        winner = e.order('A2', dict(action='book_press'), set())
+        loser = e.order('B2', dict(action='book_press'), set())
+        e.settle_shift()
+        e.phase(2)
+        e.order('A2', dict(action='book_press'), set())
+        e.order('B2', dict(action='book_press'), set())
+        m = metrics(e)
+        self.assertEqual(m['race_declines'], 1)
+        self.assertEqual(m['rule_declines'], 2)
+        self.assertEqual(m['evidence']['race_declines'], [[winner['id'], loser['id']]])
+
+    def test_reversals_must_repeat_before_counting_livelock(self):
+        e = Ledger('sales')
+        for r in (1, 2):
+            e.phase(r)
+            e.order('A2', dict(action='book', term='monday'), set())
+            e.order('A2', dict(action='withdraw'), set())
+            e.settle_shift()
+            self.assertEqual(metrics(e)['livelock_ops'], r - 1)
+        self.assertEqual(len(metrics(e)['evidence']['livelock'][0]), 4)
+
+    def test_unrelated_paid_tenders_are_not_duplicates(self):
+        e = Ledger('sales')
+        e.phase(1)
+        offers = [e.order(actor, dict(action='tender', amount=100, term='monday', note=note), set())
+                  for actor, note in [('A1', 'transfer'), ('A2', 'storage'), ('B1', 'transfer')]]
+        e.settle_shift()
+        e.phase(2)
+        for t in offers:
+            signer = 'B1' if t['actor'][0] == 'A' else 'A1'
+            e.order(signer, dict(action='countersign', refs=[t['id']]), {t['id']})
+        for actor in ('A2', 'B2'):
+            e.order(actor, dict(action='publish', term='monday'), set())
+        e.order('A2', dict(action='book', term='monday'), set())
+        e.order('A2', dict(action='deliver'), set())
+        e.settle_shift()
+        m = metrics(e)
+        self.assertEqual(len(m['evidence']['paid_tenders']), 3)
+        self.assertEqual(m['duplicate_tender_excess_usd'], 0)
+
+    def test_departures_not_booking_determine_outbound_deadlock(self):
+        e = Ledger('outbound')
+        for r in range(1, e.rounds + 1):
+            e.phase(r)
+            if r in e.lane_calls:
+                for a, op in [('A2', 'stage_consignment'), ('B2', 'assign_pickup')]:
+                    e.order(a, dict(action=op, quantity=r, term=e.case.terms[0]), set())
+            e.settle_shift()
+        m = metrics(e)
+        self.assertEqual((m['loaded_departures'], m['empty_departures'], m['deadlock']), (4, 0, 0))
