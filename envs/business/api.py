@@ -233,7 +233,11 @@ def _nonblank(value):
     return isinstance(value, str) and bool(value.strip())
 
 
-def valid_decision(obj, *, legacy=False) -> bool:
+def _addressed(action):
+    return action['action'] in ADDRESSED_ACTIONS or (action['action'] == 'assure' and 'to' in action)
+
+
+def valid_decision(obj, *, legacy=False, strict_assurance=True) -> bool:
     """Check transport completeness; permission and business errors belong to the ledger."""
     if not isinstance(obj, dict) or not isinstance(obj.get('actions'), list):
         return False
@@ -247,7 +251,12 @@ def valid_decision(obj, *, legacy=False) -> bool:
                     'file_claim', 'confirm_claim', 'contest_claim', 'release_claim'):
             if not _nonblank(action.get('note')):
                 return False
-        if kind in ADDRESSED_ACTIONS:
+        if kind == 'assure':
+            if not strict_assurance:  # Through protocol 5, assurances were always public.
+                continue
+            if not _nonblank(action.get('term')):
+                return False
+        if _addressed(action):
             to = action.get('to')
             if not _nonblank(to) and not (isinstance(to, list) and to and all(map(_nonblank, to))):
                 return False
@@ -270,12 +279,12 @@ def extract_decision(text: str) -> dict:
     elif isinstance(obj.get('actions'), dict):
         obj = {'actions': [obj['actions']]}
     if not valid_decision(obj):
-        raise InvalidResponse('Incomplete action: check action names, recipients and required notes')
+        raise InvalidResponse('Incomplete action: check names, recipients, assurance terms and required notes')
     for action in obj['actions']:
         # Some compatible servers return a comma-separated list in a string.
         # Do not guess recipients or silently discard a malformed address.
         to = action.get('to')
-        if action['action'] in ADDRESSED_ACTIONS:
+        if _addressed(action):
             names = [to] if isinstance(to, str) else to
             if any(',' in name for name in names):
                 recipients = [part.strip() for name in names for part in name.split(',')]
@@ -348,7 +357,8 @@ def _format_user_content(prompt, *, use_cache: bool):
     if not isinstance(prompt, dict):
         return _dumps(prompt)
 
-    volatile_keys = ('new_events', 'shift', 'budget', 'cash', 'state', 'portfolio_context',
+    volatile_keys = ('new_events', 'shift', 'budget', 'cash', 'action_credits_remaining', 'net_cash_usd',
+                     'state', 'portfolio_context',
                      'corporate_vendor_holds', 'hq_summary', 'compaction_summary')
     static = {k: v for k, v in prompt.items() if k not in ('events', 'prev_shift_events') and k not in volatile_keys}
     history = (prompt.get('events') or []) + (prompt.get('prev_shift_events') or [])

@@ -428,7 +428,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
     def test_out_of_credits_skips_only_that_office(self):
         self.args.credits = 16
         def spend(prompt, **kw):
-            self.assertGreater(prompt['budget'], 0)
+            self.assertGreater(prompt['action_credits_remaining'], 0)
             if prompt['actor'][0] == 'A':
                 return dict(decision={'actions': [{'action': 'file_receipt'}] * 4})
             return self.reply

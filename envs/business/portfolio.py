@@ -581,7 +581,7 @@ def _count_usage(pf, active, decisions):
 def replay_portfolio(folder: Path, *, complete: bool = True) -> PortfolioLedger:
     folder = Path(folder)
     meta = read_json(folder / 'meta.json')
-    if meta.get('protocol', 1) not in (1, 2, 3, 4, PROTOCOL):
+    if meta.get('protocol', 1) not in (1, 2, 3, 4, 5, PROTOCOL):
         raise ValueError('Unsupported portfolio protocol')
     pf = PortfolioLedger(meta['contracts'], coupled=meta['coupled'], treasury_per_contract=meta.get('treasury_per_contract'),
                          with_hq=meta.get('with_hq', False), erp_zone_size=meta.get('erp_zone_size', 0),
@@ -616,8 +616,9 @@ def replay_portfolio(folder: Path, *, complete: bool = True) -> PortfolioLedger:
         if set(hq) != ({'A0', 'B0'} if pf.with_hq and active else set()):
             raise ValueError(f'Unexpected HQ decisions at shift {r}')
         decisions.update({(0, a): d for a, d in hq.items()})
-        legacy = meta.get('protocol', 1) < 3
-        if not all(isinstance(d, dict) and valid_decision(d.get('decision'), legacy=legacy)
+        protocol = meta.get('protocol', 1)
+        if not all(isinstance(d, dict) and valid_decision(d.get('decision'), legacy=protocol < 3,
+                                                        strict_assurance=protocol >= 6)
                    for d in decisions.values()):
             raise ValueError(f'Malformed decision at shift {r}')
         if _apply_shift(pf, meta, active, decisions) != sr:

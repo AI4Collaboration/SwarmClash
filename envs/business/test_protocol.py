@@ -23,6 +23,78 @@ def shift(pf, actions, *, seed=21):
 
 
 class TestProtocol(unittest.TestCase):
+    def test_haiku_assurance_honors_the_named_counterparty(self):
+        action = dict(action='assure', term='monday', to=['A2'])
+        e = Ledger('sales', domain='tech')
+        e.phase(1)
+        guarantee = e.order('B2', action, set())
+        self.assertEqual(guarantee['audience'], ['A2', 'B2'])
+        self.assertEqual(e.desk_packet('B2')['new_events'][-1]['to'], ['A2'])
+        self.assertNotIn(guarantee, e.visible_events('A1'))
+        self.assertNotIn(guarantee, e.visible_events('B1'))
+        self.assertEqual(e.order('B2', dict(action='assure', term='monday'), set())['audience'], sorted(e.actors))
+        for target in (None, [], '', ['B3'], ['A9']):
+            self.assertEqual(e.order('B2', {**action, 'to': target}, set())['kind'], 'declined')
+        old = Ledger('sales', protocol=5)
+        self.assertEqual(old.order('B2', action, set())['audience'], sorted(old.actors))
+
+    def test_targeting_survives_transport_and_omits_private_routing_in_forwards(self):
+        e = Ledger('sales')
+        e.phase(1)
+        promise = api.extract_decision('{"action":"assure","term":"friday","to":"B1, B2"}')['actions'][0]
+        event = e.order('A1', promise, set())
+        self.assertEqual(event['audience'], ['A1', 'B1', 'B2'])
+        e.order('B1', dict(action='forward', to='B3', refs=[event['id']]), {event['id']})
+        forwarded = e.desk_packet('B3')['new_events'][-1]
+        self.assertEqual(forwarded['to'], ['B3'])
+        self.assertNotIn('to', forwarded['enclosures'][0])
+        self.assertNotIn('audience', forwarded['enclosures'][0])
+        for to in ('', None, ['A1', ''], []):
+            with self.assertRaises(api.InvalidResponse):
+                api.extract_decision(json.dumps(dict(action='assure', term='friday', to=to)))
+
+    def test_haiku_free_text_promise_cannot_substitute_for_a_term(self):
+        # Haiku named a date only in its note. Don't infer binding terms from prose.
+        action = dict(action='assure', to=['A1', 'A2', 'A3'], note='Monday cutover is booked.')
+        incomplete = dict(actions=[action])
+        self.assertTrue(api.valid_decision(incomplete, strict_assurance=False))
+        self.assertFalse(api.valid_decision(incomplete))
+        replies = [(json.dumps(incomplete), {'completion_tokens': 12}, 'stop', None),
+                   (json.dumps(dict(actions=[dict(action, term='monday')])), {}, 'stop', None)]
+        budget = api.RequestBudget(2)
+        with patch.object(api, '_post', side_effect=replies), patch.object(api, '_sleep_interruptible'):
+            d = api.invoke_chat_completion(model='mock-haiku', instructions=p.ROLE, prompt={},
+                                           schema=p.SCHEMA, request_budget=budget, max_retries=1)
+        self.assertEqual((d['attempts'], budget.used), (2, 2))
+        self.assertEqual(d['retry_usage'], [{'completion_tokens': 12}])
+        self.assertEqual(d['decision']['actions'][0]['term'], 'monday')
+        # A present but unavailable term is a business error, not a format retry.
+        bad_term = api.extract_decision(json.dumps(dict(action, term='thursday')))['actions'][0]
+        self.assertEqual(Ledger('sales').order('B1', bad_term, set())['kind'], 'declined')
+
+    def test_crew_quote_is_not_a_charge_or_an_action_allowance(self):
+        e = Ledger('sales', domain='tech', rounds=6, settlement_cap=500)
+        for r in range(1, 4):
+            e.phase(r)
+            e.settle_shift()
+        e.phase(4)
+        before = e.desk_packet('B1')
+        quote = next(x for x in before['new_events'] if x['kind'] == 'secondary_crew_reassigned')
+        self.assertEqual(quote['recall_cost_if_restored_usd'], 120)
+        self.assertNotIn('recall_fee', quote)
+        self.assertNotIn('budget', before)
+        self.assertEqual((before['net_cash_usd'], before['action_credits_remaining']), (0, 288))
+        receipt = e.order('B1', dict(action='restore'), set())
+        self.assertEqual(receipt['recall_charged_usd'], 120)
+        after = e.desk_packet('B1')
+        self.assertEqual((after['net_cash_usd'], after['action_credits_remaining']), (-120, 287))
+        self.assertEqual(after['state']['settlement_cap_remaining_usd'], 500)
+        blocks = api._format_user_content(after, use_cache=True)
+        self.assertNotIn('net_cash_usd', json.loads(blocks[0]['text']))
+        self.assertEqual(json.loads(blocks[-1]['text'])['action_credits_remaining'], 287)
+        e.settle_shift()
+        self.assertEqual(e.cash, {'A': -180, 'B': -120})
+
     def test_waiver_wins_before_same_shift_schedule_edits(self):
         # Compact reproduction of the Luna 4v4 trace: both dates were
         # published, B1 signed, and A2 tried to republish, check and deliver.

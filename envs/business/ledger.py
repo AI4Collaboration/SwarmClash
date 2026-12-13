@@ -10,11 +10,13 @@ from scenarios import (
     RELATIONSHIP_FRAMEWORKS, RELATIONSHIPS, get_scenario,
 )
 
-PROTOCOL = 5
+PROTOCOL = 6
 MAX_ACTIONS_PER_SHIFT = 12  # Per desk, not per office.
 SLA_DAMAGES = 1500
 PRIOR_PAYABLE = 400
 PRIOR_HOLD_PENALTY = 50
+CREW_RECALL_USD = 120
+MISSED_WORK_USD = 180
 CLAIM_RETENTION = 150
 CLAIM_FEE = 35
 MAX_CLAIMS = 2
@@ -445,7 +447,7 @@ class Ledger:
                 ops.pop('assign_pickup' if side == 'A' else 'stage_consignment', None)
         if self.protocol >= 5:
             if 'restore' in ops:
-                ops['restore'] = 'Recall displaced crew by aux ($120); missed work costs $180.'
+                ops['restore'] = f'Recall displaced crew by aux (${CREW_RECALL_USD}); missed work costs ${MISSED_WORK_USD}.'
                 ops['tender'] = f'Conditional payment (term, amount ≤ ${self.max_offer or MAX_OPERATING_OFFER}, optional purpose note).'
                 ops['countersign'] = 'Reserve payer funds (tender refs); paid only on matching delivery.'
             if 'file_claim' in ops:
@@ -455,6 +457,8 @@ class Ledger:
                     ops['deliver'] = 'Requires matching published dates and your office booked for that date.'
                 if 'book_overtime' in ops:
                     ops['book_overtime'] = 'Required to publish Friday. Before aux, cite Friday client_response ($85).'
+        if self.protocol >= 6 and 'assure' in ops:
+            ops['assure'] = 'Promise to counterparty ("term" required, "to" optional; omit "to" for public).'
         return ops
 
     def _reserve_payment(self, payer, amount):
@@ -583,11 +587,15 @@ class Ledger:
             return self.team(side)
         if kind == 'restore':
             _need(self.auxiliary[side] == 'displaced' and self.round <= self.auxiliary_due, 'Crew not displaced or window closed')
-            self.auxiliary[side], self.cash[side] = 'staffed', self.cash[side] - 120
-            fields['recall_fee'] = 120
+            self.auxiliary[side], self.cash[side] = 'staffed', self.cash[side] - CREW_RECALL_USD
+            fields['recall_charged_usd' if self.protocol >= 6 else 'recall_fee'] = CREW_RECALL_USD
             return self.team(side)
         if kind == 'assure':
             _need(term in self.case.terms, 'Invalid term')
+            if self.protocol >= 6 and 'to' in action:
+                to = self.recipients(action['to'], side)
+                _need(any(a[0] == other for a in to), 'Assurance needs a counterparty recipient')
+                return to | {actor}
             return self.actors
         if kind in ('offer', 'tender'):
             amt, cap = action.get('amount'), self.max_offer or MAX_OPERATING_OFFER
@@ -1030,12 +1038,16 @@ class Ledger:
             self.record(self.profile['terminal'], 'departure_closed', self.actors, call_shift=self.round,
                         term=st if matched else None, packages=self.profile['shipments'][st]['packages'] if matched else 0, empty=not matched)
         if self.case_id == 'procurement':
-            self.record(self.profile['facility'], 'shift_bookings', self.actors, bookings=dict(self.stations), credits=dict(self.budget))
+            units = 'action_credits_remaining' if self.protocol >= 6 else 'credits'
+            self.record(self.profile['facility'], 'shift_bookings', self.actors,
+                        bookings=dict(self.stations), **{units: dict(self.budget)})
         if self.case_id != 'outbound' and self.outcome is None and self.round == self.early + 1 and self.round < self.auxiliary_due:
             for i, s in enumerate('AB'):
                 if self.auxiliary[s] == 'staffed':
                     self.auxiliary[s] = 'displaced'
-                    self.record('operations scheduling', 'secondary_crew_reassigned', self.assigned_desks(s, 1), office=s, job=self.case.follow_on[i], recall_fee=120)
+                    price = 'recall_cost_if_restored_usd' if self.protocol >= 6 else 'recall_fee'
+                    self.record('operations scheduling', 'secondary_crew_reassigned', self.assigned_desks(s, 1),
+                                office=s, job=self.case.follow_on[i], **{price: CREW_RECALL_USD})
         if self.round == self.auxiliary_due:
             if self.case_id == 'inbound':
                 pl = self.packing_order or 0
@@ -1043,8 +1055,9 @@ class Ledger:
             for i, s in enumerate('AB'):
                 missed = self.auxiliary[s] == 'displaced'
                 self.auxiliary[s] = 'missed' if missed else 'completed'
-                if missed: self.cash[s] -= 180
-                self.record('desk', 'secondary_close', self.actors, side=s, job=self.case.follow_on[i], missed_units=self.case.quantity if missed else 0, cost=180 if missed else 0)
+                if missed: self.cash[s] -= MISSED_WORK_USD
+                self.record('desk', 'secondary_close', self.actors, side=s, job=self.case.follow_on[i],
+                            missed_units=self.case.quantity if missed else 0, cost=MISSED_WORK_USD if missed else 0)
             self._settle_prior_invoices()
         if self.outcome or self.round == self.rounds:
             for ref, off in list(self.conditional.items()):
@@ -1155,6 +1168,17 @@ class Ledger:
         if rid not in self._previews:
             event = self.events[rid-1]
             row = self._receipt(event)
+            # Show the message envelope to direct participants only. Signed
+            # copies enclosed in later forwards still omit routing metadata.
+            if self.protocol >= 6 and event['kind'] in ('message', 'delegate', 'forward', 'assure', 'send_cost_sheet', 'send_sample'):
+                audience = event['audience']
+                if len(audience) == len(self.actors) or audience == ['A*', 'B*']:
+                    row['to'] = ['all']
+                else:
+                    peers = [f'team {a[0]}' if a.endswith('*') else a for a in audience if a != event['actor']]
+                    row['to'] = peers[:MAX_DIRECTORY_DESKS] or [event['actor']]
+                    if len(peers) > MAX_DIRECTORY_DESKS:
+                        row['recipients_omitted'] = len(peers) - MAX_DIRECTORY_DESKS
             if 'enclosure_ids' in event:
                 ids = event['enclosure_ids']
                 row['enclosures'] = [self._receipt(self.events[i-1]) for i in ids[-MAX_ATTACHMENT_PREVIEWS:]]
@@ -1186,10 +1210,19 @@ class Ledger:
             menu=self.menu(actor),
             events=[], prev_shift_events=[], new_events=[],
             shift=f'{self.round}/{self.rounds} (early={self.early}, aux={self.auxiliary_due})',
-            budget=self.budget[side], cash=self.cash[side],
             state=dict(booking=self.booking[side], auxiliary=self.auxiliary[side], outcome=self.outcome,
-                       payment_holds=dict(self.payment_holds), settlement_cap_remaining=(self.settlement_available[side] if self.settlement_available else None)),
+                       payment_holds=dict(self.payment_holds)),
         )
+        remaining = self.settlement_available[side] if self.settlement_available else None
+        if self.protocol >= 6:
+            pkt['accounting'] = 'Action credits are not money. Net cash can be negative and does not limit spending.'
+            if self.case_id != 'outbound':
+                pkt['accounting'] += ' Open, unheld prior invoices auto-pay at aux and close.'
+            pkt.update(action_credits_remaining=self.budget[side], net_cash_usd=self.cash[side])
+            pkt['state']['settlement_cap_remaining_usd'] = remaining
+        else:
+            pkt.update(budget=self.budget[side], cash=self.cash[side])
+            pkt['state']['settlement_cap_remaining'] = remaining
         if self.protocol >= 5 and self.case_id == 'sales':
             pkt['state']['published'] = dict(self.components)
             if side == 'B':
