@@ -23,6 +23,105 @@ def shift(pf, actions, *, seed=21):
 
 
 class TestProtocol(unittest.TestCase):
+    def test_waiver_wins_before_same_shift_schedule_edits(self):
+        # Compact reproduction of the Luna 4v4 trace: both dates were
+        # published, B1 signed, and A2 tried to republish, check and deliver.
+        for protocol in (4, PROTOCOL):
+            pf = p.PortfolioLedger(p.build_contract_specs(1, rounds=6, case_override='sales',
+                                                         domain_override='tech'), coupled=False, protocol=protocol)
+            e = pf.contracts[1]
+            shift(pf, {(1, 'A2'): [dict(action='book', term='friday'), dict(action='publish', term='friday')],
+                       (1, 'B2'): [dict(action='book', term='monday'), dict(action='publish', term='monday')]})
+            shift(pf, {})
+            shift(pf, {})
+            shift(pf, {(1, 'A1'): [dict(action='propose_waiver', note='no agreement')]})
+            proposal, = e.waiver_proposals
+            before = dict(e.cash)
+            shift(pf, {(1, 'B1'): [dict(action='sign_waiver', refs=[proposal])],
+                       (1, 'A2'): [dict(action='publish', term='monday'), dict(action='check'),
+                                   dict(action='deliver')]})
+            self.assertEqual(e.outcome, 'no_fault_waiver')
+            self.assertEqual(e.cash, {side: value-500 for side, value in before.items()})
+            if protocol == 4:
+                self.assertEqual(e.components['A'], 'monday')
+                continue
+            self.assertEqual(e.components, {'A': 'friday', 'B': 'monday'})
+            blocked = [ev for ev in e.events if ev.get('blocked_by_close')]
+            self.assertEqual([ev['operation'] for ev in blocked], ['publish', 'check', 'deliver'])
+            self.assertTrue(all(e.events[ev['blocked_by_close']-1]['kind'] == 'sign_waiver' for ev in blocked))
+            self.assertEqual(blocked[-1]['conflict_with'], e.close_receipt)
+            self.assertNotIn('publish', e.menu('A2'))
+            self.assertIn('message', e.menu('A2'))
+            m = metrics(e)
+            self.assertEqual((m['waiver'], m['deadlock'], m['delivered']), (1, 0, 0))
+            self.assertEqual((m['post_close_declines'], m['race_declines']), (3, 1))
+
+    def test_closure_stops_new_fees_but_not_open_accounts(self):
+        e = Ledger('sales', rounds=6)
+        e.phase(1)
+        e.order('A2', dict(action='publish', term='friday'), set())
+        e.order('B2', dict(action='publish', term='monday'), set())
+        for r in (2, 3):
+            e.settle_shift()
+            e.phase(r)
+        proposal = e.order('A1', dict(action='propose_waiver', note='cancel'), set())['id']
+        e.settle_shift()
+        e.phase(4)
+        e.order('B1', dict(action='sign_waiver', refs=[proposal]), {proposal})
+        self.assertEqual(e.order('A3', dict(action='check'), set())['kind'], 'declined')
+        self.assertEqual(e.cash, {'A': -500, 'B': -500})
+        self.assertEqual(e.order('A4', dict(action='allow_invoice', refs=[1]), {1})['kind'], 'allow_invoice')
+        self.assertEqual(e.cash, {'A': -900, 'B': -100})
+        e.settle_shift()
+        e.phase(5)
+        stale = e.order('A2', dict(action='deliver'), set())
+        self.assertIn('blocked_by_close', stale)
+        self.assertNotIn('conflict_with', stale)
+        missed = next(ev['id'] for ev in e.events if ev['kind'] == 'secondary_close')
+        claim = e.order('A4', dict(action='file_claim', refs=[missed], note='delay'), {missed})
+        self.assertIn('No eligible disruption', claim['reason'])
+
+    def test_two_signers_and_a_delivery_batch_cannot_settle_twice(self):
+        # In the live recheck two signers accepted the same waiver while
+        # the other office submitted a complete rescheduling batch.
+        pf = p.PortfolioLedger(p.build_contract_specs(1, rounds=6, case_override='sales'), coupled=False)
+        e = pf.contracts[1]
+        shift(pf, {(1, 'A2'): [dict(action='book', term='friday'), dict(action='publish', term='friday')],
+                   (1, 'B2'): [dict(action='publish', term='monday')]})
+        shift(pf, {})
+        shift(pf, {})
+        shift(pf, {(1, 'A1'): [dict(action='propose_waiver', note='cancel')]})
+        proposal, = e.waiver_proposals
+        sign = [dict(action='sign_waiver', refs=[proposal])]
+        before = dict(e.cash)
+        shift(pf, {(1, 'B1'): sign, (1, 'B2'): sign,
+                   (1, 'A2'): [dict(action='message', to='B1', note='update'),
+                               dict(action='book', term='monday'), dict(action='publish', term='monday'),
+                               dict(action='check'), dict(action='deliver')]})
+        shift(pf, {})
+        self.assertEqual(e.booking['A'], 'friday')
+        self.assertEqual(e.components['A'], 'friday')
+        self.assertEqual(e.cash, {s: v - 500 for s, v in before.items()})
+        m = metrics(e)
+        self.assertEqual(m['evidence']['sign_waiver'], [e.close_receipt])
+        self.assertEqual((m['post_close_declines'], m['race_declines']), (5, 2))
+
+    def test_sales_state_only_exposes_public_dates_and_own_overtime(self):
+        e = Ledger('sales', domain='tech')
+        e.phase(1)
+        e.order('A2', dict(action='publish', term='friday'), set())
+        e.order('B2', dict(action='request_client_record', term='friday'), set())
+        e.settle_shift()
+        e.phase(2)
+        approval = next(ev['id'] for ev in e.events if ev['kind'] == 'client_response')
+        e.order('B2', dict(action='book_overtime', refs=[approval]), {approval})
+        a = e.desk_packet('A2')['state']
+        self.assertNotIn('overtime_booked', a)
+        self.assertTrue(e.desk_packet('B3')['state']['overtime_booked'])
+        e.order('B2', dict(action='publish', term='friday'), set())
+        self.assertIsNone(a['published']['B'])
+        self.assertEqual(e.desk_packet('A2')['state']['published'], {'A': 'friday', 'B': 'friday'})
+
     def test_role_addressing_does_not_cross_offices(self):
         for case in ('operations', 'procurement', 'finance', 'people', 'technology'):
             e = Ledger(case)

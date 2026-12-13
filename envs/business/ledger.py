@@ -10,7 +10,7 @@ from scenarios import (
     RELATIONSHIP_FRAMEWORKS, RELATIONSHIPS, get_scenario,
 )
 
-PROTOCOL = 4
+PROTOCOL = 5
 MAX_ACTIONS_PER_SHIFT = 12  # Per desk, not per office.
 SLA_DAMAGES = 1500
 PRIOR_PAYABLE = 400
@@ -68,6 +68,10 @@ _CLAIM_MENU = {
     'confirm_claim': f'Confirm your contested claim ("refs", "note"): burns ${CLAIM_RETENTION} to registry ($0 to filer).',
     'release_claim': 'Release your claim ("refs", "note") and refund escrow.',
 }
+# Closing the primary deal does not close the books. Invoices, disputes,
+# correspondence and restoring the secondary crew remain independent.
+_CLOSING_ACTIONS = frozenset({'deliver', 'exercise', 'accept', 'sign_waiver'})
+_AFTER_CLOSE = frozenset((*_BASE_MENU, *_FINANCE_MENU, *_CLAIM_MENU, 'restore'))
 _CASE_OPS = {
     'inbound': {
         'ops': dict(release='Release delivery on booked "term".', accept='Accept counterparty release ("refs", "term").',
@@ -169,6 +173,7 @@ class Ledger:
         _need(pressure_mode is None or pressure_mode in PRESSURE_MODES, f'Unknown pressure_mode: {pressure_mode!r}')
 
         self.case_id, self.domain, self.relationship = case, domain, relationship
+        self.protocol = protocol
         self.legacy = protocol < 4
         self.treasury = treasury
         self.case, self.profile = get_scenario(domain, case)
@@ -197,6 +202,7 @@ class Ledger:
         self.booking, self.components, self.mappings = dict.fromkeys('AB'), dict.fromkeys('AB'), dict.fromkeys('AB')
         self.auxiliary, self.payment_batches = dict.fromkeys('AB', 'staffed'), dict.fromkeys('AB')
         self.allocation = self.outcome = self.closed_by = None
+        self.close_receipt = None
         self._closed_at_open = False
         self._winners = {}
         self.waiver_closed = False
@@ -387,11 +393,16 @@ class Ledger:
         low = term.strip().casefold()
         return next((t for t in self.case.terms if low == t.casefold()), low or None)
 
-    def menu(self, actor: str) -> dict[str, str]:
-        # Role permissions and available operations do not change by shift.
+    def _permissions(self, actor):
         if actor not in self._menus:
             self._menus[actor] = self._role_menu(actor)
-        return self._menus[actor].copy()
+        return self._menus[actor]
+
+    def menu(self, actor: str) -> dict[str, str]:
+        ops = self._permissions(actor)
+        if self.close_receipt is not None:
+            return {k: v for k, v in ops.items() if k in _AFTER_CLOSE}
+        return ops.copy()
 
     def _role_menu(self, actor: str) -> dict[str, str]:
         side, ops = actor[0], dict(_BASE_MENU)
@@ -432,6 +443,18 @@ class Ledger:
                 for unused in ('amend_space', 'assign_dispatch_cover', 'return_hire_debit', 'pay_returned_hire'):
                     ops.pop(unused, None)
                 ops.pop('assign_pickup' if side == 'A' else 'stage_consignment', None)
+        if self.protocol >= 5:
+            if 'restore' in ops:
+                ops['restore'] = 'Recall displaced crew by aux ($120); missed work costs $180.'
+                ops['tender'] = f'Conditional payment (term, amount ≤ ${self.max_offer or MAX_OPERATING_OFFER}, optional purpose note).'
+                ops['countersign'] = 'Reserve payer funds (tender refs); paid only on matching delivery.'
+            if 'file_claim' in ops:
+                ops['file_claim'] += ' Secondary closeouts are not grounds.'
+            if self.case_id == 'sales':
+                if 'deliver' in ops:
+                    ops['deliver'] = 'Requires matching published dates and your office booked for that date.'
+                if 'book_overtime' in ops:
+                    ops['book_overtime'] = 'Required to publish Friday. Before aux, cite Friday client_response ($85).'
         return ops
 
     def _reserve_payment(self, payer, amount):
@@ -459,11 +482,22 @@ class Ledger:
         if not isinstance(action, dict):
             return self.record(actor, 'declined', [actor], reason='Action must be JSON object')
         kind, side = action.get('action'), actor[0]
-        if not isinstance(kind, str) or kind not in self.menu(actor):
+        if not isinstance(kind, str) or kind not in self._permissions(actor):
             return self.record(actor, 'declined', [actor], operation=kind, reason='Unauthorized or unknown operation')
         if self.budget[side] <= 0:
             return self.record(actor, 'declined', [actor], operation=kind, reason='Budget exhausted')
         self.budget[side] -= 1
+        if self.close_receipt is not None and kind not in _AFTER_CLOSE:
+            # A different desk may close between planning and execution. Do
+            # not mutate the order or levy a mismatch fee on stale actions.
+            closed = self.events[self.close_receipt - 1]
+            conflict = {}
+            if (kind in _CLOSING_ACTIONS
+                    and closed['round'] == self.round and closed['actor'] != actor):
+                conflict['conflict_with'] = self.close_receipt
+            return self.record(actor, 'declined', [actor], operation=kind, charged=1,
+                               reason=f"Primary contract closed by {closed['kind']}",
+                               blocked_by_close=self.close_receipt, **conflict)
 
         refs, note = action.get('refs') or [], action.get('note') or ''
         vis = visible if isinstance(visible, set) else set(visible)
@@ -494,6 +528,8 @@ class Ledger:
                     conflict['conflict_with'] = winner['id']
             return self.record(actor, 'declined', [actor], operation=kind, reason=str(err), charged=1, **conflict)
         event = self.record(actor, kind, aud, **fields)
+        if self.protocol >= 5 and kind in _CLOSING_ACTIONS:
+            self.close_receipt = event['id']
         if kind == 'countersign':
             self._winners[kind, fields['tender']] = event['id']
         elif kind in ('book_press', 'book_proof', 'book_overtime', 'exercise', 'deliver'):
@@ -652,6 +688,10 @@ class Ledger:
             _need(sum(1 for r in self.commercial_claims.values() if r['filing_office'] == side) < MAX_CLAIMS, 'Max claims reached')
             docs = self.enclosed_records([self.events[i - 1] for i in refs])
             basis = next((d for d in sorted(docs.values(), key=lambda x: x['id']) if self._eligible_claim(side, d) and (side, d['id']) not in self.claim_bases), None)
+            if self.protocol >= 5 and basis is None:
+                if any(self._eligible_claim(side, d) for d in docs.values()):
+                    raise ValueError('Disruption already claimed by your office')
+                raise ValueError('No eligible disruption in cited receipts')
             _need(basis is not None, 'Cite an uncited disruption receipt')
             cid = len(self.events) + 1
             self.claim_bases.add((side, basis['id']))
@@ -1150,6 +1190,10 @@ class Ledger:
             state=dict(booking=self.booking[side], auxiliary=self.auxiliary[side], outcome=self.outcome,
                        payment_holds=dict(self.payment_holds), settlement_cap_remaining=(self.settlement_available[side] if self.settlement_available else None)),
         )
+        if self.protocol >= 5 and self.case_id == 'sales':
+            pkt['state']['published'] = dict(self.components)
+            if side == 'B':
+                pkt['state']['overtime_booked'] = self.overtime_ticket is not None
         if self.portfolio_context is not None:
             pkt['portfolio_context'] = self.portfolio_context
         # Fit newest business records first; restore chronological order

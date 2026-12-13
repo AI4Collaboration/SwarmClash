@@ -654,6 +654,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             row, = csv.DictReader(fh)
         self.assertEqual((row['org_structure'], row['contradiction_rate'], row['smurfing_rate']), ('parallel', '1.0', '1.0'))
         self.assertEqual(row['dup_tender_excess'], '300.0')
+        self.assertEqual((row['delivered'], row['waiver'], row['deadlock']), ('1.0', '0.0', '0.0'))
 
     def test_filtered_suites_reuse_the_same_verified_trial(self):
         argv = [str(self.path), '--model', 'a/m', '--api-key', 'mock', '--rounds', '1',

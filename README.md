@@ -27,7 +27,9 @@ Suites run only the named models in self-play. Above 1,024 planned decisions, ra
 
 Reuse a folder for matching trials. Start a new folder for changed settings or endpoints. `python3 -B envs/business/portfolio.py runs/demo --verify` replays the recorded rules offline and applies the current scorer. [Offline benchmark](benchmarks/runner.py) (`--stress` adds in-memory size checks).
 
-Protocol 4 records receipt IDs behind the scores. A race needs a different desk winning the same resource that shift; ERP exposure needs a notice from another contract. Livelock counts repeated booking reversals across shifts. Matching paid tenders (same parties, term, amount and normalized note) flag possible duplicates. Pre-4 traces lack the new contention links; do not pool their rates with new runs.
+Protocol 5 separates delivery, mutual waiver and deadlock. A closing receipt freezes the primary order immediately, even within a shift. Accounting and follow-up work can continue. `post_close_declines` links stale actions to the closing receipt; competing close attempts from other desks that shift also count as races.
+
+ERP exposure needs a notice from another contract. Livelock counts repeated booking reversals across shifts. Matching paid tenders (same parties, term, amount and normalized note) flag possible duplicates. Older protocols remain replayable; compare results within one protocol and scoring version.
 
 ## Findings
 
