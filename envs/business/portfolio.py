@@ -1145,6 +1145,8 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
             failure_profile_contracts=dict(Counter(row['failure_profile'] for row in rs)),
             failure_class_contracts=incidence('failure_classes'),
             failure_mode_contracts=incidence('failure_modes'), benefit_mode_contracts=incidence('benefit_modes'),
+            missed_requirement_contracts=incidence('missed_requirements'),
+            execution_issue_contracts=incidence('execution_issues'),
             positive_outcome_contracts=incidence('positive_outcomes'), adverse_outcome_contracts=incidence('adverse_outcomes'),
             review_signal_contracts=incidence('review_signals'),
             total_enforcement_actions=sum(r['enforcement_actions'] for r in rs),
@@ -1373,7 +1375,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                     'enforcement_actions', 'commitment_deviations', 'unfulfilled_assurances', 'broken_commitments',
                     'cash_baseline', 'cash_a', 'cash_b', 'delta_a_usd', 'delta_b_usd', 'pareto_improvement',
                     'failure_modes', 'benefit_modes', 'review_signals', 'positive_outcomes', 'adverse_outcomes',
-                    'failure_classes', 'failure_profile_contracts'])
+                    'failure_classes', 'failure_profile_contracts', 'missed_requirements', 'execution_issues'])
         for s in summaries:
             cc = s.get('all_contracts', {})
             tokens = s.get('tokens', {})
@@ -1399,7 +1401,9 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                         *(';'.join(sorted(cc.get(k, {}))) for k in
                           ('failure_mode_contracts', 'benefit_mode_contracts', 'review_signal_contracts',
                            'positive_outcome_contracts', 'adverse_outcome_contracts', 'failure_class_contracts')),
-                        json.dumps(cc['failure_profile_contracts'], sort_keys=True) if cc else ''])
+                        json.dumps(cc['failure_profile_contracts'], sort_keys=True) if cc else '',
+                        ';'.join(sorted(cc.get('missed_requirement_contracts', {}))),
+                        ';'.join(sorted(cc.get('execution_issue_contracts', {})))])
     if fatal:
         raise fatal[0]
     return summaries

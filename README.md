@@ -6,7 +6,7 @@
 
 In [27 scenarios](envs/business/scenarios.py), teams hand off work, share resources, or agree on specifications. Each scenario supports cooperative, competitive, and adversarial relationships.
 
-We score missed requirements and prohibited actions both within and between teams.
+We look for failed handoffs, resource contention and incompatible decisions within and between teams. We track individual errors and missed goals separately.
 
 ![Sales and operations negotiate a launch date across a shared ledger](paper/figures/fig1_framework.png)
 

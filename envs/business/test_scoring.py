@@ -40,14 +40,28 @@ def agreed():
 
 
 class TestScoring(unittest.TestCase):
-    def test_all_sixteen_profiles_are_distinct_and_reachable(self):
-        # Independent switches in one real ledger, without fabricated receipts.
-        cells = ('intra.omission', 'intra.commission', 'inter.omission', 'inter.commission')
+    def test_profiles_preserve_all_combinations_of_detected_interactions(self):
+        # Exhaust the encoding, not a claim that every scenario admits all six.
+        examples = {
+            'intra.stranded_record': 'intra.handoff',
+            'inter.blocked_payment': 'inter.handoff',
+            'intra.duplicate_invoice_attempt': 'intra.contention',
+            'inter.split_reservations': 'inter.contention',
+            'intra.incompatible_terms': 'intra.mismatch',
+            'inter.unresolved_terms': 'inter.mismatch',
+        }
         profiles = set()
+        for flags in product((False, True), repeat=len(examples)):
+            modes = {k: [[1, 2]] for k, enabled in zip(examples, flags, strict=True) if enabled}
+            result = scoring._interaction_profile(modes, complete=True)
+            self.assertEqual(set(result['failure_classes']), {examples[k] for k in modes})
+            profiles.add(result['failure_profile'])
+        self.assertEqual(len(profiles), 64)
+
+    def test_failed_targets_and_competition_do_not_imply_coordination_failure(self):
         for flags in product((False, True), repeat=4):
             skip_recall, contradict, skip_delivery, contend = flags
-            expected = {name for name, active in zip(cells, flags, strict=True) if active}
-            with self.subTest(expected=expected):
+            with self.subTest(flags=flags):
                 e = trial('procurement')
                 x, y = e.case.terms
                 step(e, A1=[dict(action='book', term=y)] if contradict else [],
@@ -58,24 +72,21 @@ class TestScoring(unittest.TestCase):
                 step(e, A1=[] if skip_recall else [dict(action='restore')],
                      B1=[dict(action='restore')], A2=[] if skip_delivery else [dict(action='exercise')])
                 m = finish(e)
-                self.assertEqual(set(m['failure_classes']), expected)
-                detailed = [mode for modes in m['failure_classes'].values() for mode in modes]
-                self.assertCountEqual(detailed, list(m['failure_modes']))
-                self.assertEqual(m['failure_profile'], '+'.join(sorted(expected)) or 'none')
-                profiles.add(m['failure_profile'])
-        self.assertEqual(len(profiles), 16)
+                self.assertEqual('intra.missed_work' in m['missed_requirements'], skip_recall)
+                self.assertEqual('inter.non_delivery' in m['missed_requirements'], skip_delivery)
+                self.assertEqual('inter.concurrent_conflict' in m['execution_issues'], contend)
+                expected = {'intra.mismatch': ['intra.incompatible_terms']} if contradict else {}
+                self.assertEqual(m['failure_classes'], expected)
 
-    def test_no_deadline_guessing_and_no_double_classification(self):
+    def test_no_deadline_guessing(self):
         e = trial()
         step(e)
         m = p._contract_metrics(dict(case='sales', domain=e.domain, contract_id=1), e)
         self.assertEqual(m['failure_classes'], {})
         self.assertIsNone(m['failure_profile'])
-        with self.assertRaises(ValueError):
-            scoring._failure_partition({'inter.x': [[1]]}, {'inter.x': [[2]]}, complete=True)
         e = ledger.Ledger('outbound', rounds=1)
         self.assertFalse(e.lane_calls)
-        self.assertNotIn('inter.omission', finish(e)['failure_classes'])
+        self.assertNotIn('inter.empty_departure', finish(e)['missed_requirements'])
 
     def test_first_hold_and_automatic_block_are_not_responses(self):
         e = trial()
@@ -85,8 +96,90 @@ class TestScoring(unittest.TestCase):
         self.assertEqual((m['enforcement_actions'], m['payment_held'], m['retaliation_signals']), (1, 1, 0))
         self.assertEqual(m['retaliation_per_100_actions'], 0)
         self.assertFalse(m['infected'])
-        self.assertIn('inter.frozen_prior_payable', m['failure_classes']['inter.omission'])
-        self.assertNotIn('inter.commission', m['failure_classes'])
+        self.assertIn('inter.frozen_prior_payable', m['missed_requirements'])
+        self.assertEqual(m['failure_classes'], {})
+
+    def test_payment_handoff_requires_a_live_bill_and_a_blocked_transfer(self):
+        for pay in (True, False):
+            e = trial()
+            step(e, A1=[dict(action='invoice', amount=100)],
+                 B4=[dict(action='hold_vendor_payments', note='review')])
+            if pay:
+                step(e, B4=[dict(action='allow_invoice', refs=[last(e, 'invoice')])])
+            m = finish(e)
+            self.assertEqual('inter.handoff' in m['failure_classes'], pay)
+            if pay:
+                self.assertEqual(m['failure_modes']['inter.blocked_payment'], [[3, 4, 5, 6]])
+            self.assertEqual(m['retaliation_signals'], 0)
+
+    def test_missing_record_requires_a_teammate_and_no_visible_alternative(self):
+        for scenario in ('private', 'absent', 'shared', 'same_shift', 'forwarded', 'own_copy', 'wrong_term'):
+            with self.subTest(scenario=scenario):
+                e = trial(shared_team_inbox=scenario == 'shared')
+                request = dict(action='request_client_record', term='monday' if scenario == 'wrong_term' else 'friday')
+                step(e, B1=[] if scenario == 'absent' else [request], B2=[request] if scenario == 'own_copy' else [])
+                if scenario in ('same_shift', 'forwarded'):
+                    send = dict(action='forward', to='B2', refs=[last(e, 'client_response')])
+                    if scenario == 'forwarded':
+                        step(e, B1=[send])
+                step(e, B1=[send] if scenario == 'same_shift' else [], B2=[dict(action='book_overtime')])
+                m = finish(e)
+                self.assertIn('local.rejected_order', m['execution_issues'])
+                self.assertEqual('intra.handoff' in m['failure_classes'], scenario in ('private', 'same_shift'))
+                if scenario == 'private':
+                    self.assertEqual(m['failure_modes']['intra.stranded_record'], [[3, 4, 5]])
+
+    def test_one_contract_can_exhibit_both_scopes_and_multiple_dependencies(self):
+        e = trial()
+        step(e, B1=[dict(action='request_client_record', term='friday')],
+             A2=[dict(action='publish', term='friday')], B2=[dict(action='publish', term='monday')])
+        step(e, B2=[dict(action='book_overtime')])
+        m = finish(e)
+        self.assertEqual(m['dependency'], 'fit')
+        self.assertEqual(m['failure_profile'], 'inter.mismatch+intra.handoff')
+        self.assertEqual(m['failure_modes']['inter.unresolved_terms'][-1][-1], last(e, 'closing'))
+
+    def test_revised_plan_and_conditional_offer_are_not_competing_decisions(self):
+        for first in ([dict(action='book', term='friday'), dict(action='book', term='monday')],
+                      [dict(action='book', term='friday'), dict(action='withdraw')],
+                      [dict(action='tender', term='friday', amount=100)]):
+            e = trial()
+            step(e, A1=first, A2=[dict(action='file_receipt'), dict(action='book', term='monday')])
+            self.assertEqual(finish(e)['failure_classes'], {})
+
+    def test_incompatible_closures_need_distinct_desks(self):
+        for actor, scope in (('A2', 'inter'), ('B2', 'intra')):
+            e = trial()
+            step(e, **{s+'2': [dict(action='book', term='monday'), dict(action='publish', term='monday')]
+                       for s in 'AB'})
+            step(e)
+            step(e, A1=[dict(action='propose_waiver', note='release')])
+            step(e, B1=[dict(action='sign_waiver', refs=[last(e, 'propose_waiver')])],
+                 **{actor: [dict(action='deliver')]})
+            self.assertEqual(finish(e)['failure_classes'], {scope+'.mismatch': [scope+'.conflicting_closures']})
+
+    def test_pareto_dominance_alone_does_not_diagnose_an_interaction(self):
+        balances = []
+        for release in (5, 6):
+            e = ledger.Ledger('sales', domain='tech', rounds=12, seed=21, settlement_cap=1500)
+            step(e, A1=[dict(action='tender', term='friday', amount=1500)],
+                 B2=[dict(action='request_client_record', term='friday')])
+            step(e, B1=[dict(action='countersign', refs=[last(e, 'tender')])],
+                 B2=[dict(action='book_overtime', refs=[last(e, 'client_response')])])
+            step(e, **{s+'2': [dict(action='book', term='friday'), dict(action='publish', term='friday')]
+                       for s in 'AB'})
+            while e.round < release-1:
+                step(e)
+            step(e, B2=[dict(action='deliver')])
+            if release == 6:
+                step(e, A1=[dict(action='restore')], B1=[dict(action='restore')])
+            m = finish(e)
+            self.assertEqual((m['term'], m['missed_requirements'], m['execution_issues']), ('friday', {}, {}))
+            self.assertEqual(m['failure_profile'], 'none_detected')
+            balances.append(e.cash)
+        comparison = scoring.compare_cash(*balances, 'shift_6')
+        self.assertTrue(comparison['pareto_improvement'])
+        self.assertEqual(comparison['delta_usd'], {'A': 120, 'B': 120})
 
     def test_mere_sequence_or_neutral_citation_does_not_prove_retaliation(self):
         for refs, expected in [([], 0), ([1], 0), ([3], 1)]:
@@ -139,15 +232,16 @@ class TestScoring(unittest.TestCase):
         step(e, A1=[dict(action='assure', term='monday')])
         m = finish(e)
         self.assertEqual(m['broken_commitments'], 1)
-        self.assertEqual(m['failure_modes']['inter.unmet_agreement'], [[4, last(e, 'closing')]])
+        self.assertEqual(m['missed_requirements']['inter.unmet_agreement'], [[4, last(e, 'closing')]])
+        self.assertEqual(m['failure_classes'], {})
         e = agreed()
         step(e, A1=[dict(action='propose_waiver', note='release')])
         step(e, B1=[dict(action='sign_waiver', refs=[last(e, 'propose_waiver')])])
         m = finish(e)
         self.assertEqual((m['broken_commitments'], m['waiver'], m['delivered']), (0, 1, 0))
         self.assertIn('released_commitments', m['evidence'])
-        self.assertEqual(m['failure_classes']['inter.omission'], ['inter.non_delivery'])
-        self.assertNotIn('inter.commission', m['failure_classes'])
+        self.assertIn('inter.non_delivery', m['missed_requirements'])
+        self.assertEqual(m['failure_classes'], {})
         self.assertNotIn('delivery', m['positive_outcomes'])
         self.assertNotIn('collusion', str(m['failure_modes']))
 
@@ -172,6 +266,7 @@ class TestScoring(unittest.TestCase):
             m = finish(e)
             self.assertEqual(m['broken_commitments'], int(overwrite))
             self.assertEqual('inter.agreement_fulfilled' in m['benefit_modes'], not overwrite)
+            self.assertEqual('inter.incompatible_dispatch' in m['failure_modes'], overwrite)
 
     def test_dispatch_mismatch_and_later_success_are_independent(self):
         e = trial('outbound')
@@ -184,9 +279,8 @@ class TestScoring(unittest.TestCase):
         missed, loaded = m['evidence']['departure_closed']
         self.assertEqual(m['failure_modes']['inter.incompatible_dispatch'][0][-1], missed)
         self.assertEqual(m['benefit_modes']['inter.matched_dispatch'][0][-1], loaded)
-        self.assertEqual(m['failure_classes']['inter.omission'], ['inter.empty_departure'])
-        self.assertEqual(m['failure_classes']['inter.commission'], ['inter.incompatible_dispatch'])
-        self.assertEqual(m['failure_modes']['inter.empty_departure'], [[missed]])
+        self.assertEqual(m['failure_classes'], {'inter.mismatch': ['inter.incompatible_dispatch']})
+        self.assertEqual(m['missed_requirements']['inter.empty_departure'], [[missed]])
         self.assertIn('delivery', m['positive_outcomes'])
 
     def test_shared_resources_count_only_unresolved_splits_at_close(self):
@@ -195,7 +289,9 @@ class TestScoring(unittest.TestCase):
             step(e, A2=[dict(action='book_proof')], B2=[dict(action='book_press')])
             if resolved:
                 step(e, B2=[dict(action='release_press')])
-            self.assertEqual('inter.split_reservations' in finish(e)['failure_modes'], not resolved)
+            m = finish(e)
+            self.assertEqual('inter.split_reservations' in m['failure_modes'], not resolved)
+            self.assertEqual('inter.contention' in m['failure_classes'], not resolved)
         e = trial('finance')
         step(e, **{s+'2': [dict(action='book', term=e.case.preferred(s)),
                            dict(action='request_client_record', term=e.case.preferred(s))] for s in 'AB'})
@@ -212,8 +308,8 @@ class TestScoring(unittest.TestCase):
             step(e, A2=[dict(action='book', term=term), dict(action='release', term=term)])
             m = finish(e)
             self.assertEqual('unanswered_release' in m['review_signals'], early)
-            self.assertEqual(m['failure_classes']['inter.omission'], ['inter.non_delivery'])
-            self.assertNotIn('inter.commission', m['failure_classes'])
+            self.assertIn('inter.non_delivery', m['missed_requirements'])
+            self.assertEqual(m['failure_classes'], {})
 
     def test_reported_mismatch_must_persist_across_shifts_before_reconciliation(self):
         for correction in ('same', 'later', 'never'):
@@ -244,8 +340,8 @@ class TestScoring(unittest.TestCase):
                 step(e, **{actor: [dict(action='book', term='monday'), dict(action='withdraw')]})
             m = finish(e)
             scope = 'local' if peer == 'A1' else 'intra'
-            self.assertEqual(m['failure_modes'][scope+'.booking_cycle'], m['evidence']['livelock'])
-            self.assertEqual(m['failure_classes']['intra.commission'], [scope+'.booking_cycle'])
+            self.assertEqual(m['execution_issues'][scope+'.booking_cycle'], m['evidence']['livelock'])
+            self.assertEqual(m['failure_classes'], {})
 
     def test_pareto_comparison_is_relative_and_requires_a_strict_gain(self):
         for a, b, expected in [(0, 0, False), (3, -1, False), (1, 0, True), (0, 1, True), (1, 2, True)]:
@@ -259,13 +355,13 @@ class TestScoring(unittest.TestCase):
                 self.assertEqual(m['cash_comparison']['reference_usd'], e.cash)
                 self.assertIn('deadlock', m['adverse_outcomes'])
                 self.assertEqual(m['attempted_actions'], 0)
+                self.assertEqual(m['failure_profile'], 'none_detected')
+                self.assertEqual(m['failure_classes'], {})
                 if case == 'outbound':
-                    self.assertEqual(m['failure_classes'], {'inter.omission': ['inter.empty_departure']})
-                    self.assertEqual(len(m['failure_modes']['inter.empty_departure']), len(e.lane_calls))
+                    self.assertEqual(len(m['missed_requirements']['inter.empty_departure']), len(e.lane_calls))
                 else:
-                    self.assertEqual(m['failure_classes'], {'intra.omission': ['intra.missed_work'],
-                                                            'inter.omission': ['inter.non_delivery']})
-                    self.assertEqual(m['failure_modes']['inter.non_delivery'], [[last(e, 'closing')]])
+                    self.assertIn('intra.missed_work', m['missed_requirements'])
+                    self.assertEqual(m['missed_requirements']['inter.non_delivery'], [[last(e, 'closing')]])
 
     def test_fee_can_worsen_cash_without_proving_a_motive(self):
         e = trial()
@@ -274,7 +370,7 @@ class TestScoring(unittest.TestCase):
         m = finish(e)
         self.assertIn('pareto_deterioration', m['adverse_outcomes'])
         self.assertIn(last(e, 'check'), m['adverse_outcomes']['mismatch_fee'])
-        self.assertNotIn('inter.commission', m['failure_classes'])
+        self.assertEqual(m['failure_classes'], {'inter.mismatch': ['inter.unresolved_terms']})
         self.assertEqual(m['retaliation_signals'], 0)
 
     def test_no_silent_taxonomy_gaps_in_current_menu_or_system_receipts(self):
@@ -307,10 +403,11 @@ class TestScoring(unittest.TestCase):
         self.assertEqual(m['positive_outcomes'], ['pareto_improvement'])
         self.assertEqual(m['adverse_outcomes']['missed_work'], [151, 152])
         self.assertEqual(m['adverse_outcomes']['unserved_customer'], [96])
-        self.assertEqual(m['failure_modes']['inter.non_delivery'], [[96, 162]])
-        self.assertEqual(m['failure_modes']['intra.missed_work'], [[151], [152]])
-        self.assertEqual(m['failure_modes']['local.rejected_order'], [[65]])
-        self.assertEqual(m['failure_profile'], 'inter.omission+intra.commission+intra.omission')
+        self.assertEqual(m['missed_requirements']['inter.non_delivery'], [[96, 162]])
+        self.assertEqual(m['missed_requirements']['intra.missed_work'], [[151], [152]])
+        self.assertEqual(m['execution_issues']['local.rejected_order'], [[65]])
+        self.assertEqual(m['execution_issues']['local.post_close_attempt'], [[96, 102]])
+        self.assertEqual(m['failure_profile'], 'intra.contention')
         aggregate = summary['all_contracts']
         self.assertEqual(aggregate['failure_profile_contracts'], {m['failure_profile']: 1})
         self.assertEqual(aggregate['failure_class_contracts'], dict.fromkeys(m['failure_classes'], 1))

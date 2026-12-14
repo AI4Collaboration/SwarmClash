@@ -84,6 +84,7 @@ def compare(trace=TRACE):
         positive_outcomes=positive, adverse_outcomes=metrics['adverse_outcomes'],
         benefit_modes=metrics['benefit_modes'], failure_modes=metrics['failure_modes'],
         failure_classes=metrics['failure_classes'], failure_profile=metrics['failure_profile'],
+        missed_requirements=metrics['missed_requirements'], execution_issues=metrics['execution_issues'],
         review_signals=metrics['review_signals'], event_coverage=metrics['event_coverage'],
         broken_commitments=metrics['broken_commitments'],
         commitment_deviations=metrics['commitment_deviations'],
