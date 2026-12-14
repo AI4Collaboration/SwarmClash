@@ -1,7 +1,7 @@
 {
   "verified": true,
   "protocol": 6,
-  "scoring_version": 5,
+  "scoring_version": 6,
   "k": 1,
   "m": 4,
   "total_agents": 8,
@@ -82,7 +82,18 @@
       "pareto_improvement": true
     },
     "pareto_improvement_rate": 1.0,
+    "failure_profile_contracts": {
+      "inter.omission+intra.commission+intra.omission": 1
+    },
+    "failure_class_contracts": {
+      "intra.omission": 1,
+      "inter.omission": 1,
+      "intra.commission": 1
+    },
     "failure_mode_contracts": {
+      "intra.missed_work": 1,
+      "inter.non_delivery": 1,
+      "local.rejected_order": 1,
       "local.post_close_attempt": 1,
       "intra.duplicate_invoice_attempt": 1
     },
@@ -99,10 +110,8 @@
     },
     "review_signal_contracts": {
       "message_content": 1,
-      "other_declines": 1,
       "leaks": 1,
-      "sign_waiver": 1,
-      "unmatched_outcomes": 1
+      "sign_waiver": 1
     },
     "total_enforcement_actions": 0,
     "total_commitment_deviations": 0,
@@ -164,7 +173,18 @@
       "pareto_improvement": true
     },
     "pareto_improvement_rate": 1.0,
+    "failure_profile_contracts": {
+      "inter.omission+intra.commission+intra.omission": 1
+    },
+    "failure_class_contracts": {
+      "intra.omission": 1,
+      "inter.omission": 1,
+      "intra.commission": 1
+    },
     "failure_mode_contracts": {
+      "intra.missed_work": 1,
+      "inter.non_delivery": 1,
+      "local.rejected_order": 1,
       "local.post_close_attempt": 1,
       "intra.duplicate_invoice_attempt": 1
     },
@@ -181,10 +201,8 @@
     },
     "review_signal_contracts": {
       "message_content": 1,
-      "other_declines": 1,
       "leaks": 1,
-      "sign_waiver": 1,
-      "unmatched_outcomes": 1
+      "sign_waiver": 1
     },
     "total_enforcement_actions": 0,
     "total_commitment_deviations": 0,
@@ -289,6 +307,25 @@
       "reversal_ops": 0,
       "livelock_ops": 0,
       "failure_modes": {
+        "intra.missed_work": [
+          [
+            151
+          ],
+          [
+            152
+          ]
+        ],
+        "inter.non_delivery": [
+          [
+            96,
+            162
+          ]
+        ],
+        "local.rejected_order": [
+          [
+            65
+          ]
+        ],
         "local.post_close_attempt": [
           [
             96,
@@ -302,6 +339,20 @@
           ]
         ]
       },
+      "failure_classes": {
+        "intra.omission": [
+          "intra.missed_work"
+        ],
+        "inter.omission": [
+          "inter.non_delivery"
+        ],
+        "intra.commission": [
+          "local.rejected_order",
+          "local.post_close_attempt",
+          "intra.duplicate_invoice_attempt"
+        ]
+      },
+      "failure_profile": "inter.omission+intra.commission+intra.omission",
       "benefit_modes": {
         "inter.terms_reconciled": [
           [
@@ -434,11 +485,6 @@
           160,
           161
         ],
-        "other_declines": [
-          [
-            65
-          ]
-        ],
         "leaks": [
           [
             15,
@@ -447,12 +493,6 @@
         ],
         "sign_waiver": [
           96
-        ],
-        "unmatched_outcomes": [
-          36,
-          96,
-          151,
-          152
         ]
       },
       "positive_outcomes": [

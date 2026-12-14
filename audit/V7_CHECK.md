@@ -1,6 +1,6 @@
 # Protocol 7 change verification (V7_CHECK)
 
-> This records the original protocol-7 checks with scorer 4. [Scoring v5](SCORING.md) changes the analysis, not the protocol-7 rules or payouts.
+> This records the original protocol-7 checks with scorer 4. [Current scoring](SCORING.md) changes the analysis, not the protocol-7 rules or payouts.
 
 Three environment changes implemented as **uncommitted** working-tree edits, gated by `protocol >= 7` (`PROTOCOL = 7`). Protocol ≤ 6 behaves exactly as before. All numbers below come from `audit/v7_check.py` (payoff + concede tables, treasury note) and `audit/v7_best_net.py` (the per-term best-net constants); the committed protocol-6 trace still passes `--verify`. Offline, no live model calls.
 

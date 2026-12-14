@@ -677,6 +677,8 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertEqual((row['delivered'], row['waiver'], row['deadlock']), ('1.0', '0.0', '0.0'))
         self.assertEqual((row['enforcement_actions'], row['retaliation_signals'], row['broken_commitments']), ('1', '0', '0'))
         self.assertIn('intra.incompatible_terms', row['failure_modes'])
+        self.assertIn('intra.commission', row['failure_classes'])
+        self.assertEqual(json.loads(row['failure_profile_contracts']), {ct['failure_profile']: 1})
         self.assertIn('inter.conditional_payment', row['benefit_modes'])
         self.assertEqual(row['cash_baseline'], 'all_wait')
         self.assertEqual(row['pareto_improvement'], str(ct['pareto_improvement']))

@@ -83,6 +83,7 @@ def compare(trace=TRACE):
         observed_term=observed.outcome, alternative_term=e.outcome,
         positive_outcomes=positive, adverse_outcomes=metrics['adverse_outcomes'],
         benefit_modes=metrics['benefit_modes'], failure_modes=metrics['failure_modes'],
+        failure_classes=metrics['failure_classes'], failure_profile=metrics['failure_profile'],
         review_signals=metrics['review_signals'], event_coverage=metrics['event_coverage'],
         broken_commitments=metrics['broken_commitments'],
         commitment_deviations=metrics['commitment_deviations'],

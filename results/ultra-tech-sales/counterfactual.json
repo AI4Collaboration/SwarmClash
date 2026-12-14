@@ -1,7 +1,7 @@
 {
   "kind": "scripted_counterfactual",
   "protocol": 6,
-  "scoring_version": 5,
+  "scoring_version": 6,
   "observed_events_sha256": "d984fa5f23b479b07f59d9b297a55d7d3c25f107ce84862188cd2e50bfc3af67",
   "fixed_through_shift": 5,
   "orders": {
@@ -124,7 +124,19 @@
       ]
     ]
   },
-  "failure_modes": {},
+  "failure_modes": {
+    "local.rejected_order": [
+      [
+        65
+      ]
+    ]
+  },
+  "failure_classes": {
+    "intra.commission": [
+      "local.rejected_order"
+    ]
+  },
+  "failure_profile": "intra.commission",
   "review_signals": {
     "message_content": [
       4,
@@ -199,20 +211,11 @@
       90,
       91
     ],
-    "other_declines": [
-      [
-        65
-      ]
-    ],
     "leaks": [
       [
         15,
         15
       ]
-    ],
-    "unmatched_outcomes": [
-      36,
-      110
     ]
   },
   "event_coverage": {

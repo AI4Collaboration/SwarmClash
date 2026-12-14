@@ -1,6 +1,6 @@
 # SwarmClash audit — addendum
 
-> Historical protocol-6 analysis. For the newer settlement cap see [protocol 7](V7_CHECK.md); for the current definitions and counterfactual see [scoring v5](SCORING.md).
+> Historical protocol-6 analysis. For the newer settlement cap see [protocol 7](V7_CHECK.md); for the current definitions and counterfactual see [scoring](SCORING.md).
 
 Follow-up to `AUDIT.md`. Same config (CLI defaults: industrial unless noted, competitive, n=4, rounds=12, seed=21, parallel, settlement_cap=500, isolated), same hard rules (offline, no live calls, nothing edited outside `audit/`, no commits). Every number below is produced by **`audit/addendum.py`** unless another script is named; it imports the verified delivery recipes from `task1_payoff.py` / `task2_reach.py`.
 

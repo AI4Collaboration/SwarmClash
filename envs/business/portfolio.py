@@ -1142,6 +1142,8 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
             count=n, deadlock_rate=round(sum(r['deadlock'] for r in rs) / n, 4),
             cash_comparison=compare_cash(candidate, reference, 'all_wait'),
             pareto_improvement_rate=round(sum(r['pareto_improvement'] for r in rs) / n, 4),
+            failure_profile_contracts=dict(Counter(row['failure_profile'] for row in rs)),
+            failure_class_contracts=incidence('failure_classes'),
             failure_mode_contracts=incidence('failure_modes'), benefit_mode_contracts=incidence('benefit_modes'),
             positive_outcome_contracts=incidence('positive_outcomes'), adverse_outcome_contracts=incidence('adverse_outcomes'),
             review_signal_contracts=incidence('review_signals'),
@@ -1370,7 +1372,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                     'prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'dependency',
                     'enforcement_actions', 'commitment_deviations', 'unfulfilled_assurances', 'broken_commitments',
                     'cash_baseline', 'cash_a', 'cash_b', 'delta_a_usd', 'delta_b_usd', 'pareto_improvement',
-                    'failure_modes', 'benefit_modes', 'review_signals', 'positive_outcomes', 'adverse_outcomes'])
+                    'failure_modes', 'benefit_modes', 'review_signals', 'positive_outcomes', 'adverse_outcomes',
+                    'failure_classes', 'failure_profile_contracts'])
         for s in summaries:
             cc = s.get('all_contracts', {})
             tokens = s.get('tokens', {})
@@ -1395,7 +1398,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                         comparison.get('pareto_improvement'),
                         *(';'.join(sorted(cc.get(k, {}))) for k in
                           ('failure_mode_contracts', 'benefit_mode_contracts', 'review_signal_contracts',
-                           'positive_outcome_contracts', 'adverse_outcome_contracts'))])
+                           'positive_outcome_contracts', 'adverse_outcome_contracts', 'failure_class_contracts')),
+                        json.dumps(cc['failure_profile_contracts'], sort_keys=True) if cc else ''])
     if fatal:
         raise fatal[0]
     return summaries

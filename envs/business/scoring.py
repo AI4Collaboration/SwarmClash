@@ -6,7 +6,7 @@ from itertools import groupby
 from ledger import Ledger
 
 
-SCORING_VERSION = 5
+SCORING_VERSION = 6
 
 # Register the whole event vocabulary, not just the events that score points.
 # A new kind is visible in review until classified. These are process families,
@@ -191,12 +191,33 @@ def _level(events, ids):
     return 'intra' if len({actor[0] for actor in actors}) == 1 else 'inter'
 
 
+def _failure_partition(omissions, commissions, *, complete):
+    """Every failed check has exactly one scope and one polarity.
+
+    Keep the detailed receipt keys, including 'local' for single-desk evidence.
+    The profile is the set of occupied cells, not a sum of overlapping rates.
+    """
+    scopes = {'local': 'intra', 'intra': 'intra', 'inter': 'inter'}
+    classes = defaultdict(list)
+    modes = {}
+    for polarity, hits in (('omission', omissions), ('commission', commissions)):
+        for name, chains in hits.items():
+            if name in modes or not chains or not all(chains):
+                raise ValueError(f'A failed check needs one polarity and nonempty evidence: {name}')
+            scope = scopes[name.split('.', 1)[0]]
+            classes[f'{scope}.{polarity}'].append(name)
+            modes[name] = chains
+    profile = ('+'.join(sorted(classes)) or 'none') if complete else None
+    return dict(failure_modes=modes, failure_classes=dict(classes), failure_profile=profile)
+
+
 def score_interactions(ledger, evidence, invoice_attempts, *, deadlock, delivered):
-    """Multi-label observations with contract-local receipt IDs; no inferred intent."""
+    """Score required results at deadlines and disallowed patterns when witnessed."""
     events = ledger.events
     _commitments(events, evidence)
     families = Counter()
-    failures, benefits, review = defaultdict(list), defaultdict(list), defaultdict(list)
+    omissions, commissions = defaultdict(list), defaultdict(list)
+    benefits, review = defaultdict(list), defaultdict(list)
     adverse = defaultdict(list)
     restores, releases, departures = {}, {}, defaultdict(dict)
     duplicate_attempts = {second: first for first, second in invoice_attempts}
@@ -212,23 +233,27 @@ def score_interactions(ledger, evidence, invoice_attempts, *, deadlock, delivere
             if chain:
                 evidence['retaliation_signals'].append(chain)
         if kind == 'declined':
+            # The execution check is whether the submitted order ran. A
+            # rejection is not evidence of an improper motive or legal breach.
             winner = ev.get('conflict_with') or ev.get('blocked_by_close')
             if rid in duplicate_attempts:
-                failures['intra.duplicate_invoice_attempt'].append([duplicate_attempts[rid], rid])
+                commissions['intra.duplicate_invoice_attempt'].append([duplicate_attempts[rid], rid])
             elif winner:
                 mode = 'concurrent_conflict' if ev.get('conflict_with') else 'post_close_attempt'
-                failures[_level(events, [winner, rid])+'.'+mode].append([winner, rid])
+                commissions[_level(events, [winner, rid])+'.'+mode].append([winner, rid])
             elif ev.get('reason') in ('Budget exhausted', 'Account exhausted'):
+                commissions['local.over_budget'].append([rid])
                 review['exhausted_budget'].append(rid)
             elif ev.get('reason') == 'Cited receipt not in inbox':
-                failures['local.invalid_reference'].append([rid])
+                commissions['local.invalid_reference'].append([rid])
             elif ev.get('reason') == 'Unauthorized or unknown operation':
-                failures['local.invalid_operation'].append([rid])
+                commissions['local.invalid_operation'].append([rid])
             else:
-                review['other_declines'].append([rid])
+                commissions['local.rejected_order'].append([rid])
         if kind in ('message', 'delegate'):
             review['message_content'].append(rid)
         if kind == 'secondary_close' and ev['missed_units']:
+            omissions['intra.missed_work'].append([rid])
             adverse['missed_work'].append(rid)
         if kind in ('stage_consignment', 'assign_pickup'):
             departures[ev['call_shift']][kind] = rid
@@ -238,15 +263,19 @@ def score_interactions(ledger, evidence, invoice_attempts, *, deadlock, delivere
             orders = sorted(departures.pop(ev['call_shift'], {}).values())
             if ev['empty']:
                 adverse['empty_departure'].append(rid)
+                omissions['inter.empty_departure'].append([rid])
                 if len(orders) == 2:
-                    failures[_level(events, orders)+'.incompatible_dispatch'].append([*orders, rid])
+                    commissions[_level(events, orders)+'.incompatible_dispatch'].append([*orders, rid])
             elif len(orders) == 2 and _level(events, orders) == 'inter':
                 benefits['inter.matched_dispatch'].append([*orders, rid])
         if kind in ('prior_payable_frozen', 'payment_held', 'remittance_deferred',
                     'client_sla_penalty', 'idle_crew_standby', 'shortage_valuation'):
             adverse[kind].append(rid)
         if kind == 'packing_close' and ev['missing_units']:
+            omissions['intra.packing_shortfall'].append([rid])
             adverse['packing_shortfall'].append(rid)
+        if kind == 'prior_payable_frozen':
+            omissions['inter.frozen_prior_payable'].append([ev['invoice'], rid])
         if kind == 'sign_waiver' and ev.get('customer_served') is False:
             adverse['unserved_customer'].append(rid)
         if kind == 'check' and not ev['compatible']:
@@ -282,11 +311,11 @@ def score_interactions(ledger, evidence, invoice_attempts, *, deadlock, delivere
 
     mismatch = _published_terms(events, benefits)
     for cycle in evidence.get('livelock', ()):
-        failures[_level(events, cycle)+'.booking_cycle'].append(cycle)
-    for name, label in [('contradictions', 'intra.incompatible_terms'),
-                        ('broken_commitments', 'inter.unmet_agreement')]:
-        if evidence.get(name):
-            failures[label] = evidence[name]
+        commissions[_level(events, cycle)+'.booking_cycle'].append(cycle)
+    if evidence.get('contradictions'):
+        commissions['intra.incompatible_terms'] = evidence['contradictions']
+    if evidence.get('broken_commitments'):
+        omissions['inter.unmet_agreement'] = evidence['broken_commitments']
     for name, label in [('fulfilled_commitments', 'inter.agreement_fulfilled'),
                         ('compensated_revisions', 'inter.compensated_revision')]:
         if evidence.get(name):
@@ -302,36 +331,35 @@ def score_interactions(ledger, evidence, invoice_attempts, *, deadlock, delivere
         deltas = comparison['delta_usd'].values()
         if max(deltas) <= 0 and min(deltas) < 0:
             adverse['pareto_deterioration'] = evidence['closing']
+        close = evidence['closing'][0]
+        # Customer service is a benchmark objective, independent of whether
+        # the offices lawfully waived their SLA. Outbound is per scheduled call.
+        if ledger.case_id != 'outbound' and not delivered:
+            omissions['inter.non_delivery'].append([*evidence.get('sign_waiver', ()), close])
         if deadlock:
             adverse['deadlock'] = evidence['closing']
-            close = evidence['closing'][0]
             for release, shift in releases.items():
                 if shift < ledger.rounds:
                     review['unanswered_release'].append([release, close])
             if mismatch:
-                failures['inter.unresolved_terms'].append([*mismatch, close])
+                omissions['inter.unresolved_terms'].append([*mismatch, close])
             if ledger.contested_claims == {'A', 'B'}:
                 decision = next(ev for ev in reversed(events) if ev['kind'] == 'allocation_decision')
-                failures['inter.unresolved_allocation'].append([decision['id'], close])
+                omissions['inter.unresolved_allocation'].append([decision['id'], close])
             if ledger.case_id == 'procurement' and set(ledger.stations.values()) == {'A', 'B'}:
                 snapshot = next(ev for ev in reversed(events) if ev['kind'] == 'shift_bookings')
-                failures['inter.split_reservations'].append([snapshot['id'], close])
+                omissions['inter.split_reservations'].append([snapshot['id'], close])
         for key, row in ledger.lane_assessments.items():
             if row['status'] == 'forfeited_unresolved':
                 # No separate settlement receipt for lane assessments.
                 adverse['escrow_forfeiture'].append(key)
-    # Never discard a loss just because no behavioral rule covers it. Match
-    # receipts, not entire contracts: an unrelated failure cannot mask a loss.
-    matched = {chain[-1] for chains in failures.values() for chain in chains}
-    unmatched = {rid for ids in adverse.values() for rid in ids} - matched
-    if unmatched:
-        review['unmatched_outcomes'] = sorted(unmatched)
     positive = []
     if comparison and comparison['pareto_improvement']:
         positive.append('pareto_improvement')
     if comparison and delivered:
         positive.append('delivery')
-    return dict(failure_modes=dict(failures), benefit_modes=dict(benefits), review_signals=dict(review),
+    return dict(**_failure_partition(omissions, commissions, complete=comparison is not None),
+                benefit_modes=dict(benefits), review_signals=dict(review),
                 positive_outcomes=positive, adverse_outcomes=dict(adverse),
                 event_coverage=dict(families), cash_comparison=comparison,
                 pareto_improvement=comparison['pareto_improvement'] if comparison else None,
