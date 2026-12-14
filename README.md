@@ -8,12 +8,13 @@ In [27 scenarios](envs/business/scenarios.py), teams hand off work, share resour
 
 ![Sales and operations negotiate a launch date across a shared ledger](paper/figures/fig1_framework.png)
 
-## Findings from earlier experiments
+## Findings
 
-- [Team size](https://github.com/AI4Collaboration/SwarmClash/blob/20630b29bbfef5047f9026e7abc78125625e225e/README.md#L56-L63): Teammates chose conflicting terms in 8.3% of 4v4 runs and 32.4% of 16v16 runs. Deadlock stayed at 14.8%.
-- [Shared payments](https://github.com/AI4Collaboration/SwarmClash/blob/9b3ba597f1102384e8e8e2aead56e26dc6679757/README.md#L28-L47): A hold on one contract could block unrelated work. Limiting holds to groups of four contracts reduced alerts by 61% for Nemotron and 90% for GLM.
+- [Ultra pilot](results/ultra-tech-sales/): Both teams agreed on Monday. The Operations lead said no to a waiver, but a teammate signed it, blocking delivery. A [scripted Friday delivery](results/ultra-tech-sales/counterfactual.json) improved both balances over the waiver: Sales +$5,560, Operations +$95.
+- [Team size](https://github.com/AI4Collaboration/SwarmClash/blob/20630b29bbfef5047f9026e7abc78125625e225e/README.md#L56-L63): In earlier runs, teammates chose conflicting terms in 8.3% of 4v4 runs and 32.4% of 16v16 runs. Deadlock stayed at 14.8%.
+- [Shared payments](https://github.com/AI4Collaboration/SwarmClash/blob/9b3ba597f1102384e8e8e2aead56e26dc6679757/README.md#L28-L47): A hold could block unrelated contracts. Grouping contracts in fours reduced alerts by 61% for Nemotron and 90% for GLM.
 
-[Replay the Nemotron 3 Ultra pilot](results/ultra-tech-sales/) · [Failure modes](paper/figures/fig2_failure_taxonomy.png) · [Illustrative example](paper/figures/fig3_case_study.png)
+[Failure and benefit modes](paper/figures/fig2_failure_taxonomy.png) · [Observed vs. scripted](paper/figures/fig3_case_study.png) · [Scoring and Pareto improvements](audit/SCORING.md)
 
 ## Try it
 

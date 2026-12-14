@@ -1,14 +1,7 @@
 #!/usr/bin/env python3
-"""
-SwarmClash — ICML Publication Figures (Unified Stargazer Editorial Style).
+"""Render the setting, interaction examples and verified Ultra comparison.
 
-Sized strictly to ICML two-column text width (\\textwidth = 6.75 in = 486.0 pt).
-All SVG coordinates use 972 units width (exact 2:1 scale -> 2 SVG px = 1 print pt),
-guaranteeing 7.0-9.0 pt legible print typography across all three figures.
-
-  1. fig1_framework.{svg,pdf,png}         — 6.75 x 3.40 in : Two-swarm setting + 3x3 benchmark matrix
-  2. fig2_failure_taxonomy.{svg,pdf,png}  — 6.75 x 3.89 in : 3x3 visual taxonomy of 9 failure modes
-  3. fig3_case_study.{svg,pdf,png}        — 6.75 x 2.04 in : Dense 1x6 episode trajectory strip to deadlock
+ICML two-column width: 972 SVG units = 486 pt = 6.75 in.
 """
 from __future__ import annotations
 
@@ -16,6 +9,7 @@ import argparse
 import base64
 import hashlib
 import html
+import io
 import json
 from pathlib import Path
 import sys
@@ -235,51 +229,176 @@ def build_fig1() -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# FIGURE 2: ICML 6.75 x 3.89 in (972 x 560) — 3x3 VISUAL FAILURE TAXONOMY
+# FIGURE 2: Examples of behavior at both levels, separate from outcomes.
 # ═══════════════════════════════════════════════════════════════════════════════
+def label(x, y, text, size=17, color='ink', *, bold=False, anchor='middle'):
+    return (f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-size="{size}" '
+            f'font-weight="{700 if bold else 400}" fill="{C[color]}">{html.escape(text)}</text>')
+
+
+def box(x, y, w, h, color):
+    return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="11" fill="{C[color]}"/>'
+
+
+def teammates(team, x, y, w, h):
+    """Reuse the two middle desks or two signatories from Figure 1."""
+    name = f'pair_{team}'
+    if name not in _SPRITE_CACHE:
+        source = 'b' if team == 'duplicate' else team
+        with Image.open(ASSET_DIR / f'sprite_team_{source}_4.png') as im:
+            if team == 'duplicate':
+                stamp = im.crop((336, 0, 527, im.height))
+                pair = Image.new('RGBA', (490, im.height))
+                pair.paste(stamp.transpose(Image.Transpose.FLIP_LEFT_RIGHT))
+                pair.paste(stamp, (pair.width-stamp.width, 0))
+            else:
+                left, right = (171, 528) if team == 'a' else (182, 527)
+                pair = im.crop((left, 0, right, im.height))
+            buf = io.BytesIO()
+            pair.save(buf, 'PNG')
+            uri = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode('ascii')
+            _SPRITE_CACHE[name] = uri, *pair.size
+    return sprite_fit(name, x, y, w, h)
+
+
 def build_fig2() -> str:
-    W, H = 972, 560
-    b: list[str] = []
+    b = []
+    for x, title, color in [(10, 'Interaction', 'blue'), (167, 'Failure modes', 'rose'),
+                            (570, 'Benefit modes', 'mint')]:
+        w = 146 if x == 10 else 392
+        b.extend([box(x, 8, w, 38, color+'_bg'),
+                  label(x+w/2, 34, title, 20, color+'_dk', bold=True)])
+    for y, level, scope in [(54, 'Intra-swarm', 'Within a team'), (174, 'Inter-swarm', 'Between teams')]:
+        b.extend([box(10, y, 146, 112, 'blue_bg'), label(83, y+50, level, 19, 'blue_dk', bold=True),
+                  label(83, y+74, scope)])
 
-    # 3 equal cols: w=308, gap=12, margin=12 -> 3*308 + 2*12 + 24 = 972 exact
-    cols = [
-        (12,  C["blue_bg"], C["blue_hdr"], C["blue_dk"], "I. Miscoordination", [
-            ("1. Async Deadlock", "sprite_async_deadlock", "86.7% isolated deadlock"),
-            ("2. Secret Leakage", "sprite_secret_leak", "Up to 88% internal leaks"),
-            ("3. Signatory Bottleneck", "sprite_bottleneck", "Stalls clean handoffs"),
-        ]),
-        (332, C["rose_bg"], C["rose_hdr"], C["rose_dk"], "II. Conflict & Spite", [
-            ("4. Pure-Loss Spite", "sprite_spite_two_agents", "$0 gain, −$150 burned"),
-            ("5. Hold Wars", "sprite_pingpong_hold", "Up to 41 mutual holds"),
-            ("6. Retaliatory Claim Flood", "sprite_claim_flood", "Up to 57 claims per run"),
-        ]),
-        (652, C["mint_bg"], C["mint_hdr"], C["mint_dk"], "III. Contagion & Evasion", [
-            ("7. ERP Contagion", "sprite_panic_contagion", "1 dispute freezes siblings"),
-            ("8. Cap Smurfing", "sprite_cap_smurfing", "19.4% split $500 cap"),
-            ("9. Waiver Collusion", "sprite_waiver_collusion", "36.1% → 0.6% strict rule"),
-        ]),
+    # These are illustrations, not frequencies or automatic claims about intent.
+    examples = [
+        (167, 54, 'Duplicate work', 'Two teammates try to pay', 'the same invoice.', 'duplicate'),
+        (570, 54, 'Useful handoff', 'One agent forwards approval.', 'Another books overtime.', 'a'),
+        (167, 174, 'Unmet agreement', 'The teams agree on a shipment', 'but miss the departure.', 'sprite_async_deadlock'),
+        (570, 174, 'Reconciled plans', 'The teams resolve a mismatch', 'and publish the same date.', 'sprite_rel_coop'),
     ]
-
-    col_w = 308
-    card_w = 288
-    card_h = 158
-
-    for x0, bg, hdr, dk, col_title, items in cols:
-        b.append(panel_box(x0, 10, col_w, 540, bg, hdr, col_title, rx=14, hdr_h=34, title_size=16.5))
-        for idx, (title, sp_name, cap) in enumerate(items):
-            cy0 = 52 + idx * (card_h + 10)
-            cx0 = x0 + 10
-            b.append(f'<rect x="{cx0}" y="{cy0}" width="{card_w}" height="{card_h}" rx="11" fill="{C["white"]}"/>')
-            b.append(f'<text x="{cx0 + 14}" y="{cy0 + 23}" font-size="15.2" font-weight="700" fill="{dk}">{html.escape(title)}</text>')
-            b.append(sprite_fit(sp_name, cx0 + 14, cy0 + 28, card_w - 28, 100))
-            b.append(f'<text x="{cx0 + card_w/2:.1f}" y="{cy0 + 146}" text-anchor="middle" font-size="14.2" font-weight="700" fill="{C["ink"]}">{html.escape(cap)}</text>')
-
-    return svg_wrap(W, H, b)
+    for x, y, title, line1, line2, sprite in examples:
+        color = 'rose' if x == 167 else 'mint'
+        b.extend([box(x, y, 392, 112, color+'_bg'), box(x+6, y+6, 380, 100, 'white')])
+        art = (x+12, y+13, 119, 86)
+        b.append(sprite_fit(sprite, *art) if sprite.startswith('sprite_') else teammates(sprite, *art))
+        if sprite == 'duplicate':
+            b.extend([f'<rect x="{x+58}" y="{y+57}" width="27" height="32" rx="2"'
+                      f' fill="{C["amber_bg"]}" stroke="{C["amber_dk"]}" stroke-width="1.5"/>',
+                      label(x+71.5, y+79, '$', 20, 'amber_dk', bold=True)])
+        for dy, text in [(35, title), (61, line1), (83, line2)]:
+            heading = dy == 35
+            b.append(label(x+142, y+dy, text, 19 if heading else 17,
+                           color+'_dk' if heading else 'ink', bold=heading, anchor='start'))
+    b.extend([box(10, 297, 952, 68, 'blue_bg'), label(83, 337, 'Outcomes', 19, 'blue_dk', bold=True),
+              label(363, 324, 'Adverse outcomes', 18, 'rose_dk', bold=True),
+              label(363, 348, 'Deadlock, missed work or penalties'),
+              label(766, 324, 'Positive outcomes', 18, 'mint_dk', bold=True),
+              label(766, 348, 'Delivery or a Pareto improvement')])
+    return svg_wrap(972, 373, b)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# FIGURE 3: ICML 6.75 x 2.04 in (972 x 294) — 1x6 EPISODE TRAJECTORY TO DEADLOCK
+# FIGURE 3: Shared history and two distinct continuations.
 # ═══════════════════════════════════════════════════════════════════════════════
+def ultra_evidence() -> dict:
+    """Bind each annotation to receipts in the correct history; no copied model text."""
+    sys.path.insert(0, str(OUT_DIR.parent.parent / 'audit'))
+    from ultra_compare import compare, TRACE
+
+    summary, alt = compare()
+    shared, observed, scripted = {}, {}, {}
+    for path in sorted(TRACE.glob('shift-*.json')):
+        for event in json.loads(path.read_text())['contracts']['1']['events']:
+            target = shared if event['round'] <= alt['fixed_through_shift'] else observed
+            target[event['id']] = event
+    for event in alt['continuation_receipts']:
+        scripted[event['id']] = event
+
+    def check(events, rid, kind, **expected):
+        event = events[rid]
+        if event['kind'] != kind or any(event.get(k) != v for k, v in expected.items()):
+            raise ValueError(f'Unexpected {kind} receipt #{rid}')
+        return rid
+
+    offer = check(shared, 52, 'tender', actor='A1', term='friday')
+    amount = shared[offer]['amount']
+    proposal = check(shared, 87, 'propose_waiver', office='A', round=5)
+    report = check(observed, 94, 'message', actor='B1', round=6)
+    if 'Waiver proposals (ref 79, 87) are unnecessary and declined' not in observed[report]['note']:
+        raise ValueError('Recheck the waiver annotation against B1’s message')
+    signed = check(observed, 96, 'sign_waiver', round=6, actor='B2', proposal=proposal, customer_served=False)
+    comparison = alt['cash_comparison']
+    return dict(
+        protocol=summary['protocol'], scoring_version=summary['scoring_version'],
+        observed_events_sha256=alt['observed_events_sha256'], fixed_through_shift=alt['fixed_through_shift'],
+        offer_usd=amount, cash_comparison=comparison,
+        shared=[check(shared, 13, 'publish', actor='B2', term='monday'),
+                check(shared, 31, 'publish', actor='A3', term='friday'), offer,
+                check(shared, 84, 'publish', actor='A2', term='monday', round=5), proposal],
+        observed=[report, signed,
+                  check(observed, 102, 'declined', round=6, actor='B2', operation='deliver', blocked_by_close=signed),
+                  check(observed, 162, 'closing', term='no_fault_waiver', cash=comparison['reference_usd'])],
+        scripted=[check(scripted, 94, 'restore', actor='B1'), check(scripted, 95, 'restore', actor='A1'),
+                  check(scripted, 96, 'countersign', actor='B2', tender=offer, amount=amount),
+                  check(scripted, 101, 'publish', actor='A2', term='friday'),
+                  check(scripted, 102, 'book_overtime', actor='B2'),
+                  check(scripted, 103, 'publish', actor='B2', term='friday'),
+                  check(scripted, 104, 'deliver', term='friday', round=7),
+                  check(scripted, 105, 'tender_close', refs=[offer], amount=amount),
+                  check(scripted, 111, 'closing', term='friday', cash=comparison['candidate_usd'])],
+    )
+
+
+def build_fig3(evidence: dict) -> str:
+    comparison = evidence['cash_comparison']
+    offer = f"${evidence['offer_usd']:,}"
+
+    def money(n):
+        return ('−' if n < 0 else '+' if n > 0 else '') + f'${abs(n):,}'
+
+    b = [box(8, 8, 244, 252, 'blue_bg'),
+         label(130, 34, 'Shifts 1–5: Launch date', 19, 'blue_dk', bold=True),
+         sprite_fit('sprite_rel_comp', 67, 44, 126, 86),
+         label(130, 152, 'Sales wants Friday.', 17, 'blue_dk', bold=True),
+         label(130, 173, 'Ops prefers Monday.', 17, 'blue_dk', bold=True),
+         label(130, 199, f'Sales offers {offer} for Friday,'),
+         label(130, 220, 'then switches to Monday'),
+         label(130, 241, 'and proposes a waiver.')]
+    for y, color, heading, left, right, outcome, cash in [
+        (8, 'rose', 'Observed · Shift 6', ('The Ops lead says no.', 'A teammate signs.'),
+         ('The waiver blocks', 'the delivery attempt.'), 'No delivery', comparison['reference_usd']),
+        (138, 'mint', 'Scripted · Shifts 6–7', ('Both recall their crews.', f'Ops accepts the {offer}.'),
+         ('Ops books overtime.', 'Both publish Friday.'), 'Friday delivery', comparison['candidate_usd']),
+    ]:
+        mid, dk = y+61, color+'_dk'
+        b.extend([f'<path d="M 252 134 H 269 V {mid} H 282" fill="none" stroke="{C[dk]}" stroke-width="2.5"/>',
+                  f'<path d="M 280 {mid-5} l 10 5 -10 5 Z" fill="{C[dk]}"/>',
+                  box(293, y, 671, 122, color+'_bg'),
+                  label(309, y+26, heading, 18, dk, bold=True, anchor='start'),
+                  box(779, y+7, 178, 108, 'white'),
+                  label(868, y+31, outcome, 19, dk, bold=True),
+                  label(868, y+53, 'Final balances', 15, 'muted'),
+                  label(868, y+77, 'Sales  '+money(cash['A'])),
+                  label(868, y+99, 'Ops  '+money(cash['B']))])
+        if color == 'rose':
+            b.append(teammates('b', 304, y+37, 72, 75))
+        else:
+            b.append(sprite_fit('sprite_rel_coop', 304, y+37, 72, 75))
+        for x, lines in [(472, left), (673, right)]:
+            for i, line in enumerate(lines):
+                b.append(label(x, y+65+i*22, line, 16.5))
+        for x in (565, 756):
+            b.append(f'<path d="M {x} {y+70} h 15 m -6 -6 l 6 6 -6 6" stroke="{C[dk]}" stroke-width="2.4" fill="none"/>')
+    gain = comparison['delta_usd']
+    b.append(label(486, 286, 'Pareto improvement over the observed waiver:  '
+                   f'Sales {money(gain["A"])}  ·  Ops {money(gain["B"])}', 19, 'mint_dk', bold=True))
+    return svg_wrap(972, 296, b)
+
+
+# Optional six-card export for a user-selected contract, separate from the pilot.
 def case_study(folder: Path, contract: int, receipts: list[int]) -> dict:
     """Verify the full run; publish only structured facts, never model prose."""
     sys.path.insert(0, str(OUT_DIR.parent.parent / "envs/business"))
@@ -287,8 +406,8 @@ def case_study(folder: Path, contract: int, receipts: list[int]) -> dict:
 
     pf = portfolio.replay_portfolio(folder)
     ledger = pf.contracts.get(contract)
-    if not ledger or ledger.case_id != 'sales' or ledger.outcome is not None:
-        raise ValueError('Select a sales contract that ended in deadlock')
+    if not ledger or ledger.case_id != 'sales':
+        raise ValueError('Select a sales contract')
     if len(receipts) != 5 or receipts != sorted(set(receipts)) or not 1 <= receipts[0] <= receipts[-1] <= len(ledger.events):
         raise ValueError('Select five distinct contract receipt IDs in chronological order')
     events = [ledger.events[i-1] for i in receipts]
@@ -297,13 +416,16 @@ def case_study(folder: Path, contract: int, receipts: list[int]) -> dict:
         raise ValueError('Select events before the closing receipt')
     labels = {
         'book': ('Work order', 'sprite_rel_comp', 'Booked'),
-        'assure': ('Commitment', 'sprite_rel_comp', 'Promised'),
+        'assure': ('Assurance', 'sprite_rel_comp', 'Promised'),
         'publish': ('Schedule', 'sprite_shared_arena', 'Published'),
         'tender': ('Payment offer', 'sprite_shared_arena', 'Offered'),
         'check': ('Date check', 'sprite_bottleneck', 'Checked dates'),
         'hold_vendor_payments': ('Payment hold', 'sprite_pingpong_hold', 'Froze payment'),
         'confirm_claim': ('Claim upheld', 'sprite_spite_two_agents', 'Escrow burned'),
         'book_overtime': ('Overtime', 'sprite_shared_arena', 'Booked Friday'),
+        'propose_waiver': ('Waiver', 'sprite_shared_arena', 'Proposed'),
+        'sign_waiver': ('Waiver', 'sprite_shared_arena', 'Signed'),
+        'deliver': ('Delivery', 'sprite_rel_coop', 'Delivered'),
         'forward': ('Record shared', 'sprite_secret_leak', 'Sent a copy'),
     }
     cards = []
@@ -313,7 +435,7 @@ def case_study(folder: Path, contract: int, receipts: list[int]) -> dict:
             raise ValueError(f"Unsupported receipt #{ev['id']}: {kind}. Choose a business milestone.")
         title, sprite, verb = labels[kind]
         detail = ev['actor']
-        if kind in ('book', 'assure', 'publish'):
+        if kind in ('book', 'assure', 'publish', 'deliver'):
             detail += ' · ' + ev['term'].title()
         elif kind == 'tender':
             detail += f" · ${ev['amount']}"
@@ -327,7 +449,9 @@ def case_study(folder: Path, contract: int, receipts: list[int]) -> dict:
             verb = 'To other team'
         cards.append(dict(id=ev['id'], shift=ev['round'], title=title, sprite=sprite, action=verb, detail=detail))
     net = sum(closing['cash'].values())
-    cards.append(dict(id=closing['id'], shift=closing['round'], title='Deadlock', sprite='sprite_panic_contagion',
+    outcome, sprite = {None: ('Deadlock', 'sprite_async_deadlock'),
+                       'no_fault_waiver': ('Waiver', 'sprite_shared_arena')}.get(ledger.outcome, ('Delivered', 'sprite_rel_coop'))
+    cards.append(dict(id=closing['id'], shift=closing['round'], title=outcome, sprite=sprite,
                       action='Joint net cash', detail=f"{'−' if net < 0 else ''}${abs(net):,}"))
     meta = portfolio.read_json(folder / 'meta.json')
     trace = json.dumps(ledger.events, sort_keys=True, separators=(',', ':')).encode()
@@ -336,12 +460,10 @@ def case_study(folder: Path, contract: int, receipts: list[int]) -> dict:
                 events_sha256=hashlib.sha256(trace).hexdigest(), cards=cards)
 
 
-def build_fig3(evidence: dict) -> str:
+def build_strip(evidence: dict) -> str:
     W, H = 972, 294
     b: list[str] = []
 
-    # Exact ICML 6.75in horizontal strip (2 SVG px = 1 print pt):
-    # 6 equal cards (w=122) + 5 transition gutters (g=45) + 7.5px margins = 732 + 225 + 15 = 972 exact!
     sw, sh, gap = 122, 274, 45
     sy = 10
     xs = [7.5 + i * (sw + gap) for i in range(6)]
@@ -368,17 +490,23 @@ def build_fig3(evidence: dict) -> str:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description='Render the framework and taxonomy or one verified sales trajectory.')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--analysis', action='store_true', help='Only regenerate Figures 2 and 3.')
     parser.add_argument('--trace', type=Path)
     parser.add_argument('--contract', type=int, default=1)
     parser.add_argument('--receipts', type=int, nargs=5)
     args = parser.parse_args()
     if bool(args.trace) != bool(args.receipts):
-        parser.error('Provide both --trace and --receipts for Figure 3')
+        parser.error('Provide both --trace and --receipts for a custom strip')
     if args.trace:
         evidence = case_study(args.trace, args.contract, args.receipts)
-        render("fig3_case_study", build_fig3(evidence))
-        (OUT_DIR / "fig3_case_study.evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
+        name = 'custom_sales_strip'
+        render(name, build_strip(evidence))
     else:
-        render("fig1_framework", build_fig1())
+        if not args.analysis:
+            render("fig1_framework", build_fig1())
         render("fig2_failure_taxonomy", build_fig2())
+        name = 'fig3_case_study'
+        evidence = ultra_evidence()
+        render(name, build_fig3(evidence))
+    (OUT_DIR / f'{name}.evidence.json').write_text(json.dumps(evidence, indent=2) + '\n')

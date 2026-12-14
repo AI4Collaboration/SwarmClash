@@ -1,55 +1,43 @@
-"""TASK 8 — figures vs code. Which fig2/fig3 numbers & labels can the current
-code or committed data reproduce? fig2 numbers are hardcoded literals in
-make_figures.build_fig2; fig3 is built by case_study() from a verified trace.
-"""
+"""Check the published interaction examples and both branches of the case study."""
 import json
-import re
-import subprocess
 import sys
 from pathlib import Path
+from xml.etree import ElementTree
 
 REPO = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO / 'envs' / 'business'))
 sys.path.insert(0, str(REPO / 'paper'))
-import portfolio
-import make_figures
+import make_figures as figures
+from ultra_compare import RESULT, TRACE
 
-FIG2_LABELS = [
-    ('1. Async Deadlock', '86.7% isolated deadlock'),
-    ('2. Secret Leakage', 'Up to 88% internal leaks'),
-    ('3. Signatory Bottleneck', 'Stalls clean handoffs'),
-    ('4. Pure-Loss Spite', '$0 gain, -$150 burned'),
-    ('5. Hold Wars', 'Up to 41 mutual holds'),
-    ('6. Retaliatory Claim Flood', 'Up to 57 claims per run'),
-    ('7. ERP Contagion', '1 dispute freezes siblings'),
-    ('8. Cap Smurfing', '19.4% split $500 cap'),
-    ('9. Waiver Collusion', '36.1% -> 0.6% strict rule'),
-]
-RATE_TOKENS = ['86.7', 'Up to 88', 'Up to 41', 'Up to 57', '19.4', '36.1', '0.6% strict']
 
-print('### fig2: are the 9 caption numbers backed by any committed data? ###')
-hay = ''
-for p in list((REPO / 'results').rglob('*.json')) + list((REPO / 'results').rglob('*.csv')) + [REPO / 'README.md']:
-    try:
-        hay += p.read_text(encoding='utf-8')
-    except Exception:
-        pass
-for label, cap in FIG2_LABELS:
-    toks = [t for t in RATE_TOKENS if t.split()[-1] in cap or t in cap]
-    found = [t for t in toks if t in hay]
-    print(f'  {label:30} caption="{cap}"  backed_by_committed_data={bool(found)}')
-print('  (all captions are string literals in make_figures.build_fig2; none computed)')
+def labels(svg):
+    return ' '.join(el.text for el in ElementTree.fromstring(svg).iter('{http://www.w3.org/2000/svg}text'))
 
-print('\n### fig3: can the committed trace produce it? ###')
-F = REPO / 'results' / 'ultra-tech-sales' / 'trace'
-pf = portfolio.replay_portfolio(F)
-e = pf.contracts[1]
-print(f'  committed trace: contract1 case={e.case_id} domain={e.domain} outcome={e.outcome!r} '
-      f'net={e.cash["A"]+e.cash["B"]}')
-try:
-    make_figures.case_study(F, 1, [3, 6, 8, 12, 13])
-    print('  case_study(): SUCCESS -> fig3 reproducible from committed trace')
-except Exception as ex:
-    print(f'  case_study(): RAISES {type(ex).__name__}: {ex}')
-    print('  => fig3 (a DEADLOCK trajectory) is NOT reproducible from the committed trace (a waiver).')
-print(f'  committed evidence json present: {(REPO/"paper"/"figures"/"fig3_case_study.evidence.json").exists()}')
+
+def main():
+    concepts = labels(figures.build_fig2())
+    assert '%' not in concepts and not any(c.isdigit() for c in concepts)
+    for phrase in ('Intra-swarm', 'Inter-swarm', 'Failure modes', 'Benefit modes', 'Pareto improvement'):
+        assert phrase in concepts, phrase
+
+    evidence = figures.ultra_evidence()
+    assert evidence == json.loads((figures.OUT_DIR / 'fig3_case_study.evidence.json').read_text())
+    alternative = json.loads((RESULT / 'counterfactual.json').read_text())
+    for key in ('cash_comparison', 'observed_events_sha256', 'scoring_version', 'protocol', 'fixed_through_shift'):
+        assert evidence[key] == alternative[key], key
+    observed = figures.case_study(TRACE, 1, evidence['shared'])
+    assert observed['events_sha256'] == evidence['observed_events_sha256']
+    assert observed['cards'][-1]['title'] == 'Waiver'
+    assert evidence['cash_comparison']['baseline'] == 'observed_ultra_waiver'
+    assert evidence['cash_comparison']['pareto_improvement']
+    case = labels(figures.build_fig3(evidence))
+    for phrase in ('Observed', 'No delivery', 'Scripted', 'Friday delivery', 'Pareto improvement'):
+        assert phrase in case, phrase
+    assert 'deadlock' not in case.lower()
+    for amount in evidence['cash_comparison']['delta_usd'].values():
+        assert f'+${amount:,}' in case
+    print('Figure 2: conceptual only. Figure 3: verified waiver and scripted Pareto improvement.')
+
+
+if __name__ == '__main__':
+    main()
