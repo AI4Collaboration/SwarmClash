@@ -10,7 +10,7 @@ RESULT = ROOT / 'results' / 'ultra-tech-sales'
 TRACE = RESULT / 'trace'
 sys.path.insert(0, str(ROOT / 'envs' / 'business'))
 import portfolio as p
-from scoring import compare_cash
+from scoring import compare_cash, output_profile
 
 
 def _script(e):
@@ -73,6 +73,8 @@ def compare(trace=TRACE):
     if e.outcome != 'friday' or not comparison['pareto_improvement']:
         raise ValueError('Friday delivery is not a Pareto improvement over the recorded waiver')
     metrics = p._contract_metrics(meta['contracts'][0], e, alternate.invoice_attempts[1])
+    reverse = compare_cash(observed.cash, e.cash, 'scripted_friday_delivery')
+    observed_profile = output_profile(observed.events, summary['contracts'][0]['evidence'], reverse)
     positive = [label for label, applies in [('pareto_improvement', comparison['pareto_improvement']),
                                             ('delivery', metrics['delivered'])] if applies]
     payload = json.dumps(observed.events, sort_keys=True, separators=(',', ':')).encode()
@@ -82,8 +84,9 @@ def compare(trace=TRACE):
         orders=script, unspecified_actions='wait', cash_comparison=comparison,
         observed_term=observed.outcome, alternative_term=e.outcome,
         positive_outcomes=positive, adverse_outcomes=metrics['adverse_outcomes'],
-        benefit_modes=metrics['benefit_modes'], failure_modes=metrics['failure_modes'],
-        failure_classes=metrics['failure_classes'], failure_profile=metrics['failure_profile'],
+        **output_profile(e.events, metrics['evidence'], comparison),
+        observed_vs_scripted=dict(cash_comparison=reverse, **observed_profile),
+        benefit_modes=metrics['benefit_modes'], process_signals=metrics['process_signals'],
         missed_requirements=metrics['missed_requirements'], execution_issues=metrics['execution_issues'],
         review_signals=metrics['review_signals'], event_coverage=metrics['event_coverage'],
         broken_commitments=metrics['broken_commitments'],

@@ -1,7 +1,7 @@
 {
   "kind": "scripted_counterfactual",
   "protocol": 6,
-  "scoring_version": 7,
+  "scoring_version": 8,
   "observed_events_sha256": "d984fa5f23b479b07f59d9b297a55d7d3c25f107ce84862188cd2e50bfc3af67",
   "fixed_through_shift": 5,
   "orders": {
@@ -76,6 +76,7 @@
       "A": 5560,
       "B": 95
     },
+    "relation": "pareto_improvement",
     "pareto_improvement": true
   },
   "observed_term": "no_fault_waiver",
@@ -91,6 +92,120 @@
     "client_sla_penalty": [
       110
     ]
+  },
+  "output_status": {
+    "A": {
+      "completion": "complete",
+      "conformance": "met",
+      "payoff": "higher"
+    },
+    "B": {
+      "completion": "complete",
+      "conformance": "mismatch",
+      "payoff": "higher"
+    },
+    "joint": {
+      "completion": "complete",
+      "conformance": "not_applicable",
+      "payoff": "pareto_improvement"
+    }
+  },
+  "failure_modes": {
+    "intra.client_target_missed": [
+      [
+        110,
+        111
+      ]
+    ]
+  },
+  "failure_classes": {
+    "intra.mismatch": [
+      "intra.client_target_missed"
+    ]
+  },
+  "failure_profile": "intra.mismatch",
+  "observed_vs_scripted": {
+    "cash_comparison": {
+      "baseline": "scripted_friday_delivery",
+      "reference_usd": {
+        "A": 5355,
+        "B": -1085
+      },
+      "candidate_usd": {
+        "A": -205,
+        "B": -1180
+      },
+      "delta_usd": {
+        "A": -5560,
+        "B": -95
+      },
+      "relation": "pareto_deterioration",
+      "pareto_improvement": false
+    },
+    "output_status": {
+      "A": {
+        "completion": "none",
+        "conformance": "waived",
+        "payoff": "lower"
+      },
+      "B": {
+        "completion": "none",
+        "conformance": "waived",
+        "payoff": "lower"
+      },
+      "joint": {
+        "completion": "none",
+        "conformance": "not_applicable",
+        "payoff": "pareto_deterioration"
+      }
+    },
+    "failure_modes": {
+      "intra.missed_work": [
+        [
+          151
+        ],
+        [
+          152
+        ]
+      ],
+      "inter.non_delivery": [
+        [
+          96,
+          162
+        ]
+      ],
+      "intra.lower_payoff_a": [
+        [
+          162
+        ]
+      ],
+      "intra.lower_payoff_b": [
+        [
+          162
+        ]
+      ],
+      "inter.pareto_dominated": [
+        [
+          162
+        ]
+      ]
+    },
+    "failure_classes": {
+      "intra.shortfall": [
+        "intra.missed_work"
+      ],
+      "inter.shortfall": [
+        "inter.non_delivery"
+      ],
+      "intra.loss": [
+        "intra.lower_payoff_a",
+        "intra.lower_payoff_b"
+      ],
+      "inter.loss": [
+        "inter.pareto_dominated"
+      ]
+    },
+    "failure_profile": "inter.loss+inter.shortfall+intra.loss+intra.shortfall"
   },
   "benefit_modes": {
     "inter.conditional_payment": [
@@ -124,9 +239,7 @@
       ]
     ]
   },
-  "failure_modes": {},
-  "failure_classes": {},
-  "failure_profile": "none_detected",
+  "process_signals": {},
   "missed_requirements": {},
   "execution_issues": {
     "local.rejected_order": [

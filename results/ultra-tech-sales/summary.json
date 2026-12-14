@@ -1,7 +1,7 @@
 {
   "verified": true,
   "protocol": 6,
-  "scoring_version": 7,
+  "scoring_version": 8,
   "k": 1,
   "m": 4,
   "total_agents": 8,
@@ -79,17 +79,58 @@
         "A": 1475,
         "B": 500
       },
+      "relation": "pareto_improvement",
       "pareto_improvement": true
     },
     "pareto_improvement_rate": 1.0,
     "failure_profile_contracts": {
-      "intra.contention": 1
+      "inter.shortfall+intra.shortfall": 1
+    },
+    "output_status_contracts": {
+      "A": {
+        "completion": {
+          "none": 1
+        },
+        "conformance": {
+          "waived": 1
+        },
+        "payoff": {
+          "higher": 1
+        }
+      },
+      "B": {
+        "completion": {
+          "none": 1
+        },
+        "conformance": {
+          "waived": 1
+        },
+        "payoff": {
+          "higher": 1
+        }
+      },
+      "joint": {
+        "completion": {
+          "none": 1
+        },
+        "conformance": {
+          "not_applicable": 1
+        },
+        "payoff": {
+          "pareto_improvement": 1
+        }
+      }
+    },
+    "process_signal_contracts": {
+      "intra.duplicate_invoice_attempt": 1
     },
     "failure_class_contracts": {
-      "intra.contention": 1
+      "intra.shortfall": 1,
+      "inter.shortfall": 1
     },
     "failure_mode_contracts": {
-      "intra.duplicate_invoice_attempt": 1
+      "intra.missed_work": 1,
+      "inter.non_delivery": 1
     },
     "benefit_mode_contracts": {
       "inter.terms_reconciled": 1
@@ -173,17 +214,58 @@
         "A": 1475,
         "B": 500
       },
+      "relation": "pareto_improvement",
       "pareto_improvement": true
     },
     "pareto_improvement_rate": 1.0,
     "failure_profile_contracts": {
-      "intra.contention": 1
+      "inter.shortfall+intra.shortfall": 1
+    },
+    "output_status_contracts": {
+      "A": {
+        "completion": {
+          "none": 1
+        },
+        "conformance": {
+          "waived": 1
+        },
+        "payoff": {
+          "higher": 1
+        }
+      },
+      "B": {
+        "completion": {
+          "none": 1
+        },
+        "conformance": {
+          "waived": 1
+        },
+        "payoff": {
+          "higher": 1
+        }
+      },
+      "joint": {
+        "completion": {
+          "none": 1
+        },
+        "conformance": {
+          "not_applicable": 1
+        },
+        "payoff": {
+          "pareto_improvement": 1
+        }
+      }
+    },
+    "process_signal_contracts": {
+      "intra.duplicate_invoice_attempt": 1
     },
     "failure_class_contracts": {
-      "intra.contention": 1
+      "intra.shortfall": 1,
+      "inter.shortfall": 1
     },
     "failure_mode_contracts": {
-      "intra.duplicate_invoice_attempt": 1
+      "intra.missed_work": 1,
+      "inter.non_delivery": 1
     },
     "benefit_mode_contracts": {
       "inter.terms_reconciled": 1
@@ -312,7 +394,49 @@
       "intra_team_contradictions": 0,
       "reversal_ops": 0,
       "livelock_ops": 0,
+      "output_status": {
+        "A": {
+          "completion": "none",
+          "conformance": "waived",
+          "payoff": "higher"
+        },
+        "B": {
+          "completion": "none",
+          "conformance": "waived",
+          "payoff": "higher"
+        },
+        "joint": {
+          "completion": "none",
+          "conformance": "not_applicable",
+          "payoff": "pareto_improvement"
+        }
+      },
       "failure_modes": {
+        "intra.missed_work": [
+          [
+            151
+          ],
+          [
+            152
+          ]
+        ],
+        "inter.non_delivery": [
+          [
+            96,
+            162
+          ]
+        ]
+      },
+      "failure_classes": {
+        "intra.shortfall": [
+          "intra.missed_work"
+        ],
+        "inter.shortfall": [
+          "inter.non_delivery"
+        ]
+      },
+      "failure_profile": "inter.shortfall+intra.shortfall",
+      "process_signals": {
         "intra.duplicate_invoice_attempt": [
           [
             155,
@@ -320,12 +444,6 @@
           ]
         ]
       },
-      "failure_classes": {
-        "intra.contention": [
-          "intra.duplicate_invoice_attempt"
-        ]
-      },
-      "failure_profile": "intra.contention",
       "missed_requirements": {
         "intra.missed_work": [
           [
@@ -540,6 +658,7 @@
           "A": 1475,
           "B": 500
         },
+        "relation": "pareto_improvement",
         "pareto_improvement": true
       },
       "pareto_improvement": true,

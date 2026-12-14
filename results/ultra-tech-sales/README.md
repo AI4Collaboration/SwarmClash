@@ -18,7 +18,9 @@ The [final simulated balances](trace/shift-12.json#L8) were **−$205 for Sales 
 
 The waiver improves both offices’ cash over waiting, **not** over every feasible agreement. With the first five shifts fixed, both teams could recall their crews, Operations could accept the existing $500 tender and book overtime, and both could switch to Friday. That continuation improves Sales by $5,560 and Operations by $95 relative to the observed waiver. It is a **Pareto improvement for the two offices**, not another model run or proof of optimality.
 
-The [scorer](../../audit/SCORING.md) detects one interaction failure: **intra-swarm resource contention**. B1 and B4 both tried to pay the same invoice, which could be paid only once. The earlier date mismatch was resolved. The [summary](summary.json) records the missed jobs and non-delivery separately. B2 alone signed the waiver and tried to deliver; those two actions do not establish a conflict between agents.
+The [output profile](summary.json) records **two shortfalls**: each team missed its follow-up job, and the customer received no delivery. The waiver released the client terms. Nothing was delivered on the wrong terms. The two attempts to pay one invoice are process evidence, not a second payment or an additional loss.
+
+The [scripted comparison](counterfactual.json) reports both directions. Against waiting, the observed waiver improves both balances. Against the feasible Friday delivery, it is Pareto-dominated. The Friday path completes the work but misses Operations' Monday client target. That target miss is separate from the teams’ agreement.
 
 The scripted path retains A2’s rejected countersignature from the shared history. Neither the message annotations nor the failure classes establish intent. The [original score](https://github.com/AI4Collaboration/SwarmClash/blob/3786493c1fea653fd6d614ab5bb0d87654144265/results/ultra-tech-sales/summary.json) and raw decisions remain available.
 

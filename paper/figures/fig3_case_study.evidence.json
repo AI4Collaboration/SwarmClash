@@ -1,6 +1,6 @@
 {
   "protocol": 6,
-  "scoring_version": 7,
+  "scoring_version": 8,
   "observed_events_sha256": "d984fa5f23b479b07f59d9b297a55d7d3c25f107ce84862188cd2e50bfc3af67",
   "fixed_through_shift": 5,
   "offer_usd": 500,
@@ -18,6 +18,7 @@
       "A": 5560,
       "B": 95
     },
+    "relation": "pareto_improvement",
     "pareto_improvement": true
   },
   "shared": [

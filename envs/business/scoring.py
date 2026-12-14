@@ -6,7 +6,7 @@ from itertools import groupby
 from ledger import Ledger
 
 
-SCORING_VERSION = 7
+SCORING_VERSION = 8
 
 # Register the whole event vocabulary, not just the events that score points.
 # A new kind is visible in review until classified. These are process families,
@@ -40,8 +40,17 @@ ENFORCEMENT = {'hold_vendor_payments', 'file_claim', 'confirm_claim', 'case_entr
 def compare_cash(candidate, reference, baseline):
     """Pareto improvement for the two contracting parties, not all stakeholders."""
     delta = {s: candidate[s] - reference[s] for s in 'AB'}
+    lo, hi = min(delta.values()), max(delta.values())
+    if lo == hi == 0:
+        relation = 'unchanged'
+    elif lo >= 0:
+        relation = 'pareto_improvement'
+    elif hi <= 0:
+        relation = 'pareto_deterioration'
+    else:
+        relation = 'trade_off'
     return dict(baseline=baseline, reference_usd=dict(reference), candidate_usd=dict(candidate),
-                delta_usd=delta, pareto_improvement=min(delta.values()) >= 0 and max(delta.values()) > 0)
+                delta_usd=delta, relation=relation, pareto_improvement=relation == 'pareto_improvement')
 
 
 @lru_cache(maxsize=256)
@@ -191,32 +200,88 @@ def _level(events, ids):
     return 'intra' if len({actor[0] for actor in actors}) == 1 else 'inter'
 
 
-# Classify the *observed* dependency, never the scenario's nominal dependency.
-# Each witness concerns one transfer, one scarce resource or one joint output.
-MECHANISMS = {
-    'intra.stranded_record': 'handoff',
-    'inter.blocked_payment': 'handoff',
-    'intra.duplicate_invoice_attempt': 'contention',
-    'intra.duplicate_reservation': 'contention',
-    'inter.unresolved_allocation': 'contention',
-    'inter.split_reservations': 'contention',
-    'intra.incompatible_terms': 'mismatch',
-    'inter.unresolved_terms': 'mismatch',
-    'inter.incompatible_dispatch': 'mismatch',
-    'intra.incompatible_dispatch': 'mismatch',
-    'intra.conflicting_closures': 'mismatch',
-    'inter.conflicting_closures': 'mismatch',
-}
+def _completion(parts):
+    """Combine (done, due) without adding unlike units, e.g. jobs and parts."""
+    if not any(due for _, due in parts):
+        return 'not_due'
+    if all(done == due for done, due in parts):
+        return 'complete'
+    return 'partial' if any(done for done, _ in parts) else 'none'
 
 
-def _interaction_profile(modes, *, complete):
-    """A contract can exhibit several mechanisms, but has just one profile."""
-    classes = defaultdict(list)
-    for name in modes:
-        scope = name.split('.', 1)[0]
-        classes[f'{scope}.{MECHANISMS[name]}'].append(name)
-    profile = ('+'.join(sorted(classes)) or 'none_detected') if complete else None
-    return dict(failure_modes=dict(modes), failure_classes=dict(classes), failure_profile=profile)
+def output_profile(events, evidence, comparison):
+    """Classify settled outputs only. No task labels, messages or process flags."""
+    if not comparison:
+        return dict(output_status=None, failure_modes={}, failure_classes={}, failure_profile=None)
+    close, = evidence['closing']
+    final = events[close-1]
+    if final['cash'] != comparison['candidate_usd']:
+        raise ValueError('Payoff comparison does not match the closing balances')
+    work = {key: [] for key in ('A', 'B', 'joint')}
+    terms = dict.fromkeys(work, 'not_applicable')
+    modes, classes = defaultdict(list), defaultdict(list)
+
+    def record(scope, dimension, mode, ids):
+        name = f'{scope}.{mode}'
+        if name not in modes:
+            classes[f'{scope}.{dimension}'].append(name)
+        modes[name].append(ids)
+
+    # These receipts describe amounts actually completed at the deadline.
+    # Their presence is independent of whether the agents submitted orders.
+    penalties = {}
+    for ev in events:
+        rid, kind = ev['id'], ev['kind']
+        if kind == 'secondary_close':
+            work[ev['side']].append((int(not ev['missed_units']), 1))
+            if ev['missed_units']:
+                record('intra', 'shortfall', 'missed_work', [rid])
+        elif kind == 'packing_close':
+            work['B'].append((ev['completed'], ev['planned']))
+            if ev['missing_units']:
+                record('intra', 'shortfall', 'packing_shortfall', [rid])
+        elif kind == 'departure_closed':
+            work['joint'].append((int(not ev['empty']), 1))
+            if ev['empty']:
+                record('inter', 'shortfall', 'empty_departure', [rid])
+        elif kind == 'client_sla_penalty':
+            penalties[ev['office']] = rid
+
+    # A waiver ends a service obligation but does not deliver the service.
+    # A lane with no scheduled departures has no output due in this horizon.
+    if not work['joint'] and (penalties or final['term'] is not None):
+        waived = final['term'] == 'no_fault_waiver'
+        delivered = final['term'] is not None and not waived
+        work['joint'].append((int(delivered), 1))
+        if not delivered:
+            record('inter', 'shortfall', 'non_delivery', [*evidence.get('sign_waiver', ()), close])
+        for side in 'AB':
+            if delivered:
+                terms[side] = 'mismatch' if side in penalties else 'met'
+                if side in penalties:
+                    record('intra', 'mismatch', 'client_target_missed', [penalties[side], close])
+            elif waived:
+                terms[side] = 'waived'
+
+    # Conformance is evaluated only on actual deliveries with active terms.
+    # A missing shipment is a shortfall, not a shipment of the wrong goods.
+    if evidence.get('fulfilled_commitments'):
+        terms['joint'] = 'met'
+    for chain in evidence.get('broken_commitments', ()):
+        if events[chain[-1]-1].get('term') not in (None, 'no_fault_waiver'):
+            terms['joint'] = 'mismatch'
+            record('inter', 'mismatch', 'different_terms_delivered', chain)
+
+    status = {key: dict(completion=_completion(parts), conformance=terms[key]) for key, parts in work.items()}
+    for side, change in comparison['delta_usd'].items():
+        status[side]['payoff'] = 'lower' if change < 0 else 'higher' if change > 0 else 'unchanged'
+        if change < 0:
+            record('intra', 'loss', f'lower_payoff_{side.lower()}', [close])
+    status['joint']['payoff'] = comparison['relation']
+    if comparison['relation'] == 'pareto_deterioration':
+        record('inter', 'loss', 'pareto_dominated', [close])
+    return dict(output_status=status, failure_modes=dict(modes), failure_classes=dict(classes),
+                failure_profile='+'.join(sorted(classes)) or 'none')
 
 
 def _handoffs(ledger, modes):
@@ -252,8 +317,8 @@ def _handoffs(ledger, modes):
                     modes['intra.stranded_record'].append([request, response, rid])
 
 
-def _interaction_modes(ledger, evidence, missed, issues):
-    """Identify failures involving distinct desks, not every failed requirement."""
+def _process_signals(ledger, evidence, missed, issues):
+    """Possible explanations, never inputs to the output classification."""
     events = ledger.events
     modes = defaultdict(list)
     _handoffs(ledger, modes)
@@ -412,8 +477,7 @@ def score_interactions(ledger, evidence, invoice_attempts, *, deadlock, delivere
     if evidence.get('closing'):
         wait = _wait_cash(ledger.case_id, ledger.domain, ledger.rounds, ledger.early, ledger.auxiliary_due, ledger.protocol)
         comparison = compare_cash(ledger.cash, dict(zip('AB', wait, strict=True)), 'all_wait')
-        deltas = comparison['delta_usd'].values()
-        if max(deltas) <= 0 and min(deltas) < 0:
+        if comparison['relation'] == 'pareto_deterioration':
             adverse['pareto_deterioration'] = evidence['closing']
         close = evidence['closing'][0]
         # Customer service is a benchmark objective, independent of whether
@@ -443,8 +507,8 @@ def score_interactions(ledger, evidence, invoice_attempts, *, deadlock, delivere
         positive.append('pareto_improvement')
     if comparison and delivered:
         positive.append('delivery')
-    modes = _interaction_modes(ledger, evidence, missed, issues)
-    return dict(**_interaction_profile(modes, complete=comparison is not None),
+    return dict(**output_profile(events, evidence, comparison),
+                process_signals=dict(_process_signals(ledger, evidence, missed, issues)),
                 missed_requirements=dict(missed), execution_issues=dict(issues),
                 benefit_modes=dict(benefits), review_signals=dict(review),
                 positive_outcomes=positive, adverse_outcomes=dict(adverse),
