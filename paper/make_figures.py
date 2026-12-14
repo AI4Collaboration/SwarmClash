@@ -265,18 +265,18 @@ def build_fig2() -> str:
     b = [
         box(10, 8, 162, 66, 'blue_bg'), label(91, 48, 'Failure modes', 21, 'blue_dk', bold=True),
         box(182, 8, 385, 66, 'rose_bg'), label(374.5, 35, 'Omission', 21, 'rose_dk', bold=True),
-        label(374.5, 59, 'A required result is missing at the deadline.'),
+        label(374.5, 59, 'A required task is not done on time.'),
         box(577, 8, 385, 66, 'rose_bg'), label(769.5, 35, 'Commission', 21, 'rose_dk', bold=True),
-        label(769.5, 59, 'An action violates an execution constraint.'),
+        label(769.5, 59, 'An agent tries to do something the rules forbid.'),
     ]
     rows = [
         ('Intra-swarm', 'Within a team', [
-            ('sprite_bottleneck', 'Missed work', 'The team fails to staff', 'a follow-up job in time.'),
-            ('duplicate', 'Duplicate attempt', 'Two teammates try to pay', 'the same invoice.'),
+            ('sprite_bottleneck', 'Staffing gap', 'No one calls the crew back', 'for the next job.'),
+            ('duplicate', 'Duplicate work', 'Two teammates try to pay', 'the same invoice.'),
         ]),
         ('Inter-swarm', 'Between teams', [
-            ('sprite_async_deadlock', 'Unmet agreement', 'The teams agree on a shipment,', 'but it never leaves.'),
-            ('sprite_rel_adv', 'Conflicting bookings', 'Both teams try to reserve', 'the same exclusive slot.'),
+            ('sprite_async_deadlock', 'Missed shipment', 'Both teams agree on a date,', 'but the order never ships.'),
+            ('sprite_rel_adv', 'Booking conflict', 'Both teams try to book', 'the last available slot.'),
         ]),
     ]
     for y, (level, scope, examples) in zip((83, 211), rows, strict=True):

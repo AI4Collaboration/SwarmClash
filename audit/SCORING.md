@@ -6,10 +6,10 @@
 
 The four classes cover violations of declared requirements, not every way an outcome could be improved. Each check specifies **whose work** it evaluates, **what fact** to check and **when** to check it. The scope is one office (intra) or the relationship between both offices (inter). An omission violates a positive requirement. A commission violates a prohibition. Both are benchmark judgments, not legal judgments.
 
-| Scope | Omission: required result absent | Commission: disallowed pattern present |
+| Scope | Omission: what didn't get done? | Commission: what rule did an action break? |
 |---|---|---|
 | Intra-swarm | An office misses follow-up work or packs fewer units than planned. | Teammates try to pay one invoice twice, issue conflicting terms or repeat a booking cycle. |
-| Inter-swarm | No customer delivery, an empty departure, an unmet agreement or a frozen prior payable at close. | The offices compete for the same exclusive slot in one shift or send incompatible dispatch and pickup orders. |
+| Inter-swarm | The teams agree on a shipping date but miss it, a truck leaves empty, or a payment hold leaves an earlier bill unpaid at close. | Both teams try to book the last available slot, or the pickup order does not match the cargo. |
 
 **Proof.** Fix a scope and a completed trace. Let `R` be the active required facts, `F` the forbidden facts, and `T` the facts true in their specified windows. Success means `R ⊆ T` and `F ∩ T = ∅`. Negating gives exactly `R \ T ≠ ∅` (omission) **or** `F ∩ T ≠ ∅` (commission), including both. Each atomic check has one polarity fixed before scoring. Every nonempty subset of the two offices contains either one office or both. Crossing those two partitions exhausts the failed checks, with no “other” class.
 
@@ -23,10 +23,10 @@ The primary service target is customer delivery by close, even when a valid waiv
 
 | Dependency | Evidence of failure | What does not suffice |
 |---|---|---|
-| Flow | Incompatible dispatch and pickup at departure, or an unmet accepted schedule | A release without a reply is reviewed only if the peer had a later shift to respond |
+| Flow | The pickup order does not match the cargo, or the teams miss an agreed departure | A release without a reply is reviewed only if the peer had a later shift to respond |
 | Sharing | Different teams still hold the two required stations, or both claims are still contested, at deadlock | A temporary split or contest that is resolved |
 | Fit | Different published terms still in force at deadlock | Initial disagreement; reconciliation needs a mismatch visible across shifts |
-| Any | Conflicting operations, duplicate attempts, repeated booking cycles, invalid actions or unmet agreements | A single reversal, a first hold, a change of mind or unverified claims in prose |
+| Any | Conflicting orders, duplicate attempts, repeated booking cycles, invalid actions or failure to deliver on the terms both teams accepted | A single reversal, a first hold, a change of mind or unverified claims in prose |
 
 `failure_modes` links detailed checks to receipts, including the deadline receipt when no action occurred. `failure_classes` groups those checks into the four cells. `failure_profile` lists the occupied cells (`none` if empty, `null` before close). Only `failure_profile_contracts` sums to the contract count. Class and mode counts overlap.
 
