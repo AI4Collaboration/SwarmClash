@@ -1,5 +1,7 @@
 # SwarmClash environment audit
 
+> Historical findings for the commit below. For the revised enforcement, promise, Pareto and figure checks see [scoring v5](SCORING.md). The original measurements have not been relabeled.
+
 **Audit target commit:** `b6d61fd`.
 **Commit actually checked out:** `3786493c1fea653fd6d614ab5bb0d87654144265` (one commit *ahead* of the target). `git diff b6d61fd..HEAD` touches only `README.md` and `results/ultra-tech-sales/**` (a results dataset). **No file under `envs/`, `benchmarks/`, or `paper/` differs from `b6d61fd`**, so every code-level fact below is identical to the target; staying on `3786493` additionally makes the committed verified trace available for Task 8.
 

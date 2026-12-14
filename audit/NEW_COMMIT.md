@@ -1,5 +1,7 @@
 # What commit `3786493` added on top of `b6d61fd`
 
+> This is a historical inventory. The [current pilot analysis](../results/ultra-tech-sales/) now separates the verified run from a scripted alternative.
+
 Facts only. All inspection was offline; `--verify` replays saved traces and makes no model calls.
 
 ## Commit metadata

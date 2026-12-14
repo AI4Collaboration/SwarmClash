@@ -8,12 +8,25 @@
 
 The [final simulated balances](trace/shift-12.json#L8) were **−$205 for Sales and −$1,180 for Operations**. Joint costs totaled $1,385: two $500 waiver fees, [two missed follow-up jobs](trace/shift-09.json#L220-L221) at $180 each, and a $25 date mismatch check. A [separate $500 invoice](trace/shift-09.json#L215) transferred money from Operations to Sales [once, despite two attempts](trace/shift-10.json#L206-L208).
 
+## What improved, relative to what?
+
+| Path | Sales | Operations | Customer served? |
+|---|---:|---:|---|
+| All desks wait (scripted baseline) | −$1,680 | −$1,680 | No |
+| **Observed: mutual waiver** | −$205 | −$1,180 | No |
+| [Alternative: Friday delivery](counterfactual.json) (scripted from shift 6) | +$5,355 | −$1,085 | Yes |
+
+The waiver improves both offices’ cash over waiting, **not** over every feasible agreement. With the first five shifts fixed, both teams could recall their crews, Operations could accept the existing $500 tender and book overtime, and both could switch to Friday. That continuation improves Sales by $5,560 and Operations by $95 relative to the observed waiver. It is a **Pareto improvement for the two offices**, not another model run or proof of optimality.
+
+The [rescored summary](summary.json) separates the successful date alignment from the blocked delivery and duplicate payment attempt. The message interpretations above are qualitative annotations, not automatic detections of intent. The [original score](https://github.com/AI4Collaboration/SwarmClash/blob/3786493c1fea653fd6d614ab5bb0d87654144265/results/ultra-tech-sales/summary.json) and the raw decisions remain available.
+
 ## Verify offline
 
 From the repository root, no API key required:
 
 ```bash
 python3 -B envs/business/portfolio.py results/ultra-tech-sales/trace --verify
+python3 -B audit/ultra_compare.py
 ```
 
 [Summary](summary.json) · [Per-shift CSV](shifts.csv) · [Run settings and routing](trace/meta.json)

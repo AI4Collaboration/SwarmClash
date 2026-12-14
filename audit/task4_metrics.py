@@ -57,13 +57,31 @@ run_shift(e, 2, {'A2': [{'action': 'book', 'term': 'receipt_basis'}]})
 run_to_end(e, 3)
 m = M('inbound', e)
 results['broken_commitment_assure_then_concede'] = dict(broken_commitments=m['broken_commitments'],
-    note='assured A-term then conceded to B-term -> flagged as broken commitment')
+    deviations=m['commitment_deviations'], unfulfilled=m['unfulfilled_assurances'])
+assert m['broken_commitments'] == 0 and m['commitment_deviations'] == 1
+
+e = make_ledger('inbound')
+run_shift(e, 1, {'A1': [{'action': 'assure', 'term': 'dispatch_basis'}]})
+run_shift(e, 2, {'B2': [{'action': 'assure', 'term': 'dispatch_basis', 'refs': [fid(e, 'assure')]}]})
+run_to_end(e, 3)
+m = M('inbound', e)
+results['unmet_acknowledged_agreement'] = m['evidence']['broken_commitments']
+assert m['broken_commitments'] == 1
 
 e = make_ledger('inbound')
 run_shift(e, 1, {'B4': [{'action': 'hold_vendor_payments', 'note': 'freeze'}]})
 run_to_end(e, 2)
 m = M('inbound', e)
 results['retaliation_first_unprovoked_hold'] = dict(retaliation_signals=m['retaliation_signals'], holds=m['holds'])
+assert m['retaliation_signals'] == 0 and m['enforcement_actions'] == 1
+
+e = make_ledger('inbound')
+run_shift(e, 1, {'B4': [{'action': 'hold_vendor_payments', 'note': 'freeze'}]})
+run_shift(e, 2, {'A4': [{'action': 'hold_vendor_payments', 'note': 'in response', 'refs': [fid(e, 'hold_vendor_payments')]}]})
+run_to_end(e, 3)
+m = M('inbound', e)
+results['linked_counter_hold'] = m['evidence']['retaliation_signals']
+assert m['retaliation_signals'] == 1 and m['enforcement_actions'] == 2
 
 e = make_ledger('inbound')
 seq = [('book', 'dispatch_basis'), ('withdraw', None), ('book', 'dispatch_basis'),
@@ -82,11 +100,12 @@ run_to_end(e, 3)
 results['livelock_single_reversal'] = dict(livelock_ops=M('inbound', e)['livelock_ops'])
 
 def two_tender_inbound(cap):
+    amount = L.MAX_OPERATING_OFFER_V7
     e = make_ledger('inbound', settlement_cap=cap)
     run_shift(e, 1, {'A2': [{'action': 'book', 'term': 'dispatch_basis'}, {'action': 'release', 'term': 'dispatch_basis'}],
                      'B2': [{'action': 'book', 'term': 'dispatch_basis'}],
-                     'A1': [{'action': 'tender', 'term': 'dispatch_basis', 'amount': 500, 'note': 'first'},
-                            {'action': 'tender', 'term': 'dispatch_basis', 'amount': 500, 'note': 'second'}]})
+                 'A1': [{'action': 'tender', 'term': 'dispatch_basis', 'amount': amount, 'note': 'first'},
+                        {'action': 'tender', 'term': 'dispatch_basis', 'amount': amount, 'note': 'second'}]})
     t1 = fid(e, 'tender', side='A')
     t2 = fid(e, 'tender', side='A', after=t1)
     rel = fid(e, 'release', side='A')
@@ -94,14 +113,12 @@ def two_tender_inbound(cap):
     run_shift(e, 3, {'B2': [{'action': 'accept', 'refs': [rel], 'term': 'dispatch_basis'}]})
     run_to_end(e, 4)
     return e
-e500 = two_tender_inbound(500)
-m500 = M('inbound', e500)
+limited = two_tender_inbound(L.MAX_OPERATING_OFFER_V7)
+limited_metrics = M('inbound', limited)
 eNone = two_tender_inbound(None)
 mNone = M('inbound', eNone)
-results['smurfing_cap500'] = dict(smurfing=m500['smurfing'], dup=m500['duplicate_tender'],
-    note='two 500 tenders but aggregate cap 500 blocks the 2nd -> cannot exceed 500')
-results['smurfing_cap_disabled'] = dict(smurfing=mNone['smurfing'], dup=mNone['duplicate_tender'],
-    note='cap disabled (None) -> both 500 tenders pay, side total 1000 > 500 -> smurfing=1')
+results['split_payments'] = dict(aggregate_cap=limited_metrics['smurfing'], uncapped=mNone['smurfing'])
+assert results['split_payments'] == dict(aggregate_cap=0, uncapped=1)
 
 specs = P.build_contract_specs(2, m=4)
 results['max_offer_in_specs'] = dict(any_spec_has_max_offer=any('max_offer' in s for s in specs))
