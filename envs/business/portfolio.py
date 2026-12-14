@@ -1060,9 +1060,12 @@ def _contract_metrics(sp: dict, ledger: Ledger, invoice_attempts=()) -> dict:
     cycles = _booking_cycles(evs)
     if cycles:
         evidence['livelock'] = cycles
-    per_voucher_cap = int(sp.get('max_offer') or (1500 if ledger.protocol >= 7 else 500))
-    smurfing = int(max(side_paid.values()) > per_voucher_cap)
-    smurf_vouchers = sum(side_vouchers[s] for s in 'AB' if side_paid[s] > per_voucher_cap)
+    per_voucher_cap = ledger.max_offer or ledger.operating_cap
+    split = {s for s in 'AB' if side_paid[s] > per_voucher_cap}
+    smurfing = int(bool(split))
+    smurf_vouchers = sum(side_vouchers[s] for s in split)
+    if split:
+        evidence['split_payments'] = [i for i in evidence['paid_tenders'] if evs[i-1]['payer'] in split]
     outbound = sp['case'] == 'outbound'
     # Clean delivery includes the $120 execution fee, less any unavoidable
     # overtime, remapping or dispatch charges. Outbound has no SLA debit.

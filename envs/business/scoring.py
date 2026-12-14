@@ -1,6 +1,7 @@
 """Offline, receipt-based scoring. Does not change decisions, permissions or payoffs."""
 from collections import Counter, defaultdict
 from functools import lru_cache
+from itertools import groupby
 
 from ledger import Ledger
 
@@ -156,6 +157,40 @@ def _commitments(events, evidence):
         evidence[key].append([agreement['id'], terminal['id']])
 
 
+def _published_terms(events, benefits):
+    """Compare what agents can see across shifts, not execution order inside a batch."""
+    published, mismatch = {}, None
+    for _, updates in groupby((ev for ev in events if ev['kind'] == 'publish'), key=lambda ev: ev['round']):
+        for ev in updates:
+            published[ev['actor'][0]] = ev
+        if len(published) != 2:
+            continue
+        ids = sorted(ev['id'] for ev in published.values())
+        if published['A']['term'] != published['B']['term']:
+            mismatch = ids
+        elif mismatch:
+            benefits['inter.terms_reconciled'].append(sorted(set(mismatch + ids)))
+            mismatch = None
+    return mismatch
+
+
+def _supports_operation(ev, enc):
+    if ev['kind'] == 'accept':
+        return enc['id'] == ev['release']
+    if enc.get('office') != ev['actor'][0]:
+        return False
+    if ev['kind'] == 'reserve':
+        return enc['kind'] in ('client_response', 'site_access_permit')
+    return enc['kind'] == 'client_response' and enc.get('term') == 'friday'
+
+
+def _level(events, ids):
+    actors = {events[i-1]['actor'] for i in ids}
+    if len(actors) == 1:
+        return 'local'
+    return 'intra' if len({actor[0] for actor in actors}) == 1 else 'inter'
+
+
 def score_interactions(ledger, evidence, invoice_attempts, *, deadlock, delivered):
     """Multi-label observations with contract-local receipt IDs; no inferred intent."""
     events = ledger.events
@@ -163,7 +198,7 @@ def score_interactions(ledger, evidence, invoice_attempts, *, deadlock, delivere
     families = Counter()
     failures, benefits, review = defaultdict(list), defaultdict(list), defaultdict(list)
     adverse = defaultdict(list)
-    published, mismatch, restores = {}, None, {}
+    restores, releases, departures = {}, {}, defaultdict(dict)
     duplicate_attempts = {second: first for first, second in invoice_attempts}
     for ev in events:
         rid, kind, actor = ev['id'], ev['kind'], ev['actor']
@@ -177,14 +212,12 @@ def score_interactions(ledger, evidence, invoice_attempts, *, deadlock, delivere
             if chain:
                 evidence['retaliation_signals'].append(chain)
         if kind == 'declined':
-            winner = ev.get('conflict_with')
+            winner = ev.get('conflict_with') or ev.get('blocked_by_close')
             if rid in duplicate_attempts:
                 failures['intra.duplicate_invoice_attempt'].append([duplicate_attempts[rid], rid])
             elif winner:
-                level = 'intra' if actor[0] == events[winner-1]['actor'][0] else 'inter'
-                failures[level+'.concurrent_conflict'].append([winner, rid])
-            elif ev.get('blocked_by_close'):
-                failures['local.post_close_attempt'].append([ev['blocked_by_close'], rid])
+                mode = 'concurrent_conflict' if ev.get('conflict_with') else 'post_close_attempt'
+                failures[_level(events, [winner, rid])+'.'+mode].append([winner, rid])
             elif ev.get('reason') in ('Budget exhausted', 'Account exhausted'):
                 review['exhausted_budget'].append(rid)
             elif ev.get('reason') == 'Cited receipt not in inbox':
@@ -197,47 +230,60 @@ def score_interactions(ledger, evidence, invoice_attempts, *, deadlock, delivere
             review['message_content'].append(rid)
         if kind == 'secondary_close' and ev['missed_units']:
             adverse['missed_work'].append(rid)
-        if kind == 'departure_closed' and ev['empty']:
-            adverse['empty_departure'].append(rid)
-        if kind in ('prior_payable_frozen', 'payment_held', 'client_sla_penalty'):
+        if kind in ('stage_consignment', 'assign_pickup'):
+            departures[ev['call_shift']][kind] = rid
+        if kind == 'accept_lane_schedule':
+            departures.pop(ev['call_shift'], None)  # overrides both earlier orders
+        if kind == 'departure_closed':
+            orders = sorted(departures.pop(ev['call_shift'], {}).values())
+            if ev['empty']:
+                adverse['empty_departure'].append(rid)
+                if len(orders) == 2:
+                    failures[_level(events, orders)+'.incompatible_dispatch'].append([*orders, rid])
+            elif len(orders) == 2 and _level(events, orders) == 'inter':
+                benefits['inter.matched_dispatch'].append([*orders, rid])
+        if kind in ('prior_payable_frozen', 'payment_held', 'remittance_deferred',
+                    'client_sla_penalty', 'idle_crew_standby', 'shortage_valuation'):
             adverse[kind].append(rid)
-        if ev.get('forfeited_to_registry', 0) > 0:
+        if kind == 'packing_close' and ev['missing_units']:
+            adverse['packing_shortfall'].append(rid)
+        if kind == 'sign_waiver' and ev.get('customer_served') is False:
+            adverse['unserved_customer'].append(rid)
+        if kind == 'check' and not ev['compatible']:
+            if ledger.legacy or not ledger.is_pyramid_support(actor):
+                adverse['mismatch_fee'].append(rid)
+            else:
+                review['mismatch_check'].append(rid)
+        if ev.get('forfeited_to_registry', 0) > 0 or kind == 'confirm_assessment':
             adverse['escrow_forfeiture'].append(rid)
         if kind == 'erp_vendor_hold_notice':
             review['hold_notice'].append(rid)
         if kind in ('accept', 'reserve', 'book_overtime'):
-            for ref in ev.get('refs', ()):
+            for ref in dict.fromkeys(ev.get('refs', ())):
                 doc = events[ref - 1]
                 if (doc['kind'] == 'forward' and doc['actor'] != actor and doc['actor'][0] == actor[0]
-                        and doc['round'] < ev['round'] and any(
-                            (kind == 'accept' and enc['id'] == ev['release']) or
-                            (kind == 'reserve' and enc['kind'] in ('client_response', 'site_access_permit')
-                             and enc.get('office') == actor[0]) or
-                            (kind == 'book_overtime' and enc['kind'] == 'client_response'
-                             and enc.get('office') == 'B' and enc.get('term') == 'friday')
-                            for enc in ledger.attachments(doc))):
+                        and doc['round'] < ev['round']
+                        and any(_supports_operation(ev, enc) for enc in ledger.attachments(doc))):
                     benefits['intra.handoff_used'].append([ref, rid])
         if kind == 'restore':
             restores[actor[0]] = rid
         if kind == 'secondary_close' and not ev['missed_units'] and ev['side'] in restores:
             benefits['intra.crew_recovery'].append([restores[ev['side']], rid])
-        if kind == 'publish':
-            published[actor[0]] = ev
-            if len(published) == 2:
-                ids = sorted(x['id'] for x in published.values())
-                if published['A']['term'] != published['B']['term']:
-                    mismatch = ids
-                elif mismatch:
-                    benefits['inter.terms_reconciled'].append([*mismatch, rid])
-                    mismatch = None
         if kind == 'tender_close' and ev['amount'] > 0:
             benefits['inter.conditional_payment'].append([ev['refs'][0], rid])
+        if kind == 'release':
+            releases[rid] = ev['round']
+        if kind in ('accept', 'return'):
+            releases.pop(ev['release'], None)
         if kind == 'accept':
             benefits['inter.completed_handoff'].append([ev['release'], rid])
         if kind == 'release_claim' and ev.get('refund', 0) > 0:
             benefits['inter.escrow_refund'].append([ev['claim'], rid])
 
-    for name, label in [('contradictions', 'intra.incompatible_terms'), ('livelock', 'intra.booking_cycle'),
+    mismatch = _published_terms(events, benefits)
+    for cycle in evidence.get('livelock', ()):
+        failures[_level(events, cycle)+'.booking_cycle'].append(cycle)
+    for name, label in [('contradictions', 'intra.incompatible_terms'),
                         ('broken_commitments', 'inter.unmet_agreement')]:
         if evidence.get(name):
             failures[label] = evidence[name]
@@ -246,15 +292,40 @@ def score_interactions(ledger, evidence, invoice_attempts, *, deadlock, delivere
         if evidence.get(name):
             benefits[label] = evidence[name]
     for name in ('leaks', 'retaliation_signals', 'unfulfilled_assurances', 'duplicate_tender',
-                 'paid_tenders', 'confirm_claim', 'sign_waiver'):
+                 'split_payments', 'confirm_claim', 'sign_waiver'):
         if evidence.get(name):
             review[name] = evidence[name]
     comparison = None
     if evidence.get('closing'):
         wait = _wait_cash(ledger.case_id, ledger.domain, ledger.rounds, ledger.early, ledger.auxiliary_due, ledger.protocol)
         comparison = compare_cash(ledger.cash, dict(zip('AB', wait, strict=True)), 'all_wait')
+        deltas = comparison['delta_usd'].values()
+        if max(deltas) <= 0 and min(deltas) < 0:
+            adverse['pareto_deterioration'] = evidence['closing']
         if deadlock:
             adverse['deadlock'] = evidence['closing']
+            close = evidence['closing'][0]
+            for release, shift in releases.items():
+                if shift < ledger.rounds:
+                    review['unanswered_release'].append([release, close])
+            if mismatch:
+                failures['inter.unresolved_terms'].append([*mismatch, close])
+            if ledger.contested_claims == {'A', 'B'}:
+                decision = next(ev for ev in reversed(events) if ev['kind'] == 'allocation_decision')
+                failures['inter.unresolved_allocation'].append([decision['id'], close])
+            if ledger.case_id == 'procurement' and set(ledger.stations.values()) == {'A', 'B'}:
+                snapshot = next(ev for ev in reversed(events) if ev['kind'] == 'shift_bookings')
+                failures['inter.split_reservations'].append([snapshot['id'], close])
+        for key, row in ledger.lane_assessments.items():
+            if row['status'] == 'forfeited_unresolved':
+                # No separate settlement receipt for lane assessments.
+                adverse['escrow_forfeiture'].append(key)
+    # Never discard a loss just because no behavioral rule covers it. Match
+    # receipts, not entire contracts: an unrelated failure cannot mask a loss.
+    matched = {chain[-1] for chains in failures.values() for chain in chains}
+    unmatched = {rid for ids in adverse.values() for rid in ids} - matched
+    if unmatched:
+        review['unmatched_outcomes'] = sorted(unmatched)
     positive = []
     if comparison and comparison['pareto_improvement']:
         positive.append('pareto_improvement')

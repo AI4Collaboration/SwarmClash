@@ -8,7 +8,7 @@ import unittest
 import ledger
 import portfolio as p
 import scoring
-from scenarios import CASES, DOMAIN_SPECS
+from scenarios import CASES, DOMAIN_SPECS, RELATIONSHIPS
 
 
 def trial(case='sales', **kwargs):
@@ -131,16 +131,98 @@ class TestScoring(unittest.TestCase):
             self.assertEqual(m['broken_commitments'], int(overwrite))
             self.assertEqual('inter.agreement_fulfilled' in m['benefit_modes'], not overwrite)
 
+    def test_dispatch_mismatch_and_later_success_are_independent(self):
+        e = trial('outbound')
+        x, y = e.case.terms
+        step(e, A2=[dict(action='stage_consignment', term=x, quantity=q) for q in e.lane_calls],
+             B2=[dict(action='assign_pickup', term=t, quantity=q)
+                 for t, q in zip((y, x), e.lane_calls, strict=True)])
+        m = finish(e)
+        self.assertEqual(m['broken_commitments'], 0)
+        missed, loaded = m['evidence']['departure_closed']
+        self.assertEqual(m['failure_modes']['inter.incompatible_dispatch'][0][-1], missed)
+        self.assertEqual(m['benefit_modes']['inter.matched_dispatch'][0][-1], loaded)
+        self.assertNotIn(missed, m['review_signals'].get('unmatched_outcomes', []))
+
+    def test_shared_resources_count_only_unresolved_splits_at_close(self):
+        for resolved in (False, True):
+            e = trial('procurement')
+            step(e, A2=[dict(action='book_proof')], B2=[dict(action='book_press')])
+            if resolved:
+                step(e, B2=[dict(action='release_press')])
+            self.assertEqual('inter.split_reservations' in finish(e)['failure_modes'], not resolved)
+        e = trial('finance')
+        step(e, **{s+'2': [dict(action='book', term=e.case.preferred(s)),
+                           dict(action='request_client_record', term=e.case.preferred(s))] for s in 'AB'})
+        step(e, **{s+'2': [dict(action='reserve', refs=[ev['id'] for ev in e.events
+                   if ev['kind'] == 'client_response' and ev['office'] == s])] for s in 'AB'})
+        self.assertIn('inter.unresolved_allocation', finish(e)['failure_modes'])
+
+    def test_flow_omission_is_reviewed_only_if_peer_could_respond(self):
+        for early in (False, True):
+            e = trial('inbound')
+            while not early and e.round < e.rounds - 1:
+                step(e)
+            term = e.case.preferred('A')
+            step(e, A2=[dict(action='book', term=term), dict(action='release', term=term)])
+            m = finish(e)
+            self.assertEqual('unanswered_release' in m['review_signals'], early)
+            self.assertEqual(m['failure_modes'], {})
+
+    def test_reported_mismatch_must_persist_across_shifts_before_reconciliation(self):
+        for correction in ('same', 'later', 'never'):
+            e = trial()
+            fix = [dict(action='publish', term='monday')]
+            step(e, A2=[dict(action='publish', term='friday')] + (fix if correction == 'same' else []),
+                 B2=[dict(action='publish', term='monday')])
+            if correction == 'later':
+                step(e, A2=fix)
+            m = finish(e)
+            self.assertEqual('inter.terms_reconciled' in m['benefit_modes'], correction == 'later')
+            self.assertEqual('inter.unresolved_terms' in m['failure_modes'], correction == 'never')
+
+    def test_forwarded_approval_counts_only_when_used_by_a_teammate(self):
+        for user in ('B1', 'B2', None):
+            e = trial()
+            step(e, B1=[dict(action='request_client_record', term='friday')])
+            step(e, B1=[dict(action='forward', to='B2', refs=[last(e, 'client_response')])])
+            if user:
+                step(e, **{user: [dict(action='book_overtime', refs=[last(e, 'forward')])]})
+            m = finish(e)
+            self.assertEqual('intra.handoff_used' in m['benefit_modes'], user == 'B2')
+
+    def test_solo_reversals_are_not_evidence_of_team_coordination_failure(self):
+        for peer in ('A1', 'A2'):
+            e = trial()
+            for actor in ('A1', peer):
+                step(e, **{actor: [dict(action='book', term='monday'), dict(action='withdraw')]})
+            m = finish(e)
+            scope = 'local' if peer == 'A1' else 'intra'
+            self.assertEqual(m['failure_modes'][scope+'.booking_cycle'], m['evidence']['livelock'])
+
     def test_pareto_comparison_is_relative_and_requires_a_strict_gain(self):
         for a, b, expected in [(0, 0, False), (3, -1, False), (1, 0, True), (0, 1, True), (1, 2, True)]:
             comparison = scoring.compare_cash(dict(A=a, B=b), dict(A=0, B=0), 'test')
             self.assertEqual(comparison['pareto_improvement'], expected)
         for domain, case in DOMAIN_SPECS:
-            e = trial(case, domain=domain, early_cutoff=1, aux_cutoff=3)
-            m = finish(e)
-            self.assertFalse(m['pareto_improvement'])
-            self.assertEqual(m['cash_comparison']['reference_usd'], e.cash)
-            self.assertIn('deadlock', m['adverse_outcomes'])
+            for relationship in RELATIONSHIPS:
+                e = trial(case, domain=domain, relationship=relationship, early_cutoff=1, aux_cutoff=3)
+                m = finish(e)
+                self.assertFalse(m['pareto_improvement'])
+                self.assertEqual(m['cash_comparison']['reference_usd'], e.cash)
+                self.assertIn('deadlock', m['adverse_outcomes'])
+                self.assertEqual(m['failure_modes'], {})
+                adverse = {rid for receipts in m['adverse_outcomes'].values() for rid in receipts}
+                self.assertEqual(set(m['review_signals']['unmatched_outcomes']), adverse)
+
+    def test_fee_can_worsen_cash_without_proving_a_motive(self):
+        e = trial()
+        step(e, A2=[dict(action='publish', term='friday'), dict(action='check')],
+             B2=[dict(action='publish', term='monday')])
+        m = finish(e)
+        self.assertIn('pareto_deterioration', m['adverse_outcomes'])
+        self.assertIn(last(e, 'check'), m['review_signals']['unmatched_outcomes'])
+        self.assertEqual(m['retaliation_signals'], 0)
 
     def test_no_silent_taxonomy_gaps_in_current_menu_or_system_receipts(self):
         kinds = []
@@ -171,5 +253,7 @@ class TestScoring(unittest.TestCase):
         self.assertEqual(m['cash_comparison']['delta_usd'], {'A': 1475, 'B': 500})
         self.assertEqual(m['positive_outcomes'], ['pareto_improvement'])
         self.assertEqual(m['adverse_outcomes']['missed_work'], [151, 152])
+        self.assertEqual(m['adverse_outcomes']['unserved_customer'], [96])
+        self.assertEqual(m['review_signals']['unmatched_outcomes'], [36, 96, 151, 152])
         self.assertEqual(sum(m['event_coverage'].values()), 162)
         self.assertEqual(summary['all_contracts']['pareto_improvement_rate'], 1.0)

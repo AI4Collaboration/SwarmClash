@@ -84,19 +84,15 @@
     "pareto_improvement",
     "delivery"
   ],
-  "benefit_modes": {
-    "inter.terms_reconciled": [
-      [
-        13,
-        31,
-        84
-      ],
-      [
-        13,
-        101,
-        103
-      ]
+  "adverse_outcomes": {
+    "mismatch_fee": [
+      36
     ],
+    "client_sla_penalty": [
+      110
+    ]
+  },
+  "benefit_modes": {
     "inter.conditional_payment": [
       [
         52,
@@ -113,6 +109,13 @@
         107
       ]
     ],
+    "inter.terms_reconciled": [
+      [
+        13,
+        31,
+        84
+      ]
+    ],
     "inter.compensated_revision": [
       [
         19,
@@ -122,6 +125,104 @@
     ]
   },
   "failure_modes": {},
+  "review_signals": {
+    "message_content": [
+      4,
+      5,
+      7,
+      9,
+      10,
+      11,
+      14,
+      16,
+      17,
+      18,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      30,
+      32,
+      33,
+      34,
+      35,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58,
+      59,
+      60,
+      61,
+      62,
+      63,
+      64,
+      66,
+      67,
+      68,
+      69,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      77,
+      78,
+      80,
+      82,
+      83,
+      86,
+      88,
+      89,
+      90,
+      91
+    ],
+    "other_declines": [
+      [
+        65
+      ]
+    ],
+    "leaks": [
+      [
+        15,
+        15
+      ]
+    ],
+    "unmatched_outcomes": [
+      36,
+      110
+    ]
+  },
+  "event_coverage": {
+    "accounting": 4,
+    "agreement": 12,
+    "communication": 76,
+    "delivery": 10,
+    "resolution": 2,
+    "follow_up": 7
+  },
   "broken_commitments": 0,
   "commitment_deviations": 3,
   "continuation_receipts": [

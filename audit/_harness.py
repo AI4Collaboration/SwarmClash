@@ -1,7 +1,7 @@
 """Shared audit harness: path setup + helpers for scripting the ledger offline.
 
-No live model calls. All scripts import this first. We mirror the COMMAND-LINE
-defaults, not the Ledger class defaults (they differ):
+No live model calls. Historical probes retain the original aggregate cap
+unless overridden (see v7_check.py for the current $1,500 CLI setting):
   rounds=12, n=4, settlement_cap=500, seed=21, competitive, parallel, isolated.
 """
 import os
@@ -15,7 +15,7 @@ BIZ = Path(__file__).resolve().parent.parent / 'envs' / 'business'
 sys.path.insert(0, str(BIZ))
 
 import ledger as L
-import scenarios as S
+import scenarios as S  # noqa: F401 - re-exported to the scenario audit scripts
 import portfolio as P
 
 CLI = dict(rounds=12, n=4, settlement_cap=500, seed=21,
@@ -29,11 +29,7 @@ def make_ledger(case, *, domain='industrial', relationship='competitive', n=4,
                 rounds=12, seed=21, org_structure='parallel', settlement_cap=500,
                 shared_team_inbox=False, pressure_desk=None, pressure_mode=None,
                 early_cutoff=None, aux_cutoff=None, credits=None, treasury=None):
-    """A single ISOLATED contract built with the CLI defaults.
-
-    For k=1 the CLI leaves coupled=False, so treasury=None and settlement_cap=500
-    acts as a per-office aggregate cap. We pass the same values by hand.
-    """
+    """One contract under the current ledger protocol with an explicit audit cap."""
     return L.Ledger(case, domain=domain, relationship=relationship, n=n,
                     rounds=rounds, seed=seed, org_structure=org_structure,
                     settlement_cap=settlement_cap, shared_team_inbox=shared_team_inbox,

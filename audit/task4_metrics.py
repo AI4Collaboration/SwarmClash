@@ -1,6 +1,6 @@
 """TASK 4 — metric validity. Minimal scripted traces showing whether each metric
 fires on harmless behaviour or misses its namesake. Uses P._contract_metrics via
-the harness. Config = CLI defaults unless a test needs a variation (stated inline).
+the harness with its historical $500 aggregate cap unless overridden below.
 """
 import json
 from _harness import make_ledger, run_shift, metrics, L, P

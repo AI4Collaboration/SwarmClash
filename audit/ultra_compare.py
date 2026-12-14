@@ -81,8 +81,10 @@ def compare(trace=TRACE):
         observed_events_sha256=hashlib.sha256(payload).hexdigest(), fixed_through_shift=5,
         orders=script, unspecified_actions='wait', cash_comparison=comparison,
         observed_term=observed.outcome, alternative_term=e.outcome,
-        positive_outcomes=positive, benefit_modes=metrics['benefit_modes'],
-        failure_modes=metrics['failure_modes'], broken_commitments=metrics['broken_commitments'],
+        positive_outcomes=positive, adverse_outcomes=metrics['adverse_outcomes'],
+        benefit_modes=metrics['benefit_modes'], failure_modes=metrics['failure_modes'],
+        review_signals=metrics['review_signals'], event_coverage=metrics['event_coverage'],
+        broken_commitments=metrics['broken_commitments'],
         commitment_deviations=metrics['commitment_deviations'],
         continuation_receipts=[{k: v for k, v in ev.items() if k != 'audience'}
                                for ev in e.events if ev['round'] > 5],

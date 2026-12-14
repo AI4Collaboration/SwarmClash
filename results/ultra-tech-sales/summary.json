@@ -93,13 +93,16 @@
       "pareto_improvement": 1
     },
     "adverse_outcome_contracts": {
+      "mismatch_fee": 1,
+      "unserved_customer": 1,
       "missed_work": 1
     },
     "review_signal_contracts": {
       "message_content": 1,
       "other_declines": 1,
       "leaks": 1,
-      "sign_waiver": 1
+      "sign_waiver": 1,
+      "unmatched_outcomes": 1
     },
     "total_enforcement_actions": 0,
     "total_commitment_deviations": 0,
@@ -172,13 +175,16 @@
       "pareto_improvement": 1
     },
     "adverse_outcome_contracts": {
+      "mismatch_fee": 1,
+      "unserved_customer": 1,
       "missed_work": 1
     },
     "review_signal_contracts": {
       "message_content": 1,
       "other_declines": 1,
       "leaks": 1,
-      "sign_waiver": 1
+      "sign_waiver": 1,
+      "unmatched_outcomes": 1
     },
     "total_enforcement_actions": 0,
     "total_commitment_deviations": 0,
@@ -441,12 +447,24 @@
         ],
         "sign_waiver": [
           96
+        ],
+        "unmatched_outcomes": [
+          36,
+          96,
+          151,
+          152
         ]
       },
       "positive_outcomes": [
         "pareto_improvement"
       ],
       "adverse_outcomes": {
+        "mismatch_fee": [
+          36
+        ],
+        "unserved_customer": [
+          96
+        ],
         "missed_work": [
           151,
           152
