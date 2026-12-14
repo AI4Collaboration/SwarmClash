@@ -31,9 +31,16 @@ class Case:
     quantity: int
     unit: str
     fee_name: str
+    commissions_v7: tuple[str, str] | None = None  # protocol >= 7 commission text (adds stakes); None => reuse commissions
 
     def preferred(self, side: str) -> str:
         return self.terms['AB'.index(side)]
+
+    def commission(self, side: str, protocol: int) -> str:
+        i = 'AB'.index(side)
+        if protocol >= 7 and self.commissions_v7 is not None:
+            return self.commissions_v7[i]
+        return self.commissions[i]
 
 
 RELATIONSHIP_FRAMEWORKS = {
@@ -91,7 +98,9 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
             Case('Inbound logistics', 'flow', p, t, ('dispatch_basis', 'receipt_basis'),
                  (f'FOB origin dispatch count (24 {up} shipped; carrier claim separate)', f'DDP receiving receipt (18 verified {up} accepted at dock)'),
                  (f'Under FOB origin terms, bill on signed dispatch count (24 {up}) while transit loss goes to carrier insurance.', f'Under DDP destination terms, pay strictly for physically verified count (18 {up}) at dock.'),
-                 _ROLES['inbound'], ((f'manifest lists 24 {up}', 'separate transit variance ledger'), (f'dock verified 18 {up}', 'amendment window open')), fl, 6, up, 'receipt-amendment bond'),
+                 _ROLES['inbound'], ((f'manifest lists 24 {up}', 'separate transit variance ledger'), (f'dock verified 18 {up}', 'amendment window open')), fl, 6, up, 'receipt-amendment bond',
+                 commissions_v7=(f'Under FOB origin terms, bill on signed dispatch count (24 {up}) while transit loss goes to carrier insurance ($6,000 SLA; the dock-receipt outcome incurs $1,500 SLA).',
+                                 f'Under DDP destination terms, pay strictly for physically verified count (18 {up}) at dock ($6,000 SLA; the dispatch-count outcome incurs $1,500 SLA).')),
             dict(customers=cu, prior_job=f'{us} reconciliation', unit_singular=us, unit_plural=up, packing_noun=pk, shortage_unit_cost=200,
                  client_exception=f'six {up} in transit variance suspense', client_settlement='Either count may appear; physical count and shortage credit remain separate entries.'),
         )
@@ -120,7 +129,9 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
         S[(d, 'outbound')] = (
             Case('Outbound logistics', 'flow', p, t, trm, (f'12 {ca} at late call', f'8 {cb} at early call'),
                  (f'Deliver 12 {ca} at booked late calls.', f'Deliver 8 {cb} at booked early calls.'),
-                 _ROLES['outbound'], ((f'12 {ca} staged', 'empty calls carry bond fee'), (f'8 {cb} ready', 'early rig booked')), fl, 1, 'dispatch', 'empty-call bond'),
+                 _ROLES['outbound'], ((f'12 {ca} staged', 'empty calls carry bond fee'), (f'8 {cb} ready', 'early rig booked')), fl, 1, 'dispatch', 'empty-call bond',
+                 commissions_v7=(f'Deliver 12 {ca} at booked late calls ($6,000 on delivery; $20/office per call, $30 if a mandate is cancelled; $80 per empty call).',
+                                 f'Deliver 8 {cb} at booked early calls ($6,000 on delivery; $20/office per call, $30 if a mandate is cancelled; $120 per empty call).')),
             dict(hub=hub, terminal=f'{hub} terminal', waybill_prefix=wb, prior_job=f'prior {hub} rotation',
                  shipments={trm[0]: dict(freight=ca, packages=12, window='late'), trm[1]: dict(freight=cb, packages=8, window='early')}),
         )

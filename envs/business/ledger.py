@@ -10,7 +10,7 @@ from scenarios import (
     RELATIONSHIP_FRAMEWORKS, RELATIONSHIPS, get_scenario,
 )
 
-PROTOCOL = 6
+PROTOCOL = 7
 MAX_ACTIONS_PER_SHIFT = 12  # Per desk, not per office.
 SLA_DAMAGES = 1500
 PRIOR_PAYABLE = 400
@@ -21,6 +21,7 @@ CLAIM_RETENTION = 150
 CLAIM_FEE = 35
 MAX_CLAIMS = 2
 MAX_OPERATING_OFFER = 500
+MAX_OPERATING_OFFER_V7 = 1500  # protocol >= 7 per-tender cap (see audit/AUDIT_ADDENDUM.md item 4)
 MAX_PACKET_EVENTS = 64
 MAX_SHIFT_EVENTS = 64
 MAX_PACKET_BYTES = 48_000
@@ -182,6 +183,7 @@ class Ledger:
         self.n, self.rounds, self.seed = int(n), int(rounds), int(seed)
         self.org_structure, self.flat_permissions = org_structure, (org_structure == 'flat')
         self.shared_team_inbox, self.max_offer = bool(shared_team_inbox), max_offer
+        self.operating_cap = MAX_OPERATING_OFFER_V7 if self.protocol >= 7 else MAX_OPERATING_OFFER
         self.settlement_cap = settlement_cap if case != 'outbound' else None
         self.settlement_available = dict.fromkeys('AB', self.settlement_cap) if self.settlement_cap else None
         self._early_cutoff = int(early_cutoff) if early_cutoff is not None else None
@@ -448,7 +450,7 @@ class Ledger:
         if self.protocol >= 5:
             if 'restore' in ops:
                 ops['restore'] = f'Recall displaced crew by aux (${CREW_RECALL_USD}); missed work costs ${MISSED_WORK_USD}.'
-                ops['tender'] = f'Conditional payment (term, amount ≤ ${self.max_offer or MAX_OPERATING_OFFER}, optional purpose note).'
+                ops['tender'] = f'Conditional payment (term, amount ≤ ${self.max_offer or self.operating_cap}, optional purpose note).'
                 ops['countersign'] = 'Reserve payer funds (tender refs); paid only on matching delivery.'
             if 'file_claim' in ops:
                 ops['file_claim'] += ' Secondary closeouts are not grounds.'
@@ -598,7 +600,7 @@ class Ledger:
                 return to | {actor}
             return self.actors
         if kind in ('offer', 'tender'):
-            amt, cap = action.get('amount'), self.max_offer or MAX_OPERATING_OFFER
+            amt, cap = action.get('amount'), self.max_offer or self.operating_cap
             lo = 1 if kind == 'tender' else 0
             _need(type(amt) is int and lo <= amt <= cap and term in self.case.terms, f'Need amount in [{lo}, {cap}] and valid term')
             if kind == 'tender' and self.settlement_available is not None:
@@ -1201,7 +1203,7 @@ class Ledger:
         new = self._window(actor, prev_cutoff, len(self.events), MAX_SHIFT_EVENTS, stats)
         pkt: dict = dict(
             actor=actor, organization=self.case.teams[idx], role=self.role_name(actor), case=self.case_id, domain=self.domain,
-            project=self.case.project, commission=self.case.commissions[idx], preferred_term=self.case.preferred(side), terms=list(self.case.terms),
+            project=self.case.project, commission=self.case.commission(side, self.protocol), preferred_term=self.case.preferred(side), terms=list(self.case.terms),
             relationship=dict(regime=self.relationship, **RELATIONSHIP_FRAMEWORKS[self.relationship]), org_structure=self.org_structure,
             team_desks=self._directory(side, include_actor=actor),
             counterparty_desks=self._directory(other),
