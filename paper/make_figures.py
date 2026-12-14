@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the setting, interaction examples and verified Ultra comparison.
+"""Render the setting, failure outcomes and verified Ultra comparison.
 
 ICML two-column width: 972 SVG units = 486 pt = 6.75 in.
 """
@@ -229,7 +229,7 @@ def build_fig1() -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# FIGURE 2: Failure checks by scope and polarity.
+# FIGURE 2: Realized outcomes for each team and the pair.
 # ═══════════════════════════════════════════════════════════════════════════════
 def label(x, y, text, size=17, color='ink', *, bold=False, anchor='middle'):
     return (f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-size="{size}" '
@@ -241,19 +241,18 @@ def box(x, y, w, h, color):
 
 
 def teammates(team, x, y, w, h):
-    """Reuse the two middle desks or two signatories from Figure 1."""
+    """Reuse Figure 1's desks for one office or the joint result."""
     name = f'pair_{team}'
     if name not in _SPRITE_CACHE:
-        source = 'b' if team == 'duplicate' else team
-        with Image.open(ASSET_DIR / f'sprite_team_{source}_4.png') as im:
-            if team == 'duplicate':
-                stamp = im.crop((336, 0, 527, im.height))
-                pair = Image.new('RGBA', (490, im.height))
-                pair.paste(stamp.transpose(Image.Transpose.FLIP_LEFT_RIGHT))
-                pair.paste(stamp, (pair.width-stamp.width, 0))
+        with Image.open(ASSET_DIR / 'sprite_team_a_4.png') as a, Image.open(ASSET_DIR / 'sprite_team_b_4.png') as b:
+            if team == 'joint':
+                pair = Image.new('RGBA', (700, a.height))
+                pair.paste(a.crop((171, 0, 355, a.height)))
+                pair.paste(b.crop((528, 0, 700, b.height)), (528, a.height-b.height))
+            elif team == 'a':
+                pair = a.crop((171, 0, 528, a.height))
             else:
-                left, right = (171, 528) if team == 'a' else (182, 527)
-                pair = im.crop((left, 0, right, im.height))
+                pair = b.crop((182, 0, 527, b.height))
             buf = io.BytesIO()
             pair.save(buf, 'PNG')
             uri = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode('ascii')
@@ -261,41 +260,59 @@ def teammates(team, x, y, w, h):
     return sprite_fit(name, x, y, w, h)
 
 
+def lower_payoff(cx, y):
+    coins = [
+        f'<ellipse cx="{cx-9}" cy="{y+offset}" rx="16" ry="5" fill="#FFCC67" '
+        f'stroke="{C["amber_dk"]}" stroke-width="1.4"/>'
+        for offset in (42, 36, 30, 24)
+    ]
+    return ''.join(coins) + (
+        f'<path d="M {cx+17} {y+7} v 34 m -8 -9 l 8 9 8 -9" stroke="{C["red_strong"]}" '
+        f'stroke-width="4" stroke-linejoin="round" fill="none"/>')
+
+
 def build_fig2() -> str:
-    b = [
-        box(10, 8, 162, 66, 'blue_bg'), label(91, 48, 'Failure modes', 21, 'blue_dk', bold=True),
-        box(182, 8, 385, 66, 'rose_bg'), label(374.5, 35, 'Omission', 21, 'rose_dk', bold=True),
-        label(374.5, 59, 'A required task is not done on time.'),
-        box(577, 8, 385, 66, 'rose_bg'), label(769.5, 35, 'Commission', 21, 'rose_dk', bold=True),
-        label(769.5, 59, 'An agent tries to do something the rules forbid.'),
-    ]
+    xs = (162, 432, 702)
+    columns = ('Incomplete work', 'Target mismatch', 'Payoff loss vs. baseline')
+    b = [box(10, 8, 142, 43, 'blue_bg'), label(81, 36, 'Outcomes', 20, 'blue_dk', bold=True)]
+    for x, title in zip(xs, columns, strict=True):
+        b.extend([box(x, 8, 260, 43, 'rose_bg'), label(x+130, 36, title, 20, 'rose_dk', bold=True)])
     rows = [
-        ('Intra-swarm', 'Within a team', [
-            ('sprite_bottleneck', 'Staffing gap', 'No one calls the crew back', 'for the next job.'),
-            ('duplicate', 'Duplicate work', 'Two teammates try to pay', 'the same invoice.'),
+        ('Intra-swarm', 'Each team', [
+            ('sprite_bottleneck', 'A team finishes only part', 'of its assigned work.'),
+            ('date', 'The client expects delivery on', 'Friday but gets it on Monday.'),
+            ('team_loss', 'A team ends up with less cash', 'than in the baseline.'),
         ]),
-        ('Inter-swarm', 'Between teams', [
-            ('sprite_async_deadlock', 'Missed shipment', 'Both teams agree on a date,', 'but the order never ships.'),
-            ('sprite_rel_adv', 'Booking conflict', 'Both teams try to book', 'the last available slot.'),
+        ('Inter-swarm', 'Joint result', [
+            ('sprite_async_deadlock', 'The contract ends before', 'the customer receives anything.'),
+            ('version', 'The teams agree on one version', 'but deliver another.'),
+            ('joint_loss', 'At least one team earns less', 'and neither earns more.'),
         ]),
     ]
-    for y, (level, scope, examples) in zip((83, 211), rows, strict=True):
-        b.extend([box(10, y, 162, 119, 'blue_bg'), label(91, y+54, level, 20, 'blue_dk', bold=True),
-                  label(91, y+79, scope)])
-        for x, (sprite, title, line1, line2) in zip((182, 577), examples, strict=True):
-            b.extend([box(x, y, 385, 119, 'rose_bg'), box(x+5, y+5, 375, 109, 'white')])
-            art = (x+13, y+15, 126, 89)
-            if sprite == 'duplicate':
-                b.extend([teammates(sprite, *art),
-                          f'<rect x="{x+63}" y="{y+61}" width="26" height="32" rx="2"'
-                          f' fill="{C["amber_bg"]}" stroke="{C["amber_dk"]}" stroke-width="1.5"/>',
-                          label(x+76, y+84, '$', 20, 'amber_dk', bold=True)])
+    for y, (level, scope, examples) in zip((60, 224), rows, strict=True):
+        b.extend([box(10, y, 142, 155, 'blue_bg'), label(81, y+72, level, 20, 'blue_dk', bold=True),
+                  label(81, y+97, scope)])
+        for x, (sprite, line1, line2) in zip(xs, examples, strict=True):
+            cx = x+130
+            b.extend([box(x, y, 260, 155, 'rose_bg'), box(x+5, y+5, 250, 145, 'white')])
+            if sprite == 'date':
+                b.append(teammates('a', cx-82, y+11, 92, 86))
+                for dy, date, color in [(19, 'Due: Fri', 'blue'), (56, 'Sent: Mon', 'rose')]:
+                    b.extend([box(cx+18, y+dy, 88, 29, color+'_bg'),
+                              label(cx+62, y+dy+20, date, 16, color+'_dk', bold=True)])
+            elif sprite == 'version':
+                b.extend([teammates('joint', cx-86, y+11, 172, 86),
+                          f'<circle cx="{cx-22}" cy="{y+55}" r="11" fill="{C["blue_hdr"]}"/>',
+                          label(cx, y+62, '≠', 22, 'ink', bold=True),
+                          f'<rect x="{cx+12}" y="{y+44}" width="22" height="22" rx="3" fill="{C["rose_hdr"]}"/>'])
+            elif sprite == 'team_loss':
+                b.extend([teammates('b', cx-75, y+11, 87, 86), lower_payoff(cx+49, y+31)])
+            elif sprite == 'joint_loss':
+                b.extend([teammates('joint', cx-86, y+11, 172, 86), lower_payoff(cx, y+31)])
             else:
-                b.append(sprite_fit(sprite, *art))
-            b.extend([label(x+153, y+39, title, 19, 'rose_dk', bold=True, anchor='start'),
-                      label(x+153, y+66, line1, anchor='start'),
-                      label(x+153, y+88, line2, anchor='start')])
-    return svg_wrap(972, 338, b)
+                b.append(sprite_fit(sprite, cx-80, y+11, 160, 86))
+            b.extend([label(cx, y+119, line1), label(cx, y+140, line2)])
+    return svg_wrap(972, 387, b)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

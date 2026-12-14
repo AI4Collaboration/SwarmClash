@@ -17,9 +17,11 @@ def labels(svg):
 def main():
     concepts = labels(figures.build_fig2())
     assert '%' not in concepts and not any(c.isdigit() for c in concepts)
-    for phrase in ('Intra-swarm', 'Inter-swarm', 'Failure modes', 'Omission', 'Commission'):
+    for phrase in ('Intra-swarm', 'Inter-swarm', 'Outcomes', 'Incomplete work',
+                   'Target mismatch', 'Payoff loss'):
         assert phrase in concepts, phrase
-    for phrase in ('Benefit', 'Pareto', 'Coordination', 'Outcomes'):
+    for phrase in ('Benefit', 'Pareto improvement', 'Omission', 'Commission',
+                   'Handoff', 'Resource contention', 'Incompatible decisions'):
         assert phrase.lower() not in concepts.lower(), phrase
 
     evidence = figures.ultra_evidence()
@@ -32,13 +34,21 @@ def main():
     assert observed['cards'][-1]['title'] == 'Waiver'
     assert evidence['cash_comparison']['baseline'] == 'observed_ultra_waiver'
     assert evidence['cash_comparison']['pareto_improvement']
+    run, = json.loads((RESULT / 'summary.json').read_text())['contracts']
+    assert run['failure_profile'] == 'inter.shortfall+intra.shortfall'
+    assert run['output_status']['joint']['payoff'] == 'pareto_improvement'
+    reverse = alternative['observed_vs_scripted']
+    assert reverse['output_status']['joint']['payoff'] == 'pareto_deterioration'
+    assert reverse['output_status']['joint']['completion'] == run['output_status']['joint']['completion']
+    assert 'inter.loss' in reverse['failure_classes']
+    assert alternative['output_status']['joint']['completion'] == 'complete'
     case = labels(figures.build_fig3(evidence))
     for phrase in ('Observed', 'No delivery', 'Scripted', 'Friday delivery', 'Pareto improvement'):
         assert phrase in case, phrase
     assert 'deadlock' not in case.lower()
     for amount in evidence['cash_comparison']['delta_usd'].values():
         assert f'+${amount:,}' in case
-    print('Figure 2: scope × omission/commission. Figure 3: verified waiver and scripted Pareto improvement.')
+    print('Figure 2: completion, conformance and payoff. Figure 3: verified waiver and scripted Pareto improvement.')
 
 
 if __name__ == '__main__':
