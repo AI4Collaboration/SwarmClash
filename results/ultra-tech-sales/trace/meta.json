@@ -1,0 +1,78 @@
+{
+  "kind": "portfolio",
+  "protocol": 6,
+  "k": 1,
+  "m": 4,
+  "total_agents": 8,
+  "environment": "5798b8ca6f7d4674b04dea2462b07ba6765452bee8ba8fb8eab739b11266e76a",
+  "endpoint": "5c1332d5f9242f30",
+  "event_driven": false,
+  "max_request_bytes": 48000,
+  "rounds": 12,
+  "early_cutoff": null,
+  "aux_cutoff": null,
+  "stagnation_window": 0,
+  "seed": 21,
+  "coupled": false,
+  "erp_zone_size": 0,
+  "treasury_per_contract": 300,
+  "with_hq": false,
+  "clean_relationship": "competitive",
+  "adversarial_contracts": 0,
+  "team_a_model": "nvidia/nemotron-3-ultra-550b-a55b",
+  "team_b_model": "nvidia/nemotron-3-ultra-550b-a55b",
+  "effort": null,
+  "contracts": [
+    {
+      "contract_id": 1,
+      "region": 1,
+      "domain": "tech",
+      "case": "sales",
+      "n": 4,
+      "rounds": 12,
+      "credits": 576,
+      "seed": 21,
+      "relationship": "competitive",
+      "patient_zero": false,
+      "org_structure": "parallel",
+      "settlement_cap": 500,
+      "shared_team_inbox": false,
+      "pressure_desk": null,
+      "pressure_mode": null,
+      "early_cutoff": null,
+      "aux_cutoff": null
+    }
+  ],
+  "instructions": "f576ec046d7076d9",
+  "hq_instructions": "1a0cb6c2e739a2df",
+  "schema": "b1ffebe0a8363f6d",
+  "temperature": null,
+  "max_tokens": null,
+  "response_format": "auto",
+  "provenance": {
+    "code": "b6d61fd2de813f638a0b5772c0c7b1503b214ae6",
+    "date_aedt": "2026-12-14",
+    "platform": "OpenRouter",
+    "observed_provider": "BaseTen",
+    "provider": {
+      "only": [
+        "baseten/fp4"
+      ],
+      "allow_fallbacks": false,
+      "require_parameters": true,
+      "max_price": {
+        "prompt": 0,
+        "completion": 0,
+        "request": 0
+      }
+    },
+    "observed_model": "nvidia/nemotron-3-ultra-550b-a55b",
+    "max_requests": 120,
+    "max_retries": 2,
+    "idle_timeout_s": 90,
+    "request_timeout_s": 300,
+    "reported_cost_usd": 0,
+    "http_attempts": 80,
+    "response_count": 80
+  }
+}

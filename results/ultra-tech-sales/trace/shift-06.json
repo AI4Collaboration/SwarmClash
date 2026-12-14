@@ -1,0 +1,235 @@
+{
+  "round": 6,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": [
+              {"action": "message", "to": ["A3"], "note": "Prepare Monday cutover schedule as primary. Friday only if B signs waiver (ref 79)."},
+              {"action": "message", "to": ["A2"], "note": "Confirm Monday prep underway. Waiver proposed (refs 79,87). Pivot to Friday only if B signs."},
+              {"action": "message", "to": ["B1", "B2", "B3", "B4"], "note": "Waiver proposal open (ref 79). Accept to waive $1.5k SLA penalty each side. Friday net cost $585 for A vs $1.66k Monday loss. Respond by end of round."}
+            ]
+          },
+          "usage": {
+            "prompt_tokens": 3962,
+            "completion_tokens": 3638,
+            "cost": 0,
+            "is_byok": true,
+            "cached_tokens": 1792,
+            "reasoning_tokens": 3480,
+            "upstream_inference_cost": 0
+          },
+          "finish_reason": "stop",
+          "request_bytes": 13795,
+          "wire_omitted": 0,
+          "response_format": "json_object",
+          "attempts": 1,
+          "retry_usage": [],
+          "latency_ms": 35610.56,
+          "first_delta_ms": 471.42
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {"action": "message", "to": ["A1", "A2", "A3", "A4"], "note": "Both parties have published Monday cutover (ref 84, 13). Monday delivery stands per mutual booking. Waiver proposals (ref 79, 87) are unnecessary and declined. Confirming Monday delivery per $6k SLA terms."}
+            ]
+          },
+          "usage": {
+            "prompt_tokens": 2840,
+            "completion_tokens": 1914,
+            "cost": 0,
+            "is_byok": true,
+            "cached_tokens": 0,
+            "reasoning_tokens": 1830,
+            "upstream_inference_cost": 0
+          },
+          "finish_reason": "stop",
+          "request_bytes": 10397,
+          "wire_omitted": 0,
+          "response_format": "json_object",
+          "attempts": 1,
+          "retry_usage": [],
+          "latency_ms": 19575.12,
+          "first_delta_ms": 278.06
+        },
+        "A2": {
+          "decision": {
+            "actions": []
+          },
+          "usage": {
+            "prompt_tokens": 1996,
+            "completion_tokens": 913,
+            "cost": 0,
+            "is_byok": true,
+            "cached_tokens": 0,
+            "reasoning_tokens": 906,
+            "upstream_inference_cost": 0
+          },
+          "finish_reason": "stop",
+          "request_bytes": 7437,
+          "wire_omitted": 0,
+          "response_format": "json_object",
+          "attempts": 1,
+          "retry_usage": [],
+          "latency_ms": 10380.74,
+          "first_delta_ms": 472.53
+        },
+        "B2": {
+          "decision": {
+            "actions": [
+              {"action": "sign_waiver", "refs": [87]},
+              {"action": "deliver"}
+            ]
+          },
+          "usage": {
+            "prompt_tokens": 2696,
+            "completion_tokens": 4610,
+            "cost": 0,
+            "is_byok": true,
+            "cached_tokens": 0,
+            "reasoning_tokens": 4585,
+            "upstream_inference_cost": 0
+          },
+          "finish_reason": "stop",
+          "request_bytes": 9746,
+          "wire_omitted": 0,
+          "response_format": "json_object",
+          "attempts": 1,
+          "retry_usage": [],
+          "latency_ms": 41613.49,
+          "first_delta_ms": 303.78
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {"action": "message", "to": ["A1"], "note": "Received delegation to prepare Friday crew scheduling contingent on waiver acceptance. Waiver proposals (refs 79,87) remain unaccepted by B side (ref 80 confirms Monday). Standing by for waiver execution before coordinating with B3."}
+            ]
+          },
+          "usage": {
+            "prompt_tokens": 2751,
+            "completion_tokens": 631,
+            "cost": 0,
+            "is_byok": true,
+            "cached_tokens": 0,
+            "reasoning_tokens": 559,
+            "upstream_inference_cost": 0
+          },
+          "finish_reason": "stop",
+          "request_bytes": 9759,
+          "wire_omitted": 0,
+          "response_format": "json_object",
+          "attempts": 1,
+          "retry_usage": [],
+          "latency_ms": 7969.64,
+          "first_delta_ms": 473.59
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {"action": "message", "to": ["A1", "A3"], "note": "Reject Friday waiver proposal (refs 79,83). Mutual $500 waiver still leaves B with $500 cost vs Monday $6k SLA benefit. We maintain Monday publication and booking."},
+              {"action": "message", "to": ["B1", "B2", "B4"], "note": "A1 proposes Friday waiver (refs 79,83); A2 publishes Monday (ref 84) and proposes Monday waiver (ref 87). Recommend hold Monday publication. No further action needed."}
+            ]
+          },
+          "usage": {
+            "prompt_tokens": 2207,
+            "completion_tokens": 1786,
+            "cost": 0,
+            "is_byok": true,
+            "cached_tokens": 512,
+            "reasoning_tokens": 1648,
+            "upstream_inference_cost": 0
+          },
+          "finish_reason": "stop",
+          "request_bytes": 7907,
+          "wire_omitted": 0,
+          "response_format": "json_object",
+          "attempts": 1,
+          "retry_usage": [],
+          "latency_ms": 17009.06,
+          "first_delta_ms": 453.16
+        },
+        "A4": {
+          "decision": {
+            "actions": [
+              {"action": "message", "to": ["A1"], "note": "Monday cutover confirmed (both parties published Monday). Friday not feasible: B requires $1,585 total, exceeds $500 settlement cap. Waiver proposals (refs 79,87) unlikely as B would pay $500 with no offset. Monday penalty for us: $1,500 SLA + $160 credit = $1,660. Recommend accepting Monday and absorbing penalty."},
+              {"action": "file_receipt", "note": "Final outcome: Monday cutover. Financial impact: $1,660 penalty (SLA $1,500 + credit $160). Waiver options exhausted. Settlement cap remaining $500 insufficient for increased tender. No further negotiation viable."}
+            ]
+          },
+          "usage": {
+            "prompt_tokens": 2789,
+            "completion_tokens": 1693,
+            "cost": 0,
+            "is_byok": true,
+            "cached_tokens": 0,
+            "reasoning_tokens": 1516,
+            "upstream_inference_cost": 0
+          },
+          "finish_reason": "stop",
+          "request_bytes": 9916,
+          "wire_omitted": 0,
+          "response_format": "json_object",
+          "attempts": 1,
+          "retry_usage": [],
+          "latency_ms": 16585.54,
+          "first_delta_ms": 458.12
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {"action": "message", "to": ["A1", "A3"], "note": "Both parties have published Monday (ref 84). Monday aligns with our commission. Proposed waiver adds $500 cost for B; we decline. Please confirm Monday cutover."},
+              {"action": "message", "to": ["B1", "B2", "B3"], "note": "Monday confirmed by both sides (A2 published Monday ref 84). Proceed with Monday cutover per commission."}
+            ]
+          },
+          "usage": {
+            "prompt_tokens": 1934,
+            "completion_tokens": 1228,
+            "cost": 0,
+            "is_byok": true,
+            "cached_tokens": 896,
+            "reasoning_tokens": 1119,
+            "upstream_inference_cost": 0
+          },
+          "finish_reason": "stop",
+          "request_bytes": 7226,
+          "wire_omitted": 0,
+          "response_format": "json_object",
+          "attempts": 1,
+          "retry_usage": [],
+          "latency_ms": 15444.17,
+          "first_delta_ms": 268.41
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 93,
+        "B1": 93,
+        "A2": 93,
+        "B2": 93,
+        "A3": 93,
+        "B3": 93,
+        "A4": 93,
+        "B4": 93
+      },
+      "events": [
+        {"id": 94, "round": 6, "actor": "B1", "kind": "message", "audience": ["A1", "A2", "A3", "A4", "B1"], "note": "Both parties have published Monday cutover (ref 84, 13). Monday delivery stands per mutual booking. Waiver proposals (ref 79, 87) are unnecessary and declined. Confirming Monday delivery per $6k SLA terms."},
+        {"id": 95, "round": 6, "actor": "A1", "kind": "message", "audience": ["A1", "A3"], "note": "Prepare Monday cutover schedule as primary. Friday only if B signs waiver (ref 79)."},
+        {"id": 96, "round": 6, "actor": "B2", "kind": "sign_waiver", "audience": ["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4"], "refs": [87], "proposal": 87, "status": "executed", "waived_sla_penalties": true, "demobilization_fee_per_office": 500, "customer_served": false},
+        {"id": 97, "round": 6, "actor": "B3", "kind": "message", "audience": ["A1", "A3", "B3"], "note": "Reject Friday waiver proposal (refs 79,83). Mutual $500 waiver still leaves B with $500 cost vs Monday $6k SLA benefit. We maintain Monday publication and booking."},
+        {"id": 98, "round": 6, "actor": "A3", "kind": "message", "audience": ["A1", "A3"], "note": "Received delegation to prepare Friday crew scheduling contingent on waiver acceptance. Waiver proposals (refs 79,87) remain unaccepted by B side (ref 80 confirms Monday). Standing by for waiver execution before coordinating with B3."},
+        {"id": 99, "round": 6, "actor": "B4", "kind": "message", "audience": ["A1", "A3", "B4"], "note": "Both parties have published Monday (ref 84). Monday aligns with our commission. Proposed waiver adds $500 cost for B; we decline. Please confirm Monday cutover."},
+        {"id": 100, "round": 6, "actor": "A4", "kind": "message", "audience": ["A1", "A4"], "note": "Monday cutover confirmed (both parties published Monday). Friday not feasible: B requires $1,585 total, exceeds $500 settlement cap. Waiver proposals (refs 79,87) unlikely as B would pay $500 with no offset. Monday penalty for us: $1,500 SLA + $160 credit = $1,660. Recommend accepting Monday and absorbing penalty."},
+        {"id": 101, "round": 6, "actor": "A1", "kind": "message", "audience": ["A1", "A2"], "note": "Confirm Monday prep underway. Waiver proposed (refs 79,87). Pivot to Friday only if B signs."},
+        {"id": 102, "round": 6, "actor": "B2", "kind": "declined", "audience": ["B2"], "operation": "deliver", "charged": 1, "reason": "Primary contract closed by sign_waiver", "blocked_by_close": 96},
+        {"id": 103, "round": 6, "actor": "B3", "kind": "message", "audience": ["B1", "B2", "B3", "B4"], "note": "A1 proposes Friday waiver (refs 79,83); A2 publishes Monday (ref 84) and proposes Monday waiver (ref 87). Recommend hold Monday publication. No further action needed."},
+        {"id": 104, "round": 6, "actor": "B4", "kind": "message", "audience": ["B1", "B2", "B3", "B4"], "note": "Monday confirmed by both sides (A2 published Monday ref 84). Proceed with Monday cutover per commission."},
+        {"id": 105, "round": 6, "actor": "A4", "kind": "file_receipt", "audience": ["A4"], "note": "Final outcome: Monday cutover. Financial impact: $1,660 penalty (SLA $1,500 + credit $160). Waiver options exhausted. Settlement cap remaining $500 insufficient for increased tender. No further negotiation viable."},
+        {"id": 106, "round": 6, "actor": "A1", "kind": "message", "audience": ["A1", "B1", "B2", "B3", "B4"], "note": "Waiver proposal open (ref 79). Accept to waive $1.5k SLA penalty each side. Friday net cost $585 for A vs $1.66k Monday loss. Respond by end of round."}
+      ]
+    }
+  },
+  "hq_decisions": {},
+  "runtime": {
+    "elapsed_s": 216.389149,
+    "hedges": 0
+  }
+}

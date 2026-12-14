@@ -1,0 +1,13 @@
+shift,decisions,attempts,waits,actions,declined,messages,published_a,published_b,outcome,cash_a_usd,cash_b_usd,prompt_tokens,completion_tokens,reasoning_in_completion,cached_in_prompt,seconds,reported_cost_usd
+1,8,8,0,24,0,16,,monday,open,0,0,7250,9309,8646,0,24.365,0
+2,8,8,1,17,0,13,friday,monday,open,-25,0,9394,7428,6770,0,15.245,0
+3,8,8,0,18,0,16,friday,monday,open,-25,0,11660,14803,13793,0,54.865,0
+4,8,8,0,17,1,15,friday,monday,open,-25,0,14716,15782,14693,0,31.872,0
+5,8,8,4,13,0,6,monday,monday,open,-25,0,18033,16984,16208,0,48.425,0
+6,8,8,1,13,1,10,monday,monday,no_fault_waiver,-525,-500,21175,16413,15643,3200,41.618,0
+7,8,8,0,18,0,12,monday,monday,no_fault_waiver,-525,-500,23059,15494,14426,0,34.08,0
+8,8,8,2,16,0,10,monday,monday,no_fault_waiver,-525,-500,26496,10213,9299,384,21.009,0
+9,8,8,3,10,0,6,monday,monday,no_fault_waiver,-705,-680,29117,10804,10273,2560,26.465,0
+10,8,8,4,7,1,4,monday,monday,no_fault_waiver,-205,-1180,31647,9969,9586,7168,23.43,0
+11,0,0,0,0,0,0,monday,monday,no_fault_waiver,-205,-1180,0,0,0,0,0.001,0
+12,0,0,0,0,0,0,monday,monday,no_fault_waiver,-205,-1180,0,0,0,0,0.0,0
