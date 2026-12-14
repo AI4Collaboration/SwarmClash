@@ -239,8 +239,6 @@ class TestProtocol(unittest.TestCase):
         self.assertEqual([winner(s) for s in (21, 22, 21)], ['A', 'B', 'A'])
 
     def test_tender_cannot_pay_twice_after_delivery(self):
-        # Asserts the old 500 settlement cap (400 remaining after a 100 tender); pin
-        # protocol 6 and cap 500 since protocol 7 raised the default cap to 1500.
         specs = p.build_contract_specs(1, case_override='sales', settlement_cap=500)
         pf = p.PortfolioLedger(specs, coupled=False, protocol=6)
         shift(pf, {(1, 'A1'): [dict(action='tender', term='monday', amount=100)],
@@ -255,8 +253,6 @@ class TestProtocol(unittest.TestCase):
         self.assertEqual(e.settlement_available['A'], 400)
 
     def test_coupled_reservation_refund_and_local_cap(self):
-        # Asserts the old 500 per-office settlement cap; pin protocol 6 and cap 500
-        # (protocol 7 raised the default cap to 1500).
         pf = p.PortfolioLedger(p.build_contract_specs(2, rounds=4, settlement_cap=500), treasury_per_contract=300, protocol=6)
         offers = {(cid, 'A1'): [dict(action='tender', term=e.case.terms[0], amount=500)]
                   for cid, e in pf.contracts.items()}
@@ -493,14 +489,12 @@ class TestRunControls(unittest.TestCase):
 class TestProtocol7(unittest.TestCase):
     """Protocol 7: larger conditional payments, stated inbound/outbound stakes, dwl_term."""
 
-    # CHANGE 1 -----------------------------------------------------------------
     def test_tender_and_settlement_caps_raise_to_1500(self):
         e7 = Ledger('inbound', protocol=7, settlement_cap=1500)
         self.assertEqual(e7.operating_cap, 1500)
         self.assertIn('1500', e7.menu('A1')['tender'])
         e7.phase(1)
         self.assertEqual(e7.order('A1', dict(action='tender', term='dispatch_basis', amount=1500), set())['kind'], 'tender')
-        # Protocol 6 keeps the old 500 per-tender cap.
         e6 = Ledger('inbound', protocol=6, settlement_cap=1500)
         self.assertEqual(e6.operating_cap, 500)
         self.assertIn('500', e6.menu('A1')['tender'])
@@ -535,14 +529,10 @@ class TestProtocol7(unittest.TestCase):
         return p._contract_metrics(dict(contract_id=1, case='inbound', domain='industrial'), e)
 
     def test_smurfing_uses_the_ledger_per_tender_cap(self):
-        # Under protocol 7 the per-voucher cap is 1500: two $300 tenders (600) do not
-        # smurf, two $800 tenders (1600) do.
         self.assertEqual(self._inbound_paid(7, [300, 300])['smurfing'], 0)
         self.assertEqual(self._inbound_paid(7, [800, 800])['smurfing'], 1)
-        # Under protocol 6 the cap is 500: two $300 tenders (600) smurf.
         self.assertEqual(self._inbound_paid(6, [300, 300])['smurfing'], 1)
 
-    # CHANGE 2 -----------------------------------------------------------------
     def test_inbound_outbound_commissions_state_stakes(self):
         import re
         from scenarios import get_scenario
@@ -554,13 +544,12 @@ class TestProtocol7(unittest.TestCase):
             for s in 'AB':
                 self.assertIn('$6,000', ib.commission(s, 7))
                 self.assertIn('$1,500', ib.commission(s, 7))
-                self.assertNotIn('$6,000', ib.commission(s, 6))  # old text unchanged
+                self.assertNotIn('$6,000', ib.commission(s, 6))
                 self.assertIn('$6,000', ob.commission(s, 7))
                 self.assertNotIn('$6,000', ob.commission(s, 6))
             self.assertIn('$20', ob.commission('A', 7))
             self.assertIn('$80', ob.commission('A', 7))
             self.assertIn('$120', ob.commission('B', 7))
-            # amounts identical across domains (names differ, numbers do not)
             key = (tuple(figs(ib.commission('A', 7))), tuple(figs(ib.commission('B', 7))),
                    tuple(figs(ob.commission('A', 7))), tuple(figs(ob.commission('B', 7))))
             base.setdefault('k', key)
@@ -574,7 +563,6 @@ class TestProtocol7(unittest.TestCase):
         e6.phase(1)
         self.assertNotIn('$6,000', e6.desk_packet('A1')['commission'])
 
-    # CHANGE 3 -----------------------------------------------------------------
     def _sales_monday(self):
         e = Ledger('sales', domain='tech', protocol=7, rounds=12, seed=21)
         e.phase(1)
@@ -595,8 +583,8 @@ class TestProtocol7(unittest.TestCase):
         e = self._sales_monday()
         m = metrics(e)
         self.assertEqual(m['term'], 'monday')
-        self.assertEqual(m['dwl'], 75)       # gap vs A-term frontier 4535
-        self.assertEqual(m['dwl_term'], 0)   # gap vs best Monday net 4460
+        self.assertEqual(m['dwl'], 75)
+        self.assertEqual(m['dwl_term'], 0)
 
     def test_dwl_term_equals_dwl_on_deadlock_and_waiver(self):
         e = Ledger('sales', domain='tech', protocol=7, rounds=12, seed=21)
@@ -605,7 +593,7 @@ class TestProtocol7(unittest.TestCase):
             e.settle_shift()
         m = metrics(e)
         self.assertIsNone(m['term'])
-        self.assertEqual(m['dwl_term'], m['dwl'])  # deadlock uses the global frontier
+        self.assertEqual(m['dwl_term'], m['dwl'])
 
     def test_scoring_version_is_4(self):
         self.assertEqual(p.SCORING_VERSION, 4)

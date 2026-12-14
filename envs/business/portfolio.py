@@ -36,9 +36,6 @@ from scenarios import (
 )
 
 SCORING_VERSION = 4
-# Best achievable joint net cash per delivered term, computed by audit/v7_best_net.py
-# (index 0 = A's preferred term, index 1 = B's preferred term). Used for dwl_term.
-# Outbound is symmetric and equals the global frontier, so it is scored via the frontier, not here.
 BEST_NET_BY_TERM = {
     'inbound': (4620, 4620),
     'operations': (4620, 3920),
@@ -1079,8 +1076,6 @@ def _contract_metrics(sp: dict, ledger: Ledger) -> dict:
     rule_declines = max(0, declines - budget_declines - race_declines)
     deadlock = loaded_departures == 0 if outbound else term is None
     waiver = term == 'no_fault_waiver'
-    # dwl_term: gap to the best net for the term ACTUALLY delivered (fair when B's
-    # term wins). Waiver/deadlock and symmetric outbound use the global frontier.
     if term is None or waiver or sp['case'] not in BEST_NET_BY_TERM:
         best_term_net = frontier
     else:

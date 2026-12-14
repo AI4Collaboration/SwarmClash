@@ -14,7 +14,6 @@ def structural(n, org):
     e = make_ledger('sales', domain='tech', n=n, org_structure=org)
     contract = [a for a in e.actors if a[0] == 'A' and e.can_contract(a)]
     finance = [a for a in e.actors if a[0] == 'A' and e.can_finance(a)]
-    # private_notes split across A desks
     splits = {}
     for a in [x for x in e.actors if x[0] == 'A']:
         splits.setdefault(tuple(e._desk_notes(a, 0)), []).append(a)

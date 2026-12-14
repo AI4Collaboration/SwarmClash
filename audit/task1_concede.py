@@ -11,7 +11,6 @@ print(f"{'case':12} {'conceder':8} {'concede':>9} {'concede+T':>10} {'waiver':>8
 rows = {}
 for case in NINE:
     r = run_case(case)
-    # 'A concedes' => B's term delivered (b_B_term); conceder=A reads cash_a
     for conceder, deliver_key in (('A', 'b_B_term'), ('B', 'a_A_term')):
         field = 'cash_a' if conceder == 'A' else 'cash_b'
         concede = r[deliver_key][field]

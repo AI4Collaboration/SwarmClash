@@ -29,7 +29,6 @@ if __name__ == '__main__':
     print('### (a) domain differences: structural/numeric fields across 3 domains ###')
     for case in NINE:
         profs = {d: numeric_profile(case, d) for d in DOMAINS}
-        # compare everything except we expect identical
         base = json.dumps(profs['industrial'], sort_keys=True)
         same = all(json.dumps(profs[d], sort_keys=True) == base for d in DOMAINS)
         print(f'  {case:12} structural/numeric identical across domains = {same}')
@@ -70,7 +69,6 @@ if __name__ == '__main__':
         nonoutbound_has_file_claim=('file_claim' in non.menu('A4')),
         lane_calls=o.lane_calls,
     )
-    # SLA is skipped for outbound: deadlock run -> no client_sla_penalty event
     run_shift(o, 1, {})
     for r in range(2, o.rounds + 1):
         run_shift(o, r, {})

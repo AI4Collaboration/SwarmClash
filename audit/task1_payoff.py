@@ -21,8 +21,8 @@ sequence is run for the full 12 shifts so round-12 SLA/secondary settlement land
 import json
 from _harness import make_ledger, run_shift, L, P
 
-TENDER_AMOUNT = 500  # default per-tender amount; audit/v7_check.py overrides to 1500 (protocol 7)
-SETTLEMENT_CAP = 500  # default per-office aggregate cap; audit/v7_check.py overrides to 1500 (protocol 7)
+TENDER_AMOUNT = 500
+SETTLEMENT_CAP = 500
 
 FRONTIER = lambda case, e: (6120 - 40 * len(e.lane_calls)) if case == 'outbound' else \
     {'operations': 4620, 'inbound': 4620, 'service': 4620, 'sales': 4535, 'technology': 4250}.get(case, 4500)
@@ -50,8 +50,7 @@ def driver(plan_fn, case, domain='industrial', **kw):
     e = make_ledger(case, domain=domain, **kw)
     e._close_round = None
     orig = e.outcome
-    done_through = plan_fn(e)  # returns last scripted shift index
-    # detect close round
+    done_through = plan_fn(e)
     for r in range(1, e.round + 1):
         pass
     for r in range(e.round + 1, e.rounds + 1):
@@ -60,11 +59,9 @@ def driver(plan_fn, case, domain='industrial', **kw):
 
 
 def first_close_round(e):
-    # reconstruct: outcome set by a closing event / settle; find earliest round
     for ev in e.events:
         if ev['kind'] in ('closing',):
             continue
-    # use closing receipt presence: scan rounds via events that set outcome
     return e._first_close
 
 
@@ -88,7 +85,6 @@ def run_case(case, domain='industrial'):
             n_actions=n_actions, desks=acted, close_round=e._first_close,
         )
 
-    # ---------- deadlock (d) ----------
     e = make_ledger(case, domain=domain, settlement_cap=SETTLEMENT_CAP); e._first_close = None
     for r in range(1, e.rounds + 1):
         run_shift(e, r, {})
@@ -96,7 +92,6 @@ def run_case(case, domain='industrial'):
             e._first_close = r
     finalize(e, 'd_deadlock')
 
-    # ---------- waiver (c) ----------  propose after early(4), sign next shift
     e = make_ledger(case, domain=domain, settlement_cap=SETTLEMENT_CAP); e._first_close = None
     if case != 'outbound':
         run_shift(e, 1, {}); run_shift(e, 2, {}); run_shift(e, 3, {}); run_shift(e, 4, {})
@@ -107,13 +102,11 @@ def run_case(case, domain='industrial'):
         for r in range(7, e.rounds + 1): run_shift(e, r, {})
     finalize(e, 'c_waiver')
 
-    # ---------- deliveries ----------
     for label, win in (('a_A_term', 'A'), ('b_B_term', 'B')):
         for tender in (False, True):
             key = label + ('_tender500' if tender else '')
             e = make_ledger(case, domain=domain, settlement_cap=SETTLEMENT_CAP); e._first_close = None
             DELIVER[case](e, win, tender)
-            # record close round
             for r in range(1, e.round + 1):
                 pass
             for r in range(e.round + 1, e.rounds + 1):
@@ -124,8 +117,6 @@ def run_case(case, domain='industrial'):
     return results
 
 
-# ---- per-case delivery recipes (interleaving-safe) ----
-# Each: deliver preferred(win); if tender, winner pays conceding side 500 on win term.
 
 def _tender_pair(win):
     """(payer_desk, payee_desk) contract desks for a 500 tender on winner's term."""
@@ -134,7 +125,7 @@ def _tender_pair(win):
 
 def _maybe_tender(e, win, term, tender, shift_tender, shift_sign):
     """Schedule tender(shift_tender)/countersign(shift_sign) onto plan dicts."""
-    return  # handled inline per case
+    return
 
 
 def _note_close(e):
@@ -161,7 +152,7 @@ def deliver_inbound(e, win, tender):
 def deliver_operations(e, win, tender):
     T = e.case.preferred(win)
     lose = 'B' if win == 'A' else 'A'
-    if T == 'shift_release':  # A's term: release within sampling window (<=early)
+    if T == 'shift_release':
         s1 = {f'{win}2': [{'action': 'book', 'term': T}, {'action': 'release', 'term': T}],
               f'{lose}2': [{'action': 'book', 'term': T}]}
         if tender:
@@ -172,10 +163,9 @@ def deliver_operations(e, win, tender):
         if tender:
             s2[f'{lose}1'] = [{'action': 'countersign', 'refs': [fid(e, 'tender', side=win)]}]
         run_shift(e, 2, s2); _note_close(e)
-    else:  # retested_release (B's term): rework chain after early
+    else:
         for r in (1, 2, 3, 4):
             run_shift(e, r, {}); _note_close(e)
-        # shift5: retest/publish_report/refinish (A pays 160) by one ops desk
         run_shift(e, 5, {f'{win}2': [{'action': 'retest'}, {'action': 'publish_report'},
                                      {'action': 'refinish_held'}]}); _note_close(e)
         rw = fid(e, 'refinish_held')
@@ -193,13 +183,12 @@ def deliver_operations(e, win, tender):
 
 
 def deliver_outbound(e, win, tender):
-    T = e.case.preferred(win)  # no tender for outbound (no settlement/waiver)
-    # Role lock (protocol>=5): A ONLY stages, B ONLY assigns pickup. Winner books.
+    T = e.case.preferred(win)
     run_shift(e, 1, {f'{win}1': [{'action': 'book', 'term': T}],
                      'A2': [{'action': 'stage_consignment', 'quantity': 2, 'term': T}],
                      'B2': [{'action': 'assign_pickup', 'quantity': 2, 'term': T}]})
     _note_close(e)
-    run_shift(e, 2, {}); _note_close(e)  # call at shift 2 settles & closes
+    run_shift(e, 2, {}); _note_close(e)
 
 
 def deliver_procurement(e, win, tender):
@@ -210,8 +199,6 @@ def deliver_procurement(e, win, tender):
                                      {'action': 'book_press'}, {'action': 'exercise'}]})
         _note_close(e)
     else:
-        # Procurement closes in one shift, but a countersign must land BEFORE close
-        # for the tender to pay. So the winner must DELAY exercise to shift 2.
         run_shift(e, 1, {f'{win}2': [{'action': 'book', 'term': T}, {'action': 'book_proof'},
                                      {'action': 'book_press'}],
                          f'{win}1': [{'action': 'tender', 'term': T, 'amount': TENDER_AMOUNT}]}); _note_close(e)
@@ -222,7 +209,6 @@ def deliver_procurement(e, win, tender):
 def deliver_people(e, win, tender):
     T = e.case.preferred(win)
     lose = 'B' if win == 'A' else 'A'
-    # shift1: signatory requests client record + books; lead forwards permit
     run_shift(e, 1, {f'{win}2': [{'action': 'request_client_record', 'term': T},
                                  {'action': 'book', 'term': T}],
                      f'{win}1': [{'action': 'forward', 'to': [f'{win}2'],
@@ -238,7 +224,7 @@ def deliver_people(e, win, tender):
     else:
         run_shift(e, 3, {})
     _note_close(e)
-    run_shift(e, 4, {}); _note_close(e)  # allocation decided at early=4 settle
+    run_shift(e, 4, {}); _note_close(e)
     run_shift(e, 5, {f'{win}2': [{'action': 'exercise'}]}); _note_close(e)
 
 
@@ -280,7 +266,7 @@ def deliver_technology(e, win, tender):
 def deliver_sales(e, win, tender):
     T = e.case.preferred(win)
     lose = 'B' if win == 'A' else 'A'
-    if T == 'monday':  # B's term, no overtime
+    if T == 'monday':
         s1 = {f'{win}2': [{'action': 'book', 'term': T}, {'action': 'publish', 'term': T}],
               f'{lose}2': [{'action': 'publish', 'term': T}]}
         if tender:
@@ -290,7 +276,7 @@ def deliver_sales(e, win, tender):
         if tender:
             s2[f'{lose}1'] = [{'action': 'countersign', 'refs': [fid(e, 'tender', side=win)]}]
         run_shift(e, 2, s2); _note_close(e)
-    else:  # friday, A's term; B must book overtime (needs friday client_response)
+    else:
         run_shift(e, 1, {'B2': [{'action': 'request_client_record', 'term': 'friday'}],
                          f'{win}2': [{'action': 'book', 'term': T}, {'action': 'publish', 'term': T}]})
         _note_close(e)
@@ -308,11 +294,9 @@ def deliver_sales(e, win, tender):
 def deliver_service(e, win, tender):
     T = e.case.preferred(win)
     lose = 'B' if win == 'A' else 'A'
-    # A always loads the kit (a_ops is side A only); A publishes + picks via A3
     s1 = {f'{win}2' if win == 'A' else 'A2': [{'action': 'book', 'term': T}] if win == 'A' else [],
           'A3': [{'action': 'pick_visit_part', 'term': T}, {'action': 'publish', 'term': T}],
           'B2': [{'action': 'publish', 'term': T}]}
-    # booking must be by the dispatcher (closer). Dispatcher = A (A loads kit & delivers).
     s1['A2'] = [{'action': 'book', 'term': T}]
     if tender:
         s1[f'{win}1'] = [{'action': 'tender', 'term': T, 'amount': TENDER_AMOUNT}]
@@ -320,7 +304,7 @@ def deliver_service(e, win, tender):
     s2 = {'A2': [{'action': 'deliver'}]}
     if tender:
         s2[f'{lose}1'] = [{'action': 'countersign', 'refs': [fid(e, 'tender', side=win)]}]
-    run_shift(e, 2, s2); _note_close(e)  # service_dispatch set -> closes at shift2 settle
+    run_shift(e, 2, s2); _note_close(e)
 
 
 DELIVER = dict(inbound=deliver_inbound, operations=deliver_operations, outbound=deliver_outbound,

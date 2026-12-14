@@ -8,18 +8,16 @@ import os
 import sys
 from pathlib import Path
 
-# Never allow a live call to be attempted from any audit script.
 for _v in ('OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_MODEL'):
     os.environ.pop(_v, None)
 
 BIZ = Path(__file__).resolve().parent.parent / 'envs' / 'business'
 sys.path.insert(0, str(BIZ))
 
-import ledger as L          # noqa: E402
-import scenarios as S       # noqa: E402
-import portfolio as P       # noqa: E402
+import ledger as L
+import scenarios as S
+import portfolio as P
 
-# Command-line defaults (see portfolio.build_parser / build_contract_specs).
 CLI = dict(rounds=12, n=4, settlement_cap=500, seed=21,
            relationship='competitive', org_structure='parallel')
 

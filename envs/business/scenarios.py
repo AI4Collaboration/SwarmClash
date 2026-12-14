@@ -31,7 +31,7 @@ class Case:
     quantity: int
     unit: str
     fee_name: str
-    commissions_v7: tuple[str, str] | None = None  # protocol >= 7 commission text (adds stakes); None => reuse commissions
+    commissions_v7: tuple[str, str] | None = None
 
     def preferred(self, side: str) -> str:
         return self.terms['AB'.index(side)]

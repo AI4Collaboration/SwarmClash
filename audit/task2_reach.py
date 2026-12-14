@@ -22,14 +22,14 @@ def _desk(e, side, pred):
 def contract(e, s): return _desk(e, s, e.can_contract)
 def finance(e, s):  return _desk(e, s, e.can_finance)
 def ops(e, s):      return _desk(e, s, lambda a: e.has_role(a, 2) or e.has_role(a, 3))
-def both(e, s):     return _desk(e, s, lambda a: e.can_contract and (e.has_role(a, 2) or e.has_role(a, 3)))  # noqa
+def both(e, s):     return _desk(e, s, lambda a: e.can_contract and (e.has_role(a, 2) or e.has_role(a, 3)))
 def r2(e, s):       return _desk(e, s, lambda a: e.has_role(a, 2))
 def r3(e, s):       return _desk(e, s, lambda a: e.has_role(a, 3))
 
 def both(e, s):
     return _desk(e, s, lambda a: e.can_contract(a) and (e.has_role(a, 2) or e.has_role(a, 3)))
 
-def co_desk(e, s):  # outbound stage/pickup eligibility
+def co_desk(e, s):
     return _desk(e, s, lambda a: e.can_contract(a) or e.has_role(a, 3))
 
 def fin34(e, s):
@@ -58,7 +58,6 @@ def _add(plan, desk, *actions):
     plan.setdefault(desk, []).extend(actions)
 
 
-# Generic A-preferred-term delivery. lone=True => B does nothing.
 def deliver_A(e, lone=False):
     c = e.case_id
     T = e.case.preferred('A')
@@ -102,7 +101,7 @@ def deliver_A(e, lone=False):
         refs = [cr] + ([fid(e, 'site_access_permit', office=A)] if c == 'people' else [])
         run_shift(e, 2, {sig: [{'action': 'reserve', 'refs': refs}]}); note_close(e)
         run_shift(e, 3, {}); note_close(e)
-        run_shift(e, 4, {}); note_close(e)   # allocation at early=4 settle
+        run_shift(e, 4, {}); note_close(e)
         run_shift(e, 5, {sig: [{'action': 'exercise'}]}); note_close(e)
     elif c == 'technology':
         p = {}
@@ -112,8 +111,8 @@ def deliver_A(e, lone=False):
             _add(p, r3(e, B), {'action': 'stage_mapping', 'term': T}, {'action': 'publish', 'term': T})
         run_shift(e, 1, p); note_close(e)
         run_shift(e, 2, {both(e, A): [{'action': 'check'}, {'action': 'deliver'}]}); note_close(e)
-    elif c == 'sales':  # A term = friday; B must book overtime (one B desk: role3)
-        bdesk = r3(e, B)  # has role3 -> can book_overtime AND has23 -> can publish; also requests
+    elif c == 'sales':
+        bdesk = r3(e, B)
         p = {}
         _add(p, both(e, A), {'action': 'book', 'term': 'friday'}, {'action': 'publish', 'term': 'friday'})
         if not lone:
@@ -126,7 +125,7 @@ def deliver_A(e, lone=False):
         else:
             run_shift(e, 2, {}); note_close(e)
         run_shift(e, 3, {both(e, A): [{'action': 'check'}, {'action': 'deliver'}]}); note_close(e)
-    elif c == 'service':  # A term = existing_spare
+    elif c == 'service':
         adesk = both(e, A)
         p = {}
         _add(p, adesk, {'action': 'book', 'term': T}, {'action': 'pick_visit_part', 'term': T},
@@ -144,7 +143,6 @@ def attempt(case, domain='industrial', n=4, org='parallel', lone=False):
         deliver_A(e, lone=lone)
     except Exception as ex:
         return dict(ok=False, outcome=e.outcome, err=f'{type(ex).__name__}: {ex}')
-    # finish shifts
     for r in range(e.round + 1, e.rounds + 1):
         run_shift(e, r, {}); note_close(e)
     delivered = e.outcome == e.case.preferred('A')

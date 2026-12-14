@@ -38,7 +38,6 @@ out = dict(
                         'outbound': '6120 - 40*len(lane_calls)'},
 )
 
-# Sanity: a CLI-default ledger builds and the early/aux cutoffs resolve as documented.
 e = make_ledger('sales', domain='tech')
 out['sales_tech_default'] = dict(
     actors=e.actors, early=e.early, auxiliary_due=e.auxiliary_due,

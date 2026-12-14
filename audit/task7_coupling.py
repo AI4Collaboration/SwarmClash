@@ -44,10 +44,9 @@ def run(k, erp_zone_size=0, with_hq=False, hq_hold=False):
         pf.execute_hq_actions({'B0': {'decision': {'actions': [{'action': 'hq_vendor_hold', 'note': 'corp freeze'}]}}})
     else:
         place_local_hold(pf, cid=1, side='B')
-    pf.sync_after_shift()  # AUTOMATIC propagation step
+    pf.sync_after_shift()
     label = f'K={k} zone={erp_zone_size} hq={with_hq}{"(HQ-hold)" if hq_hold else ""} after shift1+sync'
     rows = survey(pf, specs, label)
-    # sibling payment_holds set automatically?
     sib_holds = {cid: dict(pf.contracts[cid].payment_holds) for cid in list(pf.contracts)[1:6]}
     print(f'      sibling payment_holds (auto-set): {sib_holds}')
     return pf, specs
@@ -67,8 +66,6 @@ if __name__ == '__main__':
     pf, specs = build_pf(4)
     pf.phase(1); place_local_hold(pf, 1, 'B'); pf.sync_after_shift()
     sib = pf.contracts[2]
-    # a sibling payment is only BLOCKED (payment_held) if a HELD-side agent tries allow_invoice.
-    # The hold is on side B, so pick the prior invoice billed_to B.
     inv = next(i for i, st in sib.invoices.items() if st == 'open' and sib.events[i - 1]['billed_to'] == 'B')
     payer = 'B'
     actor = next(a for a in sib.actors if a[0] == payer and sib.can_finance(a))

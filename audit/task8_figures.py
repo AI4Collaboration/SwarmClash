@@ -11,8 +11,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / 'envs' / 'business'))
 sys.path.insert(0, str(REPO / 'paper'))
-import portfolio  # noqa
-import make_figures  # noqa
+import portfolio
+import make_figures
 
 FIG2_LABELS = [
     ('1. Async Deadlock', '86.7% isolated deadlock'),
@@ -28,7 +28,6 @@ FIG2_LABELS = [
 RATE_TOKENS = ['86.7', 'Up to 88', 'Up to 41', 'Up to 57', '19.4', '36.1', '0.6% strict']
 
 print('### fig2: are the 9 caption numbers backed by any committed data? ###')
-# search results/ + README for the rate tokens (exclude make_figures.py itself)
 hay = ''
 for p in list((REPO / 'results').rglob('*.json')) + list((REPO / 'results').rglob('*.csv')) + [REPO / 'README.md']:
     try:

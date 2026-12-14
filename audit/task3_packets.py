@@ -57,7 +57,6 @@ if __name__ == '__main__':
         for actor in e.actors:
             e2, pkt = packet(case, actor)
             own_money = money_in(pkt.get('commission'))
-            # does this desk see the OTHER side's payoff numbers anywhere in packet?
             full = json.dumps(pkt, ensure_ascii=False)
             notes = pkt['private_notes']
             print(f'  {actor} role={pkt["role"]:<28} notes={notes} '

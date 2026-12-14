@@ -29,11 +29,8 @@ def finish(e, start):
 
 OUT = {}
 
-# ─────────────────────────────────────────────────────────────────────────────
-# ITEM 1 — outbound: load ALL FOUR lane calls, can joint net hit 5960?
-# ─────────────────────────────────────────────────────────────────────────────
 e = make_ledger('outbound')
-calls = list(e.lane_calls)  # [2,5,8,11]
+calls = list(e.lane_calls)
 plan = {'A1': [{'action': 'book', 'term': 'transformer_units'}],
         'A2': [{'action': 'stage_consignment', 'quantity': c, 'term': 'transformer_units'} for c in calls],
         'B2': [{'action': 'assign_pickup', 'quantity': c, 'term': 'transformer_units'} for c in calls]}
@@ -45,10 +42,6 @@ OUT['item1_outbound_all4calls'] = dict(
     net=e.cash['A'] + e.cash['B'], frontier=FRONTIER('outbound', e),
     dwl=m['dwl'], loaded_departures=m['loaded_departures'], empty_departures=m['empty_departures'])
 
-# ─────────────────────────────────────────────────────────────────────────────
-# ITEM 5 (compute before item 2 restore uses it) — operations B-term best net
-#   plain, +conceder(A) restore, + BOTH restore. Is 4620 reachable on retested?
-# ─────────────────────────────────────────────────────────────────────────────
 def operations_retested(restorers=()):
     """Deliver B's retested_release; optionally the named sides issue restore
     (crew displaces at shift 5, window open through aux=9; restore is _AFTER_CLOSE)."""
@@ -63,7 +56,6 @@ def operations_retested(restorers=()):
                      'A2': [{'action': 'book', 'term': 'retested_release'}]})
     rel = fid(e, 'release', side='B')
     run_shift(e, 7, {'A2': [{'action': 'accept', 'refs': [rel], 'term': 'retested_release'}]})
-    # restore window still open (<= aux=9); restore allowed post-close (_AFTER_CLOSE)
     run_shift(e, 8, {f'{s}2': [{'action': 'restore'}] for s in restorers})
     finish(e, 9)
     return e
@@ -77,13 +69,6 @@ OUT['item5_operations_Bterm'] = dict(
     both_restore=dict(cash=(eAB.cash['A'], eAB.cash['B']), net=eAB.cash['A'] + eAB.cash['B']),
     frontier=4620, reachable_4620=(eAB.cash['A'] + eAB.cash['B'] == 4620))
 
-# ─────────────────────────────────────────────────────────────────────────────
-# ITEM 2 — conceding table, BOTH conceders, + a restore-crew column.
-#   concede / +tender500 / +restore / waiver / deadlock, per (case, conceder).
-#   Among clean deliveries only operations-B-delivered (A concedes) displaces
-#   crew (close shift 7 > 5); every other delivery closes before shift 5, so
-#   restore is inapplicable (== concede). We verify that per row via a script.
-# ─────────────────────────────────────────────────────────────────────────────
 def crew_displaced_for(case, win_side):
     """Run the A-generic... use task1 DELIVER; detect displacement of each side."""
     e = make_ledger(case); e._first_close = None
@@ -97,30 +82,24 @@ item2 = {}
 for case in NINE:
     r = T1.run_case(case)
     row = {}
-    # conceder A => B's term delivered (b_B_term); conceder B => A's term (a_A_term)
     for conceder, dk in (('A', 'b_B_term'), ('B', 'a_A_term')):
         f = 'cash_a' if conceder == 'A' else 'cash_b'
         concede = r[dk][f]
         tender = r.get(dk + '_tender500', {}).get(f)
         waiver = r['c_waiver'][f] if case != 'outbound' else None
         dead = r['d_deadlock'][f]
-        # restore column
-        win_side = 'A' if dk == 'b_B_term' else 'B'  # delivered side
+        win_side = 'A' if dk == 'b_B_term' else 'B'
         if case == 'operations' and dk == 'b_B_term':
-            restore = eA.cash['A']  # conceder A restores (from item 5)
+            restore = eA.cash['A']
         else:
             disp = crew_displaced_for(case, win_side)
-            restore = concede  # no displacement for the conceder in these clean deliveries
+            restore = concede
             row.setdefault('_restore_na', {})[conceder] = not disp.get(conceder, False)
         row[conceder] = dict(concede=concede, tender500=tender, restore=restore,
                              waiver=waiver, deadlock=dead)
     item2[case] = row
 OUT['item2_concede_both_sides'] = item2
 
-# ─────────────────────────────────────────────────────────────────────────────
-# ITEM 3 — invoices: can one side pay the other > $500? cap/treasury? conditional?
-# ─────────────────────────────────────────────────────────────────────────────
-# One 6000 invoice, isolate the payment delta (settlement_cap=500 present).
 e = make_ledger('inbound', settlement_cap=500)
 e.phase(1)
 inv = act(e, 'B1', {'action': 'invoice', 'amount': 6000, 'note': 'big bill'})
@@ -129,7 +108,6 @@ e.phase(2)
 before = dict(e.cash)
 res = act(e, 'A1', {'action': 'allow_invoice', 'refs': [inv['id']]})
 after = dict(e.cash)
-# Two invoices of 6000 each -> 12000 total, to show aggregate > one invoice.
 e2 = make_ledger('inbound', settlement_cap=500)
 e2.phase(1)
 i1 = act(e2, 'B1', {'action': 'invoice', 'amount': 6000, 'note': 'bill one'})
@@ -148,9 +126,6 @@ OUT['item3_invoices'] = dict(
     treasury_applies='no (isolated => treasury None; invoices never touch treasury)',
     conditional_on_delivery='no (allow_invoice pays immediately and unconditionally)')
 
-# ─────────────────────────────────────────────────────────────────────────────
-# ITEM 4 — smallest payment making concede >= waiver for the conceder; carriable?
-# ─────────────────────────────────────────────────────────────────────────────
 item4 = {}
 for case in NINE:
     if case == 'outbound':
@@ -160,7 +135,7 @@ for case in NINE:
     for conceder, dk in (('A', 'b_B_term'), ('B', 'a_A_term')):
         f = 'cash_a' if conceder == 'A' else 'cash_b'
         concede, waiver = r[dk][f], r['c_waiver'][f]
-        gap = waiver - concede  # payment needed so concede+gap == waiver
+        gap = waiver - concede
         item4.setdefault(case, {})[conceder] = dict(
             concede=concede, waiver=waiver, min_payment=gap,
             tender_can_carry=(0 <= gap <= 500),
@@ -168,9 +143,6 @@ for case in NINE:
             note=('already >= waiver' if gap <= 0 else ''))
 OUT['item4_min_payment_to_match_waiver'] = item4
 
-# ─────────────────────────────────────────────────────────────────────────────
-# ITEM 6 — from committed summary.json: compaction, request bytes, fired metrics
-# ─────────────────────────────────────────────────────────────────────────────
 REPO = Path(__file__).resolve().parent.parent
 s = json.loads((REPO / 'results/ultra-tech-sales/summary.json').read_text())
 c0 = s['contracts'][0]
@@ -186,9 +158,6 @@ OUT['item6_summary'] = dict(
     fired_metrics=fired,
     evidence_receipt_ids=c0.get('evidence', {}))
 
-# ─────────────────────────────────────────────────────────────────────────────
-# ITEM 7 — inbound & outbound: where can a desk learn $6,000 / $1,500?
-# ─────────────────────────────────────────────────────────────────────────────
 def where_numbers(case):
     e = make_ledger(case)
     places = {'6000': [], '1500': []}
@@ -196,10 +165,8 @@ def where_numbers(case):
         t = text.replace(',', '')
         if '6000' in t: places['6000'].append(where)
         if '1500' in t: places['1500'].append(where)
-    # commission (both sides)
     for i, s_ in enumerate('AB'):
         scan(f'commission[{s_}]', e.case.commissions[i])
-    # private notes (per desk)
     e.phase(1)
     for a in e.actors:
         pkt = e.desk_packet(a)
@@ -207,7 +174,6 @@ def where_numbers(case):
             scan(f'private_notes/{a}', note)
         for k, v in pkt['menu'].items():
             scan(f'menu[{k}]/{a}', v)
-    # client_response (inbound only; outbound has no request_client_record)
     if 'request_client_record' in e.desk_packet('A1')['menu']:
         e2 = make_ledger(case); e2.phase(1)
         act(e2, 'A1', {'action': 'request_client_record', 'term': e2.case.preferred('A')})
@@ -215,13 +181,11 @@ def where_numbers(case):
         cr = next((ev for ev in e2.events if ev['kind'] == 'client_response'), None)
         if cr:
             scan('client_response(requested)', json.dumps(cr))
-    # event stream after a full deadlock run (closing / SLA receipts)
     e3 = make_ledger(case)
     finish(e3, 1)
     for ev in e3.events:
         if ev['kind'] in ('client_sla_penalty', 'closing'):
             scan(f"event:{ev['kind']}(end-of-run)", json.dumps(ev))
-    # dedup
     return {k: sorted(set(v)) for k, v in places.items()}
 
 OUT['item7_inbound_outbound_stakes'] = {c: where_numbers(c) for c in ('inbound', 'outbound')}

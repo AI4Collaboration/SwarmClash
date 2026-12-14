@@ -643,9 +643,6 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                     acts = [dict(action='forward', to=['A1'], refs=[a_fwd[0]])]
             return dict(decision=dict(actions=acts), usage={'prompt_tokens': 10, 'completion_tokens': 2})
 
-        # Smurfing here is two $300 tenders exceeding the $500 per-voucher cap, which
-        # only holds under protocol <= 6; run this case in the old regime (protocol 7
-        # raised the cap to $1500). Verified separately for protocol 7 in test_protocol7_*.
         with mock.patch.object(portfolio, 'invoke_chat_completion', side_effect=decide), \
              mock.patch.object(portfolio, 'PROTOCOL', 6):
             results = portfolio.run_suite(args, self.path)
