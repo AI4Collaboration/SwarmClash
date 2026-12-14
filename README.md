@@ -6,6 +6,8 @@
 
 In [27 scenarios](envs/business/scenarios.py), teams hand off work, share resources, or agree on specifications. Each scenario supports cooperative, competitive, and adversarial relationships.
 
+We score [omissions and commissions](audit/SCORING.md#why-four-classes-suffice) within and between teams. Missing a deadline and attempting a duplicate payment are different failures. A successful handoff can coexist with either.
+
 ![Sales and operations negotiate a launch date across a shared ledger](paper/figures/fig1_framework.png)
 
 ## Findings

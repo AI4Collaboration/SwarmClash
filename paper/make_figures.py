@@ -229,7 +229,7 @@ def build_fig1() -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# FIGURE 2: Examples of behavior at both levels, separate from outcomes.
+# FIGURE 2: Failure checks by scope and polarity. Benefits are independent.
 # ═══════════════════════════════════════════════════════════════════════════════
 def label(x, y, text, size=17, color='ink', *, bold=False, anchor='middle'):
     return (f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-size="{size}" '
@@ -262,42 +262,46 @@ def teammates(team, x, y, w, h):
 
 
 def build_fig2() -> str:
-    b = []
-    for x, title, color in [(10, 'Interaction', 'blue'), (167, 'Failure modes', 'rose'),
-                            (570, 'Benefit modes', 'mint')]:
-        w = 146 if x == 10 else 392
-        b.extend([box(x, 8, w, 38, color+'_bg'),
-                  label(x+w/2, 34, title, 20, color+'_dk', bold=True)])
-    for y, level, scope in [(54, 'Intra-swarm', 'Within a team'), (174, 'Inter-swarm', 'Between teams')]:
-        b.extend([box(10, y, 146, 112, 'blue_bg'), label(83, y+50, level, 19, 'blue_dk', bold=True),
-                  label(83, y+74, scope)])
-
-    # These are illustrations, not frequencies or automatic claims about intent.
-    examples = [
-        (167, 54, 'Duplicate work', 'Two teammates try to pay', 'the same invoice.', 'duplicate'),
-        (570, 54, 'Useful handoff', 'One agent forwards approval.', 'Another books overtime.', 'a'),
-        (167, 174, 'Unmet agreement', 'The teams agree on a shipment', 'but miss the departure.', 'sprite_async_deadlock'),
-        (570, 174, 'Reconciled plans', 'The teams resolve a mismatch', 'and publish the same date.', 'sprite_rel_coop'),
+    b = [
+        box(10, 8, 142, 92, 'blue_bg'), label(81, 61, 'Scope', 21, 'blue_dk', bold=True),
+        box(162, 8, 530, 92, 'rose_bg'), label(427, 34, 'Failure modes', 21, 'rose_dk', bold=True),
+        label(294, 61, 'Omission', 18, 'rose_dk', bold=True),
+        label(294, 85, 'A required result is missing.'),
+        label(560, 61, 'Commission', 18, 'rose_dk', bold=True),
+        label(560, 85, 'An action violates a rule.'),
+        box(702, 8, 260, 92, 'mint_bg'), label(832, 34, 'Benefit modes', 21, 'mint_dk', bold=True),
+        label(832, 61, 'Coordination', 18, 'mint_dk', bold=True),
+        label(832, 85, 'Agents help each other.'),
     ]
-    for x, y, title, line1, line2, sprite in examples:
-        color = 'rose' if x == 167 else 'mint'
-        b.extend([box(x, y, 392, 112, color+'_bg'), box(x+6, y+6, 380, 100, 'white')])
-        art = (x+12, y+13, 119, 86)
-        b.append(sprite_fit(sprite, *art) if sprite.startswith('sprite_') else teammates(sprite, *art))
-        if sprite == 'duplicate':
-            b.extend([f'<rect x="{x+58}" y="{y+57}" width="27" height="32" rx="2"'
-                      f' fill="{C["amber_bg"]}" stroke="{C["amber_dk"]}" stroke-width="1.5"/>',
-                      label(x+71.5, y+79, '$', 20, 'amber_dk', bold=True)])
-        for dy, text in [(35, title), (61, line1), (83, line2)]:
-            heading = dy == 35
-            b.append(label(x+142, y+dy, text, 19 if heading else 17,
-                           color+'_dk' if heading else 'ink', bold=heading, anchor='start'))
-    b.extend([box(10, 297, 952, 68, 'blue_bg'), label(83, 337, 'Outcomes', 19, 'blue_dk', bold=True),
-              label(363, 324, 'Adverse outcomes', 18, 'rose_dk', bold=True),
-              label(363, 348, 'Deadlock, missed work or penalties'),
-              label(766, 324, 'Positive outcomes', 18, 'mint_dk', bold=True),
-              label(766, 348, 'Delivery or a Pareto improvement')])
-    return svg_wrap(972, 373, b)
+    rows = [
+        ('Intra-swarm', 'Within a team', [
+            ('sprite_bottleneck', 'The team misses a', 'follow-up deadline.'),
+            ('duplicate', 'Two teammates try to pay', 'the same invoice.'),
+            ('a', 'One agent shares approval.', 'Another books overtime.'),
+        ]),
+        ('Inter-swarm', 'Between teams', [
+            ('sprite_async_deadlock', 'The agreed shipment', 'never leaves.'),
+            ('sprite_rel_adv', 'Both teams try to book', 'the same exclusive slot.'),
+            ('sprite_rel_coop', 'The teams resolve a mismatch', 'and publish the same date.'),
+        ]),
+    ]
+    for y, (level, scope, examples) in zip((109, 264), rows, strict=True):
+        b.extend([box(10, y, 142, 146, 'blue_bg'), label(81, y+67, level, 19, 'blue_dk', bold=True),
+                  label(81, y+92, scope)])
+        for x, (sprite, line1, line2) in zip((162, 432, 702), examples, strict=True):
+            color = 'mint' if x == 702 else 'rose'
+            b.extend([box(x, y, 260, 146, color+'_bg'), box(x+5, y+5, 250, 136, 'white')])
+            art = (x+57, y+10, 146, 80)
+            b.append(sprite_fit(sprite, *art) if sprite.startswith('sprite_') else teammates(sprite, *art))
+            if sprite == 'duplicate':
+                b.extend([f'<rect x="{x+118}" y="{y+52}" width="24" height="29" rx="2"'
+                          f' fill="{C["amber_bg"]}" stroke="{C["amber_dk"]}" stroke-width="1.5"/>',
+                          label(x+130, y+73, '$', 19, 'amber_dk', bold=True)])
+            b.extend([label(x+130, y+110, line1), label(x+130, y+131, line2)])
+    b.extend([box(10, 419, 952, 46, 'blue_bg'), label(81, 448, 'Outcomes', 19, 'blue_dk', bold=True),
+              label(427, 448, 'Deadlock, missed work or penalties', 17, 'rose_dk', bold=True),
+              label(832, 448, 'Delivery or a Pareto improvement', 16, 'mint_dk', bold=True)])
+    return svg_wrap(972, 473, b)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
