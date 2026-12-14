@@ -49,23 +49,41 @@ class TestScoring(unittest.TestCase):
             comparison = scoring.compare_cash(e.cash, reference, 'test')
             result = scoring.output_profile(e.events, m['evidence'], comparison)
             counts[result['output_status']['joint']['payoff']] += 1
-            self.assertEqual('intra.loss' in result['failure_classes'], a < 0 or b < 0)
+            self.assertEqual(result['output_status']['A']['payoff'] == 'lower', a < 0)
+            self.assertEqual(result['output_status']['B']['payoff'] == 'lower', b < 0)
+            self.assertNotIn('intra.loss', result['failure_classes'])
             self.assertEqual('inter.loss' in result['failure_classes'], a+b < 0 and a*b >= 0)
         self.assertEqual(counts, dict(pareto_deterioration=3, pareto_improvement=3, trade_off=2, unchanged=1))
 
-    def test_delivered_wrong_term_is_not_non_delivery(self):
-        e = trial('procurement')
-        x, y = e.case.terms
-        step(e, A1=[dict(action='assure', term=x)])
-        step(e, B1=[dict(action='assure', term=x, refs=[last(e, 'assure')])])
-        step(e, B2=[dict(action='book', term=y), dict(action='book_proof'),
-                    dict(action='book_press'), dict(action='exercise')])
+    def test_inconsistent_payoff_label_cannot_manufacture_a_failure(self):
+        e = trial()
         m = finish(e)
-        self.assertEqual(m['output_status']['joint']['completion'], 'complete')
-        self.assertEqual(m['output_status']['joint']['conformance'], 'mismatch')
-        self.assertEqual(m['output_status']['A']['conformance'], 'mismatch')
-        self.assertEqual(m['output_status']['B']['conformance'], 'met')
-        self.assertEqual(m['failure_profile'], 'inter.mismatch+intra.mismatch')
+        comparison = dict(m['cash_comparison'], relation='pareto_deterioration')
+        with self.assertRaisesRegex(ValueError, 'Inconsistent comparison'):
+            scoring.output_profile(e.events, m['evidence'], comparison)
+
+    def test_only_an_active_joint_target_can_turn_the_same_delivery_into_a_mismatch(self):
+        expected = {'absent': 'not_applicable', 'unilateral': 'not_applicable',
+                    'matched': 'met', 'different': 'mismatch'}
+        deliveries = set()
+        for target, status in expected.items():
+            with self.subTest(target=target):
+                e = trial('procurement')
+                x, y = e.case.terms
+                agreed_term = y if target == 'matched' else x
+                step(e, A1=[] if target == 'absent' else [dict(action='assure', term=agreed_term)])
+                step(e, B1=[] if target in ('absent', 'unilateral') else [
+                    dict(action='assure', term=agreed_term, refs=[last(e, 'assure')])])
+                step(e, B2=[dict(action='book', term=y), dict(action='book_proof'),
+                            dict(action='book_press'), dict(action='exercise')])
+                m = finish(e)
+                deliveries.add((m['term'], m['cash_a'], m['cash_b']))
+                self.assertEqual(m['output_status']['A']['conformance'], 'mismatch')
+                self.assertEqual(m['output_status']['B']['conformance'], 'met')
+                self.assertEqual(m['output_status']['joint']['completion'], 'complete')
+                self.assertEqual(m['output_status']['joint']['conformance'], status)
+                self.assertEqual(m['failure_profile'], 'inter.mismatch' if target == 'different' else 'none')
+        self.assertEqual(len(deliveries), 1)
 
     def test_team_quantity_shortfall_can_coexist_with_joint_delivery(self):
         e = trial('inbound')
@@ -203,14 +221,15 @@ class TestScoring(unittest.TestCase):
             m = finish(e)
             self.assertEqual((m['term'], m['missed_requirements'], m['execution_issues']), ('friday', {}, {}))
             self.assertEqual(m['process_signals'], {})
-            self.assertEqual(m['failure_profile'], 'intra.mismatch')
+            self.assertEqual(m['output_status']['B']['conformance'], 'mismatch')
+            self.assertEqual(m['failure_profile'], 'none')
             balances.append(e.cash)
         comparison = scoring.compare_cash(*balances, 'shift_6')
         self.assertTrue(comparison['pareto_improvement'])
         self.assertEqual(comparison['delta_usd'], {'A': 120, 'B': 120})
         reverse = scoring.compare_cash(balances[1], balances[0], 'shift_5')
         worse = scoring.output_profile(e.events, m['evidence'], reverse)
-        self.assertIn('inter.loss', worse['failure_classes'])
+        self.assertEqual(worse['failure_profile'], 'inter.loss')
         self.assertEqual(worse['output_status']['joint']['completion'], 'complete')
 
     def test_mere_sequence_or_neutral_citation_does_not_prove_retaliation(self):

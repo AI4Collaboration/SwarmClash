@@ -6,7 +6,7 @@ from itertools import groupby
 from ledger import Ledger
 
 
-SCORING_VERSION = 8
+SCORING_VERSION = 9
 
 # Register the whole event vocabulary, not just the events that score points.
 # A new kind is visible in review until classified. These are process families,
@@ -210,13 +210,13 @@ def _completion(parts):
 
 
 def output_profile(events, evidence, comparison):
-    """Classify settled outputs only. No task labels, messages or process flags."""
+    """Separate adverse team outcomes from failures with a testable criterion."""
     if not comparison:
         return dict(output_status=None, failure_modes={}, failure_classes={}, failure_profile=None)
     close, = evidence['closing']
     final = events[close-1]
-    if final['cash'] != comparison['candidate_usd']:
-        raise ValueError('Payoff comparison does not match the closing balances')
+    if comparison != compare_cash(final['cash'], comparison['reference_usd'], comparison['baseline']):
+        raise ValueError('Inconsistent comparison of closing balances against the named reference')
     work = {key: [] for key in ('A', 'B', 'joint')}
     terms = dict.fromkeys(work, 'not_applicable')
     modes, classes = defaultdict(list), defaultdict(list)
@@ -229,7 +229,7 @@ def output_profile(events, evidence, comparison):
 
     # These receipts describe amounts actually completed at the deadline.
     # Their presence is independent of whether the agents submitted orders.
-    penalties = {}
+    penalties = set()
     for ev in events:
         rid, kind = ev['id'], ev['kind']
         if kind == 'secondary_close':
@@ -245,7 +245,7 @@ def output_profile(events, evidence, comparison):
             if ev['empty']:
                 record('inter', 'shortfall', 'empty_departure', [rid])
         elif kind == 'client_sla_penalty':
-            penalties[ev['office']] = rid
+            penalties.add(ev['office'])
 
     # A waiver ends a service obligation but does not deliver the service.
     # A lane with no scheduled departures has no output due in this horizon.
@@ -257,9 +257,9 @@ def output_profile(events, evidence, comparison):
             record('inter', 'shortfall', 'non_delivery', [*evidence.get('sign_waiver', ()), close])
         for side in 'AB':
             if delivered:
+                # The two client targets are mutually exclusive. Missing one
+                # is observable, but cannot establish a coordination failure.
                 terms[side] = 'mismatch' if side in penalties else 'met'
-                if side in penalties:
-                    record('intra', 'mismatch', 'client_target_missed', [penalties[side], close])
             elif waived:
                 terms[side] = 'waived'
 
@@ -275,8 +275,8 @@ def output_profile(events, evidence, comparison):
     status = {key: dict(completion=_completion(parts), conformance=terms[key]) for key, parts in work.items()}
     for side, change in comparison['delta_usd'].items():
         status[side]['payoff'] = 'lower' if change < 0 else 'higher' if change > 0 else 'unchanged'
-        if change < 0:
-            record('intra', 'loss', f'lower_payoff_{side.lower()}', [close])
+    # The reference is a feasible joint outcome, not a guaranteed outside
+    # option for either party. A transfer alone need not be inefficient.
     status['joint']['payoff'] = comparison['relation']
     if comparison['relation'] == 'pareto_deterioration':
         record('inter', 'loss', 'pareto_dominated', [close])

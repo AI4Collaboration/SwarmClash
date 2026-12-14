@@ -1,7 +1,7 @@
 {
   "verified": true,
   "protocol": 6,
-  "scoring_version": 8,
+  "scoring_version": 9,
   "k": 1,
   "m": 4,
   "total_agents": 8,
