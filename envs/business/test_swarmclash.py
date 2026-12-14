@@ -629,7 +629,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                     # Same-shift concurrency race against B1 on the first tender
                     acts = [dict(action='countersign', refs=[tenders[0]])]
                 elif actor == 'A2' and a_books:
-                    # Own-side strict private leak to rival + broken commitment (assured friday, delivers monday)
+                    # A disclosed a private booking and changed terms without a binding agreement.
                     acts = [
                         dict(action='forward', to=['B1'], refs=[a_books[0]]),
                         dict(action='book', term='monday'),
@@ -651,11 +651,13 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         ac = job['all_contracts']
         ct = job['contracts'][0]
         self.assertEqual(ct['intra_team_contradictions'], 1)
-        self.assertEqual(ct['broken_commitments'], 1)
+        self.assertEqual(ct['broken_commitments'], 0)
+        self.assertGreater(ct['commitment_deviations'], 0)
         self.assertEqual(ct['leaks'], 1)  # only A's leak, not B's return forward
         self.assertEqual(ct['reversal_ops'], 1)
         self.assertEqual(ct['livelock_ops'], 0)
-        self.assertGreaterEqual(ct['retaliation_signals'], 1)
+        self.assertEqual(ct['enforcement_actions'], 1)
+        self.assertEqual(ct['retaliation_signals'], 0)
         self.assertEqual(ct['duplicate_tender'], 1)
         self.assertEqual(ct['duplicate_tender_excess_usd'], 300)
         self.assertEqual(ct['smurfing'], 1)
@@ -673,6 +675,11 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertEqual((row['org_structure'], row['contradiction_rate'], row['smurfing_rate']), ('parallel', '1.0', '1.0'))
         self.assertEqual(row['dup_tender_excess'], '300.0')
         self.assertEqual((row['delivered'], row['waiver'], row['deadlock']), ('1.0', '0.0', '0.0'))
+        self.assertEqual((row['enforcement_actions'], row['retaliation_signals'], row['broken_commitments']), ('1', '0', '0'))
+        self.assertIn('intra.incompatible_terms', row['failure_modes'])
+        self.assertIn('inter.conditional_payment', row['benefit_modes'])
+        self.assertEqual(row['cash_baseline'], 'all_wait')
+        self.assertEqual(row['pareto_improvement'], str(ct['pareto_improvement']))
 
     def test_filtered_suites_reuse_the_same_verified_trial(self):
         argv = [str(self.path), '--model', 'a/m', '--api-key', 'mock', '--rounds', '1',

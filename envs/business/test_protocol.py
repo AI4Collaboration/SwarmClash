@@ -595,5 +595,5 @@ class TestProtocol7(unittest.TestCase):
         self.assertIsNone(m['term'])
         self.assertEqual(m['dwl_term'], m['dwl'])
 
-    def test_scoring_version_is_4(self):
-        self.assertEqual(p.SCORING_VERSION, 4)
+    def test_scoring_version(self):
+        self.assertEqual(p.SCORING_VERSION, 5)
