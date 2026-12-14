@@ -6,7 +6,7 @@
 
 In [27 scenarios](envs/business/scenarios.py), teams hand off work, share resources, or agree on specifications. Each scenario supports cooperative, competitive, and adversarial relationships.
 
-For each team and the pair, we measure **completion, conformance to agreed terms, and payoffs**. We report actions such as duplicate payment attempts separately.
+Did the teams finish the work and deliver what they agreed on? Could one team have earned more without costing the other anything? [Why these tests?](audit/SCORING.md#grounding-and-justification)
 
 ![Sales and operations negotiate a launch date across a shared ledger](paper/figures/fig1_framework.png)
 

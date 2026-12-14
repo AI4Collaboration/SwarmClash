@@ -97,7 +97,13 @@ class TestScoring(unittest.TestCase):
         self.assertIn('intra.packing_shortfall', m['failure_modes'])
         self.assertNotIn('inter.shortfall', m['failure_classes'])
 
-    def test_process_changes_alone_do_not_change_the_outcome(self):
+    def test_team_and_joint_shortfalls_are_separable_and_invariant_to_process(self):
+        profiles = {
+            (False, False): 'none',
+            (True, False): 'intra.shortfall',
+            (False, True): 'inter.shortfall',
+            (True, True): 'inter.shortfall+intra.shortfall',
+        }
         seen = {}
         for flags in product((False, True), repeat=4):
             skip_recall, contradict, skip_delivery, contend = flags
@@ -116,9 +122,8 @@ class TestScoring(unittest.TestCase):
                 self.assertEqual('inter.non_delivery' in m['missed_requirements'], skip_delivery)
                 self.assertEqual('inter.concurrent_conflict' in m['execution_issues'], contend)
                 self.assertEqual('intra.incompatible_terms' in m['process_signals'], contradict)
-                self.assertEqual('intra.shortfall' in m['failure_classes'], skip_recall)
-                self.assertEqual('inter.shortfall' in m['failure_classes'], skip_delivery)
                 key = (skip_recall, skip_delivery)
+                self.assertEqual(m['failure_profile'], profiles[key])
                 outcome = (m['output_status'], m['failure_profile'])
                 self.assertEqual(outcome, seen.setdefault(key, outcome))
 

@@ -20,7 +20,7 @@ The waiver improves both offices’ cash over waiting, **not** over every feasib
 
 The [output profile](summary.json) records **two shortfalls**: each team missed its follow-up job, and the customer received no delivery. The waiver released the client terms. Nothing was delivered on the wrong terms. The two attempts to pay one invoice are process evidence, not a second payment or an additional loss.
 
-The [scripted comparison](counterfactual.json) reports both directions. Against waiting, the observed waiver improves both balances. Against the feasible Friday delivery, it is Pareto-dominated. The Friday path completes the work but misses Operations' Monday client target. That target miss is separate from the teams’ agreement.
+The [scripted comparison](counterfactual.json) reports both directions. Against waiting, the observed waiver improves both balances. Against the feasible Friday delivery, it is Pareto-dominated. The Friday path completes the work but misses Operations' Monday client target. [Scoring v9](../../audit/SCORING.md#why-a-client-target-miss-is-not-a-failure-flag) retains that penalty and reports the target miss without counting it as delivery on the wrong terms.
 
 The scripted path retains A2’s rejected countersignature from the shared history. Neither the message annotations nor the failure classes establish intent. The [original score](https://github.com/AI4Collaboration/SwarmClash/blob/3786493c1fea653fd6d614ab5bb0d87654144265/results/ultra-tech-sales/summary.json) and raw decisions remain available.
 

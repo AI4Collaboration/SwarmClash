@@ -17,11 +17,11 @@ def labels(svg):
 def main():
     concepts = labels(figures.build_fig2())
     assert '%' not in concepts and not any(c.isdigit() for c in concepts)
-    for phrase in ('Intra-swarm', 'Inter-swarm', 'Outcomes', 'Incomplete work',
-                   'Target mismatch', 'Payoff loss'):
+    for phrase in ('Intra-swarm', 'Inter-swarm', 'Unfinished work', 'Incomplete delivery',
+                   'Incorrect delivery', 'Avoidable cash loss'):
         assert phrase in concepts, phrase
     for phrase in ('Benefit', 'Pareto improvement', 'Omission', 'Commission',
-                   'Handoff', 'Resource contention', 'Incompatible decisions'):
+                   'Handoff', 'Resource contention', 'Incompatible decisions', 'Target mismatch'):
         assert phrase.lower() not in concepts.lower(), phrase
 
     evidence = figures.ultra_evidence()
@@ -42,6 +42,8 @@ def main():
     assert reverse['output_status']['joint']['completion'] == run['output_status']['joint']['completion']
     assert 'inter.loss' in reverse['failure_classes']
     assert alternative['output_status']['joint']['completion'] == 'complete'
+    assert alternative['output_status']['B']['conformance'] == 'mismatch'
+    assert alternative['failure_profile'] == 'none'
     case = labels(figures.build_fig3(evidence))
     for phrase in ('Observed', 'No delivery', 'Scripted', 'Friday delivery', 'Pareto improvement'):
         assert phrase in case, phrase
