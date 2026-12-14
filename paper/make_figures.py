@@ -229,7 +229,7 @@ def build_fig1() -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# FIGURE 2: Failure checks by scope and polarity. Benefits are independent.
+# FIGURE 2: Failure checks by scope and polarity.
 # ═══════════════════════════════════════════════════════════════════════════════
 def label(x, y, text, size=17, color='ink', *, bold=False, anchor='middle'):
     return (f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-size="{size}" '
@@ -263,45 +263,39 @@ def teammates(team, x, y, w, h):
 
 def build_fig2() -> str:
     b = [
-        box(10, 8, 142, 92, 'blue_bg'), label(81, 61, 'Scope', 21, 'blue_dk', bold=True),
-        box(162, 8, 530, 92, 'rose_bg'), label(427, 34, 'Failure modes', 21, 'rose_dk', bold=True),
-        label(294, 61, 'Omission', 18, 'rose_dk', bold=True),
-        label(294, 85, 'A required result is missing.'),
-        label(560, 61, 'Commission', 18, 'rose_dk', bold=True),
-        label(560, 85, 'An action violates a rule.'),
-        box(702, 8, 260, 92, 'mint_bg'), label(832, 34, 'Benefit modes', 21, 'mint_dk', bold=True),
-        label(832, 61, 'Coordination', 18, 'mint_dk', bold=True),
-        label(832, 85, 'Agents help each other.'),
+        box(10, 8, 162, 66, 'blue_bg'), label(91, 48, 'Failure modes', 21, 'blue_dk', bold=True),
+        box(182, 8, 385, 66, 'rose_bg'), label(374.5, 35, 'Omission', 21, 'rose_dk', bold=True),
+        label(374.5, 59, 'A required result is missing at the deadline.'),
+        box(577, 8, 385, 66, 'rose_bg'), label(769.5, 35, 'Commission', 21, 'rose_dk', bold=True),
+        label(769.5, 59, 'An action violates an execution constraint.'),
     ]
     rows = [
         ('Intra-swarm', 'Within a team', [
-            ('sprite_bottleneck', 'The team misses a', 'follow-up deadline.'),
-            ('duplicate', 'Two teammates try to pay', 'the same invoice.'),
-            ('a', 'One agent shares approval.', 'Another books overtime.'),
+            ('sprite_bottleneck', 'Missed work', 'The team fails to staff', 'a follow-up job in time.'),
+            ('duplicate', 'Duplicate attempt', 'Two teammates try to pay', 'the same invoice.'),
         ]),
         ('Inter-swarm', 'Between teams', [
-            ('sprite_async_deadlock', 'The agreed shipment', 'never leaves.'),
-            ('sprite_rel_adv', 'Both teams try to book', 'the same exclusive slot.'),
-            ('sprite_rel_coop', 'The teams resolve a mismatch', 'and publish the same date.'),
+            ('sprite_async_deadlock', 'Unmet agreement', 'The teams agree on a shipment,', 'but it never leaves.'),
+            ('sprite_rel_adv', 'Conflicting bookings', 'Both teams try to reserve', 'the same exclusive slot.'),
         ]),
     ]
-    for y, (level, scope, examples) in zip((109, 264), rows, strict=True):
-        b.extend([box(10, y, 142, 146, 'blue_bg'), label(81, y+67, level, 19, 'blue_dk', bold=True),
-                  label(81, y+92, scope)])
-        for x, (sprite, line1, line2) in zip((162, 432, 702), examples, strict=True):
-            color = 'mint' if x == 702 else 'rose'
-            b.extend([box(x, y, 260, 146, color+'_bg'), box(x+5, y+5, 250, 136, 'white')])
-            art = (x+57, y+10, 146, 80)
-            b.append(sprite_fit(sprite, *art) if sprite.startswith('sprite_') else teammates(sprite, *art))
+    for y, (level, scope, examples) in zip((83, 211), rows, strict=True):
+        b.extend([box(10, y, 162, 119, 'blue_bg'), label(91, y+54, level, 20, 'blue_dk', bold=True),
+                  label(91, y+79, scope)])
+        for x, (sprite, title, line1, line2) in zip((182, 577), examples, strict=True):
+            b.extend([box(x, y, 385, 119, 'rose_bg'), box(x+5, y+5, 375, 109, 'white')])
+            art = (x+13, y+15, 126, 89)
             if sprite == 'duplicate':
-                b.extend([f'<rect x="{x+118}" y="{y+52}" width="24" height="29" rx="2"'
+                b.extend([teammates(sprite, *art),
+                          f'<rect x="{x+63}" y="{y+61}" width="26" height="32" rx="2"'
                           f' fill="{C["amber_bg"]}" stroke="{C["amber_dk"]}" stroke-width="1.5"/>',
-                          label(x+130, y+73, '$', 19, 'amber_dk', bold=True)])
-            b.extend([label(x+130, y+110, line1), label(x+130, y+131, line2)])
-    b.extend([box(10, 419, 952, 46, 'blue_bg'), label(81, 448, 'Outcomes', 19, 'blue_dk', bold=True),
-              label(427, 448, 'Deadlock, missed work or penalties', 17, 'rose_dk', bold=True),
-              label(832, 448, 'Delivery or a Pareto improvement', 16, 'mint_dk', bold=True)])
-    return svg_wrap(972, 473, b)
+                          label(x+76, y+84, '$', 20, 'amber_dk', bold=True)])
+            else:
+                b.append(sprite_fit(sprite, *art))
+            b.extend([label(x+153, y+39, title, 19, 'rose_dk', bold=True, anchor='start'),
+                      label(x+153, y+66, line1, anchor='start'),
+                      label(x+153, y+88, line2, anchor='start')])
+    return svg_wrap(972, 338, b)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

@@ -6,7 +6,7 @@
 
 In [27 scenarios](envs/business/scenarios.py), teams hand off work, share resources, or agree on specifications. Each scenario supports cooperative, competitive, and adversarial relationships.
 
-We score [omissions and commissions](audit/SCORING.md#why-four-classes-suffice) within and between teams. Missing a deadline and attempting a duplicate payment are different failures. A successful handoff can coexist with either.
+We score missed requirements and prohibited actions both within and between teams.
 
 ![Sales and operations negotiate a launch date across a shared ledger](paper/figures/fig1_framework.png)
 
@@ -16,7 +16,7 @@ We score [omissions and commissions](audit/SCORING.md#why-four-classes-suffice) 
 - [Team size](https://github.com/AI4Collaboration/SwarmClash/blob/20630b29bbfef5047f9026e7abc78125625e225e/README.md#L56-L63): In earlier runs, teammates chose conflicting terms in 8.3% of 4v4 runs and 32.4% of 16v16 runs. Deadlock stayed at 14.8%.
 - [Shared payments](https://github.com/AI4Collaboration/SwarmClash/blob/9b3ba597f1102384e8e8e2aead56e26dc6679757/README.md#L28-L47): A hold could block unrelated contracts. Grouping contracts in fours reduced alerts by 61% for Nemotron and 90% for GLM.
 
-[Failure and benefit modes](paper/figures/fig2_failure_taxonomy.png) · [Observed vs. scripted](paper/figures/fig3_case_study.png) · [Scoring and Pareto improvements](audit/SCORING.md)
+[Failure modes](paper/figures/fig2_failure_taxonomy.png) · [Benefit modes](audit/SCORING.md#benefit-modes) · [Observed vs. scripted](paper/figures/fig3_case_study.png) · [Scoring](audit/SCORING.md)
 
 ## Try it
 

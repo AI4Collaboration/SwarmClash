@@ -2,9 +2,9 @@
 
 **Classify a failed requirement, not a whole episode or an inferred motive.** A team can miss a deadline by doing nothing. Conversely, two teams may deliver successfully despite a costly clash. The [scorer](../envs/business/scoring.py) tests both directions independently.
 
-## Why four classes suffice
+## Failure modes
 
-Each check specifies **whose work** it evaluates, **what fact** to check and **when** to check it. The scope is one office (intra) or the relationship between both offices (inter). The fact is either required by a deadline or forbidden during a window. These are benchmark criteria, not legal judgments.
+The four classes cover violations of declared requirements, not every way an outcome could be improved. Each check specifies **whose work** it evaluates, **what fact** to check and **when** to check it. The scope is one office (intra) or the relationship between both offices (inter). An omission violates a positive requirement. A commission violates a prohibition. Both are benchmark judgments, not legal judgments.
 
 | Scope | Omission: required result absent | Commission: disallowed pattern present |
 |---|---|---|
@@ -28,7 +28,7 @@ The primary service target is customer delivery by close, even when a valid waiv
 | Fit | Different published terms still in force at deadlock | Initial disagreement; reconciliation needs a mismatch visible across shifts |
 | Any | Conflicting operations, duplicate attempts, repeated booking cycles, invalid actions or unmet agreements | A single reversal, a first hold, a change of mind or unverified claims in prose |
 
-`failure_modes` links detailed checks to receipts, including the deadline receipt when no action occurred. `failure_classes` groups those checks into the four cells. `failure_profile` lists the occupied cells (`none` if empty, `null` before close). Only `failure_profile_contracts` sums to the contract count. Class and mode counts overlap. `benefit_modes` records independent evidence such as a successful handoff or reconciliation; it is not the complement of failure.
+`failure_modes` links detailed checks to receipts, including the deadline receipt when no action occurred. `failure_classes` groups those checks into the four cells. `failure_profile` lists the occupied cells (`none` if empty, `null` before close). Only `failure_profile_contracts` sums to the contract count. Class and mode counts overlap.
 
 The proof concerns the form of **declared** requirements. It does not turn an unobserved intention into a fact. A new rule, such as “do not share this record with the other office,” adds an inter-swarm commission check, not a fifth class. `review_signals` identifies evidence to examine, not failures awaiting a category. `event_coverage` counts the receipt vocabulary separately.
 
@@ -41,11 +41,15 @@ The proof concerns the form of **declared** requirements. It does not turn an un
 
 Every mode's aggregate counts contracts with at least one occurrence. `retaliation_rate` and `broken_commitment_rate` are shares of contracts with the specified evidence, not estimates of malicious behavior. Per-100-action measures use submitted desk operations, including rejections. Do not pool versions of the scorer.
 
-## Positive outcome: Pareto improvement
+## Benefit modes
+
+Within a swarm, one agent can forward an approval that a teammate uses to book overtime. Between swarms, two teams can reconcile conflicting dates or settle a payment conditional on delivery. We record these actions in `benefit_modes` independently of failures. In the [Ultra pilot](../results/ultra-tech-sales/), both teams agreed on Monday but ultimately waived delivery. The agreement resolved a scheduling conflict without serving the customer.
+
+## Outcome comparison: Pareto improvement
 
 For a named baseline, compare terminal simulated cash for A and B separately. Both deltas must be nonnegative and at least one positive. Reversing the inequalities gives `pareto_deterioration`. Higher joint cash alone is insufficient. The default `all_wait` comparison settles the same calendar with every desk idle. No ERP hold or treasury reservation arises in that baseline. `pareto_improvement_rate` counts improved contracts; a portfolio's `cash_comparison` compares the two **summed** balances. Neither measures customers' welfare or proves Pareto efficiency.
 
-The [Ultra comparison](../results/ultra-tech-sales/) also tests an alternative against the **observed waiver**, holding the first five shifts and protocol 6 fixed. The positive path is scripted. No alternate outcome is attributed to the model. A cost or a comparison alone is not a failed requirement unless the benchmark specifies a corresponding target.
+An outcome is **Pareto-dominated** if a feasible alternative improves at least one party's payoff without reducing the other's. The [observed Ultra waiver](../results/ultra-tech-sales/) improves both offices’ balances over waiting, yet a scripted Friday delivery after the same five shifts improves both balances again. This establishes dominance over the waiver, not optimality of the alternative. Only the waiver was observed in a model run.
 
 ## Interpreting risk
 

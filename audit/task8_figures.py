@@ -17,9 +17,10 @@ def labels(svg):
 def main():
     concepts = labels(figures.build_fig2())
     assert '%' not in concepts and not any(c.isdigit() for c in concepts)
-    for phrase in ('Intra-swarm', 'Inter-swarm', 'Failure modes', 'Omission', 'Commission',
-                   'Benefit modes', 'Pareto improvement'):
+    for phrase in ('Intra-swarm', 'Inter-swarm', 'Failure modes', 'Omission', 'Commission'):
         assert phrase in concepts, phrase
+    for phrase in ('Benefit', 'Pareto', 'Coordination', 'Outcomes'):
+        assert phrase.lower() not in concepts.lower(), phrase
 
     evidence = figures.ultra_evidence()
     assert evidence == json.loads((figures.OUT_DIR / 'fig3_case_study.evidence.json').read_text())
