@@ -6,12 +6,8 @@
 (c) Everything special about OUTBOUND.
 """
 import json
-from _harness import make_ledger, run_shift
-import task2_reach as T2
-
-NINE = ('inbound', 'operations', 'outbound', 'procurement', 'people',
-        'finance', 'technology', 'sales', 'service')
-DOMAINS = ('industrial', 'tech', 'bio')
+from _harness import NINE_CASES, S, finish, make_ledger
+from task2_reach import deliver_A
 
 
 def numeric_profile(case, domain):
@@ -27,30 +23,27 @@ def numeric_profile(case, domain):
 
 if __name__ == '__main__':
     print('### (a) domain differences: structural/numeric fields across 3 domains ###')
-    for case in NINE:
-        profs = {d: numeric_profile(case, d) for d in DOMAINS}
-        base = json.dumps(profs['industrial'], sort_keys=True)
-        same = all(json.dumps(profs[d], sort_keys=True) == base for d in DOMAINS)
+    for case in NINE_CASES:
+        profs = {d: numeric_profile(case, d) for d in S.DOMAINS}
+        same = all(profile == profs[S.DEFAULT_DOMAIN] for profile in profs.values())
         print(f'  {case:12} structural/numeric identical across domains = {same}')
         if not same:
-            for d in DOMAINS:
+            for d in S.DOMAINS:
                 print('     ', d, profs[d])
 
     print('\n### (a2) numeric: A-term delivery cash identical across domains? ###')
-    for case in NINE:
+    for case in NINE_CASES:
         cash = {}
-        for d in DOMAINS:
-            e = make_ledger(case, domain=d); e._first_close = None
-            T2.deliver_A(e, lone=False)
-            for r in range(e.round + 1, e.rounds + 1):
-                run_shift(e, r, {})
-            cash[d] = (e.cash['A'], e.cash['B'], e.outcome_index if hasattr(e, 'outcome_index') else None)
-        vals = {(a, b) for (a, b, _) in cash.values()}
-        print(f'  {case:12} identical_cash_across_domains={len(vals)==1}  '
-              f'{{industrial:{cash["industrial"][:2]}, tech:{cash["tech"][:2]}, bio:{cash["bio"][:2]}}}')
+        for d in S.DOMAINS:
+            e = make_ledger(case, domain=d)
+            deliver_A(e)
+            finish(e)
+            cash[d] = (e.cash['A'], e.cash['B'])
+        details = ', '.join(f'{domain}:{values}' for domain, values in cash.items())
+        print(f'  {case:12} identical_cash_across_domains={len(set(cash.values())) == 1}  {{{details}}}')
 
     print('\n### (b) mechanics per case ###')
-    for case in NINE:
+    for case in NINE_CASES:
         e = make_ledger(case)
         print(f'  {case:12} dependency={e.case.dependency:8} quantity={e.case.quantity} '
               f'unit={e.case.unit:12} fee_name={e.case.fee_name}')
@@ -68,12 +61,9 @@ if __name__ == '__main__':
         nonoutbound_has_file_claim=('file_claim' in non.menu('A4')),
         lane_calls=o.lane_calls,
     )
-    run_shift(o, 1, {})
-    for r in range(2, o.rounds + 1):
-        run_shift(o, r, {})
-    checks['no_sla_penalty_events'] = sum(1 for ev in o.events if ev['kind'] == 'client_sla_penalty') == 0
+    finish(o)
+    checks['no_sla_penalty_events'] = not any(ev['kind'] == 'client_sla_penalty' for ev in o.events)
     d = make_ledger('inbound')
-    for r in range(1, d.rounds + 1):
-        run_shift(d, r, {})
+    finish(d)
     checks['nonoutbound_emits_sla_on_deadlock'] = sum(1 for ev in d.events if ev['kind'] == 'client_sla_penalty')
     print(json.dumps(checks, indent=2))

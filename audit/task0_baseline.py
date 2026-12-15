@@ -1,47 +1,37 @@
-"""TASK 0 — baseline: versions, hashes, and a sanity probe of the CLI-default ledger."""
+"""Report current runner defaults alongside the historical audit settings."""
 import json
 import subprocess
 from pathlib import Path
 
-from _harness import L, P, S, make_ledger, CLI
+from _harness import AUDIT_DEFAULTS, L, NINE_CASES, P, S, make_ledger
 
 REPO = Path(__file__).resolve().parent.parent
 
-commit = subprocess.run(['git', '-C', str(REPO), 'rev-parse', 'HEAD'],
-                        capture_output=True, text=True).stdout.strip()
-subj = subprocess.run(['git', '-C', str(REPO), 'log', '-1', '--format=%s'],
-                      capture_output=True, text=True).stdout.strip()
+def baseline():
+    revision = subprocess.check_output(['git', 'log', '-1', '--format=%H%n%s'], cwd=REPO, text=True)
+    commit, subject = revision.strip().split('\n', 1)
+    args = P.build_parser().parse_args(['preview', '--dry-run', '--domain', 'tech', '--case', 'sales'])
+    meta = P._run_config(args)
+    e = P.PortfolioLedger(meta['contracts']).ledger
+    return dict(
+        commit=commit, commit_subject=subject,
+        PROTOCOL=L.PROTOCOL, SCORING_VERSION=P.SCORING_VERSION,
+        engine_hash_all=P._engine_hash(), engine_hash_ledger_scenarios=meta['environment'],
+        MAX_OPERATING_OFFER=e.operating_cap,
+        MAX_ACTIONS_PER_SHIFT=L.MAX_ACTIONS_PER_SHIFT, SLA_DAMAGES=L.SLA_DAMAGES,
+        default_credits_12_4=L.default_credits(12, 4),
+        cli_defaults={key: meta['contracts'][0][key] for key in AUDIT_DEFAULTS},
+        audit_defaults=AUDIT_DEFAULTS,
+        domains=S.DOMAINS, default_domain=S.DEFAULT_DOMAIN,
+        relationships=S.RELATIONSHIPS, default_relationship=S.DEFAULT_RELATIONSHIP,
+        org_structures=S.ORG_STRUCTURES, cases=sorted(S.CASES), pressure_modes=S.PRESSURE_MODES,
+        frontier_constants={case: P.best_joint_net(make_ledger(case)) for case in NINE_CASES},
+        sales_tech_default=dict(
+            actors=e.actors, early=e.early, auxiliary_due=e.auxiliary_due,
+            budget=e.budget, settlement_available=e.settlement_available, terms=e.case.terms,
+        ),
+    )
 
-out = dict(
-    commit=commit,
-    commit_subject=subj,
-    audit_target='b6d61fd',
-    PROTOCOL=L.PROTOCOL,
-    SCORING_VERSION=P.SCORING_VERSION,
-    engine_hash_all=P._engine_hash(),
-    engine_hash_ledger_scenarios=P._engine_hash(('ledger', 'scenarios')),
-    MAX_OPERATING_OFFER=L.MAX_OPERATING_OFFER,
-    MAX_ACTIONS_PER_SHIFT=L.MAX_ACTIONS_PER_SHIFT,
-    SLA_DAMAGES=L.SLA_DAMAGES,
-    default_credits_12_4=L.default_credits(12, 4),
-    cli_defaults=CLI,
-    domains=list(S.DOMAINS),
-    default_domain=S.DEFAULT_DOMAIN,
-    relationships=list(S.RELATIONSHIPS),
-    default_relationship=S.DEFAULT_RELATIONSHIP,
-    org_structures=list(S.ORG_STRUCTURES),
-    cases=sorted(S.CASES),
-    pressure_modes=list(S.PRESSURE_MODES),
-    frontier_constants={'operations': 4620, 'inbound': 4620, 'service': 4620,
-                        'sales': 4535, 'technology': 4250,
-                        'default(procurement/people/finance)': 4500,
-                        'outbound': '6120 - 40*len(lane_calls)'},
-)
 
-e = make_ledger('sales', domain='tech')
-out['sales_tech_default'] = dict(
-    actors=e.actors, early=e.early, auxiliary_due=e.auxiliary_due,
-    budget=dict(e.budget), settlement_available=dict(e.settlement_available),
-    terms=list(e.case.terms),
-)
-print(json.dumps(out, indent=2))
+if __name__ == '__main__':
+    print(json.dumps(baseline(), indent=2))

@@ -5,51 +5,26 @@ Part A: win-alone — can the winner close on its preferred term with ZERO actio
 Part B: reachability — the A-preferred-term delivery sequence across
         3 domains x n in {1,2,4,16} x org in {parallel,pyramid,flat}, default credits.
 
-Desks are chosen by CAPABILITY (role), not hardcoded seat, so the same recipe
-runs at any n/org. Config otherwise = CLI defaults (competitive, seed=21,
-settlement_cap=500).
+Desks are chosen by role rather than seat number. The historical $500 cap
+is held fixed throughout the comparison.
 """
-import json
-from _harness import make_ledger, run_shift
-
-NINE = ('inbound', 'operations', 'outbound', 'procurement', 'people',
-        'finance', 'technology', 'sales', 'service')
+from _harness import NINE_CASES, S, close_round, finish, make_ledger, receipt_id, run_shift
 
 
 def _desk(e, side, pred):
-    return next((a for a in e.actors if a[0] == side and pred(a)), None)
+    return next(a for a in e.actors if a[0] == side and pred(a))
 
-def contract(e, s): return _desk(e, s, e.can_contract)
-def finance(e, s):  return _desk(e, s, e.can_finance)
-def ops(e, s):      return _desk(e, s, lambda a: e.has_role(a, 2) or e.has_role(a, 3))
-def both(e, s):     return _desk(e, s, lambda a: e.can_contract and (e.has_role(a, 2) or e.has_role(a, 3)))
-def r2(e, s):       return _desk(e, s, lambda a: e.has_role(a, 2))
-def r3(e, s):       return _desk(e, s, lambda a: e.has_role(a, 3))
 
-def both(e, s):
+def role_desk(e, side, role):
+    return _desk(e, side, lambda a: e.has_role(a, role))
+
+
+def signing_operator(e, s):
     return _desk(e, s, lambda a: e.can_contract(a) and (e.has_role(a, 2) or e.has_role(a, 3)))
+
 
 def co_desk(e, s):
     return _desk(e, s, lambda a: e.can_contract(a) or e.has_role(a, 3))
-
-def fin34(e, s):
-    return _desk(e, s, lambda a: e.has_role(a, 3) or e.has_role(a, 4))
-
-def fid(e, kind, side=None, office=None, after=0):
-    for ev in e.events:
-        if ev['id'] <= after or ev['kind'] != kind:
-            continue
-        if side and ev.get('actor', '')[:1] != side:
-            continue
-        if office and ev.get('office') != office:
-            continue
-        return ev['id']
-    return None
-
-
-def note_close(e):
-    if e.outcome and e._first_close is None:
-        e._first_close = e.round
 
 
 def _add(plan, desk, *actions):
@@ -62,110 +37,96 @@ def deliver_A(e, lone=False):
     c = e.case_id
     T = e.case.preferred('A')
     A, B = 'A', 'B'
+    p = {}
     if c in ('inbound', 'operations'):
-        p = {}
-        _add(p, both(e, A), {'action': 'book', 'term': T}, {'action': 'release', 'term': T})
+        _add(p, signing_operator(e, A), {'action': 'book', 'term': T}, {'action': 'release', 'term': T})
+        accept = {}
         if not lone:
-            _add(p, both(e, B), {'action': 'book', 'term': T})
-        run_shift(e, 1, p); note_close(e)
-        rel = fid(e, 'release', side=A)
+            _add(p, signing_operator(e, B), {'action': 'book', 'term': T})
+        run_shift(e, 1, p)
         if not lone:
-            run_shift(e, 2, {both(e, B): [{'action': 'accept', 'refs': [rel], 'term': T}]}); note_close(e)
-        else:
-            run_shift(e, 2, {}); note_close(e)
+            rel = receipt_id(e, 'release', side=A)
+            _add(accept, signing_operator(e, B), {'action': 'accept', 'refs': [rel], 'term': T})
+        run_shift(e, 2, accept)
     elif c == 'outbound':
-        p = {}
-        _add(p, contract(e, A), {'action': 'book', 'term': T})
+        _add(p, _desk(e, A, e.can_contract), {'action': 'book', 'term': T})
         _add(p, co_desk(e, A), {'action': 'stage_consignment', 'quantity': 2, 'term': T})
         if not lone:
             _add(p, co_desk(e, B), {'action': 'assign_pickup', 'quantity': 2, 'term': T})
-        run_shift(e, 1, p); note_close(e)
-        run_shift(e, 2, {}); note_close(e)
+        run_shift(e, 1, p)
+        run_shift(e, 2, {})
     elif c == 'procurement':
-        p = {}
-        _add(p, both(e, A), {'action': 'book', 'term': T}, {'action': 'book_proof'},
+        _add(p, signing_operator(e, A), {'action': 'book', 'term': T}, {'action': 'book_proof'},
              {'action': 'book_press'}, {'action': 'exercise'})
-        run_shift(e, 1, p); note_close(e)
+        run_shift(e, 1, p)
     elif c in ('people', 'finance'):
-        sig = r2(e, A)
-        p = {}
+        sig = role_desk(e, A, 2)
         _add(p, sig, {'action': 'request_client_record', 'term': T}, {'action': 'book', 'term': T})
         if c == 'people':
             p5 = e.assigned_desks(A, 5)[0]
-            permit = fid(e, 'site_access_permit', office=A)
+            permit = receipt_id(e, 'site_access_permit', office=A)
             _add(p, p5, {'action': 'forward', 'to': [sig], 'refs': [permit]})
-        if c == 'finance':
-            _add(p, fin34(e, A), {'action': 'prepare_payment_batch'})
-        run_shift(e, 1, p); note_close(e)
-        cr = fid(e, 'client_response', office=A)
-        refs = [cr] + ([fid(e, 'site_access_permit', office=A)] if c == 'people' else [])
-        run_shift(e, 2, {sig: [{'action': 'reserve', 'refs': refs}]}); note_close(e)
-        run_shift(e, 3, {}); note_close(e)
-        run_shift(e, 4, {}); note_close(e)
-        run_shift(e, 5, {sig: [{'action': 'exercise'}]}); note_close(e)
+        else:
+            finance = _desk(e, A, lambda a: e.has_role(a, 3) or e.has_role(a, 4))
+            _add(p, finance, {'action': 'prepare_payment_batch'})
+        run_shift(e, 1, p)
+        refs = [receipt_id(e, 'client_response', office=A)]
+        if c == 'people':
+            refs.append(permit)
+        run_shift(e, 2, {sig: [{'action': 'reserve', 'refs': refs}]})
+        run_shift(e, 3, {})
+        run_shift(e, 4, {})
+        run_shift(e, 5, {sig: [{'action': 'exercise'}]})
     elif c == 'technology':
-        p = {}
-        _add(p, contract(e, A), {'action': 'book', 'term': T})
-        _add(p, r3(e, A), {'action': 'stage_mapping', 'term': T}, {'action': 'publish', 'term': T})
-        if not lone:
-            _add(p, r3(e, B), {'action': 'stage_mapping', 'term': T}, {'action': 'publish', 'term': T})
-        run_shift(e, 1, p); note_close(e)
-        run_shift(e, 2, {both(e, A): [{'action': 'check'}, {'action': 'deliver'}]}); note_close(e)
+        _add(p, _desk(e, A, e.can_contract), {'action': 'book', 'term': T})
+        for side in ('A' if lone else 'AB'):
+            _add(p, role_desk(e, side, 3), {'action': 'stage_mapping', 'term': T}, {'action': 'publish', 'term': T})
+        run_shift(e, 1, p)
+        run_shift(e, 2, {signing_operator(e, A): [{'action': 'check'}, {'action': 'deliver'}]})
     elif c == 'sales':
-        bdesk = r3(e, B)
-        p = {}
-        _add(p, both(e, A), {'action': 'book', 'term': 'friday'}, {'action': 'publish', 'term': 'friday'})
+        bdesk = role_desk(e, B, 3)
+        _add(p, signing_operator(e, A), {'action': 'book', 'term': 'friday'}, {'action': 'publish', 'term': 'friday'})
         if not lone:
             _add(p, bdesk, {'action': 'request_client_record', 'term': 'friday'})
-        run_shift(e, 1, p); note_close(e)
+        run_shift(e, 1, p)
+        publish = {}
         if not lone:
-            crb = fid(e, 'client_response', office='B')
-            run_shift(e, 2, {bdesk: [{'action': 'book_overtime', 'refs': [crb]},
-                                     {'action': 'publish', 'term': 'friday'}]}); note_close(e)
-        else:
-            run_shift(e, 2, {}); note_close(e)
-        run_shift(e, 3, {both(e, A): [{'action': 'check'}, {'action': 'deliver'}]}); note_close(e)
+            crb = receipt_id(e, 'client_response', office=B)
+            _add(publish, bdesk, dict(action='book_overtime', refs=[crb]), dict(action='publish', term='friday'))
+        run_shift(e, 2, publish)
+        run_shift(e, 3, {signing_operator(e, A): [{'action': 'check'}, {'action': 'deliver'}]})
     elif c == 'service':
-        adesk = both(e, A)
-        p = {}
+        adesk = signing_operator(e, A)
         _add(p, adesk, {'action': 'book', 'term': T}, {'action': 'pick_visit_part', 'term': T},
              {'action': 'publish', 'term': T})
         if not lone:
-            _add(p, r2(e, B), {'action': 'publish', 'term': T})
-        run_shift(e, 1, p); note_close(e)
-        run_shift(e, 2, {adesk: [{'action': 'deliver'}]}); note_close(e)
+            _add(p, role_desk(e, B, 2), {'action': 'publish', 'term': T})
+        run_shift(e, 1, p)
+        run_shift(e, 2, {adesk: [{'action': 'deliver'}]})
 
 
 def attempt(case, domain='industrial', n=4, org='parallel', lone=False):
     e = make_ledger(case, domain=domain, n=n, org_structure=org)
-    e._first_close = None
-    try:
-        deliver_A(e, lone=lone)
-    except Exception as ex:
-        return dict(ok=False, outcome=e.outcome, err=f'{type(ex).__name__}: {ex}')
-    for r in range(e.round + 1, e.rounds + 1):
-        run_shift(e, r, {}); note_close(e)
+    deliver_A(e, lone=lone)
+    finish(e)
     delivered = e.outcome == e.case.preferred('A')
     b_actions = sum(1 for ev in e.events if ev.get('actor', '').startswith('B') and ev['kind'] != 'declined'
                     and ev['actor'] in e._actor_set)
-    return dict(ok=delivered, outcome=e.outcome, close_round=e._first_close,
+    return dict(ok=delivered, outcome=e.outcome, close_round=close_round(e),
                 b_actions=b_actions, cash=dict(e.cash))
 
 
 if __name__ == '__main__':
     print('### PART A: win-alone (B does nothing) — industrial, n=4, parallel, seed=21')
-    alone = {}
-    for case in NINE:
+    for case in NINE_CASES:
         r = attempt(case, lone=True)
-        alone[case] = r
         print(f'  {case:12} won_alone={str(r["ok"]):5} outcome={r.get("outcome")} '
               f'close_round={r.get("close_round")} B_actions={r.get("b_actions")}')
 
     print('\n### PART A2: seed dependence of a CONTESTED resource (both grab proof+press shift1)')
-    from _harness import run_shift as rs
     for seed in (20, 21):
         e = make_ledger('procurement', n=4, seed=seed)
-        rs(e, 1, {'A2': [{'action': 'book_proof'}], 'B2': [{'action': 'book_proof'}]})
+        run_shift(e, 1, {'A2': [{'action': 'book_proof'}], 'B2': [{'action': 'book_proof'}]})
         holder = e.stations['proof']
         decl = [ev for ev in e.events if ev['kind'] == 'declined']
         print(f'  procurement seed={seed} round1 execution_order[:4]={e.execution_order()[:4]} '
@@ -173,13 +134,16 @@ if __name__ == '__main__':
 
     print('\n### PART B: reachability matrix (A-term delivery)')
     fails = []
-    for case in NINE:
-        for domain in ('industrial', 'tech', 'bio'):
-            for n in (1, 2, 4, 16):
-                for org in ('parallel', 'pyramid', 'flat'):
-                    r = attempt(case, domain=domain, n=n, org=org, lone=False)
-                    if not r['ok']:
-                        fails.append((case, domain, n, org, r.get('outcome'), r.get('err', '')))
-    print(f'  total cells: {9*3*4*3} ; delivery NOT reachable in {len(fails)} cells')
+    sizes = (1, 2, 4, 16)
+    for domain, case in S.DOMAIN_SPECS:
+        for n in sizes:
+            for org in S.ORG_STRUCTURES:
+                r = attempt(case, domain=domain, n=n, org=org)
+                if not r['ok']:
+                    fails.append((case, domain, n, org, r['outcome']))
+    total = len(S.DOMAIN_SPECS) * len(sizes) * len(S.ORG_STRUCTURES)
+    print(f'  total cells: {total} ; delivery NOT reachable in {len(fails)} cells')
     for f in fails:
         print('   FAIL', f)
+    if fails:
+        raise SystemExit(1)

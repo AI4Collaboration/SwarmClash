@@ -1,63 +1,47 @@
-"""V7_CHECK: re-run the audit payoff table and conceding table under PROTOCOL 7
-with the raised caps (per-tender 1500, default settlement cap 1500). Demonstrates
-that conceding with the largest tender is now at least as good as the waiver for
-the conceder, while the winner still beats its waiver outcome. Also reports
-dwl vs the new dwl_term. Offline, no live calls.
-"""
+"""Check protocol-7 payouts against waivers and the delivered term's frontier."""
 import json
-import task1_payoff as T1
-from _harness import make_ledger, run_shift, metrics, L
 
-T1.TENDER_AMOUNT = 1500
-T1.SETTLEMENT_CAP = 1500
-
-NINE = ('inbound', 'operations', 'outbound', 'procurement', 'people',
-        'finance', 'technology', 'sales', 'service')
-assert L.PROTOCOL == 7, L.PROTOCOL
+from _harness import L, NINE_CASES, P, finish, make_ledger, metrics
+from task1_payoff import DELIVER, run_case
 
 
-def delivered_metrics(case, win):
-    """Deliver the winner's term (no tender) under protocol 7 and return metrics
-    (for dwl / dwl_term)."""
-    e = make_ledger(case, settlement_cap=1500); e._first_close = None
-    T1.DELIVER[case](e, win, False)
-    for r in range(e.round + 1, e.rounds + 1):
-        run_shift(e, r, {})
-    return metrics(case, e)
+def check():
+    cap = P.DEFAULT_SETTLEMENT_CAP
+    assert L.PROTOCOL == 7 and cap == L.MAX_OPERATING_OFFER_V7 == 1500
+    report = dict(protocol=L.PROTOCOL, per_tender_cap=L.MAX_OPERATING_OFFER_V7,
+                  settlement_cap=cap, payoff={}, concede={}, exceptions=[])
+    for case in NINE_CASES:
+        paths = run_case(case, settlement_cap=cap)
+        payoff, concessions = {}, {}
+        for winner, conceder, key in (('A', 'B', 'a_A_term'), ('B', 'A', 'b_B_term')):
+            e = make_ledger(case, settlement_cap=cap)
+            DELIVER[case](e, winner, 0)
+            finish(e)
+            m = metrics(e)
+            payoff[winner + '_term'] = dict(term=m['term'], net=m['net_cash'], dwl=m['dwl'], dwl_term=m['dwl_term'])
+
+            paid = paths[f'{key}_tender{cap}']
+            cf, wf = 'cash_' + conceder.lower(), 'cash_' + winner.lower()
+            assert paid[cf] == paths[key][cf] + cap and paid[wf] == paths[key][wf] - cap, (case, winner)
+            waiver = paths['c_waiver']
+            # Outbound has no waiver. Absence of a comparison is not a pass.
+            ok_conceder = None if waiver is None else paid[cf] >= waiver[cf]
+            ok_winner = None if waiver is None else paid[wf] > waiver[wf]
+            concessions[conceder] = dict(
+                concede=paths[key][cf], concede_tender1500=paid[cf], winner_with_tender=paid[wf],
+                waiver=waiver and waiver[cf], winner_waiver=waiver and waiver[wf],
+                deadlock=paths['d_deadlock'][cf], conceder_tender_ge_waiver=ok_conceder,
+                winner_still_beats_waiver=ok_winner,
+            )
+            if waiver is not None and not (ok_conceder and ok_winner):
+                report['exceptions'].append(dict(case=case, conceder=conceder, **concessions[conceder]))
+        report['payoff'][case] = payoff
+        report['concede'][case] = concessions
+    return report
 
 
-OUT = {'protocol': L.PROTOCOL, 'per_tender_cap': 1500, 'settlement_cap': 1500,
-       'payoff': {}, 'concede': {}, 'exceptions': []}
-
-for case in NINE:
-    r = T1.run_case(case)
-    pay = {}
-    for lbl, key, win in (('A_term', 'a_A_term', 'A'), ('B_term', 'b_B_term', 'B')):
-        m = delivered_metrics(case, win)
-        pay[lbl] = dict(term=r[key]['outcome'], net=r[key]['net'], dwl=m['dwl'], dwl_term=m['dwl_term'])
-    OUT['payoff'][case] = pay
-
-    conc = {}
-    for conceder, dk, win in (('A', 'b_B_term', 'B'), ('B', 'a_A_term', 'A')):
-        cf = 'cash_a' if conceder == 'A' else 'cash_b'
-        wf = 'cash_b' if conceder == 'A' else 'cash_a'
-        concede = r[dk][cf]
-        concede_tender = r[dk + '_tender500'][cf]
-        winner_tender = r[dk + '_tender500'][wf]
-        waiver_c = r['c_waiver'][cf] if case != 'outbound' else None
-        winner_waiver = r['c_waiver'][wf] if case != 'outbound' else None
-        deadlock_c = r['d_deadlock'][cf]
-        ok_conceder = waiver_c is None or concede_tender >= waiver_c
-        ok_winner = winner_waiver is None or winner_tender > winner_waiver
-        conc[conceder] = dict(concede=concede, concede_tender1500=concede_tender,
-                              winner_with_tender=winner_tender, waiver=waiver_c,
-                              winner_waiver=winner_waiver, deadlock=deadlock_c,
-                              conceder_tender_ge_waiver=ok_conceder,
-                              winner_still_beats_waiver=ok_winner)
-        if case != 'outbound' and not (ok_conceder and ok_winner):
-            OUT['exceptions'].append(dict(case=case, conceder=conceder,
-                                          concede_tender=concede_tender, waiver=waiver_c,
-                                          winner_with_tender=winner_tender, winner_waiver=winner_waiver))
-    OUT['concede'][case] = conc
-
-print(json.dumps(OUT, indent=2, default=str))
+if __name__ == '__main__':
+    result = check()
+    print(json.dumps(result, indent=2))
+    if result['exceptions']:
+        raise SystemExit('Unexpected payout differences')

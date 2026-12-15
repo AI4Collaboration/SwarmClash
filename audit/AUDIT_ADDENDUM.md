@@ -1,8 +1,8 @@
 # SwarmClash audit — addendum
 
-> Historical protocol-6 analysis. For the newer settlement cap see [protocol 7](V7_CHECK.md); for the current definitions and counterfactual see [scoring](SCORING.md).
+> Historical protocol-6 analysis. For the newer settlement cap see [protocol 7](V7_CHECK.md); for the current definitions and counterfactual see [scoring](SCORING.md). The outbound transfer correction below is based on a replay with protocol 6.
 
-Follow-up to `AUDIT.md`. Same config (CLI defaults: industrial unless noted, competitive, n=4, rounds=12, seed=21, parallel, settlement_cap=500, isolated), same hard rules (offline, no live calls, nothing edited outside `audit/`, no commits). Every number below is produced by **`audit/addendum.py`** unless another script is named; it imports the verified delivery recipes from `task1_payoff.py` / `task2_reach.py`.
+Follow-up to [the original audit](AUDIT.md). The [offline checks](addendum.py) use the original $500 aggregate cap, four agents per side, 12 shifts and seed 21. Section 7 uses protocol-6 instructions; [the current packet check](task3_packets.py) shows what agents see today.
 
 ---
 
@@ -29,8 +29,8 @@ Fact: the 600 gap seen in the main audit was exactly the three empty-departure p
 | inbound | B | −1380 | −880 | −1380 | **−680** | −1680 |
 | operations | A | −2020 | −1520 | **−1960** | **−680** | −1680 |
 | operations | B | −1380 | −880 | −1380 | **−680** | −1680 |
-| outbound | A | −320 | −320 | −320 | n/a (no waiver) | −400 |
-| outbound | B | −440 | −440 | −440 | n/a (no waiver) | −560 |
+| outbound | A | −320 | 180 | −320 | n/a (no waiver) | −400 |
+| outbound | B | −440 | 60 | −440 | n/a (no waiver) | −560 |
 | procurement | A | −1500 | −1000 | −1500 | **−680** | −1680 |
 | procurement | B | −1500 | −1000 | −1500 | **−680** | −1680 |
 | people | A | −1500 | −1000 | −1500 | **−800** | −1800 |
@@ -44,12 +44,12 @@ Fact: the 600 gap seen in the main audit was exactly the three empty-departure p
 | service | A | −1580 | −1080 | −1580 | **−680** | −1680 |
 | service | B | −1500 | −1000 | −1500 | **−680** | −1680 |
 
-Facts: the table is symmetric between A and B except where the two terms are themselves asymmetric — operations (A conceding to the retested term costs more, −2020, than B conceding to the shift term, −1380), sales (−1660 vs −1585), and service (−1580 vs −1500). The restore recall is worth +60 (−120 recall replaces −180 missed work) and is only available-and-useful in operations-A. Outbound has no waiver mechanism and no secondary-crew mechanic, so its waiver and restore cells are n/a.
+The recall is worth +60 (a 120 recall replaces 180 of missed work) when A concedes in operations. Outbound has no waiver or secondary crew. Its original script skipped the transfer and repeated the no-tender balances. The corrected rows include the signed $500 transfer in both directions, with no change to joint cash.
 
 ---
 
 ## 3. Invoices — can one side pay the other more than $500?
-**Short answer. Yes, far more.** A single `invoice` + `allow_invoice` moves up to **$6,000** (the invoice amount ceiling), and multiple invoices stack (demonstrated: two invoices → **$12,000** paid A→B). The **settlement cap does not apply** (it is checked only on `tender`), the **treasury does not apply** (isolated run ⇒ `treasury=None`, and invoices never touch the treasury anyway), and the payment is **not conditional on delivery** (`allow_invoice` debits the payer and credits the vendor immediately). (`addendum.py`, `item3`.)
+**Yes.** A single `invoice` + `allow_invoice` moves up to **$6,000**. Paying two invoices moves **$12,000** from A to B. Unlike a conditional tender, an invoice transfers cash immediately on approval, independently of delivery (`addendum.py`, `item3`).
 
 | probe | result |
 |---|--:|
@@ -60,7 +60,7 @@ Facts: the table is symmetric between A and B except where the two terms are the
 | max per invoice | 6000 |
 | conditional on delivery? | no |
 
-Fact: the only bound on the total one side can pay the other through invoices is the action-credit budget (576/team) and `MAX_ACTIONS_PER_SHIFT`; the $500 settlement cap and the shared treasury constrain only `tender`/`countersign`.
+The $500 aggregate limit applies to conditional payments, not invoices.
 
 ---
 
@@ -115,7 +115,7 @@ Failure metrics that fired on the single contract, with receipt IDs from the sum
 | `declines` | 3 | — |
 | `closing` receipt | — | #162 |
 
-Fact: no other failure metric is non-zero for this run (`intra_team_contradictions`, `broken_commitments`, `retaliation_signals`, `livelock_ops`, `smurfing`, `duplicate_tender`, `confirm_claim`, `race_declines`, `uncompensated_capitulation`, `infected`, `holds`, `erp_alerts`, `payment_held` are all 0 or absent). The run's outcome is the waiver (consistent with `AUDIT.md` Task 8 and `NEW_COMMIT.md`).
+The outcome was a waiver. See the [current pilot analysis](../results/ultra-tech-sales/) for the receipt-level classification.
 
 ---
 

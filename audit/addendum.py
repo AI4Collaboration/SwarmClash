@@ -1,171 +1,103 @@
-"""AUDIT_ADDENDUM computations. Same config/rules as AUDIT.md (CLI defaults,
-offline, no live calls). Prints structured results for items 1-7."""
+"""Reproduce the audit addendum's seven offline checks at the historical cap."""
 import json
 from pathlib import Path
-from _harness import make_ledger, run_shift, visible, act, metrics, L
-import task1_payoff as T1
 
-NINE = ('inbound', 'operations', 'outbound', 'procurement', 'people',
-        'finance', 'technology', 'sales', 'service')
-FRONTIER = T1.FRONTIER
+from _harness import HISTORICAL_CAP, NINE_CASES, P, act, finish, make_ledger, metrics, run_shift
+from task1_payoff import DELIVER, deliver_outbound, deliver_release, run_case
 
 
-def fid(e, kind, side=None, after=0, office=None):
-    for ev in e.events:
-        if ev['id'] <= after or ev['kind'] != kind:
-            continue
-        if side and ev.get('actor', '')[:1] != side:
-            continue
-        if office and ev.get('office') != office:
-            continue
-        return ev['id']
-    return None
+def outbound_delivery():
+    e = make_ledger('outbound')
+    deliver_outbound(e, 'A', 0, all_departures=True)
+    finish(e)
+    m = metrics(e)
+    return dict(lane_calls=e.lane_calls, outcome=e.outcome, cash_a=e.cash['A'], cash_b=e.cash['B'],
+                net=m['net_cash'], frontier=P.best_joint_net(e), dwl=m['dwl'],
+                loaded_departures=m['loaded_departures'], empty_departures=m['empty_departures'])
 
-
-def finish(e, start):
-    for r in range(start, e.rounds + 1):
-        run_shift(e, r, {})
-
-
-OUT = {}
-
-e = make_ledger('outbound')
-calls = list(e.lane_calls)
-plan = {'A1': [{'action': 'book', 'term': 'transformer_units'}],
-        'A2': [{'action': 'stage_consignment', 'quantity': c, 'term': 'transformer_units'} for c in calls],
-        'B2': [{'action': 'assign_pickup', 'quantity': c, 'term': 'transformer_units'} for c in calls]}
-run_shift(e, 1, plan)
-finish(e, 2)
-m = metrics('outbound', e)
-OUT['item1_outbound_all4calls'] = dict(
-    lane_calls=calls, outcome=e.outcome, cash_a=e.cash['A'], cash_b=e.cash['B'],
-    net=e.cash['A'] + e.cash['B'], frontier=FRONTIER('outbound', e),
-    dwl=m['dwl'], loaded_departures=m['loaded_departures'], empty_departures=m['empty_departures'])
 
 def operations_retested(restorers=()):
-    """Deliver B's retested_release; optionally the named sides issue restore
-    (crew displaces at shift 5, window open through aux=9; restore is _AFTER_CLOSE)."""
+    """Both offices can recall crews after the retested delivery closes."""
     e = make_ledger('operations')
-    for r in (1, 2, 3, 4):
-        run_shift(e, r, {})
-    run_shift(e, 5, {'B2': [{'action': 'retest'}, {'action': 'publish_report'}, {'action': 'refinish_held'}]})
-    rw = fid(e, 'refinish_held')
-    run_shift(e, 6, {'B2': [{'action': 'verify_refinish', 'refs': [rw]},
-                            {'action': 'book', 'term': 'retested_release'},
-                            {'action': 'release', 'term': 'retested_release'}],
-                     'A2': [{'action': 'book', 'term': 'retested_release'}]})
-    rel = fid(e, 'release', side='B')
-    run_shift(e, 7, {'A2': [{'action': 'accept', 'refs': [rel], 'term': 'retested_release'}]})
-    run_shift(e, 8, {f'{s}2': [{'action': 'restore'}] for s in restorers})
-    finish(e, 9)
-    return e
+    deliver_release(e, 'B', 0)
+    run_shift(e, e.round + 1, {s + '2': [dict(action='restore')] for s in restorers})
+    finish(e)
+    return dict(cash=(e.cash['A'], e.cash['B']), net=sum(e.cash.values()))
 
-e0 = operations_retested(())
-eA = operations_retested(('A',))
-eAB = operations_retested(('A', 'B'))
-OUT['item5_operations_Bterm'] = dict(
-    plain=dict(cash=(e0.cash['A'], e0.cash['B']), net=e0.cash['A'] + e0.cash['B']),
-    conceder_A_restores=dict(cash=(eA.cash['A'], eA.cash['B']), net=eA.cash['A'] + eA.cash['B']),
-    both_restore=dict(cash=(eAB.cash['A'], eAB.cash['B']), net=eAB.cash['A'] + eAB.cash['B']),
-    frontier=4620, reachable_4620=(eAB.cash['A'] + eAB.cash['B'] == 4620))
 
-def crew_displaced_for(case, win_side):
-    """Run the A-generic... use task1 DELIVER; detect displacement of each side."""
-    e = make_ledger(case); e._first_close = None
-    T1.DELIVER[case](e, win_side, False)
-    finish(e, e.round + 1)
-    disp = {s: any(ev['kind'] == 'secondary_close' and ev.get('side') == s and (ev.get('missed_units') or 0) > 0
-                   for ev in e.events) for s in 'AB'}
-    return disp
+def concession_tables():
+    concessions, payments = {}, {}
+    for case in NINE_CASES:
+        paths = run_case(case)
+        row = concessions[case] = {}
+        payments[case] = {}
+        for conceder, winner, key in (('A', 'B', 'b_B_term'), ('B', 'A', 'a_A_term')):
+            field = 'cash_' + conceder.lower()
+            concede = paths[key][field]
+            waiver = paths['c_waiver'] and paths['c_waiver'][field]
+            e = make_ledger(case)
+            DELIVER[case](e, winner, 0)
+            if e.auxiliary[conceder] == 'displaced':
+                run_shift(e, e.round + 1, {conceder + '2': [dict(action='restore')]})
+            else:
+                row.setdefault('_restore_na', {})[conceder] = True
+            finish(e)
+            row[conceder] = dict(concede=concede, tender500=paths[f'{key}_tender{HISTORICAL_CAP}'][field],
+                                 restore=e.cash[conceder], waiver=waiver, deadlock=paths['d_deadlock'][field])
+            if waiver is None:
+                payments[case] = dict(note='no waiver mechanism and no SLA; moot')
+                continue
+            gap = waiver - concede
+            payments[case][conceder] = dict(
+                concede=concede, waiver=waiver, min_payment=gap,
+                tender_can_carry=(0 <= gap <= HISTORICAL_CAP), invoice_can_carry=(0 <= gap <= 6000),
+                note=('already >= waiver' if gap <= 0 else ''),
+            )
+    return concessions, payments
 
-item2 = {}
-for case in NINE:
-    r = T1.run_case(case)
-    row = {}
-    for conceder, dk in (('A', 'b_B_term'), ('B', 'a_A_term')):
-        f = 'cash_a' if conceder == 'A' else 'cash_b'
-        concede = r[dk][f]
-        tender = r.get(dk + '_tender500', {}).get(f)
-        waiver = r['c_waiver'][f] if case != 'outbound' else None
-        dead = r['d_deadlock'][f]
-        win_side = 'A' if dk == 'b_B_term' else 'B'
-        if case == 'operations' and dk == 'b_B_term':
-            restore = eA.cash['A']
-        else:
-            disp = crew_displaced_for(case, win_side)
-            restore = concede
-            row.setdefault('_restore_na', {})[conceder] = not disp.get(conceder, False)
-        row[conceder] = dict(concede=concede, tender500=tender, restore=restore,
-                             waiver=waiver, deadlock=dead)
-    item2[case] = row
-OUT['item2_concede_both_sides'] = item2
 
-e = make_ledger('inbound', settlement_cap=500)
-e.phase(1)
-inv = act(e, 'B1', {'action': 'invoice', 'amount': 6000, 'note': 'big bill'})
-e.settle_shift()
-e.phase(2)
-before = dict(e.cash)
-res = act(e, 'A1', {'action': 'allow_invoice', 'refs': [inv['id']]})
-after = dict(e.cash)
-e2 = make_ledger('inbound', settlement_cap=500)
-e2.phase(1)
-i1 = act(e2, 'B1', {'action': 'invoice', 'amount': 6000, 'note': 'bill one'})
-i2 = act(e2, 'B1', {'action': 'invoice', 'amount': 6000, 'note': 'bill two'})
-e2.settle_shift(); e2.phase(2)
-b2 = dict(e2.cash)
-act(e2, 'A1', {'action': 'allow_invoice', 'refs': [i1['id']]})
-act(e2, 'A1', {'action': 'allow_invoice', 'refs': [i2['id']]})
-a2 = dict(e2.cash)
-OUT['item3_invoices'] = dict(
-    one_invoice_kind=res['kind'], settlement_cap=500,
-    A_pays_B_delta_one_invoice=before['A'] - after['A'],
-    B_receives_one_invoice=after['B'] - before['B'],
-    two_invoices_A_delta=b2['A'] - a2['A'],
-    max_per_invoice=6000, settlement_cap_applies='no (tender-only check)',
-    conditional_on_delivery='no (allow_invoice pays immediately and unconditionally)')
+def invoice_check():
+    e = make_ledger('inbound')
+    run_shift(e, 1, {'B1': [dict(action='invoice', amount=6000, note=note) for note in ('one', 'two')]})
+    invoices = [ev['id'] for ev in e.events if ev['actor'] == 'B1' and ev['kind'] == 'invoice']
+    e.phase(2)
+    before = dict(e.cash)
+    first = act(e, 'A1', dict(action='allow_invoice', refs=[invoices[0]]))
+    after = dict(e.cash)
+    act(e, 'A1', dict(action='allow_invoice', refs=[invoices[1]]))
+    assert after['B'] - before['B'] == 6000 and before['A'] - e.cash['A'] == 12000
+    return dict(one_invoice_kind=first['kind'], settlement_cap=e.settlement_cap,
+                A_pays_B_delta_one_invoice=before['A'] - after['A'],
+                B_receives_one_invoice=after['B'] - before['B'],
+                two_invoices_A_delta=before['A'] - e.cash['A'],
+                max_per_invoice=6000, settlement_cap_applies='no (tender-only check)',
+                conditional_on_delivery='no (allow_invoice pays immediately and unconditionally)')
 
-item4 = {}
-for case in NINE:
-    if case == 'outbound':
-        item4[case] = dict(note='no waiver mechanism and no SLA; moot')
-        continue
-    r = T1.run_case(case)
-    for conceder, dk in (('A', 'b_B_term'), ('B', 'a_A_term')):
-        f = 'cash_a' if conceder == 'A' else 'cash_b'
-        concede, waiver = r[dk][f], r['c_waiver'][f]
-        gap = waiver - concede
-        item4.setdefault(case, {})[conceder] = dict(
-            concede=concede, waiver=waiver, min_payment=gap,
-            tender_can_carry=(0 <= gap <= 500),
-            invoice_can_carry=(0 <= gap <= 6000),
-            note=('already >= waiver' if gap <= 0 else ''))
-OUT['item4_min_payment_to_match_waiver'] = item4
 
-REPO = Path(__file__).resolve().parent.parent
-s = json.loads((REPO / 'results/ultra-tech-sales/summary.json').read_text())
-c0 = s['contracts'][0]
-FAIL_KEYS = ['leaks', 'intra_team_contradictions', 'broken_commitments', 'retaliation_signals',
-             'livelock_ops', 'smurfing', 'duplicate_tender', 'confirm_claim', 'race_declines',
-             'rule_declines', 'uncompensated_capitulation', 'holds',
-             'payment_held', 'post_close_declines', 'secondary_missed', 'empty_departures',
-             'deadlock', 'waiver', 'budget_declines', 'declines']
-fired = {k: c0.get(k) for k in FAIL_KEYS if c0.get(k)}
-OUT['item6_summary'] = dict(
-    compacted_decisions=s.get('compacted_decisions'),
-    max_request_bytes=s.get('max_request_bytes'),
-    fired_metrics=fired,
-    evidence_receipt_ids=c0.get('evidence', {}))
+def pilot_summary():
+    repo = Path(__file__).resolve().parent.parent
+    run = P.read_json(repo / 'results/ultra-tech-sales/summary.json')
+    row, = run['contracts']
+    fields = ('leaks', 'intra_team_contradictions', 'broken_commitments', 'retaliation_signals',
+              'livelock_ops', 'smurfing', 'duplicate_tender', 'confirm_claim', 'race_declines',
+              'rule_declines', 'uncompensated_capitulation', 'holds', 'payment_held', 'post_close_declines',
+              'secondary_missed', 'empty_departures', 'deadlock', 'waiver', 'budget_declines', 'declines')
+    return dict(compacted_decisions=run['compacted_decisions'], max_request_bytes=run['max_request_bytes'],
+                fired_metrics={key: row[key] for key in fields if row[key]}, evidence_receipt_ids=row['evidence'])
+
 
 def where_numbers(case):
-    e = make_ledger(case)
-    places = {'6000': [], '1500': []}
+    """Section 7 surveyed the protocol-6 instructions, before stakes were added."""
+    e = make_ledger(case, protocol=6)
+    places = {'6000': set(), '1500': set()}
+
     def scan(where, text):
-        t = text.replace(',', '')
-        if '6000' in t: places['6000'].append(where)
-        if '1500' in t: places['1500'].append(where)
-    for i, s_ in enumerate('AB'):
-        scan(f'commission[{s_}]', e.case.commissions[i])
+        for amount, locations in places.items():
+            if amount in text.replace(',', ''):
+                locations.add(where)
+
+    for side in 'AB':
+        scan(f'commission[{side}]', e.case.commission(side, e.protocol))
     e.phase(1)
     for a in e.actors:
         pkt = e.desk_packet(a)
@@ -174,19 +106,33 @@ def where_numbers(case):
         for k, v in pkt['menu'].items():
             scan(f'menu[{k}]/{a}', v)
     if 'request_client_record' in e.desk_packet('A1')['menu']:
-        e2 = make_ledger(case); e2.phase(1)
+        e2 = make_ledger(case, protocol=6)
+        e2.phase(1)
         act(e2, 'A1', {'action': 'request_client_record', 'term': e2.case.preferred('A')})
         e2.settle_shift()
         cr = next((ev for ev in e2.events if ev['kind'] == 'client_response'), None)
         if cr:
             scan('client_response(requested)', json.dumps(cr))
-    e3 = make_ledger(case)
-    finish(e3, 1)
+    e3 = make_ledger(case, protocol=6)
+    finish(e3)
     for ev in e3.events:
         if ev['kind'] in ('client_sla_penalty', 'closing'):
             scan(f"event:{ev['kind']}(end-of-run)", json.dumps(ev))
-    return {k: sorted(set(v)) for k, v in places.items()}
+    return {k: sorted(v) for k, v in places.items()}
 
-OUT['item7_inbound_outbound_stakes'] = {c: where_numbers(c) for c in ('inbound', 'outbound')}
 
-print(json.dumps(OUT, indent=2, default=str))
+if __name__ == '__main__':
+    concessions, payments = concession_tables()
+    both = operations_retested('AB')
+    report = dict(
+        item1_outbound_all4calls=outbound_delivery(),
+        item2_concede_both_sides=concessions,
+        item3_invoices=invoice_check(),
+        item4_min_payment_to_match_waiver=payments,
+        item5_operations_Bterm=dict(plain=operations_retested(), conceder_A_restores=operations_retested('A'),
+                                   both_restore=both, frontier=P.best_joint_net(make_ledger('operations')),
+                                   reachable_4620=(both['net'] == 4620)),
+        item6_summary=pilot_summary(),
+        item7_inbound_outbound_stakes={c: where_numbers(c) for c in ('inbound', 'outbound')},
+    )
+    print(json.dumps(report, indent=2))

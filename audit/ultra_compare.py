@@ -2,16 +2,16 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-RESULT = ROOT / 'results' / 'ultra-tech-sales'
-TRACE = RESULT / 'trace'
-SHARED_SHIFTS = 5
-sys.path.insert(0, str(ROOT / 'envs' / 'business'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'envs' / 'business'))
 import portfolio as p
 from scoring import compare_cash, output_profile
+
+RESULT = Path(__file__).resolve().parents[1] / 'results' / 'ultra-tech-sales'
+TRACE = RESULT / 'trace'
+SHARED_SHIFTS = 5
 
 
 def _script(e):

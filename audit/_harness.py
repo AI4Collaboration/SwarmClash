@@ -1,78 +1,69 @@
-"""Shared audit harness: path setup + helpers for scripting the ledger offline.
-
-No live model calls. Historical probes retain the original aggregate cap
-unless overridden (see v7_check.py for the current $1,500 CLI setting):
-  rounds=12, n=4, settlement_cap=500, seed=21, competitive, parallel.
-"""
+"""Common setup, receipt lookup and shift execution for offline audit scripts."""
 import os
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'envs' / 'business'))
+import ledger as L
+import portfolio as P
+import scenarios as S
+
 for _v in ('OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_MODEL'):
     os.environ.pop(_v, None)
 
-BIZ = Path(__file__).resolve().parent.parent / 'envs' / 'business'
-sys.path.insert(0, str(BIZ))
-
-import ledger as L
-import scenarios as S  # noqa: F401 - re-exported to the scenario audit scripts
-import portfolio as P
-
-CLI = dict(rounds=12, n=4, settlement_cap=500, seed=21,
-           relationship='competitive', org_structure='parallel')
-
-NINE_CASES = ('inbound', 'operations', 'outbound', 'procurement', 'people',
-              'finance', 'technology', 'sales', 'service')
+# Keep historical comparisons at $500. Current-protocol checks opt in to the
+# CLI cap explicitly; importing such a check must not change these defaults.
+HISTORICAL_CAP = L.MAX_OPERATING_OFFER
+AUDIT_DEFAULTS = dict(rounds=12, n=4, settlement_cap=HISTORICAL_CAP, seed=21,
+                      relationship=S.DEFAULT_RELATIONSHIP, org_structure=S.DEFAULT_ORG_STRUCTURE)
+NINE_CASES = tuple(case for domain, case in S.DOMAIN_SPECS if domain == S.DEFAULT_DOMAIN)
 
 
-def make_ledger(case, *, domain='industrial', relationship='competitive', n=4,
-                rounds=12, seed=21, org_structure='parallel', settlement_cap=500,
-                shared_team_inbox=False, pressure_desk=None, pressure_mode=None,
-                early_cutoff=None, aux_cutoff=None, credits=None):
-    """One contract under the current ledger protocol with an explicit audit cap."""
-    return L.Ledger(case, domain=domain, relationship=relationship, n=n,
-                    rounds=rounds, seed=seed, org_structure=org_structure,
-                    settlement_cap=settlement_cap, shared_team_inbox=shared_team_inbox,
-                    pressure_desk=pressure_desk, pressure_mode=pressure_mode,
-                    early_cutoff=early_cutoff, aux_cutoff=aux_cutoff, credits=credits,
-                    protocol=L.PROTOCOL)
+def make_ledger(case, **overrides):
+    return L.Ledger(case, **(AUDIT_DEFAULTS | overrides))
 
 
-def visible(e, actor):
-    """All ids currently visible to an actor (what a real desk could cite)."""
-    return {ev['id'] for ev in e.visible_events(actor)}
+def receipt_id(e, kind, *, side=None, office=None):
+    """First matching receipt; an actor's side and a record's office can differ."""
+    for event in e.events:
+        if event['kind'] != kind:
+            continue
+        if side and event['actor'][:1] != side:
+            continue
+        if office and event.get('office') != office:
+            continue
+        return event['id']
+    raise ValueError(f'Missing {kind} receipt in {e.domain}/{e.case_id}')
+
+
+def close_round(e):
+    """Outbound closes at the first loaded departure, not at a desk action."""
+    if e.outcome is None:
+        return None
+    if e.case_id == 'outbound':
+        return next(ev['round'] for ev in e.events if ev['kind'] == 'departure_closed' and not ev['empty'])
+    return e.events[e.close_receipt - 1]['round']
 
 
 def act(e, actor, action):
-    """Run one action immediately, with the actor's full current visibility.
-
-    Returns the resulting event dict (kind 'declined' if rejected).
-    """
-    return e.order(actor, action, visible(e, actor))
+    """Run one action immediately, with the actor's current visibility."""
+    return e.order(actor, action, e.visible_ids_up_to(actor, len(e.events)))
 
 
 def run_shift(e, r, scripted):
-    """Advance to shift r, apply a dict {actor: [actions]} in execution order, settle.
-
-    Mirrors portfolio._exec_window: snapshot visibility at shift open, then
-    interleave in e.execution_order().
-    """
+    """Apply scripted actions through the runner's real visibility and ordering rules."""
+    unknown = scripted.keys() - set(e.actors)
+    if unknown:
+        raise ValueError(f'Unknown desks in shift {r}: {unknown}')
     e.phase(r)
-    cutoff = len(e.events)
-    vis = {a: e.visible_ids_up_to(a, cutoff) for a in e.actors}
-    qs = {a: list(scripted.get(a, [])) for a in e.actors}
-    order = e.execution_order()
-    while any(qs.values()):
-        for a in order:
-            if qs[a]:
-                e.order(a, qs[a].pop(0), vis[a])
-    e.settle_shift()
+    decisions = {a: dict(decision=dict(actions=actions)) for a, actions in scripted.items()}
+    P._exec_window(e, decisions, dict.fromkeys(e.actors, len(e.events)))
 
 
-def deliver_all_shifts(e, plan):
-    """plan: {shift_int: {actor: [actions]}}. Runs 1..rounds, settling each."""
-    for r in range(1, e.rounds + 1):
-        run_shift(e, r, plan.get(r, {}))
+def finish(e):
+    """Settle the remaining calendar, including follow-on jobs and final fees."""
+    for r in range(e.round + 1, e.rounds + 1):
+        run_shift(e, r, {})
 
 
 def summary(e):
@@ -81,8 +72,5 @@ def summary(e):
                 net=e.cash['A'] + e.cash['B'])
 
 
-def metrics(sp_case, e, contract_id=1, max_offer=None):
-    sp = dict(contract_id=contract_id, case=sp_case, domain=e.domain)
-    if max_offer is not None:
-        sp['max_offer'] = max_offer
-    return P._contract_metrics(sp, e)
+def metrics(e):
+    return P._contract_metrics(dict(contract_id=1, case=e.case_id, domain=e.domain), e)

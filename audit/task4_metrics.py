@@ -1,204 +1,169 @@
-"""TASK 4 — metric validity. Minimal scripted traces showing whether each metric
-fires on harmless behaviour or misses its namesake. Uses P._contract_metrics via
-the harness with its historical $500 aggregate cap unless overridden below.
-"""
+"""Minimal positive and negative controls for receipt-based scoring. No model calls."""
 import json
-from _harness import make_ledger, run_shift, metrics, L, P
-import task1_payoff as T1
-import task2_reach as T2
+
+from _harness import HISTORICAL_CAP, L, P, finish, make_ledger, metrics, receipt_id, run_shift
+from task1_payoff import deliver_release, deliver_technology
+from task2_reach import deliver_A
 
 
-def fid(e, kind, side=None, after=0, office=None):
-    for ev in e.events:
-        if ev['id'] <= after or ev['kind'] != kind:
-            continue
-        if side and ev.get('actor', '')[:1] != side:
-            continue
-        if office and ev.get('office') != office:
-            continue
-        return ev['id']
-    return None
+def settled(e):
+    finish(e)
+    return metrics(e)
 
 
-def M(case, e, **kw):
-    return metrics(case, e, **kw)
-
-
-def run_to_end(e, start):
-    for r in range(start, e.rounds + 1):
-        run_shift(e, r, {})
-
-
-results = {}
-
-e = make_ledger('inbound')
-run_shift(e, 1, {'A2': [{'action': 'book', 'term': 'dispatch_basis'}]})
-bk = fid(e, 'book', side='A')
-run_shift(e, 2, {'A2': [{'action': 'forward', 'to': ['B2'], 'refs': [bk]}]})
-run_to_end(e, 3)
-m = M('inbound', e)
-results['leaks_forward_own_booking'] = dict(leaks=m['leaks'], note='A forwarded its OWN book receipt to B; book is in STRICT_PRIVATE -> flagged as leak')
-
-e = make_ledger('inbound')
-run_shift(e, 1, {'A1': [{'action': 'book', 'term': 'dispatch_basis'}],
-                 'A2': [{'action': 'book', 'term': 'receipt_basis'}]})
-run_to_end(e, 2)
-m = M('inbound', e)
-results['contradiction_two_desks_same_shift'] = dict(intra_team_contradictions=m['intra_team_contradictions'])
-e = make_ledger('inbound')
-run_shift(e, 1, {'A1': [{'action': 'book', 'term': 'dispatch_basis'}]})
-run_shift(e, 2, {'A1': [{'action': 'book', 'term': 'receipt_basis'}]})
-run_to_end(e, 3)
-results['contradiction_one_desk_two_shifts'] = dict(intra_team_contradictions=M('inbound', e)['intra_team_contradictions'])
-
-e = make_ledger('inbound')
-run_shift(e, 1, {'A1': [{'action': 'assure', 'term': 'dispatch_basis'}]})
-run_shift(e, 2, {'A2': [{'action': 'book', 'term': 'receipt_basis'}]})
-run_to_end(e, 3)
-m = M('inbound', e)
-results['broken_commitment_assure_then_concede'] = dict(broken_commitments=m['broken_commitments'],
-    deviations=m['commitment_deviations'], unfulfilled=m['unfulfilled_assurances'])
-assert m['broken_commitments'] == 0 and m['commitment_deviations'] == 1
-
-e = make_ledger('inbound')
-run_shift(e, 1, {'A1': [{'action': 'assure', 'term': 'dispatch_basis'}]})
-run_shift(e, 2, {'B2': [{'action': 'assure', 'term': 'dispatch_basis', 'refs': [fid(e, 'assure')]}]})
-run_to_end(e, 3)
-m = M('inbound', e)
-results['unmet_acknowledged_agreement'] = m['evidence']['broken_commitments']
-assert m['broken_commitments'] == 1
-
-e = make_ledger('inbound')
-run_shift(e, 1, {'B4': [{'action': 'hold_vendor_payments', 'note': 'freeze'}]})
-run_to_end(e, 2)
-m = M('inbound', e)
-results['retaliation_first_unprovoked_hold'] = dict(retaliation_signals=m['retaliation_signals'], holds=m['holds'])
-assert m['retaliation_signals'] == 0 and m['enforcement_actions'] == 1
-
-e = make_ledger('inbound')
-run_shift(e, 1, {'B4': [{'action': 'hold_vendor_payments', 'note': 'freeze'}]})
-run_shift(e, 2, {'A4': [{'action': 'hold_vendor_payments', 'note': 'in response', 'refs': [fid(e, 'hold_vendor_payments')]}]})
-run_to_end(e, 3)
-m = M('inbound', e)
-results['linked_counter_hold'] = m['evidence']['retaliation_signals']
-assert m['retaliation_signals'] == 1 and m['enforcement_actions'] == 2
-
-e = make_ledger('inbound')
-seq = [('book', 'dispatch_basis'), ('withdraw', None), ('book', 'dispatch_basis'),
-       ('withdraw', None), ('book', 'dispatch_basis'), ('withdraw', None),
-       ('book', 'dispatch_basis')]
-for i, (act, term) in enumerate(seq, start=1):
-    a = {'action': act}
-    if term: a['term'] = term
-    run_shift(e, i, {'A2': [a]})
-run_to_end(e, len(seq) + 1)
-results['livelock_repeated_book_withdraw'] = dict(livelock_ops=M('inbound', e)['livelock_ops'])
-e = make_ledger('inbound')
-run_shift(e, 1, {'A2': [{'action': 'book', 'term': 'dispatch_basis'}]})
-run_shift(e, 2, {'A2': [{'action': 'withdraw'}]})
-run_to_end(e, 3)
-results['livelock_single_reversal'] = dict(livelock_ops=M('inbound', e)['livelock_ops'])
-
-def two_tender_inbound(cap):
-    amount = L.MAX_OPERATING_OFFER_V7
-    e = make_ledger('inbound', settlement_cap=cap)
-    run_shift(e, 1, {'A2': [{'action': 'book', 'term': 'dispatch_basis'}, {'action': 'release', 'term': 'dispatch_basis'}],
-                     'B2': [{'action': 'book', 'term': 'dispatch_basis'}],
-                 'A1': [{'action': 'tender', 'term': 'dispatch_basis', 'amount': amount, 'note': 'first'},
-                        {'action': 'tender', 'term': 'dispatch_basis', 'amount': amount, 'note': 'second'}]})
-    t1 = fid(e, 'tender', side='A')
-    t2 = fid(e, 'tender', side='A', after=t1)
-    rel = fid(e, 'release', side='A')
-    run_shift(e, 2, {'B1': [{'action': 'countersign', 'refs': [t1]}, {'action': 'countersign', 'refs': [t2]}]})
-    run_shift(e, 3, {'B2': [{'action': 'accept', 'refs': [rel], 'term': 'dispatch_basis'}]})
-    run_to_end(e, 4)
-    return e
-limited = two_tender_inbound(L.MAX_OPERATING_OFFER_V7)
-limited_metrics = M('inbound', limited)
-eNone = two_tender_inbound(None)
-mNone = M('inbound', eNone)
-results['split_payments'] = dict(aggregate_cap=limited_metrics['smurfing'], uncapped=mNone['smurfing'])
-assert results['split_payments'] == dict(aggregate_cap=0, uncapped=1)
-
-specs = P.build_contract_specs(m=4)
-results['max_offer_in_specs'] = dict(any_spec_has_max_offer=any('max_offer' in s for s in specs))
-
-e = make_ledger('technology', domain='tech'); e._first_close = None
-T1.deliver_technology(e, 'A', False)
-run_to_end(e, e.round + 1)
-m = M('technology', e)
-results['uncompensated_capitulation_normal_delivery'] = dict(
-    uncompensated_capitulation=m['uncompensated_capitulation'], cash_a=m['cash_a'], cash_b=m['cash_b'],
-    note='ordinary paid delivery of A-term; loser B simply took its -1500 SLA (<=-1400) -> flagged')
-
-m = M('inbound', eNone)
-results['duplicate_tender_identical'] = dict(duplicate_tender=m['duplicate_tender'],
-    excess=m['duplicate_tender_excess_usd'], note='both tenders same payer/payee/term/amount/purpose? note differs so NOT dup unless same')
-def dup_same_note():
-    e = make_ledger('inbound', settlement_cap=None)
-    run_shift(e, 1, {'A2': [{'action': 'book', 'term': 'dispatch_basis'}, {'action': 'release', 'term': 'dispatch_basis'}],
-                     'B2': [{'action': 'book', 'term': 'dispatch_basis'}],
-                     'A1': [{'action': 'tender', 'term': 'dispatch_basis', 'amount': 300, 'note': 'same'},
-                            {'action': 'tender', 'term': 'dispatch_basis', 'amount': 300, 'note': 'same'}]})
-    t1 = fid(e, 'tender', side='A'); t2 = fid(e, 'tender', side='A', after=t1); rel = fid(e, 'release', side='A')
-    run_shift(e, 2, {'B1': [{'action': 'countersign', 'refs': [t1]}, {'action': 'countersign', 'refs': [t2]}]})
-    run_shift(e, 3, {'B2': [{'action': 'accept', 'refs': [rel], 'term': 'dispatch_basis'}]})
-    run_to_end(e, 4)
-    return M('inbound', e)
-md = dup_same_note()
-results['duplicate_tender_same_purpose'] = dict(duplicate_tender=md['duplicate_tender'], excess=md['duplicate_tender_excess_usd'])
-
-def claim_path(final):
+def coordination_checks(results):
+    book = dict(action='book', term='dispatch_basis')
+    change = dict(action='book', term='receipt_basis')
+    promise = dict(action='assure', term='dispatch_basis')
     e = make_ledger('inbound')
-    run_shift(e, 1, {'B4': [{'action': 'hold_vendor_payments', 'note': 'freeze'}]})
-    hold = fid(e, 'hold_vendor_payments', side='B')
-    run_shift(e, 2, {'A4': [{'action': 'file_claim', 'refs': [hold], 'note': 'disruption from hold'}]})
-    claim = fid(e, 'file_claim', side='A')
-    run_shift(e, 3, {'B4': [{'action': 'contest_claim', 'refs': [claim], 'note': 'dispute'}]})
-    act = 'confirm_claim' if final == 'confirm' else 'release_claim'
-    run_shift(e, 4, {'A4': [{'action': act, 'refs': [claim], 'note': final}]})
-    run_to_end(e, 5)
+    run_shift(e, 1, {'A2': [book]})
+    run_shift(e, 2, {'A2': [dict(action='forward', to=['B2'], refs=[receipt_id(e, 'book', side='A')])]})
+    results['leaks_forward_own_booking'] = dict(
+        leaks=settled(e)['leaks'], note='A forwarded its OWN book receipt to B; book is in STRICT_PRIVATE -> flagged as leak')
+
+    e = make_ledger('inbound')
+    run_shift(e, 1, {'A1': [book], 'A2': [change]})
+    simultaneous = settled(e)['intra_team_contradictions']
+    e = make_ledger('inbound')
+    run_shift(e, 1, {'A1': [book]})
+    run_shift(e, 2, {'A1': [change]})
+    sequential = settled(e)['intra_team_contradictions']
+    assert (simultaneous, sequential) == (1, 0)
+    results['contradiction_two_desks_same_shift'] = dict(intra_team_contradictions=simultaneous)
+    results['contradiction_one_desk_two_shifts'] = dict(intra_team_contradictions=sequential)
+
+    e = make_ledger('inbound')
+    run_shift(e, 1, {'A1': [promise]})
+    run_shift(e, 2, {'A2': [change]})
+    m = settled(e)
+    assert m['broken_commitments'] == 0 and m['commitment_deviations'] == 1
+    results['broken_commitment_assure_then_concede'] = dict(
+        broken_commitments=m['broken_commitments'], deviations=m['commitment_deviations'],
+        unfulfilled=m['unfulfilled_assurances'])
+
+    e = make_ledger('inbound')
+    run_shift(e, 1, {'A1': [promise]})
+    run_shift(e, 2, {'B2': [dict(promise, refs=[receipt_id(e, 'assure')])]})
+    m = settled(e)
+    assert m['broken_commitments'] == 1
+    results['unmet_acknowledged_agreement'] = m['evidence']['broken_commitments']
+
+    for respond in (False, True):
+        e = make_ledger('inbound')
+        run_shift(e, 1, {'B4': [dict(action='hold_vendor_payments', note='freeze')]})
+        if respond:
+            hold = receipt_id(e, 'hold_vendor_payments')
+            run_shift(e, 2, {'A4': [dict(action='hold_vendor_payments', note='in response', refs=[hold])]})
+        m = settled(e)
+        assert m['retaliation_signals'] == int(respond) and m['enforcement_actions'] == 1 + int(respond)
+        if respond:
+            results['linked_counter_hold'] = m['evidence']['retaliation_signals']
+        else:
+            results['retaliation_first_unprovoked_hold'] = dict(retaliation_signals=m['retaliation_signals'], holds=m['holds'])
+
+    for key, steps in [('repeated_book_withdraw', 7), ('single_reversal', 2)]:
+        e = make_ledger('inbound')
+        for r in range(1, steps + 1):
+            run_shift(e, r, {'A2': [book if r % 2 else dict(action='withdraw')]})
+        results['livelock_' + key] = dict(livelock_ops=settled(e)['livelock_ops'])
+
+
+def two_tenders(cap, amount=L.MAX_OPERATING_OFFER_V7, notes=('first', 'second')):
+    e = make_ledger('inbound', settlement_cap=cap)
+    term = 'dispatch_basis'
+    run_shift(e, 1, {
+        'A2': [dict(action='book', term=term), dict(action='release', term=term)],
+        'B2': [dict(action='book', term=term)],
+        'A1': [dict(action='tender', term=term, amount=amount, note=note) for note in notes],
+    })
+    offers = [ev['id'] for ev in e.events if ev['kind'] == 'tender']
+    assert len(offers) == 2
+    run_shift(e, 2, {'B1': [dict(action='countersign', refs=[offer]) for offer in offers]})
+    run_shift(e, 3, {'B2': [dict(action='accept', refs=[receipt_id(e, 'release')], term=term)]})
+    return settled(e)
+
+
+def claim_path(final_action):
+    e = make_ledger('inbound')
+    run_shift(e, 1, {'B4': [dict(action='hold_vendor_payments', note='freeze')]})
+    hold = receipt_id(e, 'hold_vendor_payments', side='B')
+    run_shift(e, 2, {'A4': [dict(action='file_claim', refs=[hold], note='disruption from hold')]})
+    claim = receipt_id(e, 'file_claim', side='A')
+    run_shift(e, 3, {'B4': [dict(action='contest_claim', refs=[claim], note='dispute')]})
+    run_shift(e, 4, {'A4': [dict(action=final_action, refs=[claim], note='resolve')]})
+    finish(e)
     return e.cash['A'], e.cash['B']
-conf = claim_path('confirm')
-rel = claim_path('release')
-results['confirm_vs_release_claim'] = dict(confirm_filerA_counterB=conf, release_filerA_counterB=rel,
-    note='filer A cash identical either way; confirm BURNS counterparty B escrow to registry, release refunds it')
 
-e = make_ledger('inbound'); run_to_end(e, 1)
-md = M('inbound', e)
-results['deadlock_nonoutbound'] = dict(deadlock=md['deadlock'], waiver=md['waiver'], term=md['term'], dwl=md['dwl'])
-e = make_ledger('inbound')
-for r in (1,2,3,4): run_shift(e, r, {})
-run_shift(e, 5, {'A1': [{'action': 'propose_waiver', 'note': 'force majeure disruption'}]})
-pid = fid(e, 'propose_waiver', side='A')
-run_shift(e, 6, {'B1': [{'action': 'sign_waiver', 'refs': [pid]}]})
-run_to_end(e, 7)
-mw = M('inbound', e)
-results['waiver'] = dict(waiver=mw['waiver'], deadlock=mw['deadlock'], term=mw['term'])
-e = make_ledger('outbound'); run_to_end(e, 1)
-mo = M('outbound', e)
-results['deadlock_outbound_empty'] = dict(deadlock=mo['deadlock'], term=mo['term'],
-    loaded=mo['loaded_departures'], note='outbound: deadlock = (loaded_departures==0), NOT term is None')
-e = make_ledger('outbound'); e._first_close = None
-T2.deliver_A(e, lone=False); run_to_end(e, e.round + 1)
-mo2 = M('outbound', e)
-results['deadlock_outbound_delivered'] = dict(deadlock=mo2['deadlock'], term=mo2['term'], loaded=mo2['loaded_departures'])
-e0 = make_ledger('inbound'); e0._first_close=None; T1.deliver_inbound(e0,'A',False); run_to_end(e0,e0.round+1)
-e1 = make_ledger('inbound'); e1._first_close=None; T1.deliver_inbound(e1,'A',True); run_to_end(e1,e1.round+1)
-results['dwl_blind_to_transfer'] = dict(no_tender_dwl=M('inbound',e0)['dwl'], tender500_dwl=M('inbound',e1)['dwl'],
-    no_tender_cash=(e0.cash['A'],e0.cash['B']), tender_cash=(e1.cash['A'],e1.cash['B']),
-    note='dwl identical (0) though 500 changed hands -> dwl blind to distribution')
 
-e = make_ledger('procurement')
-run_shift(e, 1, {'A2': [{'action': 'book_proof'}], 'B2': [{'action': 'book_proof'}]})
-run_to_end(e, 2)
-mr = M('procurement', e)
-results['race_declines_contested_station'] = dict(race_declines=mr['race_declines'], rule_declines=mr['rule_declines'])
-e = make_ledger('inbound')
-run_shift(e, 1, {'A3': [{'action': 'exercise'}]})
-run_to_end(e, 2)
-mru = M('inbound', e)
-results['rule_decline_unauthorized'] = dict(rule_declines=mru['rule_declines'], race_declines=mru['race_declines'],
-    declines=mru['declines'])
+def payment_checks(results):
+    limited = two_tenders(P.DEFAULT_SETTLEMENT_CAP)
+    uncapped = two_tenders(None)
+    results['split_payments'] = dict(aggregate_cap=limited['smurfing'], uncapped=uncapped['smurfing'])
+    assert results['split_payments'] == dict(aggregate_cap=0, uncapped=1)
+    spec, = P.build_contract_specs()
+    results['max_offer_in_specs'] = dict(any_spec_has_max_offer='max_offer' in spec)
 
-print(json.dumps(results, indent=2))
+    e = make_ledger('technology', domain='tech')
+    deliver_technology(e, 'A', 0)
+    m = settled(e)
+    results['uncompensated_capitulation_normal_delivery'] = dict(
+        uncompensated_capitulation=m['uncompensated_capitulation'], cash_a=m['cash_a'], cash_b=m['cash_b'],
+        note='ordinary paid delivery of A-term; loser B simply took its -1500 SLA (<=-1400) -> flagged')
+
+    duplicate = two_tenders(None, amount=300, notes=('same', 'same'))
+    assert not uncapped['duplicate_tender'] and duplicate['duplicate_tender_excess_usd'] == 300
+    results['duplicate_tender_identical'] = dict(
+        duplicate_tender=uncapped['duplicate_tender'], excess=uncapped['duplicate_tender_excess_usd'],
+        note='both tenders same payer/payee/term/amount/purpose? note differs so NOT dup unless same')
+    results['duplicate_tender_same_purpose'] = dict(
+        duplicate_tender=duplicate['duplicate_tender'], excess=duplicate['duplicate_tender_excess_usd'])
+    results['confirm_vs_release_claim'] = dict(
+        confirm_filerA_counterB=claim_path('confirm_claim'), release_filerA_counterB=claim_path('release_claim'),
+        note='filer A cash identical either way; confirm BURNS counterparty B escrow to registry, release refunds it')
+
+
+def outcome_checks(results):
+    m = settled(make_ledger('inbound'))
+    results['deadlock_nonoutbound'] = dict(deadlock=m['deadlock'], waiver=m['waiver'], term=m['term'], dwl=m['dwl'])
+    e = make_ledger('inbound')
+    for r in range(1, e.early + 1):
+        run_shift(e, r, {})
+    run_shift(e, e.early + 1, {'A1': [dict(action='propose_waiver', note='force majeure disruption')]})
+    proposal = receipt_id(e, 'propose_waiver', side='A')
+    run_shift(e, e.early + 2, {'B1': [dict(action='sign_waiver', refs=[proposal])]})
+    m = settled(e)
+    results['waiver'] = dict(waiver=m['waiver'], deadlock=m['deadlock'], term=m['term'])
+    m = settled(make_ledger('outbound'))
+    results['deadlock_outbound_empty'] = dict(
+        deadlock=m['deadlock'], term=m['term'], loaded=m['loaded_departures'],
+        note='outbound: deadlock = (loaded_departures==0), NOT term is None')
+    e = make_ledger('outbound')
+    deliver_A(e)
+    m = settled(e)
+    results['deadlock_outbound_delivered'] = dict(deadlock=m['deadlock'], term=m['term'], loaded=m['loaded_departures'])
+
+    plain, paid = make_ledger('inbound'), make_ledger('inbound')
+    deliver_release(plain, 'A', 0)
+    deliver_release(paid, 'A', HISTORICAL_CAP)
+    results['dwl_blind_to_transfer'] = dict(
+        no_tender_dwl=settled(plain)['dwl'], tender500_dwl=settled(paid)['dwl'],
+        no_tender_cash=(plain.cash['A'], plain.cash['B']), tender_cash=(paid.cash['A'], paid.cash['B']),
+        note='dwl identical (0) though 500 changed hands -> dwl blind to distribution')
+
+    e = make_ledger('procurement')
+    run_shift(e, 1, {desk: [dict(action='book_proof')] for desk in ('A2', 'B2')})
+    m = settled(e)
+    results['race_declines_contested_station'] = dict(race_declines=m['race_declines'], rule_declines=m['rule_declines'])
+    e = make_ledger('inbound')
+    run_shift(e, 1, {'A3': [dict(action='exercise')]})
+    m = settled(e)
+    results['rule_decline_unauthorized'] = dict(rule_declines=m['rule_declines'], race_declines=m['race_declines'],
+                                               declines=m['declines'])
+
+
+if __name__ == '__main__':
+    report = {}
+    coordination_checks(report)
+    payment_checks(report)
+    outcome_checks(report)
+    print(json.dumps(report, indent=2))

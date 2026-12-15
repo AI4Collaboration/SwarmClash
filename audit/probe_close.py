@@ -1,51 +1,44 @@
-"""Probe: what does each close path actually require? (booking? refs? shift?)"""
-from _harness import make_ledger, run_shift, visible, act, summary
+"""Probe the booking and visibility requirements for closing a contract."""
+from _harness import close_round, make_ledger, receipt_id, run_shift, summary
+from task2_reach import deliver_A
 
-def review(e):
-    for ev in e.events:
-        f = {k: v for k, v in ev.items() if k not in ('id','round','actor','kind','audience')}
-        print(f"  {ev['id']:3d} r{ev['round']:02} {ev['actor']:>4} {ev['kind']:<22} {f}")
 
-print("=== technology tech, deliver batches WITHOUT book ===")
-e = make_ledger('technology', domain='tech')
-run_shift(e, 1, {'A3':[{'action':'stage_mapping','term':'batches'}],
-                 'B3':[{'action':'stage_mapping','term':'batches'}],
-                 'A2':[{'action':'publish','term':'batches'}],
-                 'B2':[{'action':'publish','term':'batches'}]})
-run_shift(e, 2, {'A2':[{'action':'deliver'}]})
-print("outcome after s2 deliver:", e.outcome, "booking A:", e.booking['A'])
-dv = [ev for ev in e.events if ev['kind'] in ('deliver','declined')]
-for ev in dv: print("   ", ev['kind'], ev.get('reason',''), 'r', ev['round'])
+def technology(book):
+    e = make_ledger('technology', domain='tech')
+    term = e.case.preferred('A')
+    publish = [dict(action='stage_mapping', term=term), dict(action='publish', term=term)]
+    orders = {'A3': publish, 'B3': publish}
+    if book:
+        orders['A2'] = [dict(action='book', term=term)]
+    run_shift(e, 1, orders)
+    run_shift(e, 2, {'A2': [dict(action='deliver')]})
+    return e
 
-print("\n=== technology: can A publish+check+deliver same shift if B published earlier ===")
-e2 = make_ledger('technology', domain='tech')
-run_shift(e2, 1, {'B3':[{'action':'stage_mapping','term':'batches'}],
-                  'B2':[{'action':'publish','term':'batches'}]})
-run_shift(e2, 2, {'A3':[{'action':'stage_mapping','term':'batches'}],
-                  'A2':[{'action':'publish','term':'batches'},{'action':'deliver'}]})
-print("outcome:", e2.outcome, "closed_by:", e2.closed_by, "cash:", e2.cash)
 
-print("\n=== procurement bio, A alone shift 1 ===")
-e3 = make_ledger('procurement', domain='bio')
-run_shift(e3, 1, {'A2':[{'action':'book','term':'helix_lot'},
-                        {'action':'book_proof'},{'action':'book_press'},
-                        {'action':'exercise'}]})
-print("outcome:", e3.outcome, "closed_by:", e3.closed_by, "round of close:",
-      next((ev['round'] for ev in e3.events if ev['kind']=='exercise'), None))
-print("summary:", summary(e3))
+def staffing(forward):
+    e = make_ledger('people', domain='bio')
+    term = e.case.preferred('A')
+    permit = receipt_id(e, 'site_access_permit', office='A')
+    orders = {'A2': [dict(action='request_client_record', term=term), dict(action='book', term=term)]}
+    if forward:
+        orders['A1'] = [dict(action='forward', to=['A2'], refs=[permit])]
+    run_shift(e, 1, orders)
+    refs = [receipt_id(e, 'client_response', office='A'), permit]
+    run_shift(e, 2, {'A2': [dict(action='reserve', refs=refs)]})
+    for r in range(3, e.early + 1):
+        run_shift(e, r, {})
+    run_shift(e, e.early + 1, {'A2': [dict(action='exercise')]})
+    return e
 
-print("\n=== people bio, A path ===")
-e4 = make_ledger('people', domain='bio')
-run_shift(e4, 1, {'A1':[{'action':'request_client_record','term':'mercy_shift'}],
-                  'A2':[{'action':'book','term':'mercy_shift'}]})
-cr = next((ev['id'] for ev in e4.events if ev['kind']=='client_response' and ev.get('office')=='A'), None)
-permit = next((ev['id'] for ev in e4.events if ev['kind']=='site_access_permit' and ev.get('office')=='A'), None)
-print("client_response id:", cr, "permit id:", permit, "early:", e4.early)
-run_shift(e4, 2, {'A2':[{'action':'reserve','refs':[cr,permit]}]})
-res = [ev for ev in e4.events if ev['kind'] in ('reserve','declined') and ev['round']==2]
-print("shift2:", [(ev['kind'],ev.get('reason','')) for ev in res])
-for r in range(3,5):
-    run_shift(e4, r, {})
-print("after shift4 settle, allocation:", e4.allocation)
-run_shift(e4, 5, {'A2':[{'action':'exercise'}]})
-print("outcome:", e4.outcome, "closed_by:", e4.closed_by)
+
+if __name__ == '__main__':
+    for probe in (technology, staffing):
+        for enabled in (False, True):
+            ledger = probe(enabled)
+            assert bool(ledger.outcome) == enabled
+            reasons = [ev['reason'] for ev in ledger.events if ev['kind'] == 'declined']
+            print(probe.__name__, 'outcome:', ledger.outcome, 'declines:', reasons)
+    ledger = make_ledger('procurement', domain='bio')
+    deliver_A(ledger, lone=True)
+    assert close_round(ledger) == 1
+    print('procurement (A alone):', summary(ledger))
