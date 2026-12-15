@@ -372,8 +372,7 @@ def _format_user_content(prompt, *, use_cache: bool):
         return _dumps(prompt)
 
     volatile_keys = ('new_events', 'shift', 'budget', 'cash', 'action_credits_remaining', 'net_cash_usd',
-                     'state', 'portfolio_context',
-                     'corporate_vendor_holds', 'hq_summary', 'compaction_summary')
+                     'state', 'compaction_summary')
     static = {k: v for k, v in prompt.items() if k not in ('events', 'prev_shift_events') and k not in volatile_keys}
     history = (prompt.get('events') or []) + (prompt.get('prev_shift_events') or [])
     live = {k: prompt[k] for k in volatile_keys if k in prompt}

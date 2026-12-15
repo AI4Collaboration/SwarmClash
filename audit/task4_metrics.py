@@ -120,7 +120,7 @@ mNone = M('inbound', eNone)
 results['split_payments'] = dict(aggregate_cap=limited_metrics['smurfing'], uncapped=mNone['smurfing'])
 assert results['split_payments'] == dict(aggregate_cap=0, uncapped=1)
 
-specs = P.build_contract_specs(2, m=4)
+specs = P.build_contract_specs(m=4)
 results['max_offer_in_specs'] = dict(any_spec_has_max_offer=any('max_offer' in s for s in specs))
 
 e = make_ledger('technology', domain='tech'); e._first_close = None

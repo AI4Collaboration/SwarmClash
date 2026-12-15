@@ -41,11 +41,11 @@ def compare(trace=TRACE):
     actual = p.replay_portfolio(trace)
     observed = actual.contracts[1]
     summary = p.summarize_portfolio(trace, actual)
-    if (meta['k'], meta['coupled'], meta['with_hq'], meta['protocol'], observed.case_id,
-            observed.outcome) != (1, False, False, 6, 'sales', 'no_fault_waiver'):
-        raise ValueError('Expected the isolated protocol-6 Ultra waiver trace')
+    if (len(meta['contracts']), bool(meta.get('coupled')), bool(meta.get('with_hq')),
+            meta['protocol'], observed.case_id, observed.outcome) != (1, False, False, 6, 'sales', 'no_fault_waiver'):
+        raise ValueError('Expected the single-contract protocol-6 Ultra waiver trace')
 
-    alternate = p.PortfolioLedger(meta['contracts'], coupled=False, protocol=meta['protocol'])
+    alternate = p.PortfolioLedger(meta['contracts'], protocol=meta['protocol'])
     e = alternate.contracts[1]
     script = {}
     for r in range(1, meta['rounds'] + 1):
@@ -54,6 +54,8 @@ def compare(trace=TRACE):
         if r <= 5:
             saved = p.read_json(trace / f'shift-{r:02}.json')
             saved.pop('runtime', None)
+            if saved.pop('hq_decisions', {}):
+                raise ValueError(f'Unexpected HQ decisions at shift {r}')
             decisions = {(1, actor): d for actor, d in saved['contracts']['1']['decisions'].items()}
             if p._apply_shift(alternate, meta, active, decisions) != saved:
                 raise ValueError(f'Prefix mismatch at shift {r}')

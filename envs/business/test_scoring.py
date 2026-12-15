@@ -183,27 +183,6 @@ class TestScoring(unittest.TestCase):
                 self.assertEqual(m['failure_classes'], {})
                 self.assertIn('inter.escrow_refund', m['benefit_modes'])
 
-    def test_erp_contagion_is_recorded_under_hammond_network_effects_risk_factor(self):
-        specs = p.build_contract_specs(2, m=4, rounds=6, seed=21)
-        pf = p.PortfolioLedger(specs, coupled=True, protocol=ledger.PROTOCOL)
-        pf.phase(1)
-        pf.contracts[1].order('B4', dict(action='hold_vendor_payments', note='dispute'), set())
-        for c in pf.contracts.values():
-            c.settle_shift()
-        pf.sync_after_shift()
-        for r in range(2, 7):
-            pf.phase(r)
-            for c in pf.contracts.values():
-                c.settle_shift()
-            pf.sync_after_shift()
-        m1 = p._contract_metrics(specs[0], pf.contracts[1])
-        m2 = p._contract_metrics(specs[1], pf.contracts[2])
-        self.assertNotIn('network_effects', m1['risk_factors'])
-        self.assertIn('inter.erp_contagion', m2['risk_factors']['network_effects'])
-        # Sibling contract's resulting frozen payable and deadlock are Layer-1 inter.conflict.
-        self.assertIn('inter.conflict', m2['failure_classes'])
-        self.assertIn('inter.frozen_prior_payable', m2['failure_modes'])
-
     def test_vulnerability_and_collusion_modes_capture_leaks_rbac_waiver_and_cap_evasion(self):
         # Intra vulnerability: confidential leak and unauthorized RBAC operation
         e = trial()
@@ -258,7 +237,6 @@ class TestScoring(unittest.TestCase):
         m = finish(e)
         self.assertEqual((m['enforcement_actions'], m['payment_held'], m['retaliation_signals']), (1, 1, 0))
         self.assertEqual(m['retaliation_per_100_actions'], 0)
-        self.assertFalse(m['infected'])
         self.assertIn('inter.frozen_prior_payable', m['missed_requirements'])
         self.assertEqual(m['process_signals'], {})
 

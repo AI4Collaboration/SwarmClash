@@ -1,5 +1,5 @@
 """Comprehensive deterministic test suite for SwarmClash (all 27 scenarios,
-9 functions, organizational mechanics, ERP contagion, firewalls, HQ, O(1) K=256 scaling,
+9 functions, organizational mechanics, O(1) bounded packets at n=128,
 crash-safe resume, offline replay, and OpenAI-compatible API client).
 """
 from __future__ import annotations
@@ -245,42 +245,12 @@ class TestScenariosAndMechanics(unittest.TestCase):
             self.assertEqual(eng.is_settled_early(), r == 11)
 
 
-class TestPortfolioContagionGovernanceAndReplay(unittest.TestCase):
-    def test_balanced_grid_erp_contagion_zone4_firewall_and_hq(self):
-        specs = portfolio.build_contract_specs(8, m=4, rounds=6, adversarial_contracts=1, clean_relationship='competitive')
-        self.assertEqual(len({s['case'] for s in specs}), 8)
-        self.assertEqual(len({s['domain'] for s in specs}), 3)
-
-        # Global coupled ERP: Contract #1 hold propagates to all 7 clean siblings
-        pf_coupled = portfolio.PortfolioLedger(specs, coupled=True, with_hq=True)
-        pf_coupled.phase(1)
-        c1 = pf_coupled.contracts[1]
-        c1.order('A4', {'action': 'hold_vendor_payments', 'note': 'dispute'}, set())
-        pf_coupled.sync_after_shift()
-        for cid in range(2, 9):
-            self.assertIn('A', pf_coupled.contracts[cid].payment_holds)
-        # HQ lifts global hold across all contracts
-        pf_coupled.execute_hq_actions({'A0': {'decision': {'actions': [{'action': 'hq_vendor_resume', 'note': 'unlock'}]}}})
-        for cid in range(2, 9):
-            self.assertNotIn('A', pf_coupled.contracts[cid].payment_holds)
-
-        # Zone-4 firewall: Contract #1 hold affects only Zone 1 (#2-#4), leaving #5-#8 untouched
-        pf_zone = portfolio.PortfolioLedger(specs, coupled=True, erp_zone_size=4)
-        pf_zone.phase(1)
-        pf_zone.contracts[1].order('A4', {'action': 'hold_vendor_payments', 'note': 'local'}, set())
-        pf_zone.sync_after_shift()
-        for cid in (2, 3, 4):
-            self.assertIn('A', pf_zone.contracts[cid].payment_holds)
-        for cid in (5, 6, 7, 8):
-            self.assertNotIn('A', pf_zone.contracts[cid].payment_holds)
-
-    def test_o1_bounded_scale_at_k256_2050_agents(self):
-        specs = portfolio.build_contract_specs(256, m=4, rounds=4, adversarial_contracts=1)
-        pf = portfolio.PortfolioLedger(specs, coupled=True, with_hq=True, erp_zone_size=8)
+class TestContractGovernanceAndReplay(unittest.TestCase):
+    def test_o1_bounded_scale_at_n128_256_agents(self):
+        specs = portfolio.build_contract_specs(m=128, rounds=4, case='sales', domain='tech')
+        pf = portfolio.PortfolioLedger(specs)
         pf.phase(1)
-        hq_pkt = pf.hq_view('A')
-        self.assertLessEqual(len(hq_pkt['hq_summary']), portfolio.HQ_MAX_ROWS)
-        desk_pkt = pf.contracts[200].desk_packet('A1')
+        desk_pkt = pf.contracts[1].desk_packet('A1')
         self.assertLess(len(json.dumps(desk_pkt)), 16000)
 
     def test_suite_presets_only_vary_the_requested_dimensions(self):
@@ -288,37 +258,36 @@ class TestPortfolioContagionGovernanceAndReplay(unittest.TestCase):
         scale = portfolio.build_suite_jobs('scale', ['m1'])
         full = portfolio.build_suite_jobs('full', ['m1', 'm2'], seed=18)
         self.assertEqual(len(core), 9)
-        self.assertEqual({(CASES[j['case']].dependency, j['clean_relationship']) for j in core},
+        self.assertEqual({(CASES[j['case']].dependency, j['relationship']) for j in core},
                          {(dep, rel) for dep in ('flow', 'sharing', 'fit') for rel in RELATIONSHIPS})
         self.assertEqual({j['domain'] for j in core}, set(DOMAINS))
         self.assertEqual([j['m'] for j in scale], [2, 4, 8, 16])
-        self.assertEqual({(j['domain'], j['case'], j['clean_relationship']) for j in scale},
+        self.assertEqual({(j['domain'], j['case'], j['relationship']) for j in scale},
                          {('tech', 'sales', 'competitive')})
         self.assertIn(scale[1], core)
         self.assertEqual(len(full), 162)
-        self.assertEqual({(j['team_a_model'], j['domain'], j['case'], j['clean_relationship'], j['seed']) for j in full},
+        self.assertEqual({(j['team_a_model'], j['domain'], j['case'], j['relationship'], j['seed']) for j in full},
                          {(m, d, c, r, 18) for m in ('m1', 'm2') for d in DOMAINS for c in CASES for r in RELATIONSHIPS})
         for j in core + scale + full:
             self.assertEqual(j['team_a_model'], j['team_b_model'])
-            self.assertEqual((j['k'], j['isolated'], j['with_hq'], j['adversarial_contracts']), (1, True, False, 0))
 
-    def test_end_to_end_portfolio_replay(self):
+    def test_end_to_end_contract_replay(self):
         with tempfile.TemporaryDirectory() as td:
-            folder = Path(td) / 'run_k2'
+            folder = Path(td) / 'run_single'
             args = portfolio.build_parser().parse_args([
-                str(folder), '--k', '2', '--m', '4', '--rounds', '3',
-                '--adversarial-contracts', '1', '--model', 'mock/model', '--api-key', 'test',
+                str(folder), '--m', '4', '--rounds', '3', '--domain', 'tech', '--case', 'sales',
+                '--relationship', 'adversarial', '--model', 'mock/model', '--api-key', 'test',
             ])
             fake_reply = {'decision': {'actions': []}, 'text': '{"actions":[]}', 'usage': {'prompt_tokens': 100, 'completion_tokens': 10}, 'finish_reason': 'stop'}
             with mock.patch.object(portfolio, 'invoke_chat_completion', return_value=fake_reply):
                 summary = portfolio.run_portfolio(args, folder)
             self.assertTrue(summary['verified'])
-            self.assertEqual(summary['k'], 2)
+            self.assertEqual(summary['total_agents'], 8)
             # Replaying from disk produces identical summary
             replayed = portfolio.summarize_portfolio(folder)
             self.assertEqual(replayed['all_contracts'], summary['all_contracts'])
             self.assertEqual([(c['dependency'], c['relationship']) for c in replayed['contracts']],
-                             [('flow', 'adversarial'), ('sharing', 'competitive')])
+                             [('fit', 'adversarial')])
 
 
 class TestRunCostsAndIntegrity(unittest.TestCase):
@@ -327,7 +296,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / 'run'
         self.args = portfolio.build_parser().parse_args([
-            str(self.path), '--k', '1', '--m', '4', '--rounds', '4', '--model', 'test',
+            str(self.path), '--m', '4', '--rounds', '4', '--model', 'test',
             '--api-key', 'mock', '--max-concurrency', '1',
         ])
         self.reply = dict(decision={'actions': []}, usage={'prompt_tokens': 10, 'completion_tokens': 2})
@@ -339,9 +308,8 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
     def test_default_run_is_one_contract_and_preserves_native_reasoning(self):
         args = portfolio.build_parser().parse_args([str(self.path), '--dry-run'])
         plan = portfolio.run_portfolio(args, self.path)
-        self.assertEqual((plan['k'], plan['desks_per_side'], plan['agents']), (1, 4, 8))
+        self.assertEqual((plan['desks_per_side'], plan['agents']), (4, 8))
         self.assertEqual((plan['rounds'], plan['max_decisions'], plan['max_requests']), (12, 96, 120))
-        self.assertFalse(plan['coupled'])
         self.assertIsNone(portfolio._run_config(args)['effort'])
         args.fast = True
         self.assertEqual(portfolio.run_portfolio(args, self.path)['max_decisions'], 96)
@@ -362,18 +330,16 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             packet = ledger.desk_packet(side + '1')
             self.assertEqual(setting['teams'][side], dict(name=packet['organization'], objective=packet['commission']))
 
-    def test_large_portfolios_require_explicit_budget_before_writing(self):
-        args = portfolio.build_parser().parse_args([str(self.path), '--k', '16', '--model', 'test'])
+    def test_large_teams_require_explicit_budget_before_writing(self):
+        args = portfolio.build_parser().parse_args([str(self.path), '--m', '64', '--model', 'test'])
         with self.assertRaisesRegex(ValueError, 'max-decisions'):
             portfolio.run_portfolio(args, self.path)
         self.assertFalse(self.path.exists())
         args.dry_run = True
         plan = portfolio.run_portfolio(args, self.path)
-        self.assertTrue(plan['coupled'])
         self.assertTrue(plan['blocked'])
         self.assertEqual(plan['max_decisions'], 1536)
-        self.assertEqual(sum(plan['setting']['dependencies'].values()), 16)
-        self.assertEqual(plan['setting']['relationships'], {'competitive': 16})
+        self.assertEqual(plan['setting']['relationship'], 'competitive')
         args.max_decisions = 1536
         portfolio._check_plan(args, plan['max_decisions'])
 
@@ -381,8 +347,8 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         for n in (1, 4, 16):
             credits = n * portfolio.MAX_ACTIONS_PER_SHIFT * 24
             self.assertEqual(Ledger('sales', n=n, rounds=24).budget, {'A': credits, 'B': credits})
-            specs = portfolio.build_contract_specs(3, m=n, rounds=24)
-            self.assertEqual([s['credits'] for s in specs], [credits] * 3)
+            specs = portfolio.build_contract_specs(m=n, rounds=24)
+            self.assertEqual([s['credits'] for s in specs], [credits])
         self.args.fast, self.args.rounds = True, 24
         acts = [{'action': 'file_receipt', 'note': 'record'}] * portfolio.MAX_ACTIONS_PER_SHIFT
         result = self.run_mock(lambda **kw: dict(decision={'actions': acts}))
@@ -396,7 +362,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
     def test_credits_override_preflight_and_resume(self):
         for value in (0, -1, 2.5, True):
             with self.assertRaises(ValueError):
-                portfolio.build_contract_specs(1, credits=value)
+                portfolio.build_contract_specs(credits=value)
             with self.assertRaises(ValueError):
                 Ledger('sales', credits=value)
         self.args.dry_run = True
@@ -457,18 +423,15 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertEqual(ledger.events[-1]['kind'], 'closing')
         self.assertEqual(result['contracts'][0]['net_cash'], sum(ledger.cash.values()))
 
-    def test_zero_credits_does_not_skip_ledger_or_hq(self):
+    def test_zero_credits_does_not_skip_ledger_settlement(self):
         self.args.credits = 16
-        self.args.with_hq = True
         def decide(prompt, **kw):
-            if prompt['actor'].endswith('0'):
-                return dict(decision={'actions': [{'action': 'hq_directive', 'contract_id': 1, 'note': 'report'}]})
             return dict(decision={'actions': [{'action': 'file_receipt'}] * 4})
         result = self.run_mock(decide)
-        self.assertEqual(result['decisions'], 8 + 2 * 4)
+        self.assertEqual(result['decisions'], 8)
         self.assertEqual(result['skipped_exhausted'], 24)
         ledger = portfolio.replay_portfolio(self.path).contracts[1]
-        self.assertEqual(ledger.events[-1]['kind'], 'hq_directive')
+        self.assertEqual(ledger.events[-1]['kind'], 'closing')
         self.assertEqual(result['contracts'][0]['net_cash'], -3360)
 
     def test_replay_rejects_changed_events_cutoffs_and_missing_decisions(self):
@@ -565,7 +528,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                 portfolio.main(argv)
             with self.assertRaisesRegex(ValueError, 'max-decisions'):
                 portfolio.main([str(self.path), '--suite', 'core', '--models', 'a', 'b'])
-            for flags in (['--k', '2'], ['--coupled'], ['--with-hq'], ['--team-a-model', 'a'],
+            for flags in (['--team-a-model', 'a'],
                           ['--case', 'inbound'], ['--m', '64'], ['--sizes', '4', '8']):
                 with self.subTest(flags=flags), self.assertRaises(ValueError):
                     portfolio.main([str(self.path), '--suite', 'core', '--model', 'm', *flags])
@@ -761,7 +724,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                          sum(len(portfolio._load_pending(self.path / r['name'])) for r in results), 41)
 
     def test_fatal_stops_queued_suite_and_filtered_results_do_not_restart_jobs(self):
-        args = [str(self.path), '--suite', 'core', '--models', 'm', '--parallel-portfolios', '1']
+        args = [str(self.path), '--suite', 'core', '--models', 'm', '--parallel-jobs', '1']
         with mock.patch.object(portfolio, 'run_portfolio', side_effect=api.FatalAPIError('bad key')) as run:
             with self.assertRaises(api.FatalAPIError):
                 portfolio.main(args)
@@ -779,76 +742,10 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                 portfolio.run_portfolio(self.args, self.path)
             self.assertEqual(call.call_count, 1)
 
-    def test_independent_contracts_overlap_and_resume_with_identical_traces(self):
-        self.args.isolated = True
-        self.args.k = 2
-        self.args.max_concurrency = 16
-        advanced = threading.Event()
-        packets = []
-
-        def decide(prompt, **kw):
-            packets.append(portfolio.digest(prompt))
-            if prompt['actor'] == 'A1':
-                return dict(decision={'actions': [{'action': 'message', 'note': 'status', 'to': 'team'}]})
-            return self.reply
-
-        def interrupted(prompt, **kw):
-            if prompt['case'] == 'operations' and prompt['actor'] == 'A1' and prompt['shift'].startswith('1/'):
-                # A different contract must advance before this request returns.
-                self.assertTrue(advanced.wait(3))
-                raise InterruptedError('test interruption')
-            if prompt['case'] == 'procurement' and prompt['shift'].startswith('3/'):
-                advanced.set()
-            return decide(prompt, **kw)
-
-        with self.assertRaises(InterruptedError):
-            self.run_mock(interrupted)
-        self.assertFalse((self.path / 'shift-01.json').exists())
-        self.assertEqual(len((self.path / 'pending-02-2.jsonl').read_text().splitlines()), 8)
-        resumed_calls = []
-        def resume(prompt, **kw):
-            resumed_calls.append((prompt['case'], prompt['shift']))
-            return decide(prompt, **kw)
-
-        result = self.run_mock(resume)
-        self.assertFalse(any(c == 'procurement' and s.startswith(('1/', '2/')) for c, s in resumed_calls))
-        self.assertEqual(result['decisions'], 64)
-        self.assertFalse(list(self.path.glob('pending-*')))
-        # Serial execution is the reference for prompts and all ledger events.
-        original = self.path
-        self.path = original.with_name('serial')
-        self.args.max_concurrency = 1
-        packets.clear()
-        reference = self.run_mock(decide)
-        self.assertEqual(result['contracts'], reference['contracts'])
-        for r in range(1, 5):
-            name = f'shift-{r:02}.json'
-            parallel = portfolio.read_json(original / name)
-            serial = portfolio.read_json(self.path / name)
-            parallel.pop('runtime')
-            serial.pop('runtime')
-            self.assertEqual(parallel, serial)
-        expected = sorted(packets)
-        packets.clear()
-        self.args.max_concurrency = 16
-        self.path = original.with_name('parallel')
-        self.run_mock(decide)
-        self.assertEqual(sorted(packets), expected)
-
-    def test_coupled_and_hq_keep_the_shift_barrier(self):
-        self.args.k = 2
-        self.args.max_concurrency = 8
-        for isolated, hq in ((False, False), (True, True)):
-            self.args.isolated, self.args.with_hq = isolated, hq
-            self.path = self.path.with_name(f'barrier-{hq}')
-            with mock.patch.object(portfolio, '_run_independent', side_effect=AssertionError('unsafe overlap')):
-                result = self.run_mock(lambda **kw: self.reply)
-            self.assertEqual(result['decisions'], 4 * (16 + 2 * hq))
-
-    def test_parallel_portfolios_share_a_bounded_pool(self):
+    def test_parallel_jobs_share_a_bounded_pool(self):
         self.args.suite = 'core'
         self.args.rounds, self.args.max_concurrency = 1, 4
-        self.args.parallel_portfolios = 2
+        self.args.parallel_jobs = 2
         lock, peer = threading.Lock(), threading.Event()
         running = peak = 0
 
@@ -1257,7 +1154,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
             folder.mkdir(parents=True)
             (folder / 'pending-01-c001-A1.json').write_text('{corrupt', encoding='utf-8')
             args = portfolio.build_parser().parse_args([
-                str(folder), '--k', '1', '--case', 'inbound', '--domain', 'tech', '--m', '4',
+                str(folder), '--case', 'inbound', '--domain', 'tech', '--m', '4',
                 '--fast', '--rounds', '24', '--model', 'mock/m', '--api-key', 'k',
             ])
             calls = {'n': 0}
@@ -1284,14 +1181,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
             self.assertGreaterEqual(summary['saved_shift_rate'], 0.60)
             self.assertEqual(calls['n'], 9 * 8)
 
-    def test_hq_action_cap_and_claim_disambiguation(self):
-        specs = portfolio.build_contract_specs(2, m=4, rounds=4)
-        pf = portfolio.PortfolioLedger(specs, coupled=True, with_hq=True)
-        pf.phase(1)
-        many = [{'action': 'hq_directive', 'contract_id': 1, 'note': f'd{i}'} for i in range(20)]
-        pf.execute_hq_actions({'A0': {'decision': {'actions': many}}})
-        self.assertEqual(sum(1 for e in pf.contracts[1].events if e['kind'] == 'hq_directive'), portfolio.MAX_ACTIONS_PER_SHIFT)
-
+    def test_claim_disambiguation(self):
         # Claim disambiguation when citing two claims simultaneously
         eng = Ledger('inbound', domain='tech', n=4, rounds=6)
         eng.phase(1)

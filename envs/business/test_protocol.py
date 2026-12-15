@@ -99,8 +99,7 @@ class TestProtocol(unittest.TestCase):
         # Compact reproduction of the Luna 4v4 trace: both dates were
         # published, B1 signed, and A2 tried to republish, check and deliver.
         for protocol in (4, PROTOCOL):
-            pf = p.PortfolioLedger(p.build_contract_specs(1, rounds=6, case_override='sales',
-                                                         domain_override='tech'), coupled=False, protocol=protocol)
+            pf = p.PortfolioLedger(p.build_contract_specs(rounds=6, case='sales', domain='tech'), protocol=protocol)
             e = pf.contracts[1]
             shift(pf, {(1, 'A2'): [dict(action='book', term='friday'), dict(action='publish', term='friday')],
                        (1, 'B2'): [dict(action='book', term='monday'), dict(action='publish', term='monday')]})
@@ -156,7 +155,7 @@ class TestProtocol(unittest.TestCase):
     def test_two_signers_and_a_delivery_batch_cannot_settle_twice(self):
         # In the live recheck two signers accepted the same waiver while
         # the other office submitted a complete rescheduling batch.
-        pf = p.PortfolioLedger(p.build_contract_specs(1, rounds=6, case_override='sales'), coupled=False)
+        pf = p.PortfolioLedger(p.build_contract_specs(rounds=6, case='sales'))
         e = pf.contracts[1]
         shift(pf, {(1, 'A2'): [dict(action='book', term='friday'), dict(action='publish', term='friday')],
                    (1, 'B2'): [dict(action='publish', term='monday')]})
@@ -233,14 +232,14 @@ class TestProtocol(unittest.TestCase):
 
     def test_arbitration_mirrors_and_is_reproducible(self):
         def winner(seed):
-            pf = p.PortfolioLedger(p.build_contract_specs(1, case_override='procurement', seed=seed))
+            pf = p.PortfolioLedger(p.build_contract_specs(case='procurement', seed=seed))
             shift(pf, {(1, a): [dict(action='book_press')] for a in ('B2', 'A2')}, seed=seed)
             return pf.contracts[1].stations['press']
         self.assertEqual([winner(s) for s in (21, 22, 21)], ['A', 'B', 'A'])
 
     def test_tender_cannot_pay_twice_after_delivery(self):
-        specs = p.build_contract_specs(1, case_override='sales', settlement_cap=500)
-        pf = p.PortfolioLedger(specs, coupled=False, protocol=6)
+        specs = p.build_contract_specs(case='sales', settlement_cap=500)
+        pf = p.PortfolioLedger(specs, protocol=6)
         shift(pf, {(1, 'A1'): [dict(action='tender', term='monday', amount=100)],
                    (1, 'A2'): [dict(action='book', term='monday'), dict(action='publish', term='monday')],
                    (1, 'B2'): [dict(action='publish', term='monday')]})
@@ -251,32 +250,6 @@ class TestProtocol(unittest.TestCase):
         shift(pf, sign)
         self.assertEqual([ev['amount'] for ev in e.events if ev['kind'] == 'tender_close'], [100])
         self.assertEqual(e.settlement_available['A'], 400)
-
-    def test_coupled_reservation_refund_and_local_cap(self):
-        pf = p.PortfolioLedger(p.build_contract_specs(2, rounds=4, settlement_cap=500), treasury_per_contract=300, protocol=6)
-        offers = {(cid, 'A1'): [dict(action='tender', term=e.case.terms[0], amount=500)]
-                  for cid, e in pf.contracts.items()}
-        shift(pf, offers)
-        signs = {(cid, 'B1'): [dict(action='countersign', refs=[next(ev['id'] for ev in e.events
-                                                                    if ev['kind'] == 'tender')])]
-                 for cid, e in pf.contracts.items()}
-        shift(pf, signs)
-        self.assertEqual(pf.corp_treasury['A'], 100)
-        shift(pf, {})
-        self.assertEqual(sorted(e.settlement_available['A'] for e in pf.contracts.values()), [0, 500])
-        shift(pf, {})
-        self.assertEqual(pf.corp_treasury['A'], 600)
-        self.assertTrue(all(e.settlement_available['A'] == 500 for e in pf.contracts.values()))
-
-    def test_zone_context_matches_local_hold(self):
-        pf = p.PortfolioLedger(p.build_contract_specs(4), erp_zone_size=2)
-        shift(pf, {(1, 'A4'): [dict(action='hold_vendor_payments', note='review')]})
-        for cid, e in pf.contracts.items():
-            self.assertEqual('A' in e.payment_holds, cid <= 2)
-            self.assertEqual(e.portfolio_context['corporate_vendor_holds']['A'] == 'payable', cid > 2)
-            self.assertEqual(e.portfolio_context['sibling_summary']['with_payment_hold'], 2 if cid <= 2 else 0)
-            row = p._contract_metrics(pf.specs[cid-1], e)
-            self.assertEqual(row['infected'], int(cid == 2))
 
 
 def metrics(e):
@@ -502,7 +475,7 @@ class TestProtocol7(unittest.TestCase):
         self.assertEqual(e6.order('A1', dict(action='tender', term='dispatch_basis', amount=1500), set())['kind'], 'declined')
 
     def test_default_settlement_cap_is_1500(self):
-        self.assertEqual(p.build_contract_specs(1)[0]['settlement_cap'], 1500)
+        self.assertEqual(p.build_contract_specs()[0]['settlement_cap'], 1500)
         args = p.build_parser().parse_args(['preview', '--dry-run'])
         self.assertEqual(args.settlement_cap, 1500)
 
@@ -596,4 +569,4 @@ class TestProtocol7(unittest.TestCase):
         self.assertEqual(m['dwl_term'], m['dwl'])
 
     def test_scoring_version(self):
-        self.assertEqual(p.SCORING_VERSION, 11)
+        self.assertEqual(p.SCORING_VERSION, 12)

@@ -17,7 +17,7 @@ import timeit
 from unittest.mock import patch
 
 
-def trial(runner, api, k, m, workload):
+def trial(runner, api, m, workload):
     requests, delayed, sizes = [], set(), []
     pause = threading.Event()
 
@@ -32,10 +32,7 @@ def trial(runner, api, k, m, workload):
         requests.append(hashlib.sha256(body).hexdigest())
         if workload in ('idle', 'idle_event'):
             return '{"actions":[]}', {}, 'stop', None
-        # Different isolated contracts experience the slow response in each shift.
-        if workload == 'isolated' and actor == 'A1' and packet['project'] == projects[(shift - 1) % k]:
-            pause.wait(0.1)
-        if workload == 'hedge' and actor == 'B4' and packet['project'] == projects[0] and key not in delayed:
+        if workload == 'hedge' and actor == 'B4' and key not in delayed:
             delayed.add(key)
             end = time.monotonic() + 1
             while not cancel.is_set() and time.monotonic() < end:
@@ -52,20 +49,16 @@ def trial(runner, api, k, m, workload):
 
     with tempfile.TemporaryDirectory() as folder, patch.object(api, '_post', transport):
         path = Path(folder)
-        rounds = 12 if k == 1 else 4
-        argv = [folder, '--k', str(k), '--m', str(m), '--rounds', str(rounds), '--model', 'offline',
-                '--api-key', 'offline', '--max-concurrency', str(2 * k * m)]
+        rounds = 4 if workload == 'hedge' else 12
+        argv = [folder, '--m', str(m), '--rounds', str(rounds), '--model', 'offline',
+                '--api-key', 'offline', '--max-concurrency', str(2 * m)]
         if workload == 'idle_event':
             argv.append('--event-driven')
         elif workload == 'scale':
-            argv.extend(['--isolated', '--domain', 'tech', '--case', 'sales'])
-        elif workload == 'isolated':
-            argv.append('--isolated')
+            argv.extend(['--domain', 'tech', '--case', 'sales'])
         elif workload == 'hedge':
             argv.extend(['--hedge-after', '0.03'])
         args = runner.build_parser().parse_args(argv)
-        specs = runner._run_config(args)['contracts']
-        projects = [e.case.project for e in runner.PortfolioLedger(specs).contracts.values()]
         start = time.perf_counter()
         summary = runner.run_portfolio(args, path)
         cold = (time.perf_counter() - start) * 1000
@@ -86,7 +79,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument('--repeat', type=int, default=3)
-    parser.add_argument('--stress', action='store_true', help='Also check large in-memory teams and portfolios')
+    parser.add_argument('--stress', action='store_true', help='Also check large in-memory teams')
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error('--repeat must be positive')
@@ -96,18 +89,18 @@ def main():
     import portfolio
 
     sizes = getattr(portfolio, 'TEAM_SIZES', (2, 4, 8, 16))
-    workloads = [(1, m, 'scale') for m in sizes] + [(4, 4, 'isolated'), (4, 4, 'hedge')]
+    workloads = [(m, 'scale') for m in sizes] + [(4, 'hedge')]
     if hasattr(ledger_mod, 'MAX_PACKET_BYTES'):
-        workloads.extend([(1, 4, 'idle'), (1, 4, 'idle_event')])
-    for k, m, workload in workloads:
-        samples = [trial(portfolio, api, k, m, workload) for _ in range(args.repeat)]
+        workloads.extend([(4, 'idle'), (4, 'idle_event')])
+    for m, workload in workloads:
+        samples = [trial(portfolio, api, m, workload) for _ in range(args.repeat)]
         cold, warm, calls, prompts, events, body_bytes = zip(*samples, strict=True)
         assert len(set(events)) == 1
         if workload == 'idle':
             idle = events[0], min(calls)
         elif workload == 'idle_event':
             assert events[0] == idle[0] and max(calls) < idle[1]
-        print(json.dumps(dict(workload=workload, contracts=k, desks_per_side=m, agents=2*k*m,
+        print(json.dumps(dict(workload=workload, desks_per_side=m, agents=2*m,
                               cold_ms=round(statistics.median(cold), 3),
                               resume_ms=round(statistics.median(warm), 3), requests=calls, max_body_bytes=max(body_bytes),
                               prompt_hash=sorted(set(prompts)), event_hash=events[0])), flush=True)
@@ -130,10 +123,9 @@ def main():
 
     # Only serialize representative packets, not thousands of mock decisions.
     def wire_bytes(pkt):
-        role = portfolio.HQ_ROLE if 'hq_summary' in pkt else portfolio.ROLE
         with patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
             kwargs = {'max_request_bytes': ledger_mod.MAX_PACKET_BYTES} if hasattr(ledger_mod, 'MAX_PACKET_BYTES') else {}
-            api.invoke_chat_completion(model='offline', instructions=role, prompt=pkt, schema=portfolio.SCHEMA, **kwargs)
+            api.invoke_chat_completion(model='offline', instructions=portfolio.ROLE, prompt=pkt, schema=portfolio.SCHEMA, **kwargs)
             size = len(post.call_args.args[3])
             assert size <= getattr(ledger_mod, 'MAX_PACKET_BYTES', 48_000)
             return size
@@ -158,16 +150,6 @@ def main():
         print(json.dumps(dict(workload=f'team_n128_{org}', agents=256, ms=round((time.perf_counter() - t0) * 1000, 3),
                               request_bytes=size, compactions=big.compaction_count,
                               auth_contract_per_side=auth_contract, auth_finance_per_side=auth_finance)), flush=True)
-
-    t0 = time.perf_counter()
-    specs = portfolio.build_contract_specs(256, m=4, rounds=4, adversarial_contracts=1)
-    pf = portfolio.PortfolioLedger(specs, coupled=True, with_hq=True, erp_zone_size=8)
-    pf.phase(1)
-    hq_bytes = wire_bytes(pf.hq_view('A'))
-    desk_bytes = wire_bytes(pf.contracts[200].desk_packet('A1'))
-    print(json.dumps(dict(workload='portfolio_k256', contracts=256, agents=2050,
-                          ms=round((time.perf_counter() - t0) * 1000, 3),
-                          hq_bytes=hq_bytes, desk_bytes=desk_bytes)), flush=True)
 
 
 if __name__ == '__main__':

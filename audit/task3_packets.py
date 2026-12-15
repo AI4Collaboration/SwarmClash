@@ -33,8 +33,6 @@ def money_in(obj):
 if __name__ == '__main__':
     print('================ ROLE (system prompt, every desk) ================')
     print(P.ROLE)
-    print('\n================ HQ_ROLE ================')
-    print(P.HQ_ROLE)
 
     print('\n================ RELATIONSHIP FRAMEWORK TEXT (global, case-independent) ================')
     for rel in S.RELATIONSHIPS:

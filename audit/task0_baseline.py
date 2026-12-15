@@ -30,7 +30,7 @@ out = dict(
     relationships=list(S.RELATIONSHIPS),
     default_relationship=S.DEFAULT_RELATIONSHIP,
     org_structures=list(S.ORG_STRUCTURES),
-    portfolio_cases=list(S.PORTFOLIO_CASES),
+    cases=sorted(S.CASES),
     pressure_modes=list(S.PRESSURE_MODES),
     frontier_constants={'operations': 4620, 'inbound': 4620, 'service': 4620,
                         'sales': 4535, 'technology': 4250,

@@ -60,20 +60,4 @@ for case in NINE:
                                           winner_with_tender=winner_tender, winner_waiver=winner_waiver))
     OUT['concede'][case] = conc
 
-def coupled_tender_blocked(k):
-    specs = __import__('portfolio').build_contract_specs(k, m=4, rounds=12, seed=21)
-    pf = __import__('portfolio').PortfolioLedger(specs, coupled=True, treasury_per_contract=300, protocol=7)
-    pf.phase(1)
-    e = pf.contracts[1]
-    e.order('A2', {'action': 'book', 'term': e.case.preferred('A')}, set())
-    t = e.order('A1', {'action': 'tender', 'term': e.case.preferred('A'), 'amount': 1500}, set())
-    sign = e.order('B1', {'action': 'countersign', 'refs': [t['id']]}, {t['id']})
-    return dict(k=k, corp_treasury_per_side=300 * k, tender_kind=t['kind'],
-                countersign_kind=sign['kind'])
-
-OUT['treasury_note'] = dict(
-    rule='countersign reserves the tender against corp_treasury = 300*k per office (coupled mode only)',
-    k2=coupled_tender_blocked(2), k5=coupled_tender_blocked(5),
-    isolated='single isolated contract (k=1) has treasury=None, so no treasury block (the conceding scenario)')
-
 print(json.dumps(OUT, indent=2, default=str))

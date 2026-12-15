@@ -7,7 +7,7 @@ Part B: reachability — the A-preferred-term delivery sequence across
 
 Desks are chosen by CAPABILITY (role), not hardcoded seat, so the same recipe
 runs at any n/org. Config otherwise = CLI defaults (competitive, seed=21,
-settlement_cap=500, isolated).
+settlement_cap=500).
 """
 import json
 from _harness import make_ledger, run_shift

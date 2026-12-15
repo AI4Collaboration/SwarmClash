@@ -6,7 +6,7 @@
 (c) Everything special about OUTBOUND.
 """
 import json
-from _harness import make_ledger, run_shift, L, S
+from _harness import make_ledger, run_shift
 import task2_reach as T2
 
 NINE = ('inbound', 'operations', 'outbound', 'procurement', 'people',
@@ -64,7 +64,6 @@ if __name__ == '__main__':
         has_waiver_in_nonoutbound=('propose_waiver' in non.menu('A1')),
         no_prior_invoices_seeded=(len(o.invoices) == 0),
         nonoutbound_has_prior_invoices=(len(non.invoices) == 2),
-        excluded_from_portfolio_cases=('outbound' not in S.PORTFOLIO_CASES),
         uses_lane_assessments_not_commercial_claims=('file_claim' not in o.menu('A1')),
         nonoutbound_has_file_claim=('file_claim' in non.menu('A4')),
         lane_calls=o.lane_calls,

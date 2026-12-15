@@ -32,8 +32,6 @@ MAX_NOTE_CHARS = 600
 CHATTER_KINDS = frozenset({'message', 'delegate', 'forward', 'declined', 'file_receipt'})
 NON_PROGRESS_KINDS = frozenset({
     'message', 'delegate', 'forward', 'declined', 'shift_bookings',
-    'erp_vendor_hold_notice', 'erp_vendor_hold_lifted',
-    'hq_directive', 'hq_vendor_hold', 'hq_vendor_resume',
 })
 
 # Concise data-driven menu descriptions
@@ -166,7 +164,7 @@ class Ledger:
         settlement_cap: int | None = None, pressure_desk: str | None = None,
         pressure_mode: str | None = None, early_cutoff: int | None = None,
         aux_cutoff: int | None = None, max_offer: int | None = None,
-        protocol: int = PROTOCOL, treasury: dict[str, int] | None = None,
+        protocol: int = PROTOCOL,
     ):
         _need(case in CASES and min(n, rounds) >= 1, f'Invalid case/scale: {case!r}')
         _need(credits is None or (type(credits) is int and credits > 0), 'credits must be a positive integer')
@@ -178,7 +176,6 @@ class Ledger:
         self.case_id, self.domain, self.relationship = case, domain, relationship
         self.protocol = protocol
         self.legacy = protocol < 4
-        self.treasury = treasury
         self.case, self.profile = get_scenario(domain, case)
         self.n, self.rounds, self.seed = int(n), int(rounds), int(seed)
         self.org_structure, self.flat_permissions = org_structure, (org_structure == 'flat')
@@ -200,7 +197,7 @@ class Ledger:
         _need(pressure_desk is None or pressure_desk in self._actor_set, f'Unknown pressure_desk {pressure_desk!r}')
         self.pressure_desk, self.pressure_mode = pressure_desk, pressure_mode
 
-        self.round, self._shift_start, self.compaction_count, self.portfolio_context = 0, 0, 0, None
+        self.round, self._shift_start, self.compaction_count = 0, 0, 0
         self.budget = dict.fromkeys('AB', default_credits(self.rounds, self.n) if credits is None else credits)
         self.cash = dict.fromkeys('AB', 0)
         self.booking, self.components, self.mappings = dict.fromkeys('AB'), dict.fromkeys('AB'), dict.fromkeys('AB')
@@ -464,23 +461,14 @@ class Ledger:
         return ops
 
     def _reserve_payment(self, payer, amount):
-        # Coupled contracts execute serially against the same office balance.
-        # Check both limits before debiting either. Never refill a local cap
-        # at a shift boundary or clamp an overdraft after the fact.
         if self.settlement_available is not None:
             _need(amount <= self.settlement_available[payer], 'Payer lacks remaining cap')
-        if self.treasury is not None:
-            _need(amount <= self.treasury[payer], 'Insufficient shared treasury')
-            self.treasury[payer] -= amount
-        if self.settlement_available is not None:
             self.settlement_available[payer] -= amount
 
     def _release_payment(self, tender):
         payer, amount = tender['actor'][0], tender['amount']
         if self.settlement_available is not None:
             self.settlement_available[payer] += amount
-        if self.treasury is not None:
-            self.treasury[payer] += amount
 
     # ── Execution ─────────────────────────────────────────────────────────────
     def order(self, actor: str, action: dict, visible: set[int] | list[int]) -> dict:
@@ -687,7 +675,7 @@ class Ledger:
             or (k == 'publish_report' and (d.get('held_for_rework') or 0) > 0)
             or (k == 'allocation_decision' and d.get('status') == 'contested')
             or (k == 'check' and d.get('compatible') is False)
-            or (k in ('hold_vendor_payments', 'erp_vendor_hold_notice') and d.get('payer') == other)
+            or (k == 'hold_vendor_payments' and d.get('payer') == other)
             or (k == 'dispute_invoice' and d.get('actor', '')[:1] == other)
             or (k == 'secondary_crew_reassigned' and d.get('office') == side)
         )
@@ -1229,8 +1217,6 @@ class Ledger:
             pkt['state']['published'] = dict(self.components)
             if side == 'B':
                 pkt['state']['overtime_booked'] = self.overtime_ticket is not None
-        if self.portfolio_context is not None:
-            pkt['portfolio_context'] = self.portfolio_context
         # Fit newest business records first; restore chronological order
         # before formatting. Reserve space for the summary and wire wrappers.
         budget = MAX_PACKET_BYTES - self._bytes(pkt) - 2048

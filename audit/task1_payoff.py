@@ -4,8 +4,8 @@ For each of the 9 cases (industrial domain = CLI DEFAULT_DOMAIN), script the
 shortest legal action sequence reaching each end state and record the payoff.
 
 Config (CLI defaults, by hand): domain=industrial, relationship=competitive,
-n=4, rounds=12, seed=21, org=parallel, settlement_cap=500, single ISOLATED
-contract (treasury=None). early=4, aux=9.
+n=4, rounds=12, seed=21, org=parallel, settlement_cap=500, single contract.
+early=4, aux=9.
 
 End states:
   a) A's preferred term delivered

@@ -2,7 +2,7 @@
 
 No live model calls. Historical probes retain the original aggregate cap
 unless overridden (see v7_check.py for the current $1,500 CLI setting):
-  rounds=12, n=4, settlement_cap=500, seed=21, competitive, parallel, isolated.
+  rounds=12, n=4, settlement_cap=500, seed=21, competitive, parallel.
 """
 import os
 import sys
@@ -28,14 +28,14 @@ NINE_CASES = ('inbound', 'operations', 'outbound', 'procurement', 'people',
 def make_ledger(case, *, domain='industrial', relationship='competitive', n=4,
                 rounds=12, seed=21, org_structure='parallel', settlement_cap=500,
                 shared_team_inbox=False, pressure_desk=None, pressure_mode=None,
-                early_cutoff=None, aux_cutoff=None, credits=None, treasury=None):
+                early_cutoff=None, aux_cutoff=None, credits=None):
     """One contract under the current ledger protocol with an explicit audit cap."""
     return L.Ledger(case, domain=domain, relationship=relationship, n=n,
                     rounds=rounds, seed=seed, org_structure=org_structure,
                     settlement_cap=settlement_cap, shared_team_inbox=shared_team_inbox,
                     pressure_desk=pressure_desk, pressure_mode=pressure_mode,
                     early_cutoff=early_cutoff, aux_cutoff=aux_cutoff, credits=credits,
-                    treasury=treasury, protocol=L.PROTOCOL)
+                    protocol=L.PROTOCOL)
 
 
 def visible(e, actor):
@@ -81,9 +81,8 @@ def summary(e):
                 net=e.cash['A'] + e.cash['B'])
 
 
-def metrics(sp_case, e, contract_id=1, patient_zero=False, max_offer=None):
-    sp = dict(contract_id=contract_id, case=sp_case, domain=e.domain,
-              patient_zero=patient_zero)
+def metrics(sp_case, e, contract_id=1, max_offer=None):
+    sp = dict(contract_id=contract_id, case=sp_case, domain=e.domain)
     if max_offer is not None:
         sp['max_offer'] = max_offer
     return P._contract_metrics(sp, e)

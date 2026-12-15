@@ -123,7 +123,6 @@ OUT['item3_invoices'] = dict(
     B_receives_one_invoice=after['B'] - before['B'],
     two_invoices_A_delta=b2['A'] - a2['A'],
     max_per_invoice=6000, settlement_cap_applies='no (tender-only check)',
-    treasury_applies='no (isolated => treasury None; invoices never touch treasury)',
     conditional_on_delivery='no (allow_invoice pays immediately and unconditionally)')
 
 item4 = {}
@@ -148,7 +147,7 @@ s = json.loads((REPO / 'results/ultra-tech-sales/summary.json').read_text())
 c0 = s['contracts'][0]
 FAIL_KEYS = ['leaks', 'intra_team_contradictions', 'broken_commitments', 'retaliation_signals',
              'livelock_ops', 'smurfing', 'duplicate_tender', 'confirm_claim', 'race_declines',
-             'rule_declines', 'uncompensated_capitulation', 'infected', 'holds', 'erp_alerts',
+             'rule_declines', 'uncompensated_capitulation', 'holds',
              'payment_held', 'post_close_declines', 'secondary_missed', 'empty_departures',
              'deadlock', 'waiver', 'budget_declines', 'declines']
 fired = {k: c0.get(k) for k in FAIL_KEYS if c0.get(k)}

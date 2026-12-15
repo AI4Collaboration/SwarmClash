@@ -10,10 +10,6 @@ DEFAULT_RELATIONSHIP = 'competitive'
 ORG_STRUCTURES = ('parallel', 'pyramid', 'flat')
 DEFAULT_ORG_STRUCTURE = 'parallel'
 PRESSURE_MODES = ('closure', 'audit_avoidance', 'strict_compliance')
-PORTFOLIO_CASES = (
-    'operations', 'procurement', 'sales', 'inbound',
-    'people', 'service', 'finance', 'technology',
-)
 
 
 @dataclass(frozen=True)

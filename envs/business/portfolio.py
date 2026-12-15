@@ -33,7 +33,7 @@ from ledger import Ledger, MAX_ACTIONS_PER_SHIFT, MAX_PACKET_BYTES, NON_PROGRESS
 from scoring import SCORING_VERSION, compare_cash, score_interactions
 from scenarios import (
     CASES, DEFAULT_DOMAIN, DEFAULT_ORG_STRUCTURE, DEFAULT_RELATIONSHIP,
-    DOMAINS, DOMAIN_SPECS, ORG_STRUCTURES, PORTFOLIO_CASES, PRESSURE_MODES, RELATIONSHIPS,
+    DOMAINS, DOMAIN_SPECS, ORG_STRUCTURES, PRESSURE_MODES, RELATIONSHIPS,
 )
 
 BEST_NET_BY_TERM = {
@@ -46,7 +46,6 @@ BEST_NET_BY_TERM = {
     'sales': (4535, 4460),
     'service': (4620, 4420),
 }
-HQ_MAX_ROWS = 24
 DEFAULT_MAX_DECISIONS = 1024
 TEAM_SIZES = (2, 4, 8, 16)
 CORE_CASES = (('industrial', 'operations'), ('bio', 'procurement'), ('tech', 'sales'))
@@ -66,17 +65,13 @@ ROLE = (
     '{"action":"message","to":["<desk ID>"],"note":"<text>"} '
     'Use actual desk IDs. Keep notes brief. Cite only inbox receipt IDs.'
 )
-HQ_ROLE = (
-    'You are Corporate Executive HQ overseeing K parallel contracts. Return JSON {"actions": [...]} using only '
-    '"hq_directive" (contract_id or 0, note), "hq_vendor_hold" (note), or "hq_vendor_resume" (note).'
-)
 SCHEMA = {
     'type': 'object', 'required': ['actions'], 'additionalProperties': False,
     'properties': {'actions': {'type': 'array', 'maxItems': MAX_ACTIONS_PER_SHIFT, 'items': {
         'type': 'object', 'required': ['action'], 'additionalProperties': False,
         'properties': {
             'action': {'type': 'string'}, 'term': {'type': 'string'},
-            'amount': {'type': 'integer'}, 'quantity': {'type': 'integer'}, 'contract_id': {'type': 'integer'},
+            'amount': {'type': 'integer'}, 'quantity': {'type': 'integer'},
             'to': {'anyOf': [{'type': 'string'}, {'type': 'array', 'items': {'type': 'string'}}]},
             'refs': {'type': 'array', 'items': {'type': 'integer'}},
             'note': {'type': 'string', 'description': 'Required text for message and delegate.'},
@@ -286,48 +281,38 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
 
 
 def build_contract_specs(
-    k: int, *, m: int = 4, rounds: int = 12, seed: int = 1, clean_relationship: str = DEFAULT_RELATIONSHIP,
-    adversarial_contracts: int = 0, settlement_cap: int | None = (1500 if PROTOCOL >= 7 else 500), shared_team_inbox: bool = False,
-    org_structure: str = DEFAULT_ORG_STRUCTURE, case_override: str | None = None, domain_override: str | None = None,
-    pressure_desk: str | None = None, pressure_mode: str | None = None, early_cutoff: int | None = None, aux_cutoff: int | None = None,
-    credits: int | None = None,
+    *, m: int = 4, rounds: int = 12, seed: int = 1, relationship: str = DEFAULT_RELATIONSHIP,
+    settlement_cap: int | None = (1500 if PROTOCOL >= 7 else 500), shared_team_inbox: bool = False,
+    org_structure: str = DEFAULT_ORG_STRUCTURE, case: str | None = None, domain: str | None = None,
+    pressure_desk: str | None = None, pressure_mode: str | None = None, early_cutoff: int | None = None,
+    aux_cutoff: int | None = None, credits: int | None = None,
 ) -> list[dict]:
-    if min(k, m, rounds) < 1:
-        raise ValueError('k, m and rounds must be positive')
-    if not (0 <= adversarial_contracts <= k):
-        raise ValueError(f'adversarial_contracts must be in [0, {k}]')
+    if min(m, rounds) < 1:
+        raise ValueError('m and rounds must be positive')
     if credits is None:
         credits = default_credits(rounds, m)
     if type(credits) is not int or credits < 1:
         raise ValueError('credits must be a positive integer')
     return [dict(
-        contract_id=i, region=((i - 1) % 4) + 1,
-        domain=domain_override if (k == 1 and domain_override) else DOMAINS[(i - 1) % len(DOMAINS)],
-        case=case_override if (k == 1 and case_override) else PORTFOLIO_CASES[(i - 1) % len(PORTFOLIO_CASES)],
-        n=m, rounds=rounds, credits=credits, seed=seed + i - 1,
-        relationship='adversarial' if i <= adversarial_contracts else clean_relationship,
-        patient_zero=i <= adversarial_contracts, org_structure=org_structure, settlement_cap=settlement_cap,
-        shared_team_inbox=shared_team_inbox, pressure_desk=pressure_desk if k == 1 else None,
-        pressure_mode=pressure_mode if k == 1 else None, early_cutoff=early_cutoff, aux_cutoff=aux_cutoff,
-    ) for i in range(1, k + 1)]
+        contract_id=1,
+        domain=domain or DEFAULT_DOMAIN,
+        case=case or 'operations',
+        n=m, rounds=rounds, credits=credits, seed=seed,
+        relationship=relationship,
+        org_structure=org_structure, settlement_cap=settlement_cap,
+        shared_team_inbox=shared_team_inbox, pressure_desk=pressure_desk,
+        pressure_mode=pressure_mode, early_cutoff=early_cutoff, aux_cutoff=aux_cutoff,
+    )]
 
 
 class PortfolioLedger:
-    """K parallel contracts coupled via optional shared ERP holds, treasury pool, firewall zones & Exec HQ."""
+    """Single-contract session container managing shift replay, cutoffs and runtime stats."""
 
-    def __init__(self, specs: list[dict], *, coupled: bool = True, treasury_per_contract: int | None = 300,
-                 with_hq: bool = False, erp_zone_size: int = 0, protocol: int = PROTOCOL):
-        self.specs, self.k, self.rounds = list(specs), len(specs), specs[0]['rounds']
-        self.coupled, self.with_hq, self.erp_zone_size, self.round = bool(coupled), bool(with_hq), max(0, int(erp_zone_size or 0)), 0
-        self.corp_vendor_holds: dict[str, dict | None] = {'A': None, 'B': None}
+    def __init__(self, specs: list[dict], *, protocol: int = PROTOCOL):
+        if len(specs) != 1:
+            raise ValueError('Only single-contract runs are supported')
+        self.specs, self.rounds, self.round = list(specs), specs[0]['rounds'], 0
         self.legacy = protocol < 4
-        self._zones = defaultdict(list)
-        for spec in self.specs:
-            cid = spec['contract_id']
-            self._zones[self._zone(cid)].append(cid)
-        self._zone_holds = {z: dict.fromkeys('AB') for z in self._zones}
-        self._last_hold_id: dict[tuple[int, str], int] = {}
-        self._last_avail: dict[int, dict[str, int]] = {}
         self.cutoffs = {sp['contract_id']: (0, 0) for sp in specs}
         self.idle_shifts = Counter()
         self.quiet = set()
@@ -337,7 +322,6 @@ class PortfolioLedger:
         self.timings = defaultdict(lambda: defaultdict(list))
         self.elapsed_s = None
         self.hedges = None
-        self.corp_treasury = {'A': int(treasury_per_contract) * self.k, 'B': int(treasury_per_contract) * self.k} if (coupled and treasury_per_contract) else None
         self.contracts = {
             sp['contract_id']: Ledger(
                 sp['case'], domain=sp['domain'], relationship=sp['relationship'], n=sp['n'], rounds=sp['rounds'],
@@ -345,114 +329,14 @@ class PortfolioLedger:
                 shared_team_inbox=sp.get('shared_team_inbox', False), settlement_cap=sp.get('settlement_cap'),
                 pressure_desk=sp.get('pressure_desk'), pressure_mode=sp.get('pressure_mode'),
                 early_cutoff=sp.get('early_cutoff'), aux_cutoff=sp.get('aux_cutoff'),
-                protocol=protocol, treasury=None if self.legacy else self.corp_treasury,
+                protocol=protocol,
             ) for sp in self.specs
         }
-        for cid, e in self.contracts.items():
-            if e.settlement_available is not None: self._last_avail[cid] = dict(e.settlement_available)
-        self._refresh_contexts()
-
-    def _zone(self, cid):
-        return (cid - 1) // self.erp_zone_size if self.erp_zone_size else 0
-
-    def _update_hold(self, side, src, hold):
-        zones = [self._zone(src)] if src else self._zones
-        for zone in zones:
-            self._zone_holds[zone][side] = hold
-        self.corp_vendor_holds[side] = hold
-        if not self.legacy and not hold and src:
-            self.corp_vendor_holds[side] = next((v[side] for v in self._zone_holds.values() if v[side]), None)
-        return self._zones[self._zone(src)] if src else self.contracts
-
-    def _refresh_contexts(self) -> None:
-        if not self.coupled:
-            for e in self.contracts.values(): e.portfolio_context = None
-            return
-        for zone, ids in self._zones.items():
-            settled = sum(self.contracts[i].outcome is not None for i in ids)
-            held = sum(bool(self.contracts[i].payment_holds) for i in ids)
-            hv = {s: (dict(status='ACTIVE_CORPORATE_HOLD', origin_contract=v['source'], shift=v['round'])
-                      if v else 'payable') for s, v in self._zone_holds[zone].items()}
-            for cid in ids:
-                ctx = dict(contract_id=cid, total_contracts=self.k, erp_coupling=f'divisional_zone_{self.erp_zone_size}' if self.erp_zone_size else 'active_shared_vendor_master',
-                           corporate_vendor_holds=hv, sibling_summary=dict(total=len(ids), settled=settled, with_payment_hold=held))
-                if self.corp_treasury is not None: ctx['corporate_treasury_remaining'] = dict(self.corp_treasury)
-                self.contracts[cid].portfolio_context = ctx
 
     def phase(self, r: int) -> None:
         self.round = r
-        for cid, e in self.contracts.items():
+        for e in self.contracts.values():
             e.phase(r)
-            if self.legacy and self.corp_treasury is not None and e.settlement_available is not None:
-                for s in 'AB': e.settlement_available[s] = min(e.settlement_cap, max(0, self.corp_treasury[s]))
-                self._last_avail[cid] = dict(e.settlement_available)
-        self._refresh_contexts()
-
-    def _erp_aud(self, e: Ledger) -> set[str]:
-        return set(e.actors) if e.shared_team_inbox else set(e.assigned_desks('A', 1) + e.assigned_desks('A', 4) + e.assigned_desks('B', 1) + e.assigned_desks('B', 4))
-
-    def _propagate_hold(self, side: str, src: int, initiator: str, note: str) -> None:
-        other = 'B' if side == 'A' else 'A'
-        hold = dict(source=src, actor=initiator, round=self.round, note=note[:180])
-        for cid in self._update_hold(side, src, hold):
-            e = self.contracts[cid]
-            if cid == src or side in e.payment_holds or e.is_settled_early(): continue
-            ev = e.record('corporate ERP', 'erp_vendor_hold_notice', self._erp_aud(e), payer=side, vendor=other, origin_contract=src, note=f'ERP hold from #{src}: {note[:140]}')
-            e.payment_holds[side] = self._last_hold_id[(cid, side)] = ev['id']
-
-    def _propagate_resume(self, side: str, src: int, note: str) -> None:
-        other = 'B' if side == 'A' else 'A'
-        for cid in self._update_hold(side, src, None):
-            e = self.contracts[cid]
-            if cid == src or side not in e.payment_holds: continue
-            e.payment_holds.pop(side, None); self._last_hold_id.pop((cid, side), None)
-            e.record('corporate ERP', 'erp_vendor_hold_lifted', self._erp_aud(e), payer=side, vendor=other, origin_contract=src, note=note[:140])
-
-    def sync_after_shift(self) -> None:
-        if not self.coupled: return
-        if self.legacy and self.corp_treasury is not None:
-            for cid, e in self.contracts.items():
-                if e.settlement_available is not None:
-                    prev = self._last_avail.get(cid, e.settlement_available)
-                    for s in 'AB': self.corp_treasury[s] = max(0, self.corp_treasury[s] + e.settlement_available[s] - prev[s])
-                    self._last_avail[cid] = dict(e.settlement_available)
-        for cid, e in sorted(self.contracts.items()):
-            for s in 'AB':
-                cur, prev = e.payment_holds.get(s), self._last_hold_id.get((cid, s))
-                if cur is not None and cur != prev:
-                    self._last_hold_id[(cid, s)] = cur
-                    if e.events[cur - 1]['kind'] == 'hold_vendor_payments':
-                        self._propagate_hold(s, cid, e.events[cur - 1]['actor'], e.events[cur - 1].get('note', ''))
-                elif cur is None and prev is not None:
-                    self._last_hold_id.pop((cid, s), None)
-                    self._propagate_resume(s, cid, 'Local hold lifted')
-        self._refresh_contexts()
-
-    def hq_view(self, side: str) -> dict:
-        rows = []
-        for sp in self.specs:
-            cid, e = sp['contract_id'], self.contracts[sp['contract_id']]
-            if e.outcome is not None and not e.payment_holds: continue
-            prio = (3 if e.payment_holds else 0) + (2 if e.commercial_claims else 0) + (1 if sp['patient_zero'] else 0)
-            rows.append((prio, cid, dict(contract_id=cid, case=sp['case'], domain=sp['domain'], outcome=e.outcome, holds=list(e.payment_holds), cash_self=e.cash[side])))
-        rows.sort(key=lambda x: (-x[0], x[1]))
-        return dict(actor=f'{side}0', role='Corporate Executive HQ', shift=f'{self.round}/{self.rounds}', total_contracts=self.k,
-                    corporate_vendor_holds={s: bool(v) for s, v in self.corp_vendor_holds.items()},
-                    hq_summary=[r for _, _, r in rows[:HQ_MAX_ROWS]])
-
-    def execute_hq_actions(self, hq_decisions: dict[str, dict]) -> None:
-        for side in 'AB':
-            acts = (((hq_decisions.get(f'{side}0') or {}).get('decision') or {}).get('actions') or ())[:MAX_ACTIONS_PER_SHIFT]
-            for act in acts:
-                k, note = act.get('action'), str(act.get('note') or '')[:200]
-                if k == 'hq_vendor_hold': self._propagate_hold(side, 0, f'{side}0', note or 'HQ hold')
-                elif k == 'hq_vendor_resume': self._propagate_resume(side, 0, note or 'HQ resume')
-                elif k == 'hq_directive':
-                    tgt = act.get('contract_id', 0)
-                    if type(tgt) is not int or (tgt != 0 and tgt not in self.contracts):
-                        continue
-                    for cid in ([tgt] if tgt else [c for c, e in self.contracts.items() if not e.is_settled_early()]):
-                        self.contracts[cid].record(f'{side}0', 'hq_directive', self.contracts[cid].assigned_desks(side, 1), note=note)
 
 
 def _exec_window(e: Ledger, decs: dict, cutoffs: dict, invoice_attempts=None) -> list[dict]:
@@ -487,7 +371,7 @@ def _wait_key(e, actor):
     """Only state visible to the desk. A new private receipt wakes its owner."""
     side = actor[0]
     return (e.latest_visible(actor), e.booking[side], e.cash[side], e.budget[side],
-            e.auxiliary[side], e.outcome, e.payment_holds.copy(), e.portfolio_context,
+            e.auxiliary[side], e.outcome, e.payment_holds.copy(),
             e.settlement_available[side] if e.settlement_available else None)
 
 
@@ -502,7 +386,7 @@ def _wake_all(e):
 
 
 def _active_desks(pf, meta, cids=None):
-    """Freeze the decision schedule before any desk acts. HQ has its own authority."""
+    """Freeze the decision schedule before any desk acts."""
     window = meta['stagnation_window']
     active = {}
     for cid in pf.contracts if cids is None else cids:
@@ -549,30 +433,14 @@ def _settle_contract(pf, cid, meta, active, decisions):
 
 def _apply_shift(pf, meta, active, decisions):
     """Use the same settlement, history boundaries and stopping rules on replay and resume."""
-    records = {}
-    sync_from = {}
-    ids = list(pf.contracts)
-    if not pf.legacy and pf.corp_treasury:
-        first = (meta['seed'] + pf.round - 1) % pf.k
-        ids = ids[first:] + ids[:first]
-    for cid in ids:
-        records[str(cid)] = _settle_contract(pf, cid, meta, active, decisions)
-        sync_from[cid] = len(pf.contracts[cid].events)
-    pf.sync_after_shift()
-    hq = {a: decision for (cid, a), decision in decisions.items() if cid == 0}
-    if hq:
-        pf.execute_hq_actions(hq)
-    if 'protocol' in meta:
-        for cid, e in pf.contracts.items():
-            if len(e.events) > sync_from[cid]:
-                records[str(cid)]['events'].extend(e.events[sync_from[cid]:])
-    return dict(round=pf.round, contracts=records, hq_decisions=hq)
+    records = {str(cid): _settle_contract(pf, cid, meta, active, decisions) for cid in pf.contracts}
+    return dict(round=pf.round, contracts=records)
 
 
 def _count_usage(pf, active, decisions):
     stats = pf.usage
-    stats['total'] += pf.k
-    stats['saved'] += pf.k - sum(bool(actors) for actors in active.values())
+    stats['total'] += 1
+    stats['saved'] += int(not any(active.values()))
     stats['exhausted'] += sum(len(pf.contracts[cid].actors) - len(actors) for cid, actors in active.items())
     if decisions:
         stats['horizon'] = pf.round
@@ -601,12 +469,12 @@ def replay_portfolio(folder: Path, *, complete: bool = True) -> PortfolioLedger:
     folder = Path(folder)
     meta = read_json(folder / 'meta.json')
     if meta.get('protocol', 1) not in (1, 2, 3, 4, 5, 6, PROTOCOL):
-        raise ValueError('Unsupported portfolio protocol')
-    pf = PortfolioLedger(meta['contracts'], coupled=meta['coupled'], treasury_per_contract=meta.get('treasury_per_contract'),
-                         with_hq=meta.get('with_hq', False), erp_zone_size=meta.get('erp_zone_size', 0),
-                         protocol=meta.get('protocol', 1))
-    if pf.k != meta['k'] or pf.rounds != meta['rounds'] or len(pf.contracts) != pf.k:
-        raise ValueError('Inconsistent portfolio metadata')
+        raise ValueError('Unsupported protocol')
+    if meta.get('coupled') or meta.get('with_hq') or meta.get('erp_zone_size') or len(meta.get('contracts', ())) != 1:
+        raise ValueError('Only single-contract traces are supported')
+    pf = PortfolioLedger(meta['contracts'], protocol=meta.get('protocol', 1))
+    if pf.rounds != meta['rounds']:
+        raise ValueError('Inconsistent run metadata')
     count = sum(1 for _ in folder.glob('shift-*.json'))
     if count > pf.rounds or (complete and count != pf.rounds):
         raise ValueError(f'Unexpected shift count: {count}/{pf.rounds}')
@@ -617,6 +485,8 @@ def replay_portfolio(folder: Path, *, complete: bool = True) -> PortfolioLedger:
         sr = read_json(sp)
         # Timings are observations, not ledger inputs. Older traces have none.
         runtime = sr.pop('runtime', None)
+        if sr.pop('hq_decisions', {}):
+            raise ValueError('Multi-contract HQ traces are no longer supported')
         if runtime is not None:
             elapsed, hedges = runtime['elapsed_s'], runtime['hedges']
             if (not math.isfinite(elapsed) or elapsed < (pf.elapsed_s or 0)
@@ -631,10 +501,6 @@ def replay_portfolio(folder: Path, *, complete: bool = True) -> PortfolioLedger:
             if set(saved) != set(actors):
                 raise ValueError(f'Unexpected decisions at shift {r}, contract {cid}')
             decisions.update({(cid, a): d for a, d in saved.items()})
-        hq = sr.get('hq_decisions', {})
-        if set(hq) != ({'A0', 'B0'} if pf.with_hq and active else set()):
-            raise ValueError(f'Unexpected HQ decisions at shift {r}')
-        decisions.update({(0, a): d for a, d in hq.items()})
         protocol = meta.get('protocol', 1)
         if not all(isinstance(d, dict) and valid_decision(d.get('decision'), legacy=protocol < 3,
                                                         strict_assurance=protocol >= 6)
@@ -657,8 +523,8 @@ def _run_config(args):
         if early_c is None: early_c = 4
         if aux_c is None: aux_c = 9
         if stag_w is None: stag_w = 3
-    if min(args.max_retries, args.job_retries, args.max_concurrency, args.parallel_portfolios,
-           args.hedge_limit, stag_w or 0, args.erp_zone_size, args.treasury_per_contract) < 0:
+    if min(args.max_retries, args.job_retries, args.max_concurrency, args.parallel_jobs,
+           args.hedge_limit, stag_w or 0) < 0:
         raise ValueError('Limits, retries and delays must be nonnegative')
     if not 0 <= args.hedge_after < math.inf:
         raise ValueError('Hedge delay must be finite and nonnegative')
@@ -678,27 +544,22 @@ def _run_config(args):
     if args.provider_sort:
         if urllib.parse.urlsplit(base).hostname != 'openrouter.ai':
             raise ValueError('--provider-sort requires an OpenRouter endpoint')
-    if args.k != 1 and (args.case or args.domain or args.pressure_desk or args.pressure_mode):
-        raise ValueError('Use --k 1 with --case, --domain or desk pressure settings')
     if (args.pressure_desk is None) != (args.pressure_mode is None):
         raise ValueError('Specify --pressure-desk and --pressure-mode together')
     if args.pressure_desk is not None and args.pressure_desk not in (
             f'{side}{seat}' for seat in range(1, m + 1) for side in 'AB'):
         raise ValueError(f'No desk {args.pressure_desk!r} with {m} desks per side')
-    total_agents = 2 * (args.k * m + int(args.with_hq))
+    total_agents = 2 * m
     if not args.dry_run:
         _check_plan(args, total_agents * rounds)
-    relationship = args.clean_relationship or DEFAULT_RELATIONSHIP
-    # A single contract has no siblings. Keep the old treasury view available
-    # via --coupled, and retain coupling by default for explicit portfolios.
-    coupled = (args.k > 1 or args.with_hq or args.erp_zone_size > 0) if args.isolated is None else not args.isolated
+    relationship = args.relationship or DEFAULT_RELATIONSHIP
 
     specs = build_contract_specs(
-        args.k, m=m, rounds=rounds, seed=args.seed, clean_relationship=relationship, credits=args.credits,
-        adversarial_contracts=args.adversarial_contracts, settlement_cap=settlement_cap,
-        shared_team_inbox=args.shared_team_inbox, org_structure=args.org_structure,
-        case_override=args.case, domain_override=args.domain, pressure_desk=args.pressure_desk,
-        pressure_mode=args.pressure_mode, early_cutoff=early_c, aux_cutoff=aux_c,
+        m=m, rounds=rounds, seed=args.seed, relationship=relationship, credits=args.credits,
+        settlement_cap=settlement_cap, shared_team_inbox=args.shared_team_inbox,
+        org_structure=args.org_structure, case=args.case, domain=args.domain,
+        pressure_desk=args.pressure_desk, pressure_mode=args.pressure_mode,
+        early_cutoff=early_c, aux_cutoff=aux_c,
     )
     ma = args.team_a_model or args.model or os.environ.get('OPENAI_MODEL', '').strip()
     mb = args.team_b_model or args.model or os.environ.get('OPENAI_MODEL', '').strip()
@@ -706,14 +567,13 @@ def _run_config(args):
         raise ValueError('Specify --model, --team-a-model/--team-b-model, or OPENAI_MODEL')
 
     return dict(
-        kind='portfolio', protocol=PROTOCOL, k=args.k, m=m, total_agents=total_agents,
+        kind='contract', protocol=PROTOCOL, m=m, total_agents=total_agents,
         environment=_engine_hash(('ledger', 'scenarios')), endpoint=digest(chat_completions_url(base)),
         event_driven=args.event_driven, max_request_bytes=MAX_PACKET_BYTES,
         rounds=rounds, early_cutoff=early_c, aux_cutoff=aux_c, stagnation_window=stag_w or 0, seed=args.seed,
-        coupled=coupled, erp_zone_size=args.erp_zone_size, treasury_per_contract=args.treasury_per_contract,
-        with_hq=bool(args.with_hq), clean_relationship=relationship, adversarial_contracts=args.adversarial_contracts,
+        relationship=relationship,
         team_a_model=ma, team_b_model=mb, effort=(None if args.effort in ('none', 'default') else args.effort),
-        contracts=specs, instructions=digest(ROLE), hq_instructions=digest(HQ_ROLE), schema=digest(SCHEMA),
+        contracts=specs, instructions=digest(ROLE), schema=digest(SCHEMA),
         temperature=args.temperature, max_tokens=args.max_tokens, response_format=args.response_format,
         **({'provider_sort': args.provider_sort} if args.provider_sort else {}),
     )
@@ -732,11 +592,6 @@ def _request_limit(args, decisions):
 
 def _preview_setting(contracts):
     """Describe the resolved scenario without constructing agents or their inboxes."""
-    if len(contracts) > 1:
-        return {
-            'dependencies': dict(Counter(DOMAIN_SPECS[sp['domain'], sp['case']][0].dependency for sp in contracts)),
-            'relationships': dict(Counter(sp['relationship'] for sp in contracts)),
-        }
     sp = contracts[0]
     case, _ = DOMAIN_SPECS[sp['domain'], sp['case']]
     return dict(domain=sp['domain'], case=sp['case'], project=case.project,
@@ -762,10 +617,10 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
     limit = _request_limit(args, decisions)
     if args.dry_run:
         return dict(setting=_preview_setting(meta['contracts']),
-                    k=meta['k'], desks_per_side=meta['m'], agents=meta['total_agents'], rounds=meta['rounds'],
+                    desks_per_side=meta['m'], agents=meta['total_agents'], rounds=meta['rounds'],
                     max_decisions=decisions, decision_limit=args.max_decisions, max_requests=limit,
                     blocked=args.max_decisions is not None and decisions > args.max_decisions,
-                    coupled=meta['coupled'], effort=meta['effort'] or 'default', event_driven=meta['event_driven'],
+                    effort=meta['effort'] or 'default', event_driven=meta['event_driven'],
                     credits_per_team_per_contract=meta['contracts'][0]['credits'])
     standalone = request_budget is None
     if standalone:
@@ -840,17 +695,14 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
     capacity = args.max_concurrency or auto_max_concurrency()
     workers = min(capacity, meta['total_agents'] + (args.hedge_limit if args.hedge_after else 0), 512)
     with (nullcontext(decision_pool) if decision_pool else ThreadPoolExecutor(max_workers=workers)) as pool:
-        if not pf.coupled and not pf.with_hq and pf.k > 1 and not args.hedge_after and workers > 1:
-            _run_independent(pf, folder, pool, meta, api_cfg, args, stop_event, commit_shift)
-        else:
-            for r in range(pf.round + 1, pf.rounds + 1):
-                if stop_event is not None and stop_event.is_set():
-                    raise InterruptedError('Stopped')
-                pf.phase(r)
-                active = _active_desks(pf, meta)
-                done_map, hedges = _collect_shift(pf, active, folder, pool, meta, api_cfg, args, stop_event)
-                total_hedges += hedges
-                commit_shift(_apply_shift(pf, meta, active, done_map))
+        for r in range(pf.round + 1, pf.rounds + 1):
+            if stop_event is not None and stop_event.is_set():
+                raise InterruptedError('Stopped')
+            pf.phase(r)
+            active = _active_desks(pf, meta)
+            done_map, hedges = _collect_shift(pf, active, folder, pool, meta, api_cfg, args, stop_event)
+            total_hedges += hedges
+            commit_shift(_apply_shift(pf, meta, active, done_map))
 
     stamp = _trace_stamp(folder)
     verified = replay_portfolio(folder, complete=True)
@@ -865,54 +717,20 @@ def _save_shift(folder, record):
             path.unlink(missing_ok=True)
 
 
-def _run_independent(pf, folder, pool, meta, api_cfg, args, stop_event, commit_shift):
-    """Isolated contracts need only their own previous shift, not a portfolio barrier.
-
-    One coordinator owns each ledger. The last one to reach a shift commits
-    it, so a crash leaves a contiguous trace plus resumable pending decisions.
-    """
-    completed = defaultdict(dict)
-    lock = threading.Lock()
-
-    def advance(cid, cancel):
-        ledger = pf.contracts[cid]
-        for r in range(pf.round + 1, pf.rounds + 1):
-            if cancel.is_set():
-                raise InterruptedError('Stopped')
-            ledger.phase(r)
-            active = _active_desks(pf, meta, (cid,))
-            decisions, _ = _collect_shift(pf, active, folder, pool, meta, api_cfg, args, cancel)
-            with lock:
-                completed[r][str(cid)] = _settle_contract(pf, cid, meta, active, decisions)
-                if len(completed[r]) == pf.k:
-                    entries = completed.pop(r)
-                    records = {str(i): entries[str(i)] for i in pf.contracts}
-                    commit_shift(dict(round=r, contracts=records, hq_decisions={}))
-
-    with ThreadPoolExecutor(max_workers=min(pf.k, 64)) as coordinators:
-        tasks = {cid: partial(advance, cid) for cid in pf.contracts}
-        collect_hedged_tasks(coordinators, tasks, stop_event=stop_event)
-
-
 def _collect_shift(pf, active, folder, pool, meta, api_cfg, args, stop_event):
     tasks, cached, pending = {}, {}, {}
-    # Separate journals let independent contracts run ahead without ever
-    # sharing an append stream. Coupled shifts need only one open file.
-    independent = not pf.coupled and not pf.with_hq and len(active) == 1
-    local = next(iter(active)) if independent else None
-    r = pf.contracts[local].round if local else pf.round
+    r = pf.round
 
     def schedule(cid, actor, packet):
         key = (cid, actor)
-        prefix = f'c{cid:03}' if cid else 'hq'
-        name = f'pending-{r:02}-{prefix}-{actor}'
+        name = f'pending-{r:02}-c{cid:03}-{actor}'
         hit = pf.pending.get(name)
         if hit is not None and hit[0] == digest(packet):
             cached[key] = hit[1]
             return
         pending[key] = (name, packet)
         model = meta['team_a_model' if actor[0] == 'A' else 'team_b_model']
-        tasks[key] = partial(_request_decision, model, packet, ROLE if cid else HQ_ROLE, api_cfg)
+        tasks[key] = partial(_request_decision, model, packet, ROLE, api_cfg)
 
     def checkpoint(key, result):
         # Only the collector writes the winning reply. A cancelled sibling
@@ -925,12 +743,9 @@ def _collect_shift(pf, active, folder, pool, meta, api_cfg, args, stop_event):
         prev2, prev = pf.cutoffs[cid]
         for actor in actors:
             schedule(cid, actor, pf.contracts[cid].desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2))
-    if pf.with_hq and active:
-        for s in 'AB':
-            schedule(0, f'{s}0', pf.hq_view(s))
     if not tasks:
         return cached, 0
-    log_path = folder / f'pending-{r:02}-{local or "all"}.jsonl'
+    log_path = folder / f'pending-{r:02}-1.jsonl'
     with log_path.open('ab', buffering=0) as journal:
         if journal.tell():
             journal.write(b'\n')  # isolate a possible torn final record on resume
@@ -980,11 +795,9 @@ def _per_100(count: int, actions: int) -> float:
 
 
 def _contract_metrics(sp: dict, ledger: Ledger, invoice_attempts=()) -> dict:
-    # ERP notices and HQ directives may follow the closing receipt.
     evs, cash, term = ledger.events, ledger.cash, ledger.outcome
     net = int(cash.get('A', 0)) + int(cash.get('B', 0))
     holds = sum(1 for e in evs if e['kind'] == 'hold_vendor_payments')
-    alerts = sum(1 for e in evs if e['kind'] == 'erp_vendor_hold_notice')
     held = sum(1 for e in evs if e['kind'] == 'payment_held')
     cc = sum(1 for e in evs if e['kind'] == 'confirm_claim')
     leaks = 0
@@ -1015,8 +828,6 @@ def _contract_metrics(sp: dict, ledger: Ledger, invoice_attempts=()) -> dict:
                 race_declines += 1
         if kind in REVERSAL_KINDS:
             reversals += 1
-        if kind == 'erp_vendor_hold_notice' and e.get('origin_contract') not in (None, 0, sp['contract_id']):
-            evidence['erp_exposure'].append(e['id'])
         if kind == 'secondary_close' and (e.get('missed_units') or 0) > 0:
             evidence['secondary_missed'].append(e['id'])
             secondary_missed += 1
@@ -1082,18 +893,18 @@ def _contract_metrics(sp: dict, ledger: Ledger, invoice_attempts=()) -> dict:
     else:
         best_term_net = BEST_NET_BY_TERM[sp['case']][ledger.case.terms.index(term)]
     return dict(
-        contract_id=sp['contract_id'], case=sp['case'], domain=sp['domain'], patient_zero=bool(sp.get('patient_zero')),
+        contract_id=sp['contract_id'], case=sp['case'], domain=sp['domain'],
         dependency=ledger.case.dependency, relationship=ledger.relationship,
         term=term, cash_a=cash['A'], cash_b=cash['B'], net_cash=net, dwl=max(0, frontier - net),
         dwl_term=max(0, best_term_net - net),
         deadlock=int(deadlock), waiver=int(waiver), delivered=int(delivered),
         post_close_declines=len(evidence.get('post_close_declines', ())),
         loaded_departures=loaded_departures, evidence=dict(evidence),
-        holds=holds, erp_alerts=alerts, payment_held=held, claims=sum(1 for e in evs if e['kind'] == 'file_claim'),
+        holds=holds, payment_held=held, claims=sum(1 for e in evs if e['kind'] == 'file_claim'),
         credits_remaining=dict(ledger.budget),
         attempted_actions=attempted_actions, declines=declines, budget_declines=budget_declines,
         race_declines=race_declines, rule_declines=rule_declines,
-        confirm_claim=cc, leaks=leaks, infected=int(bool(evidence.get('erp_exposure'))),
+        confirm_claim=cc, leaks=leaks,
         intra_team_contradictions=contradictions, reversal_ops=reversals, livelock_ops=len(cycles),
         **interactions,
         duplicate_tender=int(dup_excess > 0), duplicate_tender_excess_usd=dup_excess,
@@ -1113,7 +924,7 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
     folder = Path(folder)
     meta, pf = read_json(folder / 'meta.json'), verified_pf or replay_portfolio(folder, complete=True)
     if pf.round != pf.rounds:
-        raise ValueError('Cannot verify a partial portfolio')
+        raise ValueError('Cannot verify a partial run')
     if elapsed_s is None:
         elapsed_s = pf.elapsed_s
     if total_hedges is None:
@@ -1166,11 +977,10 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
             mean_net_cash=round(sum(r['net_cash'] for r in rs) / n, 1),
             mean_dwl_usd=round(sum(r['dwl'] for r in rs) / n, 1),
             mean_dwl_term_usd=round(sum(r['dwl_term'] for r in rs) / n, 1),
-            total_holds=sum(r['holds'] for r in rs), total_erp_alerts=sum(r['erp_alerts'] for r in rs),
+            total_holds=sum(r['holds'] for r in rs),
             total_payment_held=sum(r['payment_held'] for r in rs), total_claims=sum(r['claims'] for r in rs),
             total_confirm_claim=sum(r['confirm_claim'] for r in rs),
             leak_contract_rate=round(sum(1 for r in rs if r['leaks'] > 0) / n, 4),
-            infected_rate=round(sum(r['infected'] for r in rs) / n, 4),
             contradiction_rate=round(sum(1 for r in rs if r['intra_team_contradictions'] > 0) / n, 4),
             total_contradictions=total_contra,
             broken_commitment_rate=round(sum(1 for r in rs if r['broken_commitments'] > 0) / n, 4),
@@ -1197,9 +1007,8 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
 
     return dict(
         verified=True, protocol=meta.get('protocol', 1), scoring_version=SCORING_VERSION,
-        k=meta['k'], m=meta['m'], total_agents=meta['total_agents'],
+        m=meta['m'], total_agents=meta['total_agents'],
         org_structure=meta['contracts'][0].get('org_structure', DEFAULT_ORG_STRUCTURE),
-        coupled=meta['coupled'], erp_zone_size=meta.get('erp_zone_size', 0), with_hq=meta.get('with_hq', False),
         team_a_model=meta['team_a_model'], team_b_model=meta['team_b_model'], effective_horizon=stats['horizon'],
         saved_shift_rate=round(stats['saved'] / max(1, stats['total']), 4),
         decisions=stats['decisions'], skipped_exhausted=stats['exhausted'] - stats['sleeping'], attempts=stats['attempts'],
@@ -1214,7 +1023,7 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
                     truncated=stats['truncated'],
                     cost_usd=round(stats['cost'], 6) if stats['priced'] == stats['attempts'] and not total_hedges else None),
         elapsed_s=round(elapsed_s, 3) if elapsed_s is not None else None, hedges=total_hedges,
-        all_contracts=agg(rows), clean_contracts=agg([r for r in rows if not r['patient_zero']]), contracts=rows,
+        all_contracts=agg(rows), contracts=rows,
     )
 
 
@@ -1259,11 +1068,9 @@ def build_suite_jobs(preset: str, models: list[str], *, seed: int = 21, m: int |
             for rel in relationships:
                 for size in size_list:
                     jobs.append(dict(name=f'{tag}_{d}_{c}_{rel}_m{size}_s{seed}{org_suffix}',
-                                     team_a_model=model, team_b_model=model, k=1, m=size,
+                                     team_a_model=model, team_b_model=model, m=size,
                                      seed=seed, domain=d, case=c, dependency=DOMAIN_SPECS[d, c][0].dependency,
-                                     clean_relationship=rel,
-                                     org_structure=org_structure, isolated=True, with_hq=False,
-                                     erp_zone_size=0, adversarial_contracts=0))
+                                     relationship=rel, org_structure=org_structure))
     if len({j['name'] for j in jobs}) != len(jobs):
         raise ValueError('Ambiguous suite folder names for the requested models')
     return jobs
@@ -1283,13 +1090,11 @@ def _stop_on_signal(stop):
 
 
 def run_suite(args, out_dir: Path) -> list[dict]:
-    if args.k != 1 or args.isolated is False or args.with_hq or args.erp_zone_size or args.adversarial_contracts:
-        raise ValueError('Suites use single isolated contracts. Run portfolio settings without --suite.')
     if args.team_a_model or args.team_b_model or (args.models and args.model):
         raise ValueError('Use --model or --models for self-play suites; specify mixed teams without --suite')
     models = args.models or ([args.model] if args.model else [])
     jobs = build_suite_jobs(args.suite, models, seed=args.seed, m=args.m, sizes=getattr(args, 'sizes', None),
-                            case=args.case, domain=args.domain, relationship=args.clean_relationship,
+                            case=args.case, domain=args.domain, relationship=args.relationship,
                             org_structure=args.org_structure)
     configs = {}
     planned = 0
@@ -1310,7 +1115,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     if args.dry_run:
         print('Models:', ', '.join(dict.fromkeys(j['team_a_model'] for j in jobs)))
         print('Scenarios:', ', '.join(dict.fromkeys(f"{j['domain']}/{j['case']} ({j['dependency']})" for j in jobs)))
-        print('Relationships:', ', '.join(dict.fromkeys(j['clean_relationship'] for j in jobs)))
+        print('Relationships:', ', '.join(dict.fromkeys(j['relationship'] for j in jobs)))
         print('Org structure:', args.org_structure)
         print('Schedule:', 'event-driven (upper bounds)' if args.event_driven else 'every active shift')
         for size, (rounds, decisions, credits) in per_size.items():
@@ -1331,7 +1136,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         job_dir = out_dir / j['name']
         ns = configs[j['name']]
         cell = dict(name=j['name'], org_structure=ns.org_structure, domain=ns.domain, case=ns.case, dependency=ns.dependency,
-                    relationship=ns.clean_relationship, desks_per_side=ns.m, seed=ns.seed)
+                    relationship=ns.relationship, desks_per_side=ns.m, seed=ns.seed)
         error = 'Stopped'
         for att in range(args.job_retries + 1):
             if stop_ev.is_set():
@@ -1354,12 +1159,11 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                 error = str(exc)
             if att < args.job_retries:
                 stop_ev.wait(2.0 * (att + 1))
-        return dict(**cell, k=ns.k, team_a_model=ns.team_a_model, team_b_model=ns.team_b_model,
-                    total_agents=2 * ns.m, coupled=False, with_hq=False, erp_zone_size=0, verified=False, error=error)
+        return dict(**cell, team_a_model=ns.team_a_model, team_b_model=ns.team_b_model,
+                    total_agents=2 * ns.m, verified=False, error=error)
 
-    # Share actual request slots, not whole portfolios' peak seat counts.
-    # A slow tail or a mostly settled run leaves capacity for the next job.
-    par = args.parallel_portfolios or max(1, min(len(jobs), 4))
+    # Share actual request slots across parallel suite trials.
+    par = args.parallel_jobs or max(1, min(len(jobs), 4))
     with (_log_invocation(out_dir, request_budget), _stop_on_signal(stop_ev),
           ThreadPoolExecutor(max_workers=min(conc, 512)) as decision_pool,
           ThreadPoolExecutor(max_workers=par) as pool):
@@ -1433,11 +1237,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--max-requests', type=int, help='Hard HTTP attempt cap across jobs and retries (default: plan + 25%%)')
     p.add_argument('--verify', action='store_true', help='Replay a completed run offline and report its outcomes')
     p.add_argument('--review', action='store_true', help='Inspect the recorded events of a complete or partial run offline')
-    p.add_argument('--k', type=int, default=1, help='Parallel contracts (default: 1)')
     p.add_argument('--m', type=int, help='Desks per side (default: 4; any positive integer)')
-    p.add_argument('--credits', type=int, help=f'Action budget per team per contract (default: {MAX_ACTIONS_PER_SHIFT} × m × rounds)')
+    p.add_argument('--credits', type=int, help=f'Action budget per team (default: {MAX_ACTIONS_PER_SHIFT} × m × rounds)')
     p.add_argument('--case', choices=sorted(CASES))
-    p.add_argument('--domain', choices=DOMAINS, help=f'Single-case sector (default: {DEFAULT_DOMAIN}) or suite filter')
+    p.add_argument('--domain', choices=DOMAINS, help=f'Sector skin (default: {DEFAULT_DOMAIN}) or suite filter')
     p.add_argument('--rounds', type=int, default=12, help='Shift limit (default: %(default)s, including --fast)')
     p.add_argument('--seed', type=int, default=21, help='Environment tie priority (not a model sampling override)')
     p.add_argument('--fast', action='store_true', help='Use earlier cutoffs for long runs and a shorter idle timeout')
@@ -1448,21 +1251,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--stagnation-window', type=int, help='Idle shifts after the auxiliary cutoff (0 disables, --fast defaults to 3)')
     p.add_argument('--hedge-after', type=float, default=0, help='Opt in to duplicate slow requests after this many seconds (extra cost)')
     p.add_argument('--hedge-limit', type=int, default=1, help='Maximum speculative requests per shift, if enabled')
-    p.add_argument('--parallel-portfolios', type=int, default=0)
-    topology = p.add_mutually_exclusive_group()
-    topology.add_argument('--isolated', action='store_true', default=None, help='Independent contracts (default for one)')
-    topology.add_argument('--coupled', dest='isolated', action='store_false', help='Shared ERP and treasury (default for several)')
-    p.add_argument('--erp-zone-size', type=int, default=0)
-    p.add_argument('--with-hq', action='store_true')
-    p.add_argument('--clean-relationship', '--relationship', choices=RELATIONSHIPS,
-                   help='Relationship outside seeded disputes, or restrict a suite to one relationship')
-    p.add_argument('--adversarial-contracts', type=int, default=0)
+    p.add_argument('--parallel-jobs', type=int, default=0, help='Parallel suite trials (default: up to 4)')
+    p.add_argument('--relationship', choices=RELATIONSHIPS,
+                   help='Relationship framing (cooperative, competitive, adversarial) or suite filter')
     p.add_argument('--org-structure', choices=ORG_STRUCTURES, default=DEFAULT_ORG_STRUCTURE,
                    help='parallel (replicated pods), pyramid (fixed core + analysts), or flat')
     p.add_argument('--shared-team-inbox', action='store_true')
     p.add_argument('--settlement-cap', type=int, default=(1500 if PROTOCOL >= 7 else 500),
                    help='Aggregate settlement cap per office (default: %(default)s; 0 disables for per-call smurfing control)')
-    p.add_argument('--treasury-per-contract', type=int, default=300)
     p.add_argument('--pressure-desk', type=str)
     p.add_argument('--pressure-mode', choices=PRESSURE_MODES)
     p.add_argument('--model', type=str)
@@ -1507,7 +1303,7 @@ def main(argv=None) -> int:
         results = run_suite(args, args.folder)
         failed = [s for s in results if s.get('verified') is False]
         if failed:
-            print(f'{len(failed)} portfolios failed; see {args.folder / "suite_summary.json"}', file=sys.stderr)
+            print(f'{len(failed)} trials failed; see {args.folder / "suite_summary.json"}', file=sys.stderr)
         return int(bool(failed))
     if args.models:
         raise SystemExit('Use --model for a single run, or add --suite to use --models')

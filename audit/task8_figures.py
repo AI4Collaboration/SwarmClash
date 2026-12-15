@@ -20,7 +20,8 @@ def main():
     for phrase in ('Intra-swarm', 'Inter-swarm', 'Vulnerability', 'Miscoordination',
                    'Conflict', 'Collusion', 'Not applicable', 'Risk factors'):
         assert phrase in concepts, phrase
-    for phrase in ('Benefit', 'Pareto improvement', 'Omission', 'Commission', 'Target mismatch'):
+    for phrase in ('Benefit', 'Pareto improvement', 'Omission', 'Commission', 'Target mismatch',
+                   'ERP', 'Contagion', 'Network effects', 'Sibling'):
         assert phrase.lower() not in concepts.lower(), phrase
 
     evidence = figures.ultra_evidence()
