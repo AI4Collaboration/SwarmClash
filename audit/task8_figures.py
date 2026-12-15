@@ -4,8 +4,7 @@ import sys
 from pathlib import Path
 from xml.etree import ElementTree
 
-REPO = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO / 'paper'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'paper'))
 import make_figures as figures
 from ultra_compare import RESULT, TRACE
 
@@ -15,6 +14,10 @@ def labels(svg):
 
 
 def main():
+    setup = labels(figures.build_fig1())
+    for phrase in ('Cooperative', 'Competitive', 'Adversarial', 'Flow', 'Sharing', 'Fit'):
+        assert phrase in setup, phrase
+
     concepts = labels(figures.build_fig2())
     assert '%' not in concepts and not any(c.isdigit() for c in concepts)
     for phrase in ('Intra-swarm', 'Inter-swarm', 'Vulnerability', 'Miscoordination',
@@ -52,7 +55,7 @@ def main():
     assert 'deadlock' not in case.lower()
     for amount in evidence['cash_comparison']['delta_usd'].values():
         assert f'+${amount:,}' in case
-    print('Figure 2: Hammond §2 tree × Intra/Inter + §3 risk factors. Figure 3: verified waiver and scripted Pareto improvement.')
+    print('Verified the task setup, failure taxonomy, observed waiver and scripted Friday delivery.')
 
 
 if __name__ == '__main__':

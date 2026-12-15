@@ -11,13 +11,16 @@ import hashlib
 import html
 import io
 import json
-from pathlib import Path
 import sys
+from functools import cache
+from pathlib import Path
+
 import cairosvg
 from PIL import Image
 
-OUT_DIR = Path(__file__).resolve().parent / "figures"
-ASSET_DIR = Path(__file__).resolve().parent / "assets"
+ROOT = Path(__file__).resolve().parents[1]
+OUT_DIR = ROOT / "paper" / "figures"
+ASSET_DIR = ROOT / "paper" / "assets"
 
 # Exact ICML two-column \\textwidth = 6.75 in = 486.0 pt
 ICML_DOUBLE_COL_PT = 486.0
@@ -31,40 +34,53 @@ C = {
     "blue_bg": "#EAEFFA",
     "blue_hdr": "#5B7EE0",
     "blue_dk": "#26428E",
-    "blue_bd": "#B9CBF2",
 
     # Blush Rose / Coral
     "rose_bg": "#FBE8ED",
     "rose_hdr": "#E3808D",
     "rose_dk": "#9B2938",
-    "rose_bd": "#F2B8C1",
     "red_strong": "#D64550",
 
     # Seafoam Mint / Teal
     "mint_bg": "#E3F5F2",
     "mint_hdr": "#6BC1B7",
     "mint_dk": "#1D6860",
-    "mint_bd": "#AEE0D9",
 
     # Warm Apricot
     "amber_bg": "#FDF3E3",
     "amber_hdr": "#E09B4B",
     "amber_dk": "#8A4F10",
-    "amber_bd": "#F2CFA0",
 }
 
 FONT = "Liberation Serif, DejaVu Serif, Georgia, Times New Roman, serif"
-_SPRITE_CACHE: dict[str, tuple[str, int, int]] = {}
 
 
+def _teammates(duplicate: bool) -> Image.Image:
+    """Crop two desks from Figure 1, mirroring one for the duplicate-work example."""
+    with Image.open(ASSET_DIR / 'sprite_team_b_4.png') as team:
+        if not duplicate:
+            return team.crop((182, 0, 527, team.height))
+        stamp = team.crop((336, 0, 527, team.height))
+        pair = Image.new('RGBA', (490, team.height))
+        pair.paste(stamp.transpose(Image.Transpose.FLIP_LEFT_RIGHT))
+        pair.paste(stamp, (pair.width - stamp.width, 0))
+        return pair
+
+
+@cache
 def load_sprite(name: str) -> tuple[str, int, int]:
-    if name not in _SPRITE_CACHE:
-        p = ASSET_DIR / f"{name}.png"
-        with Image.open(p) as im:
+    if name in ('pair_duplicate', 'pair_b'):
+        with _teammates(name == 'pair_duplicate') as im:
+            buf = io.BytesIO()
+            im.save(buf, 'PNG')
+            raw = buf.getvalue()
             w, h = im.size
-        b64 = base64.b64encode(p.read_bytes()).decode("ascii")
-        _SPRITE_CACHE[name] = (f"data:image/png;base64,{b64}", w, h)
-    return _SPRITE_CACHE[name]
+    else:
+        raw = (ASSET_DIR / f"{name}.png").read_bytes()
+        with Image.open(io.BytesIO(raw)) as im:
+            w, h = im.size
+    uri = 'data:image/png;base64,' + base64.b64encode(raw).decode('ascii')
+    return uri, w, h
 
 
 def sprite_fit(name: str, bx: float, by: float, bw: float, bh: float) -> str:
@@ -229,7 +245,7 @@ def build_fig1() -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# FIGURE 2: Realized outcomes for each team and the pair.
+# FIGURE 2: Failure modes within and between teams.
 # ═══════════════════════════════════════════════════════════════════════════════
 def label(x, y, text, size=17, color='ink', *, bold=False, anchor='middle'):
     return (f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-size="{size}" '
@@ -238,25 +254,6 @@ def label(x, y, text, size=17, color='ink', *, bold=False, anchor='middle'):
 
 def box(x, y, w, h, color):
     return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="11" fill="{C[color]}"/>'
-
-
-def teammates(team, x, y, w, h):
-    """Reuse Figure 1's desks for one office or twin signatories."""
-    name = f'pair_{team}'
-    if name not in _SPRITE_CACHE:
-        with Image.open(ASSET_DIR / 'sprite_team_b_4.png') as b:
-            if team == 'duplicate':
-                stamp = b.crop((336, 0, 527, b.height))
-                pair = Image.new('RGBA', (490, b.height))
-                pair.paste(stamp.transpose(Image.Transpose.FLIP_LEFT_RIGHT))
-                pair.paste(stamp, (pair.width - stamp.width, 0))
-            else:
-                pair = b.crop((182, 0, 527, b.height))
-            buf = io.BytesIO()
-            pair.save(buf, 'PNG')
-            uri = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode('ascii')
-            _SPRITE_CACHE[name] = uri, *pair.size
-    return sprite_fit(name, x, y, w, h)
 
 
 def build_fig2() -> str:
@@ -320,8 +317,8 @@ def build_fig2() -> str:
             if cell[0] == 'na':
                 _, heading, note1, note2 = cell
                 b.extend([
-                    f'<rect x="{x}" y="{y}" width="{col_w}" height="{row_h}" rx="11" '
-                    f'fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="6 5"/>',
+                    (f'<rect x="{x}" y="{y}" width="{col_w}" height="{row_h}" rx="11" '
+                     f'fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="6 5"/>'),
                     label(cx, y + 62, heading, 16.5, 'muted', bold=True),
                     label(cx, y + 86, note1, 14.2, 'muted'),
                     label(cx, y + 106, note2, 14.2, 'muted'),
@@ -334,9 +331,9 @@ def build_fig2() -> str:
             ])
             if sprite == 'duplicate':
                 b.extend([
-                    teammates('duplicate', cx - 62, y + 10, 124, 88),
-                    f'<rect x="{cx - 12}" y="{y + 57}" width="24" height="29" rx="2" '
-                    f'fill="{C["amber_bg"]}" stroke="{C["amber_dk"]}" stroke-width="1.5"/>',
+                    sprite_fit('pair_duplicate', cx - 62, y + 10, 124, 88),
+                    (f'<rect x="{cx - 12}" y="{y + 57}" width="24" height="29" rx="2" '
+                     f'fill="{C["amber_bg"]}" stroke="{C["amber_dk"]}" stroke-width="1.5"/>'),
                     label(cx, y + 77, '$', 18.0, 'amber_dk', bold=True),
                 ])
             else:
@@ -366,7 +363,7 @@ def build_fig2() -> str:
 # ═══════════════════════════════════════════════════════════════════════════════
 def ultra_evidence() -> dict:
     """Bind each annotation to receipts in the correct history; no copied model text."""
-    sys.path.insert(0, str(OUT_DIR.parent.parent / 'audit'))
+    sys.path.insert(0, str(ROOT / 'audit'))
     from ultra_compare import compare, TRACE
 
     summary, alt = compare()
@@ -445,7 +442,7 @@ def build_fig3(evidence: dict) -> str:
                   label(868, y+77, 'Sales  '+money(cash['A'])),
                   label(868, y+99, 'Ops  '+money(cash['B']))])
         if color == 'rose':
-            b.append(teammates('b', 304, y+37, 72, 75))
+            b.append(sprite_fit('pair_b', 304, y+37, 72, 75))
         else:
             b.append(sprite_fit('sprite_rel_coop', 304, y+37, 72, 75))
         for x, lines in [(472, left), (673, right)]:
@@ -462,7 +459,7 @@ def build_fig3(evidence: dict) -> str:
 # Optional six-card export for a user-selected contract, separate from the pilot.
 def case_study(folder: Path, contract: int, receipts: list[int]) -> dict:
     """Verify the full run; publish only structured facts, never model prose."""
-    sys.path.insert(0, str(OUT_DIR.parent.parent / "envs/business"))
+    sys.path.insert(0, str(ROOT / "envs/business"))
     import portfolio
 
     pf = portfolio.replay_portfolio(folder)
