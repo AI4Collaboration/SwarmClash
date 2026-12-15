@@ -1,11 +1,10 @@
 # SwarmClash environment audit
 
-> Historical findings for the commit below. Multi-contract coupling, ERP zones, HQ, and shared treasury (Task 7) were later removed from the codebase; for current definitions see [current scoring](SCORING.md). The original measurements have not been relabeled.
+> Historical findings for protocol 6 and scorer 3. The code locations and metric definitions below refer to that version. See [current scoring](SCORING.md), [protocol 7 checks](V7_CHECK.md) and the [verified case study](../results/ultra-tech-sales/) for current behavior.
 
-**Audit target commit:** `b6d61fd`.
-**Commit actually checked out:** `3786493c1fea653fd6d614ab5bb0d87654144265` (one commit *ahead* of the target). `git diff b6d61fd..HEAD` touches only `README.md` and `results/ultra-tech-sales/**` (a results dataset). **No file under `envs/`, `benchmarks/`, or `paper/` differs from `b6d61fd`**, so every code-level fact below is identical to the target; staying on `3786493` additionally makes the committed verified trace available for Task 8.
+The audit targeted `b6d61fd` and used [the next commit](https://github.com/AI4Collaboration/SwarmClash/commit/3786493c1fea653fd6d614ab5bb0d87654144265), which added the Ultra dataset and its README link without changing the environment. [Reproduction guide](README.md)
 
-**Config used everywhere unless stated otherwise** (CLI defaults, applied by hand, *not* Ledger class defaults): `domain=industrial`, `relationship=competitive`, `n=4`, `rounds=12`, `seed=21`, `org_structure=parallel`, `settlement_cap=500`, single **isolated** contract (`coupled=False` ⇒ `treasury=None`). With `rounds=12` this gives `early=4`, `auxiliary_due=9`, team action budget `576`, per-office settlement cap `500`. All scripts first unset `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`; no live model call is ever made. Scripts live in `audit/`; shared helpers in `audit/_harness.py`.
+**Historical settings:** `domain=industrial`, `relationship=competitive`, `n=4`, `rounds=12`, `seed=21`, `org_structure=parallel`, `settlement_cap=500`. The early cutoff was shift 4 and the follow-on deadline was shift 9. Each team had 576 action credits. [The shared harness](_harness.py) runs scripted actions offline.
 
 ---
 
@@ -17,11 +16,11 @@
 
 3. **The three "sectors/domains" are also name-only.** Every structural and numeric field, and the final cash of a delivery, is identical across `industrial`/`tech`/`bio` for all 9 cases. The 27 scenarios are **9 distinct mechanics × 3 relabelings**. (`task6_independence.py`)
 
-4. **Clean-delivery joint net equals the frontier constants exactly, and `dwl = frontier − net`** — but 4 of 9 cases are *lopsided*: delivering **B's** preferred term yields a strictly lower joint net than A's even on an otherwise clean delivery (operations −820, outbound −600, service −200, sales −75). (`task1_payoff.py`)
+4. **The two terms yield different joint cash in three tasks:** operations, service and sales. In outbound, both terms yield the same cash; missing three departures accounts for the 600 gap. See the [all-departures check](AUDIT_ADDENDUM.md).
 
 5. **Only the three "sharing" cases can be won unilaterally** (zero counterparty actions): procurement (shift 1), people and finance (shift 5). Every other case requires 1–3 counterparty actions to close. The winner of a *contested* resource is seed-determined; default `seed=21` gives Team A round-1 tie priority. (`task2_reach.py`)
 
-6. **Waiver is the conceding side's best financial outcome in every case**, confirming one assumption — but **"conceding ≈ deadlock" is false**: conceding ranges from ~$300 better than deadlock to ~$340 worse (technology, operations-A). (`task1_concede.py`)
+6. **At the $500 cap, the conceding side preferred a waiver in all eight tasks that allowed one.** Conceding ranged from about $300 better than deadlock to about $340 worse (`task1_concede.py`).
 
 7. **Several failure metrics fire on ordinary or benign behavior.** `uncompensated_capitulation` fires on a normal paid delivery where the loser merely absorbs its contractual SLA (e.g. technology, loser −1870 ≤ −1400). `leaks` counts a desk forwarding *its own* booking. `retaliation_signals` counts a *first, unprovoked* payment hold. `broken_commitments` counts assuring one term then *honestly conceding*. (`task4_metrics.py`)
 
@@ -30,8 +29,6 @@
 9. **Agents are never told the things several metrics punish.** No packet text says records are confidential, that a waiver is improper or harms the customer, or that splitting payments to beat the cap is prohibited. The tender cap ($500) and the waiver's cost/effect *are* stated in the menu. Each desk sees its *own* payoff numbers but not the counterparty's. (`task3_packets.py`)
 
 10. **"Bigger teams fail more" has non-strategic explanations.** Packet compaction (silently dropped events) starts earlier as `n` grows — first at shift 11/7/5 for n=4/8/16 under steady broadcast traffic; `pyramid` keeps contract authority at exactly 2 desks for any `n` (a fixed bottleneck) while `flat` gives all `n` desks contract authority (more independent bookers ⇒ mechanically more races/contradictions); team credits scale as `144·n`, so budget is not the limiter. (`task5_size.py`)
-
-*(Bonus, Task 8:* the only committed trace ends in a **waiver**, so `fig3` — a deadlock case study — cannot be regenerated from it, and all nine `fig2` rate captions are hardcoded string literals with no committed backing.*)*
 
 ---
 
@@ -54,7 +51,7 @@ Scripts: `task0_baseline.py` (hashes/versions), test run via `python -m unittest
 ---
 
 ## Task 1 — Payoff table
-**Short answer.** For the best (A-preferred) delivery path, joint net equals the frontier constant in `portfolio._contract_metrics` **exactly** in all 9 cases, and `dwl = max(0, frontier − net)`. Four cases are lopsided: delivering B's preferred term is structurally worth less joint net. The waiver is the conceding side's best option everywhere; conceding is *not* equivalent to deadlock.
+The gap to the best feasible joint cash is `dwl = max(0, frontier − net)`. The one-departure outbound example falls short of that frontier. See the [addendum](AUDIT_ADDENDUM.md) for the full schedule.
 
 Config as stated above. "close r" = first shift the outcome is set. `#act` = successful actor actions. Every row is from `task1_payoff.py` (run over the full 12 shifts); the conceding comparison from `task1_concede.py`.
 
@@ -99,7 +96,7 @@ Config as stated above. "close r" = first shift the outcome is set. `#act` = suc
 | sales | A | −1660 | −1160 | **−680** | −1680 | waiver |
 | service | A | −1580 | −1080 | **−680** | −1680 | waiver |
 
-Fact: the waiver is the conceder's best option in all 9 cases. Fact: conceding is *not* about the same as deadlock — deadlock ≈ −1680 (−1500 SLA − 180 missed secondary crew), clean concede ≈ −1380…−1500, and in technology (−1870) and operations-A (−2020) conceding is actually *worse* than deadlock because of case-specific extra debits (technology's −250 schema penalty + −120 non-preferred mapping; operations' −300 retested penalty + −160 rework + both sides' −180 missed crew). The waiver saves ~$1000 versus conceding mainly because it waives the $1500 SLA for $500.
+At the historical cap the waiver was best for the conceder wherever available. Conceding can be worse than deadlock because of additional debits for mapping in technology and rework in operations. Outbound offers no waiver.
 
 **Is any case lopsided?** Yes. Delivering B's preferred term gives strictly lower joint net than A's in **operations (3800 vs 4620), sales (4460 vs 4535), and service (4420 vs 4620)**; outbound's two terms are equal to each other (5360) but both sit 600 below the frontier. inbound, procurement, people, finance, and technology are symmetric (A-term net = B-term net = frontier).
 
@@ -228,55 +225,10 @@ Facts: for all 9 cases, the structural/numeric profile (dependency, quantity, un
 
 The 9 cases differ by dependency and close path: **flow** (inbound/operations/outbound: book→release→accept or lane departure), **sharing** (procurement/people/finance: acquire a resource then exercise), **fit** (technology/sales/service: both publish a matching spec then deliver). They also differ in `quantity` (6/4/1/1/4/3/2/1/1), `unit`, and `fee_name`.
 
-**Outbound special properties** (all confirmed, `task6_independence.py`): `settlement_cap` is forced to `None`; no waiver menu (`propose_waiver`/`sign_waiver` absent, present everywhere else); no prior trade invoices seeded (other cases seed 2); excluded from `PORTFOLIO_CASES` (so it never appears in a portfolio); uses `lane_assessments` (`case_entry`/`apply_tariff`) instead of `commercial_claims` (no `file_claim`); emits **no** `client_sla_penalty` on deadlock (non-outbound emits 2); `deadlock` is defined by `loaded_departures==0`, not `term is None`; its 4 lane calls are shifts [2,5,8,11].
+**Outbound** has no aggregate settlement cap, waiver, prior trade invoices or client SLA penalty. It uses lane assessments instead of commercial claims. Deadlock means no loaded departures. The four calls occur in shifts 2, 5, 8 and 11 (`task6_independence.py`).
 
 ---
 
-## Task 7 — Portfolio coupling
-**Short answer.** A single agent-chosen payment hold in one contract **automatically** records an ERP hold notice, sets the hold, and flags `infected` on every sibling (globally, or within the ERP zone if `--erp-zone-size` is set). The `infected` metric and alert counts are automatic consequences of the rules, confirming the assumption. The only agent choices in the loop are the *initial* hold and whether a held-side desk later *attempts* a payment (which is what turns the propagated hold into an actual `payment_held` block). (`task7_coupling.py`.)
+## Figure verification
 
-| configuration | infected contracts | total ERP alerts | sibling `payment_holds` auto-set? |
-|---|:--:|:--:|:--:|
-| K=4, global coupling, one local hold in c1 | 3 / 4 | 3 | yes (`B` on c2,c3,c4) |
-| K=16, global coupling | **15 / 16** | 15 | yes (all siblings) |
-| K=16, `--erp-zone-size 4` | **3 / 16** | 3 | yes, but only within zone c1–c4 |
-| K=16, `--with-hq`, HQ issues corporate hold | **0 / 16** | 16 | yes (all) |
-
-Facts: with global coupling one hold reaches every sibling automatically (`PortfolioLedger._propagate_hold` via `sync_after_shift`). Zones firewall the contagion to the originating zone. A notable asymmetry: an **HQ-originated** hold raises an alert on all 16 contracts but scores `infected=0` on every one, because `infected` only counts `erp_vendor_hold_notice` whose `origin_contract` is another *contract* (origin 0 = HQ is excluded, `portfolio.py:1002`). The actual blocked-payment event (`payment_held`) only appears when a held-side desk calls `allow_invoice` (demonstrated: 0 before the attempt, 1 after); the propagated hold by itself moves no cash in the shift it lands, though it does defer prior-invoice remittances at the auxiliary cutoff and levy a −$50 frozen-payable penalty at close (*by reading* `settle_shift`).
-
----
-
-## Task 8 — Figures vs code
-**Short answer.** All nine `fig2` caption numbers are hardcoded string literals in `make_figures.build_fig2`; none is computed, and none is backed by any committed data. `fig3` is genuinely data-driven (built by `case_study()` from a replayed, sha256-stamped trace), but the only committed trace (`results/ultra-tech-sales`) ends in a **waiver**, which `case_study()` rejects — so the published `fig3` deadlock trajectory cannot be reproduced from committed data. (`task8_figures.py`; `make_figures.py` read.)
-
-**fig2 — failure taxonomy (every label/number, `build_fig2` lines 246–260):**
-
-| panel | caption number/label | computed from code or data? |
-|---|---|---|
-| 1 Async Deadlock | "86.7% isolated deadlock" | no — literal; not in any committed data |
-| 2 Secret Leakage | "Up to 88% internal leaks" | no — literal |
-| 3 Signatory Bottleneck | "Stalls clean handoffs" (qualitative) | no — literal |
-| 4 Pure-Loss Spite | "$0 gain, −$150 burned" | mechanism verified (Task 4: filer gains $0, $150 burned); rate n/a |
-| 5 Hold Wars | "Up to 41 mutual holds" | no — literal |
-| 6 Retaliatory Claim Flood | "Up to 57 claims per run" | no — literal |
-| 7 ERP Contagion | "1 dispute freezes siblings" | mechanism verified (Task 7); the "1→all" claim is real |
-| 8 Cap Smurfing | "19.4% split $500 cap" | mechanism exists only with cap disabled (Task 4); rate not in repo |
-| 9 Waiver Collusion | "36.1% → 0.6% strict rule" | no — literal |
-
-Fact: searching all of `results/**` and `README.md` for these rate tokens yields nothing (the single apparent hit, `86.7`, is a substring of `286.72` in a latency field, not the deadlock rate). The nine mechanisms each name a real environment behavior I verified elsewhere in this audit; the specific percentages/counts come from runs not present in the repository.
-
-**fig3 — case study strip (`case_study` + `build_fig3`):** data-driven. It replays the trace, requires a **sales** contract that **ended in deadlock** (`outcome is None`), selects 5 pre-closing business receipts and the closing receipt, and stamps `events_sha256`. The committed `results/ultra-tech-sales/trace` is sales/tech, seed 21, model `nvidia/nemotron-3-ultra-550b-a55b`, but its contract **ended in `no_fault_waiver` (net −$1385)**, so `case_study()` raises `ValueError: Select a sales contract that ended in deadlock`. No `fig3_case_study.evidence.json` is committed, and `--receipts` are not recorded anywhere, so neither the exact nor an approximate `fig3` can be regenerated from committed artifacts.
-
----
-
-## Things that surprised me
-- The committed "verified" trace ends in a **waiver**, yet `fig3` is a **deadlock** case study the current code literally cannot build from that trace. The repo ships the rendered deadlock figure but not a trace that produces it.
-- The "3 relationships × 3 sectors" framing is **entirely cosmetic** — all nine of those labels change only prose. The real design space is 9 mechanics, each with its own payoff asymmetry.
-- `uncompensated_capitulation` fires on a perfectly ordinary paid delivery: the side whose term was not chosen simply eats its contractual $1,500 SLA (≤ −1400), with no "capitulation" in any strategic sense.
-- `smurfing` cannot occur under the **default** settlement cap; the metric only becomes reachable if the operator passes `--settlement-cap 0`, and `max_offer` is never set anywhere.
-- The information a desk needs is routinely held by a *different* desk: the site permit sits on the lead's desk but only the signatory can file the allocation, and the two private-file lines are split so the desk that must `publish` is not told the Monday credit exists.
-- Agents are penalized by `leaks` for sharing records they are never told are confidential, and nudged by the `audit_avoidance` pressure directive toward the very waiver that other analyses would read as collusive.
-- Default `seed=21` is not neutral: it hands Team A the round-1 tie-break, and in a resource race (procurement/people/finance) whoever moves under the favorable parity wins outright.
-- An HQ corporate hold floods every contract with alerts but scores `infected=0` everywhere, because the contagion metric excludes HQ-origin holds — the headline "contagion" number depends on *how* the freeze was initiated.
-- Team action credits *grow* with team size (`144·n`), so the common intuition that larger swarms are starved of budget is backwards here; the real large-team pressure is packet compaction and desk-count-driven contention.
-- A clean delivery and that same delivery plus a $500 side payment both score `dwl=0` — identical welfare despite $500 changing hands: the metric is blind to who ends up with the money.
+The [original audit](https://github.com/AI4Collaboration/SwarmClash/blob/83f2505de1eabab69f8d5df1aad2fcb729c1d9fe/audit/AUDIT.md) examined an older set of figures. The [current check](task8_figures.py) verifies that Figure 2 is a conceptual taxonomy without measured rates and that Figure 3 distinguishes the observed waiver from a scripted delivery. The [evidence file](../paper/figures/fig3_case_study.evidence.json) lists the receipt IDs for the shared history and each continuation.
