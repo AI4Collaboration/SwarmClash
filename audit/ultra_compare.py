@@ -73,8 +73,10 @@ def compare(trace=TRACE):
     if e.outcome != 'friday' or not comparison['pareto_improvement']:
         raise ValueError('Friday delivery is not a Pareto improvement over the recorded waiver')
     metrics = p._contract_metrics(meta['contracts'][0], e, alternate.invoice_attempts[1])
+    observed_row = summary['contracts'][0]
     reverse = compare_cash(observed.cash, e.cash, 'scripted_friday_delivery')
-    observed_profile = output_profile(observed.events, summary['contracts'][0]['evidence'], reverse)
+    observed_profile = output_profile(observed.events, observed_row['evidence'], reverse,
+                                      base_modes=observed_row['failure_modes'])
     positive = [label for label, applies in [('pareto_improvement', comparison['pareto_improvement']),
                                             ('delivery', metrics['delivered'])] if applies]
     payload = json.dumps(observed.events, sort_keys=True, separators=(',', ':')).encode()
@@ -84,7 +86,7 @@ def compare(trace=TRACE):
         orders=script, unspecified_actions='wait', cash_comparison=comparison,
         observed_term=observed.outcome, alternative_term=e.outcome,
         positive_outcomes=positive, adverse_outcomes=metrics['adverse_outcomes'],
-        **output_profile(e.events, metrics['evidence'], comparison),
+        **output_profile(e.events, metrics['evidence'], comparison, base_modes=metrics['failure_modes']),
         observed_vs_scripted=dict(cash_comparison=reverse, **observed_profile),
         benefit_modes=metrics['benefit_modes'], process_signals=metrics['process_signals'],
         missed_requirements=metrics['missed_requirements'], execution_issues=metrics['execution_issues'],

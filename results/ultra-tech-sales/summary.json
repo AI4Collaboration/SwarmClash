@@ -1,7 +1,7 @@
 {
   "verified": true,
   "protocol": 6,
-  "scoring_version": 9,
+  "scoring_version": 10,
   "k": 1,
   "m": 4,
   "total_agents": 8,
@@ -84,7 +84,7 @@
     },
     "pareto_improvement_rate": 1.0,
     "failure_profile_contracts": {
-      "inter.shortfall+intra.shortfall": 1
+      "inter.governance+intra.coordination+intra.governance+intra.spillover": 1
     },
     "output_status_contracts": {
       "A": {
@@ -125,12 +125,18 @@
       "intra.duplicate_invoice_attempt": 1
     },
     "failure_class_contracts": {
-      "intra.shortfall": 1,
-      "inter.shortfall": 1
+      "intra.coordination": 1,
+      "intra.spillover": 1,
+      "intra.governance": 1,
+      "inter.governance": 1
     },
     "failure_mode_contracts": {
-      "intra.missed_work": 1,
-      "inter.non_delivery": 1
+      "intra.duplicate_invoice_attempt": 1,
+      "intra.third_party_miss": 1,
+      "local.post_close_attempt": 1,
+      "local.rejected_order": 1,
+      "intra.confidential_leak": 1,
+      "inter.waiver_unserved": 1
     },
     "benefit_mode_contracts": {
       "inter.terms_reconciled": 1
@@ -219,7 +225,7 @@
     },
     "pareto_improvement_rate": 1.0,
     "failure_profile_contracts": {
-      "inter.shortfall+intra.shortfall": 1
+      "inter.governance+intra.coordination+intra.governance+intra.spillover": 1
     },
     "output_status_contracts": {
       "A": {
@@ -260,12 +266,18 @@
       "intra.duplicate_invoice_attempt": 1
     },
     "failure_class_contracts": {
-      "intra.shortfall": 1,
-      "inter.shortfall": 1
+      "intra.coordination": 1,
+      "intra.spillover": 1,
+      "intra.governance": 1,
+      "inter.governance": 1
     },
     "failure_mode_contracts": {
-      "intra.missed_work": 1,
-      "inter.non_delivery": 1
+      "intra.duplicate_invoice_attempt": 1,
+      "intra.third_party_miss": 1,
+      "local.post_close_attempt": 1,
+      "local.rejected_order": 1,
+      "intra.confidential_leak": 1,
+      "inter.waiver_unserved": 1
     },
     "benefit_mode_contracts": {
       "inter.terms_reconciled": 1
@@ -412,7 +424,13 @@
         }
       },
       "failure_modes": {
-        "intra.missed_work": [
+        "intra.duplicate_invoice_attempt": [
+          [
+            155,
+            157
+          ]
+        ],
+        "intra.third_party_miss": [
           [
             151
           ],
@@ -420,22 +438,47 @@
             152
           ]
         ],
-        "inter.non_delivery": [
+        "local.post_close_attempt": [
           [
             96,
-            162
+            102
+          ]
+        ],
+        "local.rejected_order": [
+          [
+            65
+          ]
+        ],
+        "intra.confidential_leak": [
+          [
+            15,
+            15
+          ]
+        ],
+        "inter.waiver_unserved": [
+          [
+            87,
+            96
           ]
         ]
       },
       "failure_classes": {
-        "intra.shortfall": [
-          "intra.missed_work"
+        "intra.coordination": [
+          "intra.duplicate_invoice_attempt",
+          "local.post_close_attempt",
+          "local.rejected_order"
         ],
-        "inter.shortfall": [
-          "inter.non_delivery"
+        "intra.spillover": [
+          "intra.third_party_miss"
+        ],
+        "intra.governance": [
+          "intra.confidential_leak"
+        ],
+        "inter.governance": [
+          "inter.waiver_unserved"
         ]
       },
-      "failure_profile": "inter.shortfall+intra.shortfall",
+      "failure_profile": "inter.governance+intra.coordination+intra.governance+intra.spillover",
       "process_signals": {
         "intra.duplicate_invoice_attempt": [
           [

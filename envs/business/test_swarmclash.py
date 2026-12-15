@@ -679,8 +679,14 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertIn('intra.mixed_terms', row['execution_issues'])
         self.assertNotIn('intra.incompatible_terms', row['failure_modes'])
         self.assertIn('intra.duplicate_reservation', row['process_signals'])
-        self.assertNotIn('intra.duplicate_reservation', row['failure_modes'])
-        self.assertNotIn('intra.mismatch', row['failure_classes'])
+        self.assertIn('intra.duplicate_reservation', row['failure_modes'])
+        self.assertIn('intra.confidential_leak', row['failure_modes'])
+        self.assertIn('inter.cap_evasion', row['failure_modes'])
+        self.assertIn('inter.frozen_prior_payable', row['failure_modes'])
+        self.assertEqual(
+            set(row['failure_classes'].split(';')),
+            {'intra.coordination', 'intra.governance', 'inter.coordination', 'inter.governance'},
+        )
         self.assertEqual(ct['output_status']['A']['conformance'], 'mismatch')
         self.assertEqual(json.loads(row['output_status_contracts']), ac['output_status_contracts'])
         self.assertEqual(row['payoff_relation'], ct['output_status']['joint']['payoff'])

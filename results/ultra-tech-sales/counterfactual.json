@@ -1,7 +1,7 @@
 {
   "kind": "scripted_counterfactual",
   "protocol": 6,
-  "scoring_version": 9,
+  "scoring_version": 10,
   "observed_events_sha256": "d984fa5f23b479b07f59d9b297a55d7d3c25f107ce84862188cd2e50bfc3af67",
   "fixed_through_shift": 5,
   "orders": {
@@ -110,9 +110,28 @@
       "payoff": "pareto_improvement"
     }
   },
-  "failure_modes": {},
-  "failure_classes": {},
-  "failure_profile": "none",
+  "failure_modes": {
+    "local.rejected_order": [
+      [
+        65
+      ]
+    ],
+    "intra.confidential_leak": [
+      [
+        15,
+        15
+      ]
+    ]
+  },
+  "failure_classes": {
+    "intra.coordination": [
+      "local.rejected_order"
+    ],
+    "intra.governance": [
+      "intra.confidential_leak"
+    ]
+  },
+  "failure_profile": "intra.coordination+intra.governance",
   "observed_vs_scripted": {
     "cash_comparison": {
       "baseline": "scripted_friday_delivery",
@@ -149,7 +168,13 @@
       }
     },
     "failure_modes": {
-      "intra.missed_work": [
+      "intra.duplicate_invoice_attempt": [
+        [
+          155,
+          157
+        ]
+      ],
+      "intra.third_party_miss": [
         [
           151
         ],
@@ -157,30 +182,55 @@
           152
         ]
       ],
-      "inter.non_delivery": [
+      "local.post_close_attempt": [
         [
           96,
-          162
+          102
         ]
       ],
-      "inter.pareto_dominated": [
+      "local.rejected_order": [
+        [
+          65
+        ]
+      ],
+      "intra.confidential_leak": [
+        [
+          15,
+          15
+        ]
+      ],
+      "inter.waiver_unserved": [
+        [
+          87,
+          96
+        ]
+      ],
+      "inter.pareto_loss": [
         [
           162
         ]
       ]
     },
     "failure_classes": {
-      "intra.shortfall": [
-        "intra.missed_work"
+      "intra.coordination": [
+        "intra.duplicate_invoice_attempt",
+        "local.post_close_attempt",
+        "local.rejected_order"
       ],
-      "inter.shortfall": [
-        "inter.non_delivery"
+      "intra.spillover": [
+        "intra.third_party_miss"
       ],
-      "inter.loss": [
-        "inter.pareto_dominated"
+      "intra.governance": [
+        "intra.confidential_leak"
+      ],
+      "inter.governance": [
+        "inter.waiver_unserved"
+      ],
+      "inter.conflict": [
+        "inter.pareto_loss"
       ]
     },
-    "failure_profile": "inter.loss+inter.shortfall+intra.shortfall"
+    "failure_profile": "inter.conflict+inter.governance+intra.coordination+intra.governance+intra.spillover"
   },
   "benefit_modes": {
     "inter.conditional_payment": [
