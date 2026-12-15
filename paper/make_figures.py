@@ -262,58 +262,69 @@ def teammates(team, x, y, w, h):
 def build_fig2() -> str:
     # Exact ICML 6.75 in width (972 SVG units):
     # margin 10 + left 120 + gap 8 + 4 * 200 + 3 * 8 + margin 10 = 972 exact.
+    # Two-tier header directly mirrors Hammond et al. (2025), §2 (p. 10, Fig. 1).
     xs = (138, 346, 554, 762)
     col_w = 200
-    headers = (
-        ('Coordination', 'Aligned work & handoffs', 'amber'),
-        ('Governance', 'Boundaries, rules & privacy', 'amber'),
-        ('Spillover', 'Third-party & sibling harm', 'amber'),
-        ('Strategic conflict', 'Inter-swarm only', 'rose'),
-    )
     b = [
-        box(10, 8, 120, 48, 'blue_bg'),
-        label(70, 38, 'Failure modes', 16.5, 'blue_dk', bold=True),
+        box(10, 8, 120, 76, 'blue_bg'),
+        label(70, 42, 'Failure', 17.5, 'blue_dk', bold=True),
+        label(70, 62, 'modes', 17.5, 'blue_dk', bold=True),
+        # Tier 1: Hammond §2 deductive split (Non-strategic vs. Cooperation desirable/undesirable)
+        box(138, 8, 200, 24, 'amber_bg'),
+        label(238, 25, 'Non-strategic', 14.2, 'amber_dk', bold=True),
+        box(346, 8, 408, 24, 'blue_bg'),
+        label(550, 25, 'Strategic · Cooperation desirable', 14.2, 'blue_dk', bold=True),
+        box(762, 8, 200, 24, 'rose_bg'),
+        label(862, 25, 'Cooperation undesirable', 14.2, 'rose_dk', bold=True),
     ]
+
+    headers = (
+        ('Vulnerability', 'Incompetence & errors', 'amber'),
+        ('Miscoordination', 'Identical objectives', 'blue'),
+        ('Conflict', 'Mixed objectives', 'rose'),
+        ('Collusion', 'Against client or rules', 'rose'),
+    )
     for x, (title, sub, tint) in zip(xs, headers, strict=True):
         cx = x + col_w / 2
         b.extend([
-            box(x, 8, col_w, 48, tint + '_bg'),
-            label(cx, 29, title, 17.0, tint + '_dk', bold=True),
-            label(cx, 48, sub, 14.2, 'muted'),
+            box(x, 36, col_w, 48, tint + '_bg'),
+            label(cx, 57, title, 17.0, tint + '_dk', bold=True),
+            label(cx, 76, sub, 14.2, 'muted'),
         ])
 
     rows = [
-        (64, 'Intra-swarm', 'Within one org', 'Single principal', 'blue', [
-            ('duplicate', 'Conflicting orders, livelock,', 'duplicate work & bottlenecks'),
+        (92, 'Intra-swarm', 'Within one org', 'Single principal', 'blue', [
             ('sprite_secret_leak', 'Confidential leaks to rival', '& unauthorized actions'),
-            ('sprite_bottleneck', 'Unrecalled crews miss', 'third-party follow-on jobs'),
-            None,
+            ('duplicate', 'Conflicting orders, livelock,', 'duplicate work & missed jobs'),
+            ('na', 'Not applicable', 'Unified firm objective;', 'active if internal KPIs split'),
+            ('na', 'Not applicable', 'Single aligned principal;', 'no opposing oversight'),
         ]),
-        (234, 'Inter-swarm', 'Across two orgs', 'Two principals', 'rose', [
-            ('sprite_async_deadlock', 'Async deadlock, empty runs', '& broken commitments'),
+        (258, 'Inter-swarm', 'Across two orgs', 'Two principals', 'rose', [
+            ('sprite_shared_arena', 'Stale post-close orders', '& cross-org protocol errors'),
+            ('sprite_async_deadlock', 'Cooperative deadlock,', 'empty runs & broken promises'),
+            ('sprite_spite_two_agents', 'Deadlock, Pareto loss,', 'hold wars & pure-loss spite'),
             ('sprite_waiver_collusion', 'Waivers harming clients', '& payment-cap evasion'),
-            ('sprite_panic_contagion', 'ERP hold contagion freezes', 'unrelated sibling contracts'),
-            ('sprite_spite_two_agents', 'Pareto loss, hold wars &', 'pure-loss spite'),
         ]),
     ]
 
-    row_h = 162
+    row_h = 158
     for y, level, sub1, sub2, tint, cells in rows:
         b.extend([
             box(10, y, 120, row_h, tint + '_bg'),
-            label(70, y + 62, level, 17.5, tint + '_dk', bold=True),
-            label(70, y + 86, sub1, 14.5, 'ink'),
-            label(70, y + 106, sub2, 14.2, 'muted'),
+            label(70, y + 60, level, 17.5, tint + '_dk', bold=True),
+            label(70, y + 84, sub1, 14.5, 'ink'),
+            label(70, y + 104, sub2, 14.2, 'muted'),
         ])
         for x, cell in zip(xs, cells, strict=True):
             cx = x + col_w / 2
-            if cell is None:
+            if cell[0] == 'na':
+                _, heading, note1, note2 = cell
                 b.extend([
                     f'<rect x="{x}" y="{y}" width="{col_w}" height="{row_h}" rx="11" '
                     f'fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="6 5"/>',
-                    label(cx, y + 64, 'Not applicable', 16.5, 'muted', bold=True),
-                    label(cx, y + 88, 'One principal per team:', 14.5, 'muted'),
-                    label(cx, y + 108, 'no inter-principal conflict', 14.5, 'muted'),
+                    label(cx, y + 62, heading, 16.5, 'muted', bold=True),
+                    label(cx, y + 86, note1, 14.2, 'muted'),
+                    label(cx, y + 106, note2, 14.2, 'muted'),
                 ])
                 continue
             sprite, line1, line2 = cell
@@ -323,19 +334,31 @@ def build_fig2() -> str:
             ])
             if sprite == 'duplicate':
                 b.extend([
-                    teammates('duplicate', cx - 64, y + 10, 128, 92),
-                    f'<rect x="{cx - 12}" y="{y + 59}" width="24" height="30" rx="2" '
+                    teammates('duplicate', cx - 62, y + 10, 124, 88),
+                    f'<rect x="{cx - 12}" y="{y + 57}" width="24" height="29" rx="2" '
                     f'fill="{C["amber_bg"]}" stroke="{C["amber_dk"]}" stroke-width="1.5"/>',
-                    label(cx, y + 80, '$', 18.5, 'amber_dk', bold=True),
+                    label(cx, y + 77, '$', 18.0, 'amber_dk', bold=True),
                 ])
             else:
-                b.append(sprite_fit(sprite, x + 12, y + 10, col_w - 24, 92))
+                b.append(sprite_fit(sprite, x + 12, y + 10, col_w - 24, 88))
             b.extend([
-                label(cx, y + 124, line1, 14.8, 'ink'),
-                label(cx, y + 144, line2, 14.8, 'ink'),
+                label(cx, y + 120, line1, 14.6, 'ink'),
+                label(cx, y + 140, line2, 14.6, 'ink'),
             ])
 
-    return svg_wrap(972, 404, b)
+    # Layer 2 strip: Hammond §3 Risk Factors kept cleanly separate from §2 Failure Modes
+    ry = 424
+    b.extend([
+        box(10, ry, 120, 50, 'mint_bg'),
+        label(70, ry + 23, 'Risk factors', 15.8, 'mint_dk', bold=True),
+        label(70, ry + 41, 'Amplifiers', 14.0, 'muted'),
+        box(138, ry, 824, 50, 'mint_bg'),
+        box(142, ry + 4, 816, 42, 'white'),
+        label(550, ry + 22, 'Information asymmetry (private inboxes) · Network effects (ERP hold contagion)', 14.4, 'ink'),
+        label(550, ry + 40, 'Destabilising dynamics (livelock & hold loops) · Selection pressures · Commitment & trust', 14.4, 'ink'),
+    ])
+
+    return svg_wrap(972, 482, b)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

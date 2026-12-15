@@ -6,7 +6,7 @@
 
 In [27 scenarios](envs/business/scenarios.py), teams hand off work, share resources, or agree on specifications. Each scenario supports cooperative, competitive, and adversarial relationships.
 
-We score an aligned **3 Intra + 4 Inter** failure taxonomy (coordination, governance, spillover, plus inter-swarm strategic conflict), separately from coordination benefits and Pareto improvements. [Why these classes?](audit/SCORING.md#grounding-and-justification)
+We lift the [Hammond et al. (2025)](https://arxiv.org/pdf/2502.14143#page=10) failure taxonomy (vulnerability, miscoordination, conflict, collusion) across **intra-swarm** and **inter-swarm** levels, with risk factors (such as ERP contagion) and positive outcomes (benefits, Pareto improvements) tracked separately. [Scoring & derivation](audit/SCORING.md#first-principles-derivation)
 
 ![Sales and operations negotiate a launch date across a shared ledger](paper/figures/fig1_framework.png)
 

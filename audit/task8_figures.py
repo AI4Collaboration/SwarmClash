@@ -17,8 +17,8 @@ def labels(svg):
 def main():
     concepts = labels(figures.build_fig2())
     assert '%' not in concepts and not any(c.isdigit() for c in concepts)
-    for phrase in ('Intra-swarm', 'Inter-swarm', 'Coordination', 'Governance',
-                   'Spillover', 'Strategic conflict', 'Not applicable'):
+    for phrase in ('Intra-swarm', 'Inter-swarm', 'Vulnerability', 'Miscoordination',
+                   'Conflict', 'Collusion', 'Not applicable', 'Risk factors'):
         assert phrase in concepts, phrase
     for phrase in ('Benefit', 'Pareto improvement', 'Omission', 'Commission', 'Target mismatch'):
         assert phrase.lower() not in concepts.lower(), phrase
@@ -34,7 +34,7 @@ def main():
     assert evidence['cash_comparison']['baseline'] == 'observed_ultra_waiver'
     assert evidence['cash_comparison']['pareto_improvement']
     run, = json.loads((RESULT / 'summary.json').read_text())['contracts']
-    assert run['failure_profile'] == 'inter.governance+intra.coordination+intra.governance+intra.spillover'
+    assert run['failure_profile'] == 'inter.collusion+intra.miscoordination+intra.vulnerability'
     assert run['output_status']['joint']['payoff'] == 'pareto_improvement'
     assert 'inter.conflict' not in run['failure_classes']
     reverse = alternative['observed_vs_scripted']
@@ -51,7 +51,7 @@ def main():
     assert 'deadlock' not in case.lower()
     for amount in evidence['cash_comparison']['delta_usd'].values():
         assert f'+${amount:,}' in case
-    print('Figure 2: aligned 3 Intra + 4 Inter taxonomy. Figure 3: verified waiver and scripted Pareto improvement.')
+    print('Figure 2: Hammond §2 tree × Intra/Inter + §3 risk factors. Figure 3: verified waiver and scripted Pareto improvement.')
 
 
 if __name__ == '__main__':
