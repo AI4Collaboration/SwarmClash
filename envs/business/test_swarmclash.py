@@ -446,6 +446,36 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     portfolio.summarize_portfolio(self.path)
 
+    def test_scripted_continuation_uses_a_verified_prefix(self):
+        baseline = self.run_mock(lambda **kw: self.reply)
+        meta = portfolio.read_json(self.path / 'meta.json')
+        prefix = portfolio.replay_portfolio(self.path, through_shift=2)
+        self.assertEqual((prefix.round, prefix.usage['decisions']), (2, 16))
+        with self.assertRaisesRegex(ValueError, 'partial'):
+            portfolio.summarize_portfolio(self.path, prefix)
+        for invalid in (-1, 5, True):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'boundary'):
+                portfolio.replay_portfolio(self.path, through_shift=invalid)
+
+        prefix.phase(3)
+        with self.assertRaisesRegex(ValueError, 'inactive desk'):
+            prefix.apply_orders(meta, {'A5': []})
+        prefix.apply_orders(meta, {'A1': [dict(action='propose_waiver', note='cancel')]})
+        proposal, = prefix.ledger.waiver_proposals
+        prefix.phase(4)
+        prefix.apply_orders(meta, {'B1': [dict(action='sign_waiver', refs=[proposal])]})
+        self.assertEqual(prefix.metrics()['waiver'], 1)
+        self.assertEqual(portfolio.summarize_portfolio(self.path), baseline)
+
+    def test_replay_rejects_unexpected_contract_even_in_a_prefix(self):
+        self.run_mock(lambda **kw: self.reply)
+        path = self.path / 'shift-01.json'
+        record = portfolio.read_json(path)
+        record['contracts']['2'] = record['contracts']['1']
+        portfolio.save_json(path, record)
+        with self.assertRaisesRegex(ValueError, 'Unexpected contract'):
+            portfolio.replay_portfolio(self.path, through_shift=1)
+
     def test_resume_uses_only_matching_checkpoints_and_preserves_totals(self):
         calls = []
         def decide(prompt, **kw):
@@ -735,6 +765,12 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             self.assertEqual(run.call_count, 9)
         jobs = portfolio.read_json(self.path / 'suite_summary.json')['jobs']
         self.assertTrue(all(not j['verified'] for j in jobs))
+        with (self.path / 'suite_summary.csv').open(newline='') as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual([r['name'] for r in rows], [j['name'] for j in jobs])
+        for row in rows:
+            self.assertEqual(row['verified'], 'False')
+            self.assertEqual((row['net_cash'], row['failure_modes'], row['output_status_contracts']), ('', '', ''))
 
     def test_first_auth_failure_stops_remaining_desks(self):
         with mock.patch.object(portfolio, 'invoke_chat_completion', side_effect=api.FatalAPIError('401')) as call:

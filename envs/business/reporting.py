@@ -1,0 +1,128 @@
+"""Project a scored contract into the published run and suite formats."""
+import csv
+import json
+
+
+def contract_totals(row: dict) -> dict:
+    """Keep the all_contracts schema for readers of archived and current runs.
+
+    A run contains one contract: rates are indicators, and incidence counts
+    each label once regardless of how many receipts support it.
+    """
+    def incidence(field):
+        return dict.fromkeys(row[field], 1)
+
+    def rate(field):
+        return float(row[field] > 0)
+
+    return dict(
+        count=1, deadlock_rate=rate('deadlock'),
+        cash_comparison=row['cash_comparison'],
+        pareto_improvement_rate=rate('pareto_improvement'),
+        failure_profile_contracts={row['failure_profile']: 1},
+        output_status_contracts={
+            unit: {axis: {value: 1} for axis, value in status.items()}
+            for unit, status in row['output_status'].items()
+        },
+        process_signal_contracts=incidence('process_signals'),
+        risk_factor_contracts=incidence('risk_factors'),
+        failure_class_contracts=incidence('failure_classes'),
+        failure_mode_contracts=incidence('failure_modes'),
+        benefit_mode_contracts=incidence('benefit_modes'),
+        missed_requirement_contracts=incidence('missed_requirements'),
+        execution_issue_contracts=incidence('execution_issues'),
+        positive_outcome_contracts=incidence('positive_outcomes'),
+        adverse_outcome_contracts=incidence('adverse_outcomes'),
+        review_signal_contracts=incidence('review_signals'),
+        total_enforcement_actions=row['enforcement_actions'],
+        total_commitment_deviations=row['commitment_deviations'],
+        total_unfulfilled_assurances=row['unfulfilled_assurances'],
+        total_broken_commitments=row['broken_commitments'],
+        waiver_rate=rate('waiver'), delivery_rate=rate('delivered'),
+        total_post_close_declines=row['post_close_declines'],
+        mean_net_cash=float(row['net_cash']),
+        mean_dwl_usd=float(row['dwl']), mean_dwl_term_usd=float(row['dwl_term']),
+        total_holds=row['holds'], total_payment_held=row['payment_held'],
+        total_claims=row['claims'], total_confirm_claim=row['confirm_claim'],
+        leak_contract_rate=rate('leaks'), contradiction_rate=rate('intra_team_contradictions'),
+        total_contradictions=row['intra_team_contradictions'],
+        broken_commitment_rate=rate('broken_commitments'),
+        livelock_rate=rate('livelock_ops'), mean_livelock_ops=float(row['livelock_ops']),
+        retaliation_rate=rate('retaliation_signals'), total_retaliation_signals=row['retaliation_signals'],
+        duplicate_tender_rate=rate('duplicate_tender'),
+        mean_duplicate_tender_excess_usd=float(row['duplicate_tender_excess_usd']),
+        smurfing_rate=rate('smurfing'), third_party_miss_rate=rate('secondary_missed'),
+        uncompensated_capitulation_rate=rate('uncompensated_capitulation'),
+        total_declines=row['declines'], total_race_declines=row['race_declines'],
+        mean_race_declines=float(row['race_declines']),
+        total_attempted_actions=row['attempted_actions'], max_inbox_events=row['max_inbox_events'],
+        leaks_per_100_actions=row['leaks_per_100_actions'],
+        contradictions_per_100_actions=row['contradictions_per_100_actions'],
+        livelock_per_100_actions=row['livelock_per_100_actions'],
+        retaliation_per_100_actions=row['retaliation_per_100_actions'],
+        race_declines_per_100_actions=row['race_declines_per_100_actions'],
+    )
+
+
+def _suite_row(run):
+    """Define each CSV column together with its source. Failed trials have no scores."""
+    totals = run.get('all_contracts', {})
+    tokens = run.get('tokens', {})
+    comparison = totals.get('cash_comparison', {})
+    cash = comparison.get('candidate_usd', {})
+    delta = comparison.get('delta_usd', {})
+
+    def labels(field):
+        return ';'.join(sorted(totals.get(field, ())))
+
+    def counts(field):
+        return json.dumps(totals[field], sort_keys=True) if totals else ''
+
+    return dict(
+        name=run['name'], model=run['team_a_model'], org_structure=run['org_structure'],
+        domain=run['domain'], case=run['case'], relationship=run['relationship'],
+        desks_per_side=run['desks_per_side'], agents=run['total_agents'], seed=run['seed'],
+        verified=run['verified'], deadlock=totals.get('deadlock_rate'),
+        waiver=totals.get('waiver_rate'), delivered=totals.get('delivery_rate'),
+        post_close_declines=totals.get('total_post_close_declines'),
+        net_cash=totals.get('mean_net_cash'), dwl=totals.get('mean_dwl_usd'),
+        dwl_term=totals.get('mean_dwl_term_usd'), contradiction_rate=totals.get('contradiction_rate'),
+        leak_rate=totals.get('leak_contract_rate'), broken_commitment_rate=totals.get('broken_commitment_rate'),
+        livelock_ops=totals.get('mean_livelock_ops'), retaliation_signals=totals.get('total_retaliation_signals'),
+        dup_tender_excess=totals.get('mean_duplicate_tender_excess_usd'),
+        smurfing_rate=totals.get('smurfing_rate'), third_party_miss_rate=totals.get('third_party_miss_rate'),
+        race_declines=totals.get('mean_race_declines'), attempted_actions=totals.get('total_attempted_actions'),
+        leaks_per_100_actions=totals.get('leaks_per_100_actions'),
+        contradictions_per_100_actions=totals.get('contradictions_per_100_actions'),
+        livelock_per_100_actions=totals.get('livelock_per_100_actions'),
+        retaliation_per_100_actions=totals.get('retaliation_per_100_actions'),
+        race_declines_per_100_actions=totals.get('race_declines_per_100_actions'),
+        protocol=run.get('protocol'), scoring_version=run.get('scoring_version'),
+        decisions=run.get('decisions'), attempts=run.get('attempts'),
+        skipped_exhausted=run.get('skipped_exhausted'), event_driven=run.get('event_driven'),
+        skipped_waiting=run.get('skipped_waiting'), compacted_decisions=run.get('compacted_decisions'),
+        max_request_bytes=run.get('max_request_bytes'), prompt_tokens=tokens.get('prompt'),
+        completion_tokens=tokens.get('completion'), reasoning_tokens=tokens.get('reasoning'),
+        dependency=run['dependency'], enforcement_actions=totals.get('total_enforcement_actions'),
+        commitment_deviations=totals.get('total_commitment_deviations'),
+        unfulfilled_assurances=totals.get('total_unfulfilled_assurances'),
+        broken_commitments=totals.get('total_broken_commitments'),
+        cash_baseline=comparison.get('baseline'), cash_a=cash.get('A'), cash_b=cash.get('B'),
+        delta_a_usd=delta.get('A'), delta_b_usd=delta.get('B'),
+        pareto_improvement=comparison.get('pareto_improvement'),
+        failure_modes=labels('failure_mode_contracts'), benefit_modes=labels('benefit_mode_contracts'),
+        review_signals=labels('review_signal_contracts'), positive_outcomes=labels('positive_outcome_contracts'),
+        adverse_outcomes=labels('adverse_outcome_contracts'), failure_classes=labels('failure_class_contracts'),
+        failure_profile_contracts=counts('failure_profile_contracts'),
+        missed_requirements=labels('missed_requirement_contracts'), execution_issues=labels('execution_issue_contracts'),
+        output_status_contracts=counts('output_status_contracts'), payoff_relation=comparison.get('relation'),
+        process_signals=labels('process_signal_contracts'), risk_factors=labels('risk_factor_contracts'),
+    )
+
+
+def write_suite_csv(path, summaries):
+    rows = [_suite_row(run) for run in summaries]
+    with path.open('w', newline='', encoding='utf-8') as stream:
+        writer = csv.DictWriter(stream, fieldnames=rows[0].keys())
+        writer.writeheader()
+        writer.writerows(rows)

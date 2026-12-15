@@ -11,6 +11,7 @@ import ssl
 import threading
 import time
 import urllib.parse
+from contextlib import suppress
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from itertools import groupby
@@ -52,7 +53,7 @@ class FatalAPIError(RuntimeError):
 
 
 class InvalidResponse(ValueError):
-    """No usable decision. Do not restart the entire portfolio after local retries."""
+    """No usable decision. Do not restart the entire trial after local retries."""
 
 
 class RequestLimitExceeded(ValueError):
@@ -60,7 +61,7 @@ class RequestLimitExceeded(ValueError):
 
 
 class RequestBudget:
-    """One per invocation, shared by all portfolios, workers and retries."""
+    """One per invocation, shared by all trials, workers and retries."""
 
     def __init__(self, limit: int):
         if type(limit) is not int or limit < 0:
@@ -447,8 +448,8 @@ def _borrow_conn(scheme: str, host: str, port: int, timeout: float):
                 c.timeout = timeout
                 c.sock.settimeout(timeout)
                 return c
-            try: c.close()
-            except Exception: pass
+            with suppress(OSError):
+                c.close()
         # Serialise the first CA bundle load, not the network handshakes.
         context = _tls_context() if scheme == 'https' else None
     if context is not None:
@@ -464,8 +465,8 @@ def _return_conn(scheme: str, host: str, port: int, conn) -> None:
         if len(bucket) < 256:
             bucket.append((conn, time.monotonic()))
             return
-    try: conn.close()
-    except Exception: pass
+    with suppress(OSError):
+        conn.close()
 
 
 def _raise_embedded_error(err_obj) -> None:

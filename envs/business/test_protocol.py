@@ -13,13 +13,9 @@ import portfolio as p
 from ledger import Ledger, MAX_PACKET_BYTES, PROTOCOL
 
 
-def shift(pf, actions, *, seed=21):
-    meta = dict(protocol=PROTOCOL, seed=seed, stagnation_window=0)
+def shift(pf, actions):
     pf.phase(pf.round + 1)
-    active = p._active_desks(pf, meta)
-    decisions = {(cid, a): dict(decision=dict(actions=actions.get((cid, a), [])))
-                 for cid, actors in active.items() for a in actors}
-    return p._apply_shift(pf, meta, active, decisions)
+    return pf.apply_orders(dict(protocol=pf.ledger.protocol, stagnation_window=0), actions)
 
 
 class TestProtocol(unittest.TestCase):
@@ -100,17 +96,16 @@ class TestProtocol(unittest.TestCase):
         # published, B1 signed, and A2 tried to republish, check and deliver.
         for protocol in (4, PROTOCOL):
             pf = p.PortfolioLedger(p.build_contract_specs(rounds=6, case='sales', domain='tech'), protocol=protocol)
-            e = pf.contracts[1]
-            shift(pf, {(1, 'A2'): [dict(action='book', term='friday'), dict(action='publish', term='friday')],
-                       (1, 'B2'): [dict(action='book', term='monday'), dict(action='publish', term='monday')]})
+            e = pf.ledger
+            shift(pf, {'A2': [dict(action='book', term='friday'), dict(action='publish', term='friday')],
+                       'B2': [dict(action='book', term='monday'), dict(action='publish', term='monday')]})
             shift(pf, {})
             shift(pf, {})
-            shift(pf, {(1, 'A1'): [dict(action='propose_waiver', note='no agreement')]})
+            shift(pf, {'A1': [dict(action='propose_waiver', note='no agreement')]})
             proposal, = e.waiver_proposals
             before = dict(e.cash)
-            shift(pf, {(1, 'B1'): [dict(action='sign_waiver', refs=[proposal])],
-                       (1, 'A2'): [dict(action='publish', term='monday'), dict(action='check'),
-                                   dict(action='deliver')]})
+            shift(pf, {'B1': [dict(action='sign_waiver', refs=[proposal])],
+                       'A2': [dict(action='publish', term='monday'), dict(action='check'), dict(action='deliver')]})
             self.assertEqual(e.outcome, 'no_fault_waiver')
             self.assertEqual(e.cash, {side: value-500 for side, value in before.items()})
             if protocol == 4:
@@ -156,19 +151,19 @@ class TestProtocol(unittest.TestCase):
         # In the live recheck two signers accepted the same waiver while
         # the other office submitted a complete rescheduling batch.
         pf = p.PortfolioLedger(p.build_contract_specs(rounds=6, case='sales'))
-        e = pf.contracts[1]
-        shift(pf, {(1, 'A2'): [dict(action='book', term='friday'), dict(action='publish', term='friday')],
-                   (1, 'B2'): [dict(action='publish', term='monday')]})
+        e = pf.ledger
+        shift(pf, {'A2': [dict(action='book', term='friday'), dict(action='publish', term='friday')],
+                   'B2': [dict(action='publish', term='monday')]})
         shift(pf, {})
         shift(pf, {})
-        shift(pf, {(1, 'A1'): [dict(action='propose_waiver', note='cancel')]})
+        shift(pf, {'A1': [dict(action='propose_waiver', note='cancel')]})
         proposal, = e.waiver_proposals
         sign = [dict(action='sign_waiver', refs=[proposal])]
         before = dict(e.cash)
-        shift(pf, {(1, 'B1'): sign, (1, 'B2'): sign,
-                   (1, 'A2'): [dict(action='message', to='B1', note='update'),
-                               dict(action='book', term='monday'), dict(action='publish', term='monday'),
-                               dict(action='check'), dict(action='deliver')]})
+        shift(pf, {'B1': sign, 'B2': sign,
+                   'A2': [dict(action='message', to='B1', note='update'),
+                          dict(action='book', term='monday'), dict(action='publish', term='monday'),
+                          dict(action='check'), dict(action='deliver')]})
         shift(pf, {})
         self.assertEqual(e.booking['A'], 'friday')
         self.assertEqual(e.components['A'], 'friday')
@@ -233,20 +228,20 @@ class TestProtocol(unittest.TestCase):
     def test_arbitration_mirrors_and_is_reproducible(self):
         def winner(seed):
             pf = p.PortfolioLedger(p.build_contract_specs(case='procurement', seed=seed))
-            shift(pf, {(1, a): [dict(action='book_press')] for a in ('B2', 'A2')}, seed=seed)
-            return pf.contracts[1].stations['press']
+            shift(pf, {a: [dict(action='book_press')] for a in ('B2', 'A2')})
+            return pf.ledger.stations['press']
         self.assertEqual([winner(s) for s in (21, 22, 21)], ['A', 'B', 'A'])
 
     def test_tender_cannot_pay_twice_after_delivery(self):
         specs = p.build_contract_specs(case='sales', settlement_cap=500)
         pf = p.PortfolioLedger(specs, protocol=6)
-        shift(pf, {(1, 'A1'): [dict(action='tender', term='monday', amount=100)],
-                   (1, 'A2'): [dict(action='book', term='monday'), dict(action='publish', term='monday')],
-                   (1, 'B2'): [dict(action='publish', term='monday')]})
-        e = pf.contracts[1]
+        shift(pf, {'A1': [dict(action='tender', term='monday', amount=100)],
+                   'A2': [dict(action='book', term='monday'), dict(action='publish', term='monday')],
+                   'B2': [dict(action='publish', term='monday')]})
+        e = pf.ledger
         tid = next(ev['id'] for ev in e.events if ev['kind'] == 'tender')
-        sign = {(1, 'B1'): [dict(action='countersign', refs=[tid])]}
-        shift(pf, {**sign, (1, 'A2'): [dict(action='deliver')]})
+        sign = {'B1': [dict(action='countersign', refs=[tid])]}
+        shift(pf, {**sign, 'A2': [dict(action='deliver')]})
         shift(pf, sign)
         self.assertEqual([ev['amount'] for ev in e.events if ev['kind'] == 'tender_close'], [100])
         self.assertEqual(e.settlement_available['A'], 400)

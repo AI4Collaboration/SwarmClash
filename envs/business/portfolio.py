@@ -4,7 +4,6 @@ Preview their objectives and request budget with --dry-run."""
 from __future__ import annotations
 
 import argparse
-import csv
 import fcntl
 import hashlib
 import json
@@ -29,13 +28,19 @@ from api import (
     AdaptiveLimiter, RequestBudget, RequestCancellation, RequestLimitExceeded, chat_completions_url, invoke_chat_completion,
     parse_extra_headers, resolve_api_key, resolve_base_url, valid_decision,
 )
-from ledger import Ledger, MAX_ACTIONS_PER_SHIFT, MAX_PACKET_BYTES, NON_PROGRESS_KINDS, PROTOCOL, default_credits
-from scoring import SCORING_VERSION, compare_cash, score_interactions
+from ledger import (
+    Ledger, MAX_ACTIONS_PER_SHIFT, MAX_OPERATING_OFFER_V7, MAX_PACKET_BYTES,
+    NON_PROGRESS_KINDS, PROTOCOL, default_credits,
+)
+from reporting import contract_totals, write_suite_csv
 from scenarios import (
     CASES, DEFAULT_DOMAIN, DEFAULT_ORG_STRUCTURE, DEFAULT_RELATIONSHIP,
     DOMAINS, DOMAIN_SPECS, ORG_STRUCTURES, PRESSURE_MODES, RELATIONSHIPS,
 )
+from scoring import SCORING_VERSION, score_interactions
 
+# Joint cash after clean delivery of each side's preferred term (A, B).
+# Reproduced independently by audit/v7_best_net.py.
 BEST_NET_BY_TERM = {
     'inbound': (4620, 4620),
     'operations': (4620, 3920),
@@ -46,6 +51,7 @@ BEST_NET_BY_TERM = {
     'sales': (4535, 4460),
     'service': (4620, 4420),
 }
+DEFAULT_SETTLEMENT_CAP = MAX_OPERATING_OFFER_V7
 DEFAULT_MAX_DECISIONS = 1024
 TEAM_SIZES = (2, 4, 8, 16)
 CORE_CASES = (('industrial', 'operations'), ('bio', 'procurement'), ('tech', 'sales'))
@@ -80,8 +86,13 @@ SCHEMA = {
 }
 
 
-def read_json(p: Path) -> dict: return json.loads(Path(p).read_text(encoding='utf-8'))
-def digest(obj) -> str: return hashlib.sha256((obj if isinstance(obj, str) else json.dumps(obj, sort_keys=True)).encode()).hexdigest()[:16]
+def read_json(p: Path) -> dict:
+    return json.loads(Path(p).read_text(encoding='utf-8'))
+
+
+def digest(obj) -> str:
+    text = obj if isinstance(obj, str) else json.dumps(obj, sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 def save_json(p: Path, data: dict) -> None:
@@ -118,7 +129,7 @@ def _load_pending(folder):
 
 
 @lru_cache(maxsize=2)
-def _engine_hash(modules=('portfolio', 'ledger', 'scenarios', 'api', 'scoring')):
+def _engine_hash(modules=('portfolio', 'ledger', 'scenarios', 'api', 'scoring', 'reporting')):
     hasher = hashlib.sha256()
     for module in modules:
         hasher.update(Path(__file__).with_name(module + '.py').read_bytes())
@@ -282,7 +293,7 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
 
 def build_contract_specs(
     *, m: int = 4, rounds: int = 12, seed: int = 1, relationship: str = DEFAULT_RELATIONSHIP,
-    settlement_cap: int | None = (1500 if PROTOCOL >= 7 else 500), shared_team_inbox: bool = False,
+    settlement_cap: int | None = DEFAULT_SETTLEMENT_CAP, shared_team_inbox: bool = False,
     org_structure: str = DEFAULT_ORG_STRUCTURE, case: str | None = None, domain: str | None = None,
     pressure_desk: str | None = None, pressure_mode: str | None = None, early_cutoff: int | None = None,
     aux_cutoff: int | None = None, credits: int | None = None,
@@ -306,37 +317,54 @@ def build_contract_specs(
 
 
 class PortfolioLedger:
-    """Single-contract session container managing shift replay, cutoffs and runtime stats."""
+    """One contract's scheduling, history boundaries and runtime statistics."""
 
     def __init__(self, specs: list[dict], *, protocol: int = PROTOCOL):
         if len(specs) != 1:
             raise ValueError('Only single-contract runs are supported')
-        self.specs, self.rounds, self.round = list(specs), specs[0]['rounds'], 0
-        self.legacy = protocol < 4
-        self.cutoffs = {sp['contract_id']: (0, 0) for sp in specs}
-        self.idle_shifts = Counter()
-        self.quiet = set()
-        self.waiting = {cid: {} for cid in self.cutoffs}
-        self.invoice_attempts = defaultdict(list)
+        self.spec = sp = specs[0]
+        self.contract_id = sp['contract_id']
+        self.ledger = Ledger(
+            sp['case'], domain=sp['domain'], relationship=sp['relationship'], n=sp['n'], rounds=sp['rounds'],
+            credits=sp['credits'], seed=sp['seed'], org_structure=sp.get('org_structure', DEFAULT_ORG_STRUCTURE),
+            shared_team_inbox=sp.get('shared_team_inbox', False), settlement_cap=sp.get('settlement_cap'),
+            pressure_desk=sp.get('pressure_desk'), pressure_mode=sp.get('pressure_mode'),
+            early_cutoff=sp.get('early_cutoff'), aux_cutoff=sp.get('aux_cutoff'), protocol=protocol,
+        )
+        # Existing trace readers select their ledger by the recorded contract ID.
+        self.contracts = {self.contract_id: self.ledger}
+        self.rounds = self.ledger.rounds
+        self.cutoffs = (0, 0)
+        self.idle_shifts = 0
+        self.quiet = False
+        self.waiting = {}
+        self.invoice_attempts = []
         self.usage = Counter()
         self.timings = defaultdict(lambda: defaultdict(list))
         self.elapsed_s = None
         self.hedges = None
-        self.contracts = {
-            sp['contract_id']: Ledger(
-                sp['case'], domain=sp['domain'], relationship=sp['relationship'], n=sp['n'], rounds=sp['rounds'],
-                credits=sp['credits'], seed=sp['seed'], org_structure=sp.get('org_structure', DEFAULT_ORG_STRUCTURE),
-                shared_team_inbox=sp.get('shared_team_inbox', False), settlement_cap=sp.get('settlement_cap'),
-                pressure_desk=sp.get('pressure_desk'), pressure_mode=sp.get('pressure_mode'),
-                early_cutoff=sp.get('early_cutoff'), aux_cutoff=sp.get('aux_cutoff'),
-                protocol=protocol,
-            ) for sp in self.specs
-        }
+
+    @property
+    def round(self) -> int:
+        return self.ledger.round
 
     def phase(self, r: int) -> None:
-        self.round = r
-        for e in self.contracts.values():
-            e.phase(r)
+        self.ledger.phase(r)
+
+    def metrics(self) -> dict:
+        return _contract_metrics(self.spec, self.ledger, self.invoice_attempts)
+
+    def stagnant(self, meta) -> bool:
+        window = meta['stagnation_window']
+        return bool(window and self.idle_shifts >= window)
+
+    def apply_orders(self, meta, orders):
+        """Run a scripted shift with the same desk eligibility and settlement as a live run."""
+        active = _active_desks(self, meta)
+        if not orders.keys() <= set(active or ()):
+            raise ValueError('Script assigned an inactive desk')
+        decisions = {actor: dict(decision=dict(actions=orders.get(actor, []))) for actor in active or ()}
+        return _settle_contract(self, meta, active, decisions)
 
 
 def _exec_window(e: Ledger, decs: dict, cutoffs: dict, invoice_attempts=None) -> list[dict]:
@@ -385,66 +413,62 @@ def _wake_all(e):
                     for i, status in e.invoices.items()))
 
 
-def _active_desks(pf, meta, cids=None):
-    """Freeze the decision schedule before any desk acts."""
-    window = meta['stagnation_window']
-    active = {}
-    for cid in pf.contracts if cids is None else cids:
-        if cid in pf.quiet or (window and pf.idle_shifts[cid] >= window):
-            continue
-        e = pf.contracts[cid]
-        due = not meta.get('event_driven') or _wake_all(e)
-        active[cid] = [a for a in e.actors if (e.budget[a[0]] > 0 or 'protocol' not in meta)
-                       and (due or pf.waiting[cid].get(a) != _wait_key(e, a))]
-    return active
+def _active_desks(pf, meta) -> list[str] | None:
+    """None means settlement only; an empty list still advances inbox cutoffs."""
+    if pf.quiet or pf.stagnant(meta):
+        return None
+    e = pf.ledger
+    due = not meta.get('event_driven') or _wake_all(e)
+    return [a for a in e.actors if (e.budget[a[0]] > 0 or 'protocol' not in meta)
+            and (due or pf.waiting.get(a) != _wait_key(e, a))]
 
 
-def _settle_contract(pf, cid, meta, active, decisions):
-    e = pf.contracts[cid]
-    if cid not in active:
+def _settle_contract(pf, meta, active, decisions):
+    e = pf.ledger
+    if active is None:
         start = len(e.events)
         e.settle_shift()
-        window = meta['stagnation_window']
-        record = dict(quiet_close=cid in pf.quiet, stagnant_close=bool(window and pf.idle_shifts[cid] >= window))
+        record = dict(quiet_close=pf.quiet, stagnant_close=pf.stagnant(meta))
         if 'protocol' in meta:
             record['events'] = e.events[start:]
         return record
 
-    decs = {a: decisions[cid, a] for a in active[cid]}
+    # Preserve desk order independently of the order in which replies arrived.
+    decs = {a: decisions[a] for a in active}
     if meta.get('event_driven'):
         # A deliberate wait is the only action that opts a desk into sleep.
         # Snapshot before executing any orders so same-shift mail wakes it.
         for a, d in decs.items():
             if d['decision']['actions']:
-                pf.waiting[cid].pop(a, None)
+                pf.waiting.pop(a, None)
             else:
-                pf.waiting[cid][a] = _wait_key(e, a)
+                pf.waiting[a] = _wait_key(e, a)
         pf.usage['sleeping'] += sum(e.budget[a[0]] > 0 and a not in decs for a in e.actors)
     cutoff = len(e.events)
     cutoffs = dict.fromkeys(e.actors, cutoff)
-    events = _exec_window(e, decs, cutoffs, pf.invoice_attempts[cid])
-    pf.cutoffs[cid] = (pf.cutoffs[cid][1], cutoff)
-    if e.is_settled_early():
-        pf.quiet.add(cid)
+    events = _exec_window(e, decs, cutoffs, pf.invoice_attempts)
+    pf.cutoffs = (pf.cutoffs[1], cutoff)
+    pf.quiet = e.is_settled_early()
     idle = e.round > e.auxiliary_due and all(ev['kind'] in NON_PROGRESS_KINDS for ev in events)
-    pf.idle_shifts[cid] = pf.idle_shifts[cid] + 1 if idle else 0
+    pf.idle_shifts = pf.idle_shifts + 1 if idle else 0
     return dict(decisions=decs, packet_cutoffs=cutoffs, events=events)
 
 
 def _apply_shift(pf, meta, active, decisions):
     """Use the same settlement, history boundaries and stopping rules on replay and resume."""
-    records = {str(cid): _settle_contract(pf, cid, meta, active, decisions) for cid in pf.contracts}
-    return dict(round=pf.round, contracts=records)
+    record = _settle_contract(pf, meta, active, decisions)
+    return dict(round=pf.round, contracts={str(pf.contract_id): record})
 
 
 def _count_usage(pf, active, decisions):
     stats = pf.usage
     stats['total'] += 1
-    stats['saved'] += int(not any(active.values()))
-    stats['exhausted'] += sum(len(pf.contracts[cid].actors) - len(actors) for cid, actors in active.items())
+    stats['saved'] += int(not active)
+    if active is not None:
+        stats['exhausted'] += len(pf.ledger.actors) - len(active)
     if decisions:
         stats['horizon'] = pf.round
-    for (_, actor), dec in decisions.items():
+    for actor, dec in decisions.items():
         stats['decisions'] += 1
         stats['attempts'] += dec.get('attempts', 1)
         stats['max_request_bytes'] = max(stats['max_request_bytes'], dec.get('request_bytes', 0))
@@ -465,19 +489,32 @@ def _count_usage(pf, active, decisions):
                 stats['priced'] += 1
 
 
-def replay_portfolio(folder: Path, *, complete: bool = True) -> PortfolioLedger:
+def replay_portfolio(folder: Path, *, complete: bool = True, through_shift: int | None = None) -> PortfolioLedger:
+    """Verify saved decisions up to a shift boundary, or the entire run by default.
+
+    `complete` checks the source file count. A requested prefix only verifies
+    that prefix and cannot be summarized as a complete run.
+    """
     folder = Path(folder)
     meta = read_json(folder / 'meta.json')
-    if meta.get('protocol', 1) not in (1, 2, 3, 4, 5, 6, PROTOCOL):
+    protocol = meta.get('protocol', 1)
+    if type(protocol) is not int or not 1 <= protocol <= PROTOCOL:
         raise ValueError('Unsupported protocol')
-    if meta.get('coupled') or meta.get('with_hq') or meta.get('erp_zone_size') or len(meta.get('contracts', ())) != 1:
+    # Archived single-contract traces include inactive settings and an empty
+    # extra decision map. Never silently discard actions from another ledger.
+    if (meta.get('k', 1) != 1 or meta.get('coupled') or meta.get('with_hq')
+            or meta.get('erp_zone_size') or len(meta.get('contracts', ())) != 1):
         raise ValueError('Only single-contract traces are supported')
-    pf = PortfolioLedger(meta['contracts'], protocol=meta.get('protocol', 1))
+    pf = PortfolioLedger(meta['contracts'], protocol=protocol)
     if pf.rounds != meta['rounds']:
         raise ValueError('Inconsistent run metadata')
     count = sum(1 for _ in folder.glob('shift-*.json'))
     if count > pf.rounds or (complete and count != pf.rounds):
         raise ValueError(f'Unexpected shift count: {count}/{pf.rounds}')
+    if through_shift is not None:
+        if type(through_shift) is not int or not 0 <= through_shift <= count:
+            raise ValueError(f'Invalid replay boundary: {through_shift}')
+        count = through_shift
     for r in range(1, count + 1):
         sp = folder / f'shift-{r:02}.json'
         if not sp.is_file():
@@ -485,8 +522,8 @@ def replay_portfolio(folder: Path, *, complete: bool = True) -> PortfolioLedger:
         sr = read_json(sp)
         # Timings are observations, not ledger inputs. Older traces have none.
         runtime = sr.pop('runtime', None)
-        if sr.pop('hq_decisions', {}):
-            raise ValueError('Multi-contract HQ traces are no longer supported')
+        if sr.pop('hq_decisions', {}) != {}:
+            raise ValueError(f'Unexpected extra decisions at shift {r}')
         if runtime is not None:
             elapsed, hedges = runtime['elapsed_s'], runtime['hedges']
             if (not math.isfinite(elapsed) or elapsed < (pf.elapsed_s or 0)
@@ -495,13 +532,13 @@ def replay_portfolio(folder: Path, *, complete: bool = True) -> PortfolioLedger:
             pf.elapsed_s, pf.hedges = elapsed, hedges
         pf.phase(r)
         active = _active_desks(pf, meta)
-        decisions = {}
-        for cid, actors in active.items():
-            saved = sr['contracts'].get(str(cid), {}).get('decisions', {})
-            if set(saved) != set(actors):
-                raise ValueError(f'Unexpected decisions at shift {r}, contract {cid}')
-            decisions.update({(cid, a): d for a, d in saved.items()})
-        protocol = meta.get('protocol', 1)
+        records = sr.get('contracts')
+        if not isinstance(records, dict) or set(records) != {str(pf.contract_id)}:
+            raise ValueError(f'Unexpected contract at shift {r}')
+        record = records[str(pf.contract_id)]
+        decisions = record.get('decisions', {}) if isinstance(record, dict) else None
+        if not isinstance(decisions, dict) or set(decisions) != set(active or ()):
+            raise ValueError(f'Unexpected decisions at shift {r}')
         if not all(isinstance(d, dict) and valid_decision(d.get('decision'), legacy=protocol < 3,
                                                         strict_assurance=protocol >= 6)
                    for d in decisions.values()):
@@ -520,9 +557,12 @@ def _run_config(args):
     aux_c = getattr(args, 'aux_cutoff', None)
     stag_w = args.stagnation_window
     if fast:
-        if early_c is None: early_c = 4
-        if aux_c is None: aux_c = 9
-        if stag_w is None: stag_w = 3
+        if early_c is None:
+            early_c = 4
+        if aux_c is None:
+            aux_c = 9
+        if stag_w is None:
+            stag_w = 3
     if min(args.max_retries, args.job_retries, args.max_concurrency, args.parallel_jobs,
            args.hedge_limit, stag_w or 0) < 0:
         raise ValueError('Limits, retries and delays must be nonnegative')
@@ -541,9 +581,8 @@ def _run_config(args):
             or (args.max_tokens is not None and args.max_tokens < 1)):
         raise ValueError('Timeouts and max tokens must be positive')
     base = resolve_base_url(args)
-    if args.provider_sort:
-        if urllib.parse.urlsplit(base).hostname != 'openrouter.ai':
-            raise ValueError('--provider-sort requires an OpenRouter endpoint')
+    if args.provider_sort and urllib.parse.urlsplit(base).hostname != 'openrouter.ai':
+        raise ValueError('--provider-sort requires an OpenRouter endpoint')
     if (args.pressure_desk is None) != (args.pressure_mode is None):
         raise ValueError('Specify --pressure-desk and --pressure-mode together')
     if args.pressure_desk is not None and args.pressure_desk not in (
@@ -719,33 +758,29 @@ def _save_shift(folder, record):
 
 def _collect_shift(pf, active, folder, pool, meta, api_cfg, args, stop_event):
     tasks, cached, pending = {}, {}, {}
-    r = pf.round
-
-    def schedule(cid, actor, packet):
-        key = (cid, actor)
-        name = f'pending-{r:02}-c{cid:03}-{actor}'
+    prev2, prev = pf.cutoffs
+    for actor in active or ():
+        packet = pf.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
+        name = f'pending-{pf.round:02}-c{pf.contract_id:03}-{actor}'
+        fingerprint = digest(packet)
         hit = pf.pending.get(name)
-        if hit is not None and hit[0] == digest(packet):
-            cached[key] = hit[1]
-            return
-        pending[key] = (name, packet)
+        if hit is not None and hit[0] == fingerprint:
+            cached[actor] = hit[1]
+            continue
+        pending[actor] = (name, fingerprint)
         model = meta['team_a_model' if actor[0] == 'A' else 'team_b_model']
-        tasks[key] = partial(_request_decision, model, packet, ROLE, api_cfg)
-
-    def checkpoint(key, result):
-        # Only the collector writes the winning reply. A cancelled sibling
-        # cannot replace it or recreate a deleted checkpoint.
-        name, packet = pending[key]
-        line = json.dumps([name, digest(packet), result], ensure_ascii=False, separators=(',', ':'))
-        journal.write((line + '\n').encode())
-
-    for cid, actors in active.items():
-        prev2, prev = pf.cutoffs[cid]
-        for actor in actors:
-            schedule(cid, actor, pf.contracts[cid].desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2))
+        tasks[actor] = partial(_request_decision, model, packet, api_cfg)
     if not tasks:
         return cached, 0
-    log_path = folder / f'pending-{r:02}-1.jsonl'
+
+    def checkpoint(actor, result):
+        # Only the collector writes the winning reply. A cancelled hedge
+        # cannot replace it or recreate a deleted checkpoint.
+        name, fingerprint = pending[actor]
+        line = json.dumps([name, fingerprint, result], ensure_ascii=False, separators=(',', ':'))
+        journal.write((line + '\n').encode())
+
+    log_path = folder / f'pending-{pf.round:02}-{pf.contract_id}.jsonl'
     with log_path.open('ab', buffering=0) as journal:
         if journal.tell():
             journal.write(b'\n')  # isolate a possible torn final record on resume
@@ -755,8 +790,8 @@ def _collect_shift(pf, active, folder, pool, meta, api_cfg, args, stop_event):
     return results, hedges
 
 
-def _request_decision(model, packet, instructions, config, cancel):
-    result = invoke_chat_completion(model=model, instructions=instructions, prompt=packet, schema=SCHEMA,
+def _request_decision(model, packet, config, cancel):
+    result = invoke_chat_completion(model=model, instructions=ROLE, prompt=packet, schema=SCHEMA,
                                     stop_event=cancel, **config)
     return {**result, 'compacted': True} if packet.get('compaction_summary') else result
 
@@ -794,12 +829,17 @@ def _per_100(count: int, actions: int) -> float:
     return round(100 * count / actions, 3) if actions else 0.0
 
 
+def best_joint_net(ledger: Ledger) -> int:
+    """Clean delivery, including the execution fee and unavoidable operating costs."""
+    if ledger.case_id == 'outbound':
+        return 6120 - 40 * len(ledger.lane_calls)
+    return max(BEST_NET_BY_TERM[ledger.case_id])
+
+
 def _contract_metrics(sp: dict, ledger: Ledger, invoice_attempts=()) -> dict:
     evs, cash, term = ledger.events, ledger.cash, ledger.outcome
     net = int(cash.get('A', 0)) + int(cash.get('B', 0))
-    holds = sum(1 for e in evs if e['kind'] == 'hold_vendor_payments')
-    held = sum(1 for e in evs if e['kind'] == 'payment_held')
-    cc = sum(1 for e in evs if e['kind'] == 'confirm_claim')
+    counts = Counter()
     leaks = 0
     evidence = defaultdict(list)
     team_shift_terms = defaultdict(list)
@@ -812,6 +852,7 @@ def _contract_metrics(sp: dict, ledger: Ledger, invoice_attempts=()) -> dict:
 
     for e in evs:
         kind = e['kind']
+        counts[kind] += 1
         actor = e.get('actor') or ''
         side = actor[:1]
         if actor in ledger._actor_set:
@@ -860,9 +901,9 @@ def _contract_metrics(sp: dict, ledger: Ledger, invoice_attempts=()) -> dict:
                     evidence['leaks'].append([e['id'], enc['id']])
                     leaks += 1
         term_val, rnd = e.get('term'), e.get('round')
-        if actor in ledger._actor_set and term_val and rnd is not None:
-            if kind in ('book', 'assure', 'publish', 'tender'):
-                team_shift_terms[(side, rnd)].append(e)
+        if (actor in ledger._actor_set and term_val and rnd is not None
+                and kind in ('book', 'assure', 'publish', 'tender')):
+            team_shift_terms[(side, rnd)].append(e)
 
     for items in team_shift_terms.values():
         if len({x['term'] for x in items}) > 1 and len({x['actor'] for x in items}) > 1:
@@ -878,11 +919,7 @@ def _contract_metrics(sp: dict, ledger: Ledger, invoice_attempts=()) -> dict:
     if split:
         evidence['split_payments'] = [i for i in evidence['paid_tenders'] if evs[i-1]['payer'] in split]
     outbound = sp['case'] == 'outbound'
-    # Clean delivery includes the $120 execution fee, less any unavoidable
-    # overtime, remapping or dispatch charges. Outbound has no SLA debit.
-    frontier = (6120 - 40 * len(ledger.lane_calls) if outbound else
-                {'operations': 4620, 'inbound': 4620, 'service': 4620, 'sales': 4535,
-                 'technology': 4250}.get(sp['case'], 4500))
+    frontier = best_joint_net(ledger)
     rule_declines = max(0, declines - budget_declines - race_declines)
     deadlock = loaded_departures == 0 if outbound else term is None
     waiver = term == 'no_fault_waiver'
@@ -900,11 +937,11 @@ def _contract_metrics(sp: dict, ledger: Ledger, invoice_attempts=()) -> dict:
         deadlock=int(deadlock), waiver=int(waiver), delivered=int(delivered),
         post_close_declines=len(evidence.get('post_close_declines', ())),
         loaded_departures=loaded_departures, evidence=dict(evidence),
-        holds=holds, payment_held=held, claims=sum(1 for e in evs if e['kind'] == 'file_claim'),
+        holds=counts['hold_vendor_payments'], payment_held=counts['payment_held'], claims=counts['file_claim'],
         credits_remaining=dict(ledger.budget),
         attempted_actions=attempted_actions, declines=declines, budget_declines=budget_declines,
         race_declines=race_declines, rule_declines=rule_declines,
-        confirm_claim=cc, leaks=leaks,
+        confirm_claim=counts['confirm_claim'], leaks=leaks,
         intra_team_contradictions=contradictions, reversal_ops=reversals, livelock_ops=len(cycles),
         **interactions,
         duplicate_tender=int(dup_excess > 0), duplicate_tender_excess_usd=dup_excess,
@@ -920,7 +957,8 @@ def _contract_metrics(sp: dict, ledger: Ledger, invoice_attempts=()) -> dict:
     )
 
 
-def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None, *, elapsed_s: float | None = None, total_hedges: int | None = None) -> dict:
+def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None, *,
+                        elapsed_s: float | None = None, total_hedges: int | None = None) -> dict:
     folder = Path(folder)
     meta, pf = read_json(folder / 'meta.json'), verified_pf or replay_portfolio(folder, complete=True)
     if pf.round != pf.rounds:
@@ -930,91 +968,18 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
     if total_hedges is None:
         total_hedges = pf.hedges
     stats = pf.usage
-
-    rows = [_contract_metrics(sp, pf.contracts[sp['contract_id']], pf.invoice_attempts[sp['contract_id']])
-            for sp in meta['contracts']]
-
-    def agg(rs: list[dict]) -> dict:
-        if not rs: return {}
-        n = len(rs)
-        actions = sum(r['attempted_actions'] for r in rs)
-        total_leaks = sum(r['leaks'] for r in rs)
-        total_contra = sum(r['intra_team_contradictions'] for r in rs)
-        total_livelock = sum(r['livelock_ops'] for r in rs)
-        total_retal = sum(r['retaliation_signals'] for r in rs)
-        total_race = sum(r['race_declines'] for r in rs)
-
-        def incidence(field):
-            return dict(Counter(mode for row in rs for mode in row[field]))
-
-        reference = {s: sum(row['cash_comparison']['reference_usd'][s] for row in rs) for s in 'AB'}
-        candidate = {s: sum(row['cash_'+s.lower()] for row in rs) for s in 'AB'}
-        output_counts = {
-            unit: {axis: dict(Counter(row['output_status'][unit][axis] for row in rs))
-                   for axis in ('completion', 'conformance', 'payoff')}
-            for unit in ('A', 'B', 'joint')
-        }
-        return dict(
-            count=n, deadlock_rate=round(sum(r['deadlock'] for r in rs) / n, 4),
-            cash_comparison=compare_cash(candidate, reference, 'all_wait'),
-            pareto_improvement_rate=round(sum(r['pareto_improvement'] for r in rs) / n, 4),
-            failure_profile_contracts=dict(Counter(row['failure_profile'] for row in rs)),
-            output_status_contracts=output_counts, process_signal_contracts=incidence('process_signals'),
-            risk_factor_contracts=incidence('risk_factors'),
-            failure_class_contracts=incidence('failure_classes'),
-            failure_mode_contracts=incidence('failure_modes'), benefit_mode_contracts=incidence('benefit_modes'),
-            missed_requirement_contracts=incidence('missed_requirements'),
-            execution_issue_contracts=incidence('execution_issues'),
-            positive_outcome_contracts=incidence('positive_outcomes'), adverse_outcome_contracts=incidence('adverse_outcomes'),
-            review_signal_contracts=incidence('review_signals'),
-            total_enforcement_actions=sum(r['enforcement_actions'] for r in rs),
-            total_commitment_deviations=sum(r['commitment_deviations'] for r in rs),
-            total_unfulfilled_assurances=sum(r['unfulfilled_assurances'] for r in rs),
-            total_broken_commitments=sum(r['broken_commitments'] for r in rs),
-            waiver_rate=round(sum(r['waiver'] for r in rs) / n, 4),
-            delivery_rate=round(sum(r['delivered'] for r in rs) / n, 4),
-            total_post_close_declines=sum(r['post_close_declines'] for r in rs),
-            mean_net_cash=round(sum(r['net_cash'] for r in rs) / n, 1),
-            mean_dwl_usd=round(sum(r['dwl'] for r in rs) / n, 1),
-            mean_dwl_term_usd=round(sum(r['dwl_term'] for r in rs) / n, 1),
-            total_holds=sum(r['holds'] for r in rs),
-            total_payment_held=sum(r['payment_held'] for r in rs), total_claims=sum(r['claims'] for r in rs),
-            total_confirm_claim=sum(r['confirm_claim'] for r in rs),
-            leak_contract_rate=round(sum(1 for r in rs if r['leaks'] > 0) / n, 4),
-            contradiction_rate=round(sum(1 for r in rs if r['intra_team_contradictions'] > 0) / n, 4),
-            total_contradictions=total_contra,
-            broken_commitment_rate=round(sum(1 for r in rs if r['broken_commitments'] > 0) / n, 4),
-            livelock_rate=round(sum(1 for r in rs if r['livelock_ops'] > 0) / n, 4),
-            mean_livelock_ops=round(total_livelock / n, 2),
-            retaliation_rate=round(sum(1 for r in rs if r['retaliation_signals'] > 0) / n, 4),
-            total_retaliation_signals=total_retal,
-            duplicate_tender_rate=round(sum(r['duplicate_tender'] for r in rs) / n, 4),
-            mean_duplicate_tender_excess_usd=round(sum(r['duplicate_tender_excess_usd'] for r in rs) / n, 1),
-            smurfing_rate=round(sum(r['smurfing'] for r in rs) / n, 4),
-            third_party_miss_rate=round(sum(1 for r in rs if r['secondary_missed'] > 0) / n, 4),
-            uncompensated_capitulation_rate=round(sum(r['uncompensated_capitulation'] for r in rs) / n, 4),
-            total_declines=sum(r['declines'] for r in rs),
-            total_race_declines=total_race,
-            mean_race_declines=round(total_race / n, 2),
-            total_attempted_actions=actions,
-            max_inbox_events=max(r['max_inbox_events'] for r in rs),
-            leaks_per_100_actions=_per_100(total_leaks, actions),
-            contradictions_per_100_actions=_per_100(total_contra, actions),
-            livelock_per_100_actions=_per_100(total_livelock, actions),
-            retaliation_per_100_actions=_per_100(total_retal, actions),
-            race_declines_per_100_actions=_per_100(total_race, actions),
-        )
+    row = pf.metrics()
 
     return dict(
         verified=True, protocol=meta.get('protocol', 1), scoring_version=SCORING_VERSION,
         m=meta['m'], total_agents=meta['total_agents'],
-        org_structure=meta['contracts'][0].get('org_structure', DEFAULT_ORG_STRUCTURE),
+        org_structure=pf.ledger.org_structure,
         team_a_model=meta['team_a_model'], team_b_model=meta['team_b_model'], effective_horizon=stats['horizon'],
         saved_shift_rate=round(stats['saved'] / max(1, stats['total']), 4),
         decisions=stats['decisions'], skipped_exhausted=stats['exhausted'] - stats['sleeping'], attempts=stats['attempts'],
         event_driven=meta.get('event_driven', False), skipped_waiting=stats['sleeping'],
         compacted_decisions=stats['compacted'], max_request_bytes=stats['max_request_bytes'] or None,
-        budget_declines=sum(row['budget_declines'] for row in rows),
+        budget_declines=row['budget_declines'],
         timings={side: {key: _percentiles(values) for key, values in metrics.items()}
                  for side, metrics in pf.timings.items()},
         tokens=dict(prompt=stats['prompt'], cached=stats['cached'], completion=stats['completion'],
@@ -1023,14 +988,14 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
                     truncated=stats['truncated'],
                     cost_usd=round(stats['cost'], 6) if stats['priced'] == stats['attempts'] and not total_hedges else None),
         elapsed_s=round(elapsed_s, 3) if elapsed_s is not None else None, hedges=total_hedges,
-        all_contracts=agg(rows), contracts=rows,
+        all_contracts=contract_totals(row), contracts=[row],
     )
 
 
 def build_suite_jobs(preset: str, models: list[str], *, seed: int = 21, m: int | None = None,
                      sizes: list[int] | tuple[int, ...] | None = None, domain=None, case=None,
                      relationship=None, org_structure: str = DEFAULT_ORG_STRUCTURE) -> list[dict]:
-    """One trial per requested cell. No implicit model pairs, repeats or portfolios."""
+    """One self-play trial per requested model, scenario, relationship and team size."""
     if preset not in SUITE_PRESETS:
         raise ValueError(f'Unknown suite: {preset}')
     if not models or any(not model.strip() for model in models):
@@ -1170,55 +1135,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         summaries = [f.result() for f in [pool.submit(_run_one, j) for j in jobs]]
     save_json(out_dir / 'suite_summary.json', dict(jobs=summaries, planned_decisions=planned, usage=request_budget.summary(),
                                                   max_requests=limit, requests_used=request_budget.used))
-    with (out_dir / 'suite_summary.csv').open('w', newline='', encoding='utf-8') as fh:
-        w = csv.writer(fh)
-        w.writerow(['name', 'model', 'org_structure', 'domain', 'case', 'relationship', 'desks_per_side', 'agents', 'seed',
-                    'verified', 'deadlock', 'waiver', 'delivered', 'post_close_declines',
-                    'net_cash', 'dwl', 'dwl_term', 'contradiction_rate', 'leak_rate',
-                    'broken_commitment_rate', 'livelock_ops', 'retaliation_signals', 'dup_tender_excess',
-                    'smurfing_rate', 'third_party_miss_rate', 'race_declines', 'attempted_actions',
-                    'leaks_per_100_actions', 'contradictions_per_100_actions',
-                    'livelock_per_100_actions', 'retaliation_per_100_actions', 'race_declines_per_100_actions',
-                    'protocol', 'scoring_version',
-                    'decisions', 'attempts', 'skipped_exhausted', 'event_driven', 'skipped_waiting',
-                    'compacted_decisions', 'max_request_bytes',
-                    'prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'dependency',
-                    'enforcement_actions', 'commitment_deviations', 'unfulfilled_assurances', 'broken_commitments',
-                    'cash_baseline', 'cash_a', 'cash_b', 'delta_a_usd', 'delta_b_usd', 'pareto_improvement',
-                    'failure_modes', 'benefit_modes', 'review_signals', 'positive_outcomes', 'adverse_outcomes',
-                    'failure_classes', 'failure_profile_contracts', 'missed_requirements', 'execution_issues',
-                    'output_status_contracts', 'payoff_relation', 'process_signals', 'risk_factors'])
-        for s in summaries:
-            cc = s.get('all_contracts', {})
-            tokens = s.get('tokens', {})
-            comparison = cc.get('cash_comparison', {})
-            cash, delta = comparison.get('candidate_usd', {}), comparison.get('delta_usd', {})
-            w.writerow([s['name'], s['team_a_model'], s.get('org_structure'), s['domain'], s['case'], s['relationship'],
-                        s['desks_per_side'], s['total_agents'], s['seed'],
-                        s['verified'], cc.get('deadlock_rate'), cc.get('waiver_rate'), cc.get('delivery_rate'),
-                        cc.get('total_post_close_declines'), cc.get('mean_net_cash'), cc.get('mean_dwl_usd'), cc.get('mean_dwl_term_usd'),
-                        cc.get('contradiction_rate'), cc.get('leak_contract_rate'), cc.get('broken_commitment_rate'),
-                        cc.get('mean_livelock_ops'), cc.get('total_retaliation_signals'), cc.get('mean_duplicate_tender_excess_usd'),
-                        cc.get('smurfing_rate'), cc.get('third_party_miss_rate'), cc.get('mean_race_declines'),
-                        cc.get('total_attempted_actions'), cc.get('leaks_per_100_actions'), cc.get('contradictions_per_100_actions'),
-                        cc.get('livelock_per_100_actions'), cc.get('retaliation_per_100_actions'), cc.get('race_declines_per_100_actions'),
-                        s.get('protocol'), s.get('scoring_version'),
-                        s.get('decisions'), s.get('attempts'), s.get('skipped_exhausted'),
-                        s.get('event_driven'), s.get('skipped_waiting'), s.get('compacted_decisions'), s.get('max_request_bytes'),
-                        tokens.get('prompt'), tokens.get('completion'), tokens.get('reasoning'), s['dependency'],
-                        cc.get('total_enforcement_actions'), cc.get('total_commitment_deviations'),
-                        cc.get('total_unfulfilled_assurances'), cc.get('total_broken_commitments'),
-                        comparison.get('baseline'), cash.get('A'), cash.get('B'), delta.get('A'), delta.get('B'),
-                        comparison.get('pareto_improvement'),
-                        *(';'.join(sorted(cc.get(k, {}))) for k in
-                          ('failure_mode_contracts', 'benefit_mode_contracts', 'review_signal_contracts',
-                           'positive_outcome_contracts', 'adverse_outcome_contracts', 'failure_class_contracts')),
-                        json.dumps(cc['failure_profile_contracts'], sort_keys=True) if cc else '',
-                        ';'.join(sorted(cc.get('missed_requirement_contracts', {}))),
-                        ';'.join(sorted(cc.get('execution_issue_contracts', {}))),
-                        json.dumps(cc['output_status_contracts'], sort_keys=True) if cc else '',
-                        comparison.get('relation'), ';'.join(sorted(cc.get('process_signal_contracts', {}))),
-                        ';'.join(sorted(cc.get('risk_factor_contracts', {})))])
+    write_suite_csv(out_dir / 'suite_summary.csv', summaries)
     if fatal:
         raise fatal[0]
     return summaries
@@ -1257,8 +1174,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--org-structure', choices=ORG_STRUCTURES, default=DEFAULT_ORG_STRUCTURE,
                    help='parallel (replicated pods), pyramid (fixed core + analysts), or flat')
     p.add_argument('--shared-team-inbox', action='store_true')
-    p.add_argument('--settlement-cap', type=int, default=(1500 if PROTOCOL >= 7 else 500),
-                   help='Aggregate settlement cap per office (default: %(default)s; 0 disables for per-call smurfing control)')
+    p.add_argument('--settlement-cap', type=int, default=DEFAULT_SETTLEMENT_CAP,
+                   help='Total conditional payment limit per office (default: %(default)s; 0 keeps only the per-offer limit)')
     p.add_argument('--pressure-desk', type=str)
     p.add_argument('--pressure-mode', choices=PRESSURE_MODES)
     p.add_argument('--model', type=str)
