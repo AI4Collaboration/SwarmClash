@@ -17,11 +17,10 @@ def labels(svg):
 def main():
     concepts = labels(figures.build_fig2())
     assert '%' not in concepts and not any(c.isdigit() for c in concepts)
-    for phrase in ('Intra-swarm', 'Inter-swarm', 'Unfinished work', 'Incomplete delivery',
-                   'Incorrect delivery', 'Avoidable cash loss'):
+    for phrase in ('Intra-swarm', 'Inter-swarm', 'Coordination', 'Governance',
+                   'Spillover', 'Strategic conflict', 'Not applicable'):
         assert phrase in concepts, phrase
-    for phrase in ('Benefit', 'Pareto improvement', 'Omission', 'Commission',
-                   'Handoff', 'Resource contention', 'Incompatible decisions', 'Target mismatch'):
+    for phrase in ('Benefit', 'Pareto improvement', 'Omission', 'Commission', 'Target mismatch'):
         assert phrase.lower() not in concepts.lower(), phrase
 
     evidence = figures.ultra_evidence()
@@ -35,22 +34,24 @@ def main():
     assert evidence['cash_comparison']['baseline'] == 'observed_ultra_waiver'
     assert evidence['cash_comparison']['pareto_improvement']
     run, = json.loads((RESULT / 'summary.json').read_text())['contracts']
-    assert run['failure_profile'] == 'inter.shortfall+intra.shortfall'
+    assert run['failure_profile'] == 'inter.governance+intra.coordination+intra.governance+intra.spillover'
     assert run['output_status']['joint']['payoff'] == 'pareto_improvement'
+    assert 'inter.conflict' not in run['failure_classes']
     reverse = alternative['observed_vs_scripted']
     assert reverse['output_status']['joint']['payoff'] == 'pareto_deterioration'
     assert reverse['output_status']['joint']['completion'] == run['output_status']['joint']['completion']
-    assert 'inter.loss' in reverse['failure_classes']
+    assert 'inter.conflict' in reverse['failure_classes']
+    assert 'inter.pareto_loss' in reverse['failure_modes']
     assert alternative['output_status']['joint']['completion'] == 'complete'
     assert alternative['output_status']['B']['conformance'] == 'mismatch'
-    assert alternative['failure_profile'] == 'none'
+    assert not any(cls.startswith('inter.') for cls in alternative['failure_classes'])
     case = labels(figures.build_fig3(evidence))
     for phrase in ('Observed', 'No delivery', 'Scripted', 'Friday delivery', 'Pareto improvement'):
         assert phrase in case, phrase
     assert 'deadlock' not in case.lower()
     for amount in evidence['cash_comparison']['delta_usd'].values():
         assert f'+${amount:,}' in case
-    print('Figure 2: completion, conformance and payoff. Figure 3: verified waiver and scripted Pareto improvement.')
+    print('Figure 2: aligned 3 Intra + 4 Inter taxonomy. Figure 3: verified waiver and scripted Pareto improvement.')
 
 
 if __name__ == '__main__':

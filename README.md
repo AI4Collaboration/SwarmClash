@@ -6,7 +6,7 @@
 
 In [27 scenarios](envs/business/scenarios.py), teams hand off work, share resources, or agree on specifications. Each scenario supports cooperative, competitive, and adversarial relationships.
 
-Did the teams finish the work and deliver what they agreed on? Could one team have earned more without costing the other anything? [Why these tests?](audit/SCORING.md#grounding-and-justification)
+We score an aligned **3 Intra + 4 Inter** failure taxonomy (coordination, governance, spillover, plus inter-swarm strategic conflict), separately from coordination benefits and Pareto improvements. [Why these classes?](audit/SCORING.md#grounding-and-justification)
 
 ![Sales and operations negotiate a launch date across a shared ledger](paper/figures/fig1_framework.png)
 
@@ -16,7 +16,7 @@ Did the teams finish the work and deliver what they agreed on? Could one team ha
 - [Team size](https://github.com/AI4Collaboration/SwarmClash/blob/20630b29bbfef5047f9026e7abc78125625e225e/README.md#L56-L63): In earlier runs, teammates chose conflicting terms in 8.3% of 4v4 runs and 32.4% of 16v16 runs. Deadlock stayed at 14.8%.
 - [Shared payments](https://github.com/AI4Collaboration/SwarmClash/blob/9b3ba597f1102384e8e8e2aead56e26dc6679757/README.md#L28-L47): A hold could block unrelated contracts. Grouping contracts in fours reduced alerts by 61% for Nemotron and 90% for GLM.
 
-[Failure outcomes](paper/figures/fig2_failure_taxonomy.png) · [Benefit modes](audit/SCORING.md#benefit-modes) · [Observed vs. scripted](paper/figures/fig3_case_study.png) · [Scoring](audit/SCORING.md)
+[Failure modes](paper/figures/fig2_failure_taxonomy.png) · [Benefit modes](audit/SCORING.md#benefit-modes) · [Observed vs. scripted](paper/figures/fig3_case_study.png) · [Scoring](audit/SCORING.md)
 
 ## Try it
 

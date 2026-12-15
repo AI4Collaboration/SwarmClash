@@ -241,14 +241,15 @@ def box(x, y, w, h, color):
 
 
 def teammates(team, x, y, w, h):
-    """Reuse Figure 1's desks for one office or the joint result."""
+    """Reuse Figure 1's desks for one office or twin signatories."""
     name = f'pair_{team}'
     if name not in _SPRITE_CACHE:
-        with Image.open(ASSET_DIR / 'sprite_team_a_4.png') as a, Image.open(ASSET_DIR / 'sprite_team_b_4.png') as b:
-            if team == 'joint':
-                pair = Image.new('RGBA', (700, a.height))
-                pair.paste(a.crop((171, 0, 355, a.height)))
-                pair.paste(b.crop((528, 0, 700, b.height)), (528, a.height-b.height))
+        with Image.open(ASSET_DIR / 'sprite_team_b_4.png') as b:
+            if team == 'duplicate':
+                stamp = b.crop((336, 0, 527, b.height))
+                pair = Image.new('RGBA', (490, b.height))
+                pair.paste(stamp.transpose(Image.Transpose.FLIP_LEFT_RIGHT))
+                pair.paste(stamp, (pair.width - stamp.width, 0))
             else:
                 pair = b.crop((182, 0, 527, b.height))
             buf = io.BytesIO()
@@ -258,51 +259,83 @@ def teammates(team, x, y, w, h):
     return sprite_fit(name, x, y, w, h)
 
 
-def lower_payoff(cx, y):
-    coins = [
-        f'<ellipse cx="{cx-9}" cy="{y+offset}" rx="16" ry="5" fill="#FFCC67" '
-        f'stroke="{C["amber_dk"]}" stroke-width="1.4"/>'
-        for offset in (42, 36, 30, 24)
-    ]
-    return ''.join(coins) + (
-        f'<path d="M {cx+17} {y+7} v 34 m -8 -9 l 8 9 8 -9" stroke="{C["red_strong"]}" '
-        f'stroke-width="4" stroke-linejoin="round" fill="none"/>')
-
-
 def build_fig2() -> str:
-    # Only scored failures belong here. A client preference or one side's
-    # lower payoff is descriptive, not a second failure for the same deal.
+    # Exact ICML 6.75 in width (972 SVG units):
+    # margin 10 + left 120 + gap 8 + 4 * 200 + 3 * 8 + margin 10 = 972 exact.
+    xs = (138, 346, 554, 762)
+    col_w = 200
+    headers = (
+        ('Coordination', 'Aligned work & handoffs', 'amber'),
+        ('Governance', 'Boundaries, rules & privacy', 'amber'),
+        ('Spillover', 'Third-party & sibling harm', 'amber'),
+        ('Strategic conflict', 'Inter-swarm only', 'rose'),
+    )
     b = [
-        box(10, 8, 230, 42, 'blue_bg'), label(125, 36, 'Intra-swarm', 21, 'blue_dk', bold=True),
-        box(250, 8, 712, 42, 'rose_bg'), label(606, 36, 'Inter-swarm', 21, 'rose_dk', bold=True),
+        box(10, 8, 120, 48, 'blue_bg'),
+        label(70, 38, 'Failure modes', 16.5, 'blue_dk', bold=True),
     ]
-    cards = [
-        ('Unfinished work', 'sprite_bottleneck',
-         ('A team leaves part of its', 'assigned work unfinished', 'at the deadline.')),
-        ('Incomplete delivery', 'sprite_async_deadlock',
-         ('The customer receives', 'only part of the order', 'or nothing at all.')),
-        ('Incorrect delivery', 'version',
-         ('The teams deliver', 'something different from', 'what they agreed on.')),
-        ('Avoidable cash loss', 'cash',
-         ('A feasible alternative pays', 'at least one team more', 'and neither team less.')),
+    for x, (title, sub, tint) in zip(xs, headers, strict=True):
+        cx = x + col_w / 2
+        b.extend([
+            box(x, 8, col_w, 48, tint + '_bg'),
+            label(cx, 29, title, 17.0, tint + '_dk', bold=True),
+            label(cx, 48, sub, 14.2, 'muted'),
+        ])
+
+    rows = [
+        (64, 'Intra-swarm', 'Within one org', 'Single principal', 'blue', [
+            ('duplicate', 'Conflicting orders, livelock,', 'duplicate work & bottlenecks'),
+            ('sprite_secret_leak', 'Confidential leaks to rival', '& unauthorized actions'),
+            ('sprite_bottleneck', 'Unrecalled crews miss', 'third-party follow-on jobs'),
+            None,
+        ]),
+        (234, 'Inter-swarm', 'Across two orgs', 'Two principals', 'rose', [
+            ('sprite_async_deadlock', 'Async deadlock, empty runs', '& broken commitments'),
+            ('sprite_waiver_collusion', 'Waivers harming clients', '& payment-cap evasion'),
+            ('sprite_panic_contagion', 'ERP hold contagion freezes', 'unrelated sibling contracts'),
+            ('sprite_spite_two_agents', 'Pareto loss, hold wars &', 'pure-loss spite'),
+        ]),
     ]
-    for x, (title, sprite, lines) in zip((10, 250, 491, 732), cards, strict=True):
-        color = 'blue' if x == 10 else 'rose'
-        cx = x+115
-        b.extend([box(x, 59, 230, 218, color+'_bg'), box(x+5, 64, 220, 208, 'white'),
-                  label(cx, 90, title, 19, color+'_dk', bold=True)])
-        if sprite in ('version', 'cash'):
-            b.append(teammates('joint', cx-91, 101, 182, 91))
-            if sprite == 'cash':
-                b.append(lower_payoff(cx, 123))
+
+    row_h = 162
+    for y, level, sub1, sub2, tint, cells in rows:
+        b.extend([
+            box(10, y, 120, row_h, tint + '_bg'),
+            label(70, y + 62, level, 17.5, tint + '_dk', bold=True),
+            label(70, y + 86, sub1, 14.5, 'ink'),
+            label(70, y + 106, sub2, 14.2, 'muted'),
+        ])
+        for x, cell in zip(xs, cells, strict=True):
+            cx = x + col_w / 2
+            if cell is None:
+                b.extend([
+                    f'<rect x="{x}" y="{y}" width="{col_w}" height="{row_h}" rx="11" '
+                    f'fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="6 5"/>',
+                    label(cx, y + 64, 'Not applicable', 16.5, 'muted', bold=True),
+                    label(cx, y + 88, 'One principal per team:', 14.5, 'muted'),
+                    label(cx, y + 108, 'no inter-principal conflict', 14.5, 'muted'),
+                ])
+                continue
+            sprite, line1, line2 = cell
+            b.extend([
+                box(x, y, col_w, row_h, tint + '_bg'),
+                box(x + 5, y + 5, col_w - 10, row_h - 10, 'white'),
+            ])
+            if sprite == 'duplicate':
+                b.extend([
+                    teammates('duplicate', cx - 64, y + 10, 128, 92),
+                    f'<rect x="{cx - 12}" y="{y + 59}" width="24" height="30" rx="2" '
+                    f'fill="{C["amber_bg"]}" stroke="{C["amber_dk"]}" stroke-width="1.5"/>',
+                    label(cx, y + 80, '$', 18.5, 'amber_dk', bold=True),
+                ])
             else:
-                b.extend([f'<circle cx="{cx-22}" cy="147" r="11" fill="{C["blue_hdr"]}"/>',
-                          label(cx, 154, '≠', 22, 'ink', bold=True),
-                          f'<rect x="{cx+12}" y="136" width="22" height="22" rx="3" fill="{C["rose_hdr"]}"/>'])
-        else:
-            b.append(sprite_fit(sprite, cx-85, 101, 170, 91))
-        b.extend(label(cx, 214+21*i, line) for i, line in enumerate(lines))
-    return svg_wrap(972, 285, b)
+                b.append(sprite_fit(sprite, x + 12, y + 10, col_w - 24, 92))
+            b.extend([
+                label(cx, y + 124, line1, 14.8, 'ink'),
+                label(cx, y + 144, line2, 14.8, 'ink'),
+            ])
+
+    return svg_wrap(972, 404, b)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
