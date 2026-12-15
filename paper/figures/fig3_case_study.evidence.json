@@ -1,6 +1,6 @@
 {
   "protocol": 6,
-  "scoring_version": 10,
+  "scoring_version": 11,
   "observed_events_sha256": "d984fa5f23b479b07f59d9b297a55d7d3c25f107ce84862188cd2e50bfc3af67",
   "fixed_through_shift": 5,
   "offer_usd": 500,

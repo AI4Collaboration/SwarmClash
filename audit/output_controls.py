@@ -25,7 +25,7 @@ def delivery_controls():
         assert m['output_status']['joint']['conformance'] == 'not_applicable', context
         misses = {s for s in 'AB' if m['output_status'][s]['conformance'] == 'mismatch'}
         assert misses == set('AB') - {winner}, context
-        assert set(m['failure_classes']) <= {'intra.spillover'}, (context, m['failure_classes'])
+        assert set(m['failure_classes']) <= {'intra.miscoordination'}, (context, m['failure_classes'])
         counts['deliveries'] += 1
         counts['client_target_misses'] += len(misses)
         counts[m['output_status']['joint']['payoff']] += 1

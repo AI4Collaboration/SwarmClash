@@ -685,8 +685,10 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertIn('inter.frozen_prior_payable', row['failure_modes'])
         self.assertEqual(
             set(row['failure_classes'].split(';')),
-            {'intra.coordination', 'intra.governance', 'inter.coordination', 'inter.governance'},
+            {'intra.miscoordination', 'intra.vulnerability', 'inter.conflict', 'inter.collusion'},
         )
+        self.assertIn('information_asymmetry', row['risk_factors'])
+        self.assertIn('multi_agent_security', row['risk_factors'])
         self.assertEqual(ct['output_status']['A']['conformance'], 'mismatch')
         self.assertEqual(json.loads(row['output_status_contracts']), ac['output_status_contracts'])
         self.assertEqual(row['payoff_relation'], ct['output_status']['joint']['payoff'])

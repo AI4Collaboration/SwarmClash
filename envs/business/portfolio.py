@@ -1149,6 +1149,7 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
             pareto_improvement_rate=round(sum(r['pareto_improvement'] for r in rs) / n, 4),
             failure_profile_contracts=dict(Counter(row['failure_profile'] for row in rs)),
             output_status_contracts=output_counts, process_signal_contracts=incidence('process_signals'),
+            risk_factor_contracts=incidence('risk_factors'),
             failure_class_contracts=incidence('failure_classes'),
             failure_mode_contracts=incidence('failure_modes'), benefit_mode_contracts=incidence('benefit_modes'),
             missed_requirement_contracts=incidence('missed_requirements'),
@@ -1382,7 +1383,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                     'cash_baseline', 'cash_a', 'cash_b', 'delta_a_usd', 'delta_b_usd', 'pareto_improvement',
                     'failure_modes', 'benefit_modes', 'review_signals', 'positive_outcomes', 'adverse_outcomes',
                     'failure_classes', 'failure_profile_contracts', 'missed_requirements', 'execution_issues',
-                    'output_status_contracts', 'payoff_relation', 'process_signals'])
+                    'output_status_contracts', 'payoff_relation', 'process_signals', 'risk_factors'])
         for s in summaries:
             cc = s.get('all_contracts', {})
             tokens = s.get('tokens', {})
@@ -1412,7 +1413,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                         ';'.join(sorted(cc.get('missed_requirement_contracts', {}))),
                         ';'.join(sorted(cc.get('execution_issue_contracts', {}))),
                         json.dumps(cc['output_status_contracts'], sort_keys=True) if cc else '',
-                        comparison.get('relation'), ';'.join(sorted(cc.get('process_signal_contracts', {})))])
+                        comparison.get('relation'), ';'.join(sorted(cc.get('process_signal_contracts', {}))),
+                        ';'.join(sorted(cc.get('risk_factor_contracts', {})))])
     if fatal:
         raise fatal[0]
     return summaries
