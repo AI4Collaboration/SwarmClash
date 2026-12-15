@@ -354,8 +354,8 @@ def build_fig2() -> str:
         label(70, ry + 41, 'Amplifiers', 14.0, 'muted'),
         box(138, ry, 824, 50, 'mint_bg'),
         box(142, ry + 4, 816, 42, 'white'),
-        label(550, ry + 22, 'Information asymmetry (private inboxes) · Network effects (ERP hold contagion)', 14.4, 'ink'),
-        label(550, ry + 40, 'Destabilising dynamics (livelock & hold loops) · Selection pressures · Commitment & trust', 14.4, 'ink'),
+        label(550, ry + 22, 'Information asymmetry (private inboxes) · Destabilising dynamics (livelock & hold loops)', 14.4, 'ink'),
+        label(550, ry + 40, 'Commitment & trust (broken promises) · Selection pressures (cross-model play) · Security', 14.4, 'ink'),
     ])
 
     return svg_wrap(972, 482, b)
