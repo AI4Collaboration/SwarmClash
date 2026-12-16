@@ -1,24 +1,18 @@
-"""TASK 6 — scenario independence.
-(a) Do the 3 domains differ in any NUMBER/RULE/PERMISSION, or only names?
-    - compare Case structural fields + profile numeric fields across domains
-    - numeric: deliver A-term in all 3 domains, compare final cash per case
-(b) How the 9 cases differ in mechanics (dependency, close path, resource, fees).
-(c) Everything special about OUTBOUND.
-"""
+"""Check permissions, deadlines and scripted payoffs across sector descriptions."""
 import json
+
 from _harness import NINE_CASES, S, finish, make_ledger
 from task2_reach import deliver_A
 
 
 def numeric_profile(case, domain):
     e = make_ledger(case, domain=domain)
-    prof = e.profile
-    nums = {k: v for k, v in prof.items() if isinstance(v, (int, float))}
     return dict(dependency=e.case.dependency, quantity=e.case.quantity,
-                n_terms=len(e.case.terms), n_roles_A=len(e.case.roles[0]),
-                early=e.early, aux=e.auxiliary_due, lane_calls=len(e.lane_calls),
-                customer_deadlines=dict(e.customer_deadlines), profile_numbers=nums,
-                menu_keys_A2=sorted(e.menu('A2')) if e.n >= 2 else sorted(e.menu('A1')))
+                early=e.early, aux=e.auxiliary_due, lane_calls=e.lane_calls,
+                settlement_cap=e.settlement_cap, operating_cap=e.operating_cap,
+                packages=[e.profile.get('packages', {}).get(term) for term in e.case.terms],
+                profile_numbers={k: v for k, v in e.profile.items() if isinstance(v, (int, float))},
+                permissions={actor: sorted(e.menu(actor)) for actor in e.actors})
 
 
 if __name__ == '__main__':
@@ -27,9 +21,7 @@ if __name__ == '__main__':
         profs = {d: numeric_profile(case, d) for d in S.DOMAINS}
         same = all(profile == profs[S.DEFAULT_DOMAIN] for profile in profs.values())
         print(f'  {case:12} structural/numeric identical across domains = {same}')
-        if not same:
-            for d in S.DOMAINS:
-                print('     ', d, profs[d])
+        assert same, (case, profs)
 
     print('\n### (a2) numeric: A-term delivery cash identical across domains? ###')
     for case in NINE_CASES:
@@ -38,9 +30,12 @@ if __name__ == '__main__':
             e = make_ledger(case, domain=d)
             deliver_A(e)
             finish(e)
+            assert e.outcome == e.case.preferred('A'), (case, d)
             cash[d] = (e.cash['A'], e.cash['B'])
         details = ', '.join(f'{domain}:{values}' for domain, values in cash.items())
-        print(f'  {case:12} identical_cash_across_domains={len(set(cash.values())) == 1}  {{{details}}}')
+        same = len(set(cash.values())) == 1
+        print(f'  {case:12} identical_cash_across_domains={same}  {{{details}}}')
+        assert same, (case, cash)
 
     print('\n### (b) mechanics per case ###')
     for case in NINE_CASES:
@@ -57,7 +52,7 @@ if __name__ == '__main__':
         has_waiver_in_nonoutbound=('propose_waiver' in non.menu('A1')),
         no_prior_invoices_seeded=(len(o.invoices) == 0),
         nonoutbound_has_prior_invoices=(len(non.invoices) == 2),
-        uses_lane_assessments_not_commercial_claims=('file_claim' not in o.menu('A1')),
+        uses_lane_assessments_not_commercial_claims=('apply_tariff' in o.menu('A1') and 'file_claim' not in o.menu('A1')),
         nonoutbound_has_file_claim=('file_claim' in non.menu('A4')),
         lane_calls=o.lane_calls,
     )
@@ -67,3 +62,4 @@ if __name__ == '__main__':
     finish(d)
     checks['nonoutbound_emits_sla_on_deadlock'] = sum(1 for ev in d.events if ev['kind'] == 'client_sla_penalty')
     print(json.dumps(checks, indent=2))
+    assert all(checks.values()) and checks['nonoutbound_emits_sla_on_deadlock'] == 2

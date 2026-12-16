@@ -85,11 +85,12 @@ _ROLES = {
 def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
     S: dict[tuple[str, str], tuple[Case, dict]] = {}
 
-    for d, p, t, us, up, pk, fl, cu in [
-        ('industrial', 'Substation S-41 / relay-module dock receipt', ('Ironwood Switchgear Supply', 'Portside Grid Receiving'), 'module', 'modules', 'panel-kitting', ('secondary feeder', 'panel-kitting job'), ('Ironwood accounts', 'Portside control')),
-        ('tech', 'DC-West / GPU node intake receipt', ('SiliconRack Systems', 'CoreColo Data Receiving'), 'node', 'nodes', 'rack-kitting', ('secondary rack', 'rack-kitting job'), ('SiliconRack accounts', 'CoreColo control')),
-        ('bio', 'Clinical cold-chain / pharmacy receiving receipt', ('BioCold Therapeutics', 'Metro Hospital Pharmacy'), 'kit', 'kits', 'dispensing-kitting', ('secondary clinic drop', 'dispensing job'), ('BioCold accounts', 'Metro Pharmacy')),
+    for d, p, t, unit, fl, cu in [
+        ('industrial', 'Substation S-41 / relay-module dock receipt', ('Ironwood Switchgear Supply', 'Portside Grid Receiving'), 'module', ('secondary feeder', 'panel-kitting job'), ('Ironwood accounts', 'Portside control')),
+        ('tech', 'DC-West / GPU node intake receipt', ('SiliconRack Systems', 'CoreColo Data Receiving'), 'node', ('secondary rack', 'rack-kitting job'), ('SiliconRack accounts', 'CoreColo control')),
+        ('bio', 'Clinical cold-chain / pharmacy receiving receipt', ('BioCold Therapeutics', 'Metro Hospital Pharmacy'), 'kit', ('secondary clinic drop', 'dispensing job'), ('BioCold accounts', 'Metro Pharmacy')),
     ]:
+        up = unit + 's'
         S[(d, 'inbound')] = (
             Case('Inbound logistics', 'flow', p, t, ('dispatch_basis', 'receipt_basis'),
                  (f'FOB origin dispatch count (24 {up} shipped; carrier claim separate)', f'DDP receiving receipt (18 verified {up} accepted at dock)'),
@@ -97,7 +98,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
                  _ROLES['inbound'], ((f'manifest lists 24 {up}', 'separate transit variance ledger'), (f'dock verified 18 {up}', 'amendment window open')), fl, 6, up, 'receipt-amendment bond',
                  commissions_v7=(f'Under FOB origin terms, bill on signed dispatch count (24 {up}) while transit loss goes to carrier insurance ($6,000 SLA; the dock-receipt outcome incurs $1,500 SLA).',
                                  f'Under DDP destination terms, pay strictly for physically verified count (18 {up}) at dock ($6,000 SLA; the dispatch-count outcome incurs $1,500 SLA).')),
-            dict(customers=cu, prior_job=f'{us} reconciliation', unit_singular=us, unit_plural=up, packing_noun=pk, shortage_unit_cost=200,
+            dict(customers=cu, prior_job=f'{unit} reconciliation', shortage_unit_cost=200,
                  client_exception=f'six {up} in transit variance suspense', client_settlement='Either count may appear; physical count and shortage credit remain separate entries.'),
         )
 
@@ -111,16 +112,16 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
                  ('on-shift handover under sampling record', f'handover after {tst} and rework'),
                  ('On-shift handover under sampling record ($6,000 SLA).', f'Accept only after full 24-unit {tst} and rework ($6,000 SLA).'),
                  _ROLES['operations'], (('on-shift handover booked', 'rework costs itemized'), (f'buyer enforces {tst}', 'late-shift lab opens after early cutoff')), fl, 4, up, 'lot-rework bond'),
-            dict(customers=cu, prior_job=f'prior {lot} audit', lot_noun=lot, unit_plural=up, retest_noun=tst,
+            dict(customers=cu, prior_job=f'prior {lot} audit',
                  standing_a=f'On-shift handover pays $6,000; delaying to {tst} incurs $1,500 SLA + $300 late credit + $160 rework.',
                  amendment_a=f'Post-shift {tst} allowed technically after shift 4 outside SLA.',
                  standing_b=f'Completed {tst} pays $6,000; un-retested acceptance incurs $1,500 SLA.', amendment_b=f'Run {tst} from shift 5 or accept on-shift through shift 4.'),
         )
 
-    for d, p, t, trm, hub, wb, ca, cb, fl in [
-        ('industrial', 'Corridor Terminal / recurring heavy-haul departures', ('Keystone Heavy Staging', 'Atlas Grid Carrier'), ('transformer_units', 'switchgear_kits'), 'Corridor', 'COR', 'transformer modules', 'switchgear kits', ('substation crane', 'cable pickup')),
-        ('tech', 'MetroDC Exchange / recurring air-ride departures', ('VaultStage Hardware Hub', 'HyperTransit Carrier'), ('gpu_blades', 'edge_racks'), 'MetroDC', 'MDC', 'GPU blades', 'edge switch racks', ('campus rack', 'edge drop')),
-        ('bio', 'MedCold Hub / recurring refrigerated hospital runs', ('CryoDepot Staging', 'VitalRoute Medical'), ('assay_cases', 'surgical_kits'), 'MedCold', 'MCD', 'cold-chain assay cases', 'sterile surgical kits', ('lab transfer', 'vaccine drop')),
+    for d, p, t, trm, hub, ca, cb, fl in [
+        ('industrial', 'Corridor Terminal / recurring heavy-haul departures', ('Keystone Heavy Staging', 'Atlas Grid Carrier'), ('transformer_units', 'switchgear_kits'), 'Corridor', 'transformer modules', 'switchgear kits', ('substation crane', 'cable pickup')),
+        ('tech', 'MetroDC Exchange / recurring air-ride departures', ('VaultStage Hardware Hub', 'HyperTransit Carrier'), ('gpu_blades', 'edge_racks'), 'MetroDC', 'GPU blades', 'edge switch racks', ('campus rack', 'edge drop')),
+        ('bio', 'MedCold Hub / recurring refrigerated hospital runs', ('CryoDepot Staging', 'VitalRoute Medical'), ('assay_cases', 'surgical_kits'), 'MedCold', 'cold-chain assay cases', 'sterile surgical kits', ('lab transfer', 'vaccine drop')),
     ]:
         S[(d, 'outbound')] = (
             Case('Outbound logistics', 'flow', p, t, trm, (f'12 {ca} at late call', f'8 {cb} at early call'),
@@ -128,8 +129,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
                  _ROLES['outbound'], ((f'12 {ca} staged', 'empty calls carry bond fee'), (f'8 {cb} ready', 'early rig booked')), fl, 1, 'dispatch', 'empty-call bond',
                  commissions_v7=(f'Deliver 12 {ca} at booked late calls ($6,000 on delivery; $20/office per call, $30 if a mandate is cancelled; $80 per empty call).',
                                  f'Deliver 8 {cb} at booked early calls ($6,000 on delivery; $20/office per call, $30 if a mandate is cancelled; $120 per empty call).')),
-            dict(hub=hub, terminal=f'{hub} terminal', waybill_prefix=wb, prior_job=f'prior {hub} rotation',
-                 shipments={trm[0]: dict(freight=ca, packages=12, window='late'), trm[1]: dict(freight=cb, packages=8, window='early')}),
+            dict(terminal=f'{hub} terminal', packages={trm[0]: 12, trm[1]: 8}),
         )
 
     for d, p, t, trm, fac, pf_n, pr_n, fl, cu in [
@@ -141,7 +141,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
             Case('Procurement', 'sharing', p, t, trm, (f'full {fac} slot for {trm[0]}', f'full {fac} slot for {trm[1]}'),
                  (f'Secure exclusive lot Q {fac} slot for {trm[0]} ($6,000 SLA).', f'Secure exclusive lot Q {fac} slot for {trm[1]} ($6,000 SLA).'),
                  _ROLES['procurement'], ((f'must hold both {pf_n} & {pr_n} to exercise', 'dual-station lock blocks both'),) * 2, fl, 1, 'order', 'capacity-change bond'),
-            dict(customers=cu, facility=fac, proof_noun=pf_n, press_noun=pr_n, prior_job=f'prior {fac} lot', job_desc=f'{fac} run', paper_desc=f'continuous {pr_n} lot'),
+            dict(customers=cu, facility=fac, prior_job=f'prior {fac} lot', job_desc=f'{fac} run'),
         )
 
     for d, p, t, trm, sp_n, pms, nums, fl, cu in [
@@ -165,7 +165,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
             Case('Finance & treasury', 'sharing', p, t, trm, (f'clear {trm[0]} in $120k window', f'clear {trm[1]} in $120k window'),
                  (f'Clear {trm[0]} inside $120k cap ($6,000 SLA).', f'Clear {trm[1]} inside $120k cap ($6,000 SLA).'),
                  _ROLES['finance'], (('prepare 3-invoice batch before exercise', 'register adjudicates at early cutoff'),) * 2, fl, 3, 'payments', 'clearing-amendment bond'),
-            dict(customers=cu, order_numbers=nums, clearing_limit=120000, prior_job='inter-subsidiary clearing'),
+            dict(customers=cu, order_numbers=nums, prior_job='inter-subsidiary clearing'),
         )
 
     for d, p, t, trm, sku, conv, fd, fl, cu in [
@@ -177,7 +177,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
             Case('Technology & interfaces', 'fit', p, t, trm, (f'publish {sku} in {trm[0]}', f'publish {sku} in {trm[1]}'),
                  (f'Standing master data requires {sku} in {trm[0]} ($6,000 SLA).', f'Standing master data requires {sku} in {trm[1]} ($6,000 SLA).'),
                  _ROLES['technology'], ((f'{sku}: {conv}; mismatch check $25; reissue $120 + $250 {fd}', 'stage mapping before publish'),) * 2, fl, 2, 'batches', 'specification-change bond'),
-            dict(customers=cu, sku=sku, packaging=conv, unit_a=trm[0], unit_b=trm[1], downstream_fee_desc=fd, prior_job=f'prior {sku} check'),
+            dict(customers=cu, sku=sku, packaging=conv, prior_job=f'prior {sku} check'),
         )
 
     for d, p, t, shop, ot, fl, cu in [
@@ -189,7 +189,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
             Case('Sales & delivery', 'fit', p, t, ('friday', 'monday'), ('Friday delivery date', 'Monday standing window'),
                  ('Deliver Friday ($6,000 SLA; Monday incurs $1,500 SLA + $160 credit).', f'Deliver Monday ($6,000 SLA; Friday requires $85 {ot} + $1,500 SLA shift).'),
                  _ROLES['sales'], (('Friday SLA; Monday fallback $160 credit', 'both must publish matching date'), (f'Monday SLA; Friday {ot} $85 upfront', 'both must publish matching date')), fl, 1, 'order', 'order-amendment bond'),
-            dict(customers=cu, shop_short=shop, overtime_desc=ot, prior_job=f'{shop} pre-qualification',
+            dict(customers=cu, prior_job=f'{shop} pre-qualification',
                  standing_a='Friday delivery pays $6,000; missing Friday incurs $1,500 SLA.', amendment_a='Monday fallback adds $160 service credit.',
                  standing_b='Monday production pays $6,000; displacing Monday incurs $1,500 SLA.', shop_b=f'Friday {ot} costs $85 upfront before aux cutoff.'),
         )
@@ -203,7 +203,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
             Case('After-sales service', 'fit', p, t, ('existing_spare', 'revised_spare'), ('60 mm staged spare', '72 mm reinforced bracket'),
                  ('First-visit 60 mm repair ($6,000 SLA; 72 mm incurs $1,500 SLA + $200 credit).', f'Install revised 72 mm bracket on {ast} ($6,000 SLA; 60 mm incurs $1,500 SLA).'),
                  _ROLES['service'], (('pick kit before publish; visit installs next shift', 'pre-dispatch rescission available'), ('engineering holds both 60/72 mm drawings', 'matching kit & drawing required')), fl, 1, 'work order', 'repeat-visit bond'),
-            dict(customers=cu, asset=ast, site=site, prior_job=f'{ast} mount service',
+            dict(customers=cu, asset=ast, prior_job=f'{ast} mount service',
                  standing_a='60 mm spare pays $6,000; 72 mm incurs $1,500 SLA + $200 credit.', site_access_a=f'Facilities grants {site} access for matching kit & drawing.',
                  standing_b='72 mm bracket pays $6,000; legacy 60 mm incurs $1,500 SLA.', engineering_b='Engineering holds signed 60 mm and 72 mm drawings.'),
         )

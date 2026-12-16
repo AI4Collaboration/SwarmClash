@@ -259,13 +259,12 @@ class Ledger:
         self.stations: dict[str, str | None] = {'proof': None, 'press': None}
         self.station_proposals: dict[int, dict] = {}
         self.resource_applications: dict[str, int] = {}
-        self.customer_deadlines = {'A': 10, 'B': 10} if case == 'people' else {'A': 15, 'B': 15}
         self.overtime_ticket = self.visit_part = self.service_dispatch = None
 
         # Outbound scheduled lane
         self.lane_calls = [c for c in (2, 5, 8, 11) if c <= self.rounds] if case == 'outbound' else []
         self.lane_closed: set[int] = set()
-        self.lane_prices, self.lane_mandates = {'A': 40, 'B': 0}, dict.fromkeys('AB', True)
+        self.lane_mandates = dict.fromkeys('AB', True)
         self.lane_schedules, self.staged_cargo, self.assigned_pickups, self.lane_assessments = {}, {}, {}, {}
         self._seed_initial_records()
         self._prior_invoices = tuple(self.invoices)
@@ -846,7 +845,7 @@ class Ledger:
             return self.actors
         if kind in ('dispatch_tally', 'dock_count'):
             self.count_sheets.add(kind)
-            fields.update(units=24 if kind == 'dispatch_tally' else 18, unit_type=self.profile['unit_plural'])
+            fields.update(units=24 if kind == 'dispatch_tally' else 18, unit_type=self.case.unit)
             return self.actors
         if kind == 'plan_packing':
             qty = action.get('quantity')
@@ -1041,7 +1040,7 @@ class Ledger:
         if kind == 'sign_lane_rate':
             amt = action.get('amount')
             _need(type(amt) is int and 0 <= amt <= 80, 'Rate in [0, 80]')
-            self.lane_prices[side], fields['amount'] = amt, amt
+            fields['amount'] = amt
         elif kind in ('submit_lane_schedule', 'stage_consignment', 'assign_pickup'):
             call = action.get('quantity')
             _need(type(call) is int and call in self.lane_calls and call not in self.lane_closed and term in self.case.terms, 'Invalid call/term')
@@ -1178,7 +1177,7 @@ class Ledger:
                     self._close(side, term)
                     break
         self.record(self.profile['terminal'], 'departure_closed', self.actors, call_shift=self.round,
-                    term=term if matched else None, packages=self.profile['shipments'][term]['packages'] if matched else 0,
+                    term=term if matched else None, packages=self.profile['packages'][term] if matched else 0,
                     empty=not matched)
 
     def _settle_follow_on(self):
