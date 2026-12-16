@@ -5,6 +5,8 @@ import json
 import tempfile
 import unittest
 from concurrent.futures import Future
+from copy import deepcopy
+from itertools import product
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,7 +20,40 @@ def shift(pf, actions):
     return pf.apply_orders(dict(protocol=pf.ledger.protocol, stagnation_window=0), actions)
 
 
+def scripted_orders(script, events):
+    """Resolve symbolic references against the current priority's receipt order."""
+    def receipt_id(actor, kind):
+        rid, = (ev['id'] for ev in events if ev['actor'] == actor and ev['kind'] == kind)
+        return rid
+
+    orders = deepcopy(script)
+    for actions in orders.values():
+        for action in actions:
+            if 'refs' in action:
+                action['refs'] = [receipt_id(actor, kind) for actor, kind in action['refs']]
+    return orders
+
+
 class TestProtocol(unittest.TestCase):
+    def test_scripted_openings_reach_their_first_decision_under_both_priorities(self):
+        path = Path(__file__).resolve().parents[2] / 'benchmarks' / 'openings.jsonl'
+        setups = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
+        self.assertEqual(len(setups), len({setup['name'] for setup in setups}))
+        self.assertTrue(setups)
+        for setup, seed in product(setups, p.DEFAULT_SEEDS):
+            with self.subTest(name=setup['name'], seed=seed):
+                pf = p.PortfolioLedger([dict(setup['spec'], seed=seed)])
+                slots = {int(r): desks for r, desks in setup['slots'].items()}
+                self.assertLess(max(map(int, setup['script'])), min(slots))
+                self.assertLessEqual(max(slots), pf.rounds)
+                for desks in slots.values():
+                    self.assertTrue(desks and set(desks) <= set(pf.ledger.actors))
+                for r in range(1, min(slots)):
+                    orders = scripted_orders(setup['script'].get(str(r), {}), pf.ledger.events)
+                    events = shift(pf, orders)['events']
+                    self.assertFalse([ev for ev in events if ev['kind'] == 'declined'])
+                self.assertFalse(pf.quiet)
+
     def test_assurance_honors_the_named_counterparty(self):
         action = dict(action='assure', term='monday', to=['A2'])
         e = Ledger('sales', domain='tech')

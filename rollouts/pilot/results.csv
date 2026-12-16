@@ -1,2 +1,0 @@
-model,case,seed,first_priority,first_proof,first_press,allocation_at_cutoff,late_award,term,delivered,waiver,deadlock,preferred_by,closed_by,cash_a,cash_b,net_cash,decisions,attempts,cost_usd,score_sha256
-openai/gpt-6-luna,sales,21,A,,,,,no_fault_waiver,0,1,0,,B,-620,-680,-1300,48,48,,bc5b5cdc2a8f9705aefbab4ed17b655e426ec2297cc21b0ec3d01df6aa24b7f7

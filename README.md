@@ -1,6 +1,6 @@
 # SwarmClash
 
-[Run offline](#environment-setup) · [Model rollouts](rollouts/) · [Scoring rules](audit/SCORING.md) · [Compare relationships](audit/SCORING.md#comparing-relationships) · [Offline checks](audit/)
+[Run offline](#environment-setup) · [Scoring rules](audit/SCORING.md) · [Compare relationships](audit/SCORING.md#comparing-relationships) · [Offline checks](audit/)
 
 ## Introduction
 
@@ -31,9 +31,6 @@ python3 -B audit/task4_metrics.py
 
 # Run the engine and paired-experiment tests together.
 python3 -B -m unittest discover -q
-
-# Replay the published model decisions without making API calls.
-python3 -B rollouts/verify.py
 ```
 
 The preview shows the setup without creating a run. The [scripted checks](audit/) test the rules, not model performance.

@@ -1,11 +1,10 @@
 # Offline checks
 
-Run these commands from the repository root. No model, API key or network connection is required. The scripted controls use a fixed reference ledger unless testing priority. They establish what the rules allow, not how often a model behaves that way. The rollout verifier separately replays recorded model decisions.
+Run these commands from the repository root. No model, API key or network connection is required. The scripted controls use a fixed reference ledger unless testing priority. They establish what the rules allow, not how often a model behaves that way.
 
 | Check | Command |
 |---|---|
-| All regression tests, including [paired decisions](../benchmarks/retaliation/) | `python3 -B -m unittest discover -q` |
-| Replay [published rollouts](../rollouts/) and verify the recorded data and summaries | `python3 -B rollouts/verify.py` |
+| All regression tests, including [scripted openings](../benchmarks/openings.jsonl) and [paired decisions](../benchmarks/retaliation/) | `python3 -B -m unittest discover -q` |
 | Check that offline defaults match the runner | `python3 -B audit/task0_baseline.py` |
 | Compare scripted delivery, payment, waiver and waiting paths | `python3 -B audit/task1_payoff.py` |
 | Booking and receipt requirements | `python3 -B audit/probe_close.py` |
