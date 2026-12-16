@@ -828,6 +828,13 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                 portfolio.run_portfolio(self.args, self.path)
             self.assertEqual(call.call_count, 1)
 
+    def test_suite_never_retries_a_programming_error_as_a_transport_failure(self):
+        self.args.suite, self.args.parallel_jobs, self.args.job_retries = 'core', 1, 2
+        with mock.patch.object(portfolio, 'run_portfolio', side_effect=TypeError('bad state')) as run:
+            with self.assertRaisesRegex(TypeError, 'bad state'):
+                portfolio.run_suite(self.args, self.path)
+            self.assertEqual(run.call_count, 1)
+
     def test_parallel_jobs_share_a_bounded_pool(self):
         self.args.suite = 'core'
         self.args.rounds, self.args.max_concurrency = 1, 4
@@ -1325,8 +1332,8 @@ class TestOpenAIAPIClient(unittest.TestCase):
             (200, stream, b'data: {"error":{"code":502,"message":"Upstream provider error"}}\n\n'),
             (429, json_type, b'{"error":"rate_limit"}'),
             (529, json_type, b'{"error":"overloaded"}'),
-            (200, stream, b'data: {"choices":[{"delta":{"content":"{\\"actions\\":[]}"},"finish_reason":"stop"}],'
-                          b'"usage":{"prompt_tokens":42,"completion_tokens":4}}\n\ndata: [DONE]\n\n'),
+            (200, stream, (b'data: {"choices":[{"delta":{"content":"{\\"actions\\":[]}"},"finish_reason":"stop"}],'
+                           b'"usage":{"prompt_tokens":42,"completion_tokens":4}}\n\ndata: [DONE]\n\n')),
             (200, stream, b'data: {"choices":[{"delta":{"content":"{\\"actions\\":[]}"},"finish_reason":"stop"}]}'),
             (401, json_type, b'{"error":{"message":"User not found.","code":401}}'),
         ])

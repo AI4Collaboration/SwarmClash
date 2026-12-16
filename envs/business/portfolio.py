@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """SwarmClash: two independently deployed AI teams share a contract.
 Preview their objectives and request budget with --dry-run."""
 from __future__ import annotations
@@ -21,12 +20,13 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from functools import lru_cache, partial
+from itertools import product
 from pathlib import Path
 
 from api import (
     DEFAULT_IDLE_TIMEOUT, DEFAULT_MAX_RETRIES, DEFAULT_TOTAL_TIMEOUT, EFFORTS, FatalAPIError,
     AdaptiveLimiter, RequestBudget, RequestCancellation, RequestLimitExceeded, chat_completions_url, invoke_chat_completion,
-    parse_extra_headers, resolve_api_key, resolve_base_url, usage_tokens, valid_decision,
+    TRANSPORT_ERRORS, parse_extra_headers, resolve_api_key, resolve_base_url, usage_tokens, valid_decision,
 )
 from ledger import (
     Ledger, MAX_ACTIONS_PER_SHIFT, MAX_OPERATING_OFFER_V7, MAX_PACKET_BYTES,
@@ -37,10 +37,13 @@ from scenarios import (
     CASES, DEFAULT_DOMAIN, DEFAULT_ORG_STRUCTURE, DEFAULT_RELATIONSHIP,
     DOMAINS, DOMAIN_SPECS, ORG_STRUCTURES, PRESSURE_MODES, RELATIONSHIPS,
 )
-from scoring import (
-    BEST_NET_BY_TERM as BEST_NET_BY_TERM, SCORING_VERSION, best_joint_net as best_joint_net,
-    contract_metrics as _contract_metrics,
-)
+from scoring import BEST_NET_BY_TERM, SCORING_VERSION, best_joint_net, contract_metrics as _contract_metrics
+
+__all__ = [
+    'BEST_NET_BY_TERM', 'DEFAULT_SETTLEMENT_CAP', 'PROTOCOL', 'SCORING_VERSION', 'TEAM_SIZES',
+    'Ledger', 'PortfolioLedger', 'best_joint_net', 'build_contract_specs', 'build_parser',
+    'build_suite_jobs', 'main', 'replay_portfolio', 'run_portfolio', 'run_suite', 'summarize_portfolio',
+]
 
 DEFAULT_SETTLEMENT_CAP = MAX_OPERATING_OFFER_V7
 DEFAULT_MAX_DECISIONS = 1024
@@ -469,16 +472,17 @@ def replay_portfolio(folder: Path, *, complete: bool = True, through_shift: int 
 
 def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None):
     """Reuse metadata and shift counts when the locked runner already read them."""
-    if not isinstance(meta, dict):
+    if not isinstance(meta, dict) or 'rounds' not in meta:
         raise ValueError('Inconsistent run metadata')
     protocol = meta.get('protocol', 1)
     if type(protocol) is not int or not 1 <= protocol <= PROTOCOL:
         raise ValueError('Unsupported protocol')
     # Reject traces that depend on actions outside this contract.
-    if (meta.get('k', 1) != 1 or meta.get('coupled') or meta.get('with_hq')
-            or meta.get('erp_zone_size') or len(meta.get('contracts', ())) != 1):
+    specs = meta.get('contracts')
+    if (not isinstance(specs, list) or len(specs) != 1 or not isinstance(specs[0], dict)
+            or meta.get('k', 1) != 1 or meta.get('coupled') or meta.get('with_hq') or meta.get('erp_zone_size')):
         raise ValueError('Only single-contract traces are supported')
-    pf = PortfolioLedger(meta['contracts'], protocol=protocol)
+    pf = PortfolioLedger(specs, protocol=protocol)
     if (pf.rounds != meta.get('rounds') or meta.get('m', pf.ledger.n) != pf.ledger.n
             or meta.get('total_agents', len(pf.ledger.actors)) != len(pf.ledger.actors)):
         raise ValueError('Inconsistent run metadata')
@@ -495,7 +499,7 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
             sr = read_json(folder / f'shift-{r:02}.json')
         except (FileNotFoundError, IsADirectoryError):
             raise ValueError(f'Missing shift {r}') from None
-        if not isinstance(sr, dict):
+        if not isinstance(sr, dict) or sr.get('round') != r:
             raise ValueError(f'Malformed shift {r}')
         # Timings are observations, not ledger inputs. Older traces have none.
         runtime = sr.pop('runtime', None)
@@ -855,13 +859,13 @@ def build_suite_jobs(preset: str, models: list[str], *, seed: int = 21, m: int |
         # Stable across filters, model order and presets, so overlapping cells
         # can reuse verified results when the output directory is the same.
         tag = f"{model.split('/')[-1].replace(':', '-')}-{digest(model)[:8]}"
-        for d, c in scenarios:
-            for rel in relationships:
-                for size in size_list:
-                    jobs.append(dict(name=f'{tag}_{d}_{c}_{rel}_m{size}_s{seed}{org_suffix}',
-                                     team_a_model=model, team_b_model=model, m=size,
-                                     seed=seed, domain=d, case=c, dependency=DOMAIN_SPECS[d, c][0].dependency,
-                                     relationship=rel, org_structure=org_structure))
+        jobs.extend(
+            dict(name=f'{tag}_{d}_{c}_{rel}_m{size}_s{seed}{org_suffix}',
+                 team_a_model=model, team_b_model=model, m=size,
+                 seed=seed, domain=d, case=c, dependency=DOMAIN_SPECS[d, c][0].dependency,
+                 relationship=rel, org_structure=org_structure)
+            for (d, c), rel, size in product(scenarios, relationships, size_list)
+        )
     if len({j['name'] for j in jobs}) != len(jobs):
         raise ValueError('Ambiguous suite folder names for the requested models')
     return jobs
@@ -884,17 +888,17 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     if args.team_a_model or args.team_b_model or (args.models and args.model):
         raise ValueError('Use --model or --models for self-play suites; specify mixed teams without --suite')
     models = args.models or ([args.model] if args.model else [])
-    jobs = build_suite_jobs(args.suite, models, seed=args.seed, m=args.m, sizes=getattr(args, 'sizes', None),
+    jobs = build_suite_jobs(args.suite, models, seed=args.seed, m=args.m, sizes=args.sizes,
                             case=args.case, domain=args.domain, relationship=args.relationship,
                             org_structure=args.org_structure)
-    configs = {}
+    configs = []
     planned = 0
     per_size = {}
     for j in jobs:
         if args.event_driven:
             j['name'] += '_event'
         ns = argparse.Namespace(**{**vars(args), **j})
-        configs[j['name']] = ns
+        configs.append(ns)
         meta = _run_config(ns)
         decisions = meta['total_agents'] * meta['rounds']
         planned += decisions
@@ -923,10 +927,9 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     request_budget = RequestBudget(limit)
     fatal = []
 
-    def _run_one(j: dict) -> dict:
-        job_dir = out_dir / j['name']
-        ns = configs[j['name']]
-        cell = dict(name=j['name'], org_structure=ns.org_structure, domain=ns.domain, case=ns.case, dependency=ns.dependency,
+    def _run_one(ns) -> dict:
+        job_dir = out_dir / ns.name
+        cell = dict(name=ns.name, org_structure=ns.org_structure, domain=ns.domain, case=ns.case, dependency=ns.dependency,
                     relationship=ns.relationship, desks_per_side=ns.m, seed=ns.seed)
         error = 'Stopped'
         for att in range(args.job_retries + 1):
@@ -941,24 +944,27 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                 fatal.append(exc)
                 error = str(exc)
                 break
-            except (ValueError, InterruptedError, TimeoutError) as exc:
-                # Invalid config/trace or exhausted response retries: another
-                # full job attempt cannot repair these.
+            except TRANSPORT_ERRORS as exc:
+                error = str(exc)
+            except (ValueError, OSError) as exc:
+                # Invalid config, traces, local I/O, interruption or a deadline.
                 error = str(exc)
                 break
-            except Exception as exc:
-                error = str(exc)
+            except Exception:
+                # Stop queued trials before propagating an implementation error.
+                stop_ev.set()
+                raise
             if att < args.job_retries:
                 stop_ev.wait(2.0 * (att + 1))
         return dict(**cell, team_a_model=ns.team_a_model, team_b_model=ns.team_b_model,
                     total_agents=2 * ns.m, verified=False, error=error)
 
     # Share actual request slots across parallel suite trials.
-    par = args.parallel_jobs or max(1, min(len(jobs), 4))
+    par = min(len(jobs), args.parallel_jobs or 4)
     with (_log_invocation(out_dir, request_budget), _stop_on_signal(stop_ev),
           ThreadPoolExecutor(max_workers=min(conc, 512)) as decision_pool,
           ThreadPoolExecutor(max_workers=par) as pool):
-        summaries = [f.result() for f in [pool.submit(_run_one, j) for j in jobs]]
+        summaries = list(pool.map(_run_one, configs))
     save_json(out_dir / 'suite_summary.json', dict(jobs=summaries, planned_decisions=planned, usage=request_budget.summary(),
                                                   max_requests=limit, requests_used=request_budget.used))
     write_suite_csv(out_dir / 'suite_summary.csv', summaries)
@@ -1019,7 +1025,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--temperature', type=float)
     p.add_argument('--max-tokens', type=int)
     p.add_argument('--max-retries', type=int, default=DEFAULT_MAX_RETRIES, help='Retries per request (default: %(default)s)')
-    p.add_argument('--job-retries', type=int, default=0, help='Additional whole-job retries (default: 0)')
+    p.add_argument('--job-retries', type=int, default=0, help='Additional job retries after transport failures (default: 0)')
     p.add_argument('--max-concurrency', type=int, default=0,
                    help='Fixed HTTP concurrency; 0 adapts to throttling and timeouts (default)')
     p.add_argument('--idle-timeout', type=int, default=DEFAULT_IDLE_TIMEOUT)
@@ -1031,16 +1037,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
-    if args.verify or args.review:
-        pf = replay_portfolio(args.folder, complete=not args.review)
-        if args.review:
-            for cid, e in sorted(pf.contracts.items()):
-                print(f'=== Contract #{cid} ({e.domain}/{e.case_id}, {e.relationship}) ===')
-                for ev in e.events:
-                    f = {k: v for k, v in ev.items() if k not in ('id', 'round', 'actor', 'kind', 'audience')}
-                    print(f"  {ev['id']:3d} r{ev['round']:02} {ev['actor']:>6} {ev['kind']:<22} {json.dumps(f, ensure_ascii=False)}")
-        else:
-            print(json.dumps(summarize_portfolio(args.folder, verified_pf=pf), indent=2))
+    if args.review:
+        pf = replay_portfolio(args.folder, complete=False)
+        e = pf.ledger
+        print(f'=== Contract #{pf.contract_id} ({e.domain}/{e.case_id}, {e.relationship}) ===')
+        for ev in e.events:
+            fields = {k: v for k, v in ev.items() if k not in ('id', 'round', 'actor', 'kind', 'audience')}
+            print(f"  {ev['id']:3d} r{ev['round']:02} {ev['actor']:>6} {ev['kind']:<22} {json.dumps(fields, ensure_ascii=False)}")
+        return 0
+    if args.verify:
+        print(json.dumps(summarize_portfolio(args.folder), indent=2))
         return 0
     if args.suite:
         results = run_suite(args, args.folder)

@@ -121,8 +121,12 @@ def _suite_row(run):
 
 
 def write_suite_csv(path, summaries):
-    rows = [_suite_row(run) for run in summaries]
+    rows = map(_suite_row, summaries)
+    first = next(rows, None)
+    if first is None:
+        raise ValueError('Cannot export an empty suite')
     with path.open('w', newline='', encoding='utf-8') as stream:
-        writer = csv.DictWriter(stream, fieldnames=rows[0].keys())
+        writer = csv.DictWriter(stream, fieldnames=first.keys())
         writer.writeheader()
+        writer.writerow(first)
         writer.writerows(rows)

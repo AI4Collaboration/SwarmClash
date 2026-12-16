@@ -185,6 +185,11 @@ class _ProviderError(RuntimeError):
         super().__init__(f'HTTP {status}: {body[:300]}')
 
 
+# Whole-trial retries are opt-in and limited to recoverable transport failures.
+TRANSPORT_ERRORS = (ConnectionError, socket.gaierror, socket.herror, ssl.SSLError,
+                    http.client.HTTPException, _ProviderError)
+
+
 def reset_runtime_caches() -> None:
     with _LOCK:
         _CAPS.clear()
