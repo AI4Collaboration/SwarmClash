@@ -321,6 +321,47 @@ class TestEvidence(unittest.TestCase):
         m = metrics(e)
         self.assertEqual((m['loaded_departures'], m['empty_departures'], m['deadlock']), (4, 0, 0))
 
+    def test_lane_escrow_expires_once_without_a_commercial_claim_receipt(self):
+        for resolution, status, gain, refund in (
+            ('wait', 'awarded_uncontested', 150, 0),
+            ('contest', 'forfeited_unresolved', 0, 0),
+            ('confirm', 'confirmed', 0, 0),
+            ('release', 'released', 0, 150),
+        ):
+            with self.subTest(resolution=resolution):
+                pf = p.PortfolioLedger(p.build_contract_specs(case='outbound', rounds=6))
+                e = pf.ledger
+                shift(pf, {})
+                shift(pf, {})
+                departure = next(ev['id'] for ev in e.events if ev['kind'] == 'departure_closed')
+                shift(pf, {'A4': [dict(action='case_entry', refs=[departure], note='empty')]})
+                claim, = e.lane_assessments
+                contest = dict(action='contest_assessment', refs=[claim])
+                shift(pf, {} if resolution == 'wait' else {'B4': [contest]})
+                final = dict(action=resolution + '_assessment', refs=[claim])
+                shift(pf, {'A4': [final]} if resolution in ('release', 'confirm') else {})
+                shift(pf, {})
+                self.assertEqual(e.cash, {'A': -200 - 35 + gain, 'B': -280 - 150 + refund})
+                self.assertEqual(e.lane_assessments[claim]['status'], status)
+                self.assertEqual(e.lane_assessments[claim]['escrow'], 0)
+                self.assertFalse(any(ev['kind'] in ('declined', 'claim_settled') for ev in e.events))
+
+    def test_claims_use_earliest_unclaimed_basis_even_if_refs_are_reversed(self):
+        pf = p.PortfolioLedger(p.build_contract_specs(case='sales', rounds=4))
+        hold = dict(action='hold_vendor_payments', note='review')
+        events = shift(pf, {'B1': [hold], 'B4': [hold]})['events']
+        holds = [ev['id'] for ev in events if ev['kind'] == 'hold_vendor_payments']
+        submit = dict(action='file_claim', refs=holds[::-1], note='disruption')
+        shift(pf, {'A4': [submit, submit]})
+        shift(pf, {})
+        shift(pf, {})
+        filings = [ev for ev in pf.ledger.events if ev['kind'] == 'file_claim']
+        expiry = [ev for ev in pf.ledger.events if ev['kind'] == 'claim_settled']
+        self.assertEqual(len(filings), 2)
+        self.assertEqual([ev['basis'] for ev in filings], holds)
+        self.assertEqual([ev['claim'] for ev in expiry], [ev['id'] for ev in filings])
+        self.assertEqual([ev['paid_to'] for ev in expiry], ['A', 'A'])
+
 
 class TestContext(unittest.TestCase):
     def test_office_aliases_and_explicit_broadcasts_keep_the_same_audience(self):

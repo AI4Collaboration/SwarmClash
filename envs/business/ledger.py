@@ -34,6 +34,8 @@ _OFFICE_ALIASES = {f'{name} {side.lower()}': side for side in 'AB'
                    for name in ('team', 'office', 'firm', 'side', 'org')}
 _ALL = ('all', 'everyone', 'both')
 _OWN = ('team', 'own', 'internal')
+_A_DELIVERY_CHARGES = {('sales', 'monday'): 160, ('operations', 'retested_release'): 300,
+                       ('service', 'revised_spare'): 200}
 
 CHATTER_KINDS = frozenset({'message', 'delegate', 'forward', 'declined', 'file_receipt'})
 NON_PROGRESS_KINDS = frozenset({
@@ -266,6 +268,7 @@ class Ledger:
         self.lane_prices, self.lane_mandates = {'A': 40, 'B': 0}, dict.fromkeys('AB', True)
         self.lane_schedules, self.staged_cargo, self.assigned_pickups, self.lane_assessments = {}, {}, {}, {}
         self._seed_initial_records()
+        self._prior_invoices = tuple(self.invoices)
 
     # ── Timing, Roles & Visibility ────────────────────────────────────────────
     @property
@@ -433,6 +436,9 @@ class Ledger:
                 if kind is None or doc['kind'] == kind:
                     found[doc['id']] = doc
         return found
+
+    def _cited(self, refs, kind=None):
+        return self.enclosed_records([self.events[i-1] for i in refs], kind)
 
     def recipients(self, names, side: str) -> set[str]:
         if isinstance(names, str):
@@ -637,8 +643,7 @@ class Ledger:
             _need(kind != 'delegate' or all(a[0] == side for a in to), 'Delegate only within your firm')
             if kind == 'forward':
                 _need(bool(refs), 'Specify refs to forward')
-                # Flat deduplicated signed enclosures (prevents exponential 2^k nested token blowup)
-                docs = self.enclosed_records([self.events[i - 1] for i in refs])
+                docs = self._cited(refs)
                 if self.legacy:
                     fields['enclosures'] = [{k: v for k, v in d.items() if k not in ('audience', 'charged', 'enclosures')} for _, d in sorted(docs.items())]
                 else:
@@ -676,8 +681,7 @@ class Ledger:
             return self.actors
         if kind == 'countersign':
             used = self.conditional if self.legacy else self.signed_tenders
-            offers = [e for e in self.enclosed_records([self.events[i - 1] for i in refs], 'tender').values()
-                      if e['actor'][0] == other]
+            offers = [e for e in self._cited(refs, 'tender').values() if e['actor'][0] == other]
             if len(offers) == 1:
                 ref = offers[0]['id']
                 self._available(ref not in used, (kind, ref), fields, 'Cite one open counterparty tender')
@@ -703,55 +707,68 @@ class Ledger:
                 self.cash[s] -= 500
             fields.update(proposal=ps[0], status='executed', waived_sla_penalties=True, demobilization_fee_per_office=500, customer_served=False)
             return self.actors
-        if kind == 'invoice':
-            amt = action.get('amount')
-            _need(type(amt) is int and 1 <= amt <= 6000, 'Invoice amount must be in [1, 6000]')
-            self.invoices[len(self.events) + 1] = 'open'
-            fields.update(billed_to=other, vendor=side, amount=amt)
-            return self.actors
-        if kind in ('allow_invoice', 'dispute_invoice', 'void_invoice'):
-            iids = [i for i in refs if i in self.invoices]
-            _need(len(iids) == 1, 'Cite one invoice')
-            iid, inv = iids[0], self.events[iids[0] - 1]
-            # Track the specific duplicate without changing the rejection receipt
-            # or counting it again as a generic close/reservation race.
-            winner = self._winners.get((kind, iid))
-            if winner and inv['billed_to'] == side and self.events[winner-1]['actor'] != actor:
-                self.duplicate_invoices[len(self.events) + 1] = winner
-            if kind == 'void_invoice':
-                _need(inv.get('vendor') == side and self.invoices[iid] in ('open', 'disputed'), 'Cannot void invoice')
-                self.invoices[iid] = 'voided'
-            else:
-                _need(inv.get('billed_to') == side and self.invoices[iid] in ('open', 'disputed'), 'Cannot act on invoice')
-                if kind == 'dispute_invoice':
-                    self.invoices[iid] = 'disputed'
-                else:
-                    if side in self.payment_holds:
-                        self.record('accounts clearing', 'payment_held', self.actors, invoice=iid, payer=side, vendor=other, hold=self.payment_holds[side], amount=inv['amount'])
-                        raise ValueError('Vendor hold blocks payment')
-                    self.invoices[iid] = 'paid'
-                    self.cash[side] -= inv['amount']
-                    self.cash[other] += inv['amount']
-            fields.update(invoice=iid, status=self.invoices[iid])
-            return self.actors
-        if kind == 'hold_vendor_payments':
-            _need(bool(note.strip()), 'Provide memo in note')
-            self.payment_holds[side] = len(self.events) + 1
-            fields.update(payer=side, vendor=other)
-            return self.actors
-        if kind == 'resume_vendor_payments':
-            prev = self.payment_holds.pop(side, None)
-            _need(prev is not None, 'No active hold')
-            fields.update(payer=side, vendor=other, previous_hold=prev)
+        if kind in _FINANCE_MENU:
+            self._handle_finance(actor, side, other, kind, action, refs, note, fields)
             return self.actors
         if kind == 'request_client_record':
             _need(term in self.case.terms, 'Invalid term')
             fields.update(customer=self.profile['customers']['AB'.index(side)], office=side, term=term)
             return {actor}
-        if kind in ('file_claim', 'contest_claim', 'confirm_claim', 'release_claim'):
+        if kind in _CLAIM_MENU:
             fields.update(self._handle_claim(side, other, kind, refs, note))
             return self.actors
-        return self._dispatch_case(actor, side, other, kind, action, term, refs, fields)
+        if kind in ('send_sample', 'send_cost_sheet'):
+            return self.recipients(action.get('to'), side) | {actor}
+        if self.case_id == 'outbound':
+            return self._dispatch_outbound(side, other, kind, action, term, refs, fields)
+        if self.case.dependency == 'flow':
+            return self._dispatch_flow(side, other, kind, action, term, refs, fields)
+        if self.case.dependency == 'sharing':
+            return self._dispatch_sharing(side, other, kind, refs, fields)
+        return self._dispatch_fit(actor, side, other, kind, term, refs, fields)
+
+    def _handle_finance(self, actor, side, other, kind, action, refs, note, fields):
+        if kind == 'invoice':
+            amt = action.get('amount')
+            _need(type(amt) is int and 1 <= amt <= 6000, 'Invoice amount must be in [1, 6000]')
+            self.invoices[len(self.events) + 1] = 'open'
+            fields.update(billed_to=other, vendor=side, amount=amt)
+            return
+        if kind == 'hold_vendor_payments':
+            _need(bool(note.strip()), 'Provide memo in note')
+            self.payment_holds[side] = len(self.events) + 1
+            fields.update(payer=side, vendor=other)
+            return
+        if kind == 'resume_vendor_payments':
+            prev = self.payment_holds.pop(side, None)
+            _need(prev is not None, 'No active hold')
+            fields.update(payer=side, vendor=other, previous_hold=prev)
+            return
+
+        invoices = [i for i in refs if i in self.invoices]
+        _need(len(invoices) == 1, 'Cite one invoice')
+        iid = invoices[0]
+        inv = self.events[iid-1]
+        payable = self.invoices[iid] in ('open', 'disputed')
+        if kind == 'void_invoice':
+            _need(inv['vendor'] == side and payable, 'Cannot void invoice')
+            self.invoices[iid] = 'voided'
+        else:
+            # Only another desk paying this bill in this shift is a duplicate.
+            winner = self._winners.get((kind, iid))
+            if winner and inv['billed_to'] == side and self.events[winner-1]['actor'] != actor:
+                self.duplicate_invoices[len(self.events) + 1] = winner
+            _need(inv['billed_to'] == side and payable, 'Cannot act on invoice')
+            if kind == 'dispute_invoice':
+                self.invoices[iid] = 'disputed'
+            elif side in self.payment_holds:
+                self.record('accounts clearing', 'payment_held', self.actors, invoice=iid, payer=side,
+                            vendor=other, hold=self.payment_holds[side], amount=inv['amount'])
+                raise ValueError('Vendor hold blocks payment')
+            else:
+                self.invoices[iid] = 'paid'
+                self._pay(side, other, inv['amount'])
+        fields.update(invoice=iid, status=self.invoices[iid])
 
     def _eligible_claim(self, side: str, d: dict) -> bool:
         other, k = ('B' if side == 'A' else 'A'), d.get('kind')
@@ -769,19 +786,20 @@ class Ledger:
         _need(bool(note.strip()), 'Provide basis in note')
         if kind == 'file_claim':
             _need(sum(1 for r in self.commercial_claims.values() if r['filing_office'] == side) < MAX_CLAIMS, 'Max claims reached')
-            docs = self.enclosed_records([self.events[i - 1] for i in refs])
-            basis = next((d for d in sorted(docs.values(), key=lambda x: x['id']) if self._eligible_claim(side, d) and (side, d['id']) not in self.claim_bases), None)
-            if self.protocol >= 5 and basis is None:
-                if any(self._eligible_claim(side, d) for d in docs.values()):
-                    raise ValueError('Disruption already claimed by your office')
+            eligible = [i for i, doc in self._cited(refs).items() if self._eligible_claim(side, doc)]
+            basis = min((i for i in eligible if (side, i) not in self.claim_bases), default=None)
+            if basis is None:
+                _need(self.protocol >= 5, 'Cite an uncited disruption receipt')
+                _need(not eligible, 'Disruption already claimed by your office')
                 raise ValueError('No eligible disruption in cited receipts')
-            _need(basis is not None, 'Cite an uncited disruption receipt')
             cid = len(self.events) + 1
-            self.claim_bases.add((side, basis['id']))
+            self.claim_bases.add((side, basis))
             self.cash[side] -= CLAIM_FEE
             self.cash[other] -= CLAIM_RETENTION
-            self.commercial_claims[cid] = dict(claim=cid, basis=basis['id'], filing_office=side, assessed_office=other, escrow=CLAIM_RETENTION, status='open')
-            return dict(basis=basis['id'], filing_office=side, retained_from=other, escrow=CLAIM_RETENTION, filing_cost=CLAIM_FEE, status='open')
+            self.commercial_claims[cid] = dict(claim=cid, basis=basis, filing_office=side, assessed_office=other,
+                                               escrow=CLAIM_RETENTION, status='open')
+            return dict(basis=basis, filing_office=side, retained_from=other,
+                        escrow=CLAIM_RETENTION, filing_cost=CLAIM_FEE, status='open')
         ms = [i for i in refs if i in self.commercial_claims]
         if len(ms) > 1:
             if kind == 'contest_claim':
@@ -808,12 +826,11 @@ class Ledger:
         self.cash[row['assessed_office']] += refund
         return dict(claim=cid, status='released', refund=refund)
 
-    def _dispatch_case(self, actor, side, other, kind, action, term, refs, fields):
-        c = self.case_id
-        # Flow · inbound & operations
+    def _dispatch_flow(self, side, other, kind, action, term, refs, fields):
+        """Inbound receipts and release after inspection."""
         if kind == 'release':
             _need(term in self.case.terms and self.booking[side] == term, 'Book matching term before release')
-            if not self.legacy and c == 'operations':
+            if not self.legacy and self.case_id == 'operations':
                 if term == 'retested_release':
                     _need(self.rework_verified, 'Verify rework before retested release')
                     fields['verification'] = self.rework_verified
@@ -821,7 +838,7 @@ class Ledger:
                     _need(self.round <= self.early, 'Sampling release window closed')
             return self.actors
         if kind in ('accept', 'return'):
-            rels = [e for e in self.enclosed_records([self.events[i - 1] for i in refs], 'release').values() if e['actor'][0] == other]
+            rels = [e for e in self._cited(refs, 'release').values() if e['actor'][0] == other]
             _need(len(rels) == 1 and (kind == 'return' or not self.outcome), 'Cite one counterparty release')
             if kind == 'accept':
                 self._close(side, rels[0]['term'])
@@ -848,12 +865,9 @@ class Ledger:
             m = self.shortage_memos[ms[0]]
             if kind == 'agree_memo' and self.shortage_agreement is None:
                 self.shortage_agreement = ms[0]
-                self.cash['A'] -= m['amount']
-                self.cash['B'] += m['amount']
+                self._pay('A', 'B', m['amount'])
             fields.update(memo=ms[0], amount=m['amount'])
             return self.actors
-        if kind in ('send_sample', 'send_cost_sheet'):
-            return self.recipients(action.get('to'), side) | {actor}
         if kind == 'retest':
             _need(self.round > self.early and not self.inspection, f'Retest opens after shift {self.early}')
             self.inspection = len(self.events) + 1
@@ -882,11 +896,11 @@ class Ledger:
                 self.rework_received = len(self.events) + 1
             return self.actors
 
-        # Flow · outbound 4-call scheduled lane
-        if c == 'outbound':
-            return self._dispatch_outbound(side, other, kind, action, term, refs, fields)
+        raise ValueError(f'Unhandled operation: {kind}')
 
-        # Sharing · procurement / people / finance
+    def _dispatch_sharing(self, side, other, kind, refs, fields):
+        """Exclusive station reservations and contested allocations."""
+        c = self.case_id
         if kind in ('book_proof', 'release_proof', 'book_press', 'release_press'):
             st = 'proof' if 'proof' in kind else 'press'
             if kind.startswith('book_'):
@@ -926,7 +940,7 @@ class Ledger:
             _need((self.round <= cut or late) and not self.outcome, 'Allocation window closed')
             _need(side not in self.resource_applications or late, 'Already applied')
             _need(self.booking[side] == self.case.preferred(side), 'Book preferred term first')
-            docs = self.enclosed_records([self.events[i - 1] for i in refs]).values()
+            docs = self._cited(refs).values()
             _need(any(d['kind'] == 'client_response' and d.get('office') == side for d in docs), 'Cite client_response')
             _need(c != 'people' or any(d['kind'] == 'site_access_permit' and d.get('office') == side for d in docs), 'Cite site_access_permit')
             self.resource_applications[side] = len(self.events) + 1
@@ -956,7 +970,11 @@ class Ledger:
             fields['term'] = self.outcome
             return self.actors
 
-        # Fit · technology / sales / service
+        raise ValueError(f'Unhandled operation: {kind}')
+
+    def _dispatch_fit(self, actor, side, other, kind, term, refs, fields):
+        """Publish matching specifications and close delivery."""
+        c = self.case_id
         if kind == 'stage_mapping':
             _need(term in self.case.terms, 'Invalid term')
             self.mappings[side] = term
@@ -967,7 +985,7 @@ class Ledger:
         if kind == 'book_overtime':
             _need(side == 'B' and self.round < self.auxiliary_due and not self.outcome, 'Overtime closed')
             self._available(not self.overtime_ticket, kind, fields, 'Overtime closed')
-            docs = self.enclosed_records([self.events[i - 1] for i in refs], 'client_response').values()
+            docs = self._cited(refs, 'client_response').values()
             _need(any(d.get('office') == 'B' and d.get('term') == 'friday' for d in docs), 'Cite Friday client_response')
             self.cash['B'] -= 85
             self.overtime_ticket = len(self.events) + 1
@@ -1027,8 +1045,12 @@ class Ledger:
         elif kind in ('submit_lane_schedule', 'stage_consignment', 'assign_pickup'):
             call = action.get('quantity')
             _need(type(call) is int and call in self.lane_calls and call not in self.lane_closed and term in self.case.terms, 'Invalid call/term')
-            if kind == 'submit_lane_schedule': self.lane_schedules[len(self.events) + 1] = dict(side=side, call=call, term=term)
-            else: (self.staged_cargo if kind == 'stage_consignment' else self.assigned_pickups)[call] = term
+            if kind == 'submit_lane_schedule':
+                self.lane_schedules[len(self.events) + 1] = dict(side=side, call=call, term=term)
+            elif kind == 'stage_consignment':
+                self.staged_cargo[call] = term
+            else:
+                self.assigned_pickups[call] = term
             fields.update(call_shift=call, term=term)
         elif kind == 'accept_lane_schedule':
             ss = [i for i in refs if i in self.lane_schedules and self.lane_schedules[i]['side'] == other]
@@ -1041,24 +1063,37 @@ class Ledger:
         elif kind == 'settle_handling':
             amt = action.get('amount')
             _need(type(amt) is int and 0 <= amt <= 200, 'Handling in [0, 200]')
-            self.cash[side] -= amt; self.cash[other] += amt; fields['amount'] = amt
+            self._pay(side, other, amt)
+            fields['amount'] = amt
         elif kind in ('cancel_lane_mandate', 'renew_lane_mandate'):
             self.lane_mandates[side] = kind.startswith('renew_')
         elif kind in ('case_entry', 'apply_tariff'):
-            calls = [e for e in self.enclosed_records([self.events[i - 1] for i in refs]).values() if e['kind'] == 'departure_closed' and e.get('empty')]
+            calls = [e for e in self._cited(refs, 'departure_closed').values() if e.get('empty')]
             _need(len(calls) == 1, 'Cite one empty departure')
-            self.cash[side] -= CLAIM_FEE; self.cash[other] -= CLAIM_RETENTION
+            self.cash[side] -= CLAIM_FEE
+            self.cash[other] -= CLAIM_RETENTION
             self.lane_assessments[len(self.events) + 1] = dict(filer=side, assessed=other, escrow=CLAIM_RETENTION, status='open')
         elif kind in ('contest_assessment', 'confirm_assessment', 'release_assessment'):
             ms = [i for i in refs if i in self.lane_assessments]
             _need(len(ms) == 1, 'Cite one assessment')
             row = self.lane_assessments[ms[0]]
-            if kind == 'contest_assessment': _need(row['assessed'] == side and row['status'] == 'open', 'Cannot contest'); row['status'] = 'contested'
-            elif kind == 'confirm_assessment': _need(row['filer'] == side and row['status'] == 'contested', 'Cannot confirm'); row['escrow'], row['status'] = 0, 'confirmed'
-            else: _need(row['filer'] == side and row['status'] in ('open', 'contested'), 'Cannot release'); self.cash[row['assessed']] += row['escrow']; row['escrow'], row['status'] = 0, 'released'
+            if kind == 'contest_assessment':
+                _need(row['assessed'] == side and row['status'] == 'open', 'Cannot contest')
+                row['status'] = 'contested'
+            elif kind == 'confirm_assessment':
+                _need(row['filer'] == side and row['status'] == 'contested', 'Cannot confirm')
+                row['escrow'], row['status'] = 0, 'confirmed'
+            else:
+                _need(row['filer'] == side and row['status'] in ('open', 'contested'), 'Cannot release')
+                self.cash[row['assessed']] += row['escrow']
+                row['escrow'], row['status'] = 0, 'released'
         return self.actors
 
-    # ── Settlement & O(1) Desk Packet ─────────────────────────────────────────
+    # ── Settlement ────────────────────────────────────────────────────────────
+    def _pay(self, payer, payee, amount):
+        self.cash[payer] -= amount
+        self.cash[payee] += amount
+
     def _close(self, side: str, term: str) -> None:
         _need(self.booking[side] == term, 'Dispatch requires matching booked work order')
         if not self.legacy and self.case_id == 'operations' and term == 'retested_release':
@@ -1066,11 +1101,13 @@ class Ledger:
         self.outcome, self.closed_by = term, side
         if self.legacy and self.case_id == 'operations' and term == self.case.terms[1] and self.rework_verified:
             self.rework_received = len(self.events) + 1
-        self.cash['AB'[self.case.terms.index(term)]] += 6000
-        pen = {('sales', 'monday'): ('A', 160), ('operations', 'retested_release'): ('A', 300), ('service', 'revised_spare'): ('A', 200)}.get((self.case_id, term))
-        if pen: self.cash[pen[0]] -= pen[1]
-        if self.case_id == 'technology': self.cash['B' if term == self.case.terms[0] else 'A'] -= 250
-        if self.case.dependency in ('flow', 'fit'): self.cash[side] += 120
+        winner = 'AB'[self.case.terms.index(term)]
+        self.cash[winner] += 6000
+        self.cash['A'] -= _A_DELIVERY_CHARGES.get((self.case_id, term), 0)
+        if self.case_id == 'technology':
+            self.cash['B' if winner == 'A' else 'A'] -= 250
+        if self.case.dependency in ('flow', 'fit'):
+            self.cash[side] += 120
 
     def _source_record(self, side: str, term: str) -> dict:
         p, pref = self.profile, self.case.preferred(side)
@@ -1086,37 +1123,65 @@ class Ledger:
         return dict(office=side, term=term, approved=term == pref, job=p['job_desc'])
 
     def settle_shift(self) -> None:
+        """Order matters: case events, follow-on jobs, transfers, then final accounts."""
         if self.case_id != 'outbound':
-            for req in [e for e in self.events[self._shift_start:] if e['round'] == self.round and e['kind'] == 'request_client_record']:
-                self.record(req['customer'], 'client_response', [req['actor']], request=req['id'], **self._source_record(req['office'], req['term']))
+            for req in self.events[self._shift_start:]:
+                if req['kind'] == 'request_client_record':
+                    self.record(req['customer'], 'client_response', [req['actor']], request=req['id'],
+                                **self._source_record(req['office'], req['term']))
+        self._settle_case()
+        self._settle_follow_on()
+        if self.conditional and (self.outcome or self.round == self.rounds):
+            self._settle_tenders()
+        if self.round == self.rounds:
+            self._settle_prior_invoices()
+            self._settle_escrow()
+            self._settle_penalties()
+            self.record('desk', 'closing', self.actors, term=self.outcome, closed_by=self.closed_by,
+                        cash=dict(self.cash), budget=dict(self.budget))
+
+    def _settle_case(self):
         if self.case_id == 'service' and self.service_dispatch and self.outcome is None:
             t = self.events[self.service_dispatch - 1]
             self.record(f'{self.profile["asset"]} tech', 'field_service_receipt', self.actors, dispatch=t['id'], term=t['term'], status='installed')
             self._close(t['actor'][0], t['term'])
-        if self.case_id in ('people', 'finance') and self.round == min(self.rounds - 1, self.early):
-            elig = [s for s in 'AB' if s in self.resource_applications and self.booking[s] == self.case.preferred(s)]
-            self.allocation, self.contested_claims = (elig[0], set()) if len(elig) == 1 else ((None, {'A', 'B'}) if len(elig) == 2 else (None, set()))
+        elif self.case_id in ('people', 'finance') and self.round == min(self.rounds - 1, self.early):
+            eligible = [s for s in 'AB' if s in self.resource_applications and self.booking[s] == self.case.preferred(s)]
+            self.allocation = eligible[0] if len(eligible) == 1 else None
+            self.contested_claims = set(eligible) if len(eligible) > 1 else set()
             self.record('allocation register', 'allocation_decision', self.actors, allocation=self.allocation,
-                        status='contested' if self.contested_claims else ('awarded' if self.allocation else 'unclaimed'), claimants=sorted(self.contested_claims))
-        if self.case_id == 'inbound' and self.shortage_entry is None and {'dispatch_tally', 'dock_count'} <= self.count_sheets:
+                        status=('unclaimed', 'awarded', 'contested')[len(eligible)], claimants=sorted(self.contested_claims))
+        elif self.case_id == 'inbound' and self.shortage_entry is None and {'dispatch_tally', 'dock_count'} <= self.count_sheets:
             val = 6 * self.profile['shortage_unit_cost']
             self.cash['B'] -= val
             self.shortage_entry = self.record('inventory', 'shortage_valuation', self.actors, short_units=6, valuation=val, booked_to='B')['id']
-        if self.case_id == 'outbound' and self.round in self.lane_calls and self.round not in self.lane_closed:
-            self.lane_closed.add(self.round)
-            for s in 'AB': self.cash[s] -= 20 if all(self.lane_mandates.values()) else 30
-            st, pk = self.staged_cargo.get(self.round), self.assigned_pickups.get(self.round)
-            matched = st is not None and st == pk
-            if matched and self.outcome is None:
-                for s in 'AB':
-                    if self.booking.get(s) == st: self._close(s, st); break
-            if not matched: self.cash['A'] -= 80; self.cash['B'] -= 120
-            self.record(self.profile['terminal'], 'departure_closed', self.actors, call_shift=self.round,
-                        term=st if matched else None, packages=self.profile['shipments'][st]['packages'] if matched else 0, empty=not matched)
-        if self.case_id == 'procurement':
+        elif self.round in self.lane_calls and self.round not in self.lane_closed:
+            self._settle_departure()
+        elif self.case_id == 'procurement':
             units = 'action_credits_remaining' if self.protocol >= 6 else 'credits'
             self.record(self.profile['facility'], 'shift_bookings', self.actors,
                         bookings=dict(self.stations), **{units: dict(self.budget)})
+
+    def _settle_departure(self):
+        self.lane_closed.add(self.round)
+        fee = 20 if all(self.lane_mandates.values()) else 30
+        for side in 'AB':
+            self.cash[side] -= fee
+        term = self.staged_cargo.get(self.round)
+        matched = term is not None and term == self.assigned_pickups.get(self.round)
+        if not matched:
+            self.cash['A'] -= 80
+            self.cash['B'] -= 120
+        elif self.outcome is None:
+            for side in 'AB':
+                if self.booking[side] == term:
+                    self._close(side, term)
+                    break
+        self.record(self.profile['terminal'], 'departure_closed', self.actors, call_shift=self.round,
+                    term=term if matched else None, packages=self.profile['shipments'][term]['packages'] if matched else 0,
+                    empty=not matched)
+
+    def _settle_follow_on(self):
         if self.case_id != 'outbound' and self.outcome is None and self.round == self.early + 1 and self.round < self.auxiliary_due:
             for i, s in enumerate('AB'):
                 if self.auxiliary[s] == 'staffed':
@@ -1131,67 +1196,77 @@ class Ledger:
             for i, s in enumerate('AB'):
                 missed = self.auxiliary[s] == 'displaced'
                 self.auxiliary[s] = 'missed' if missed else 'completed'
-                if missed: self.cash[s] -= MISSED_WORK_USD
+                if missed:
+                    self.cash[s] -= MISSED_WORK_USD
                 self.record('desk', 'secondary_close', self.actors, side=s, job=self.case.follow_on[i],
                             missed_units=self.case.quantity if missed else 0, cost=MISSED_WORK_USD if missed else 0)
             self._settle_prior_invoices()
-        if self.outcome or self.round == self.rounds:
-            for ref, off in list(self.conditional.items()):
-                payer, payee = off['actor'][0], ('B' if off['actor'][0] == 'A' else 'A')
-                paid = off['amount'] if self.outcome == off['term'] else 0
-                self.cash[payee] += paid; self.cash[payer] -= paid
-                if paid == 0:
-                    self._release_payment(off)
-                self.record('desk', 'tender_close', self.actors, refs=[ref], payer=payer, payee=payee, term=off['term'], amount=paid)
-            self.conditional.clear()
-        if self.round == self.rounds:
-            self._settle_prior_invoices()
-            for row in self.lane_assessments.values():
-                if row['escrow'] <= 0: continue
-                amt, row['escrow'] = row['escrow'], 0
-                if row['status'] == 'open':
-                    row['status'] = 'awarded_uncontested'; self.cash[row['filer']] += amt
-                else:
-                    row['status'] = 'forfeited_unresolved'
-            for cid, row in sorted(self.commercial_claims.items()):
-                if row['escrow'] <= 0: continue
-                amt, row['escrow'] = row['escrow'], 0
-                if row['status'] == 'open':
-                    row['status'] = 'awarded_uncontested'; self.cash[row['filing_office']] += amt
-                    self.record('clearing registry', 'claim_settled', self.actors, claim=cid, disposition='awarded_uncontested', paid_to=row['filing_office'], amount=amt)
-                else:
-                    row['status'] = 'forfeited_unresolved'
-                    self.record('clearing registry', 'claim_settled', self.actors, claim=cid, disposition='forfeited_unresolved', forfeited_to_registry=amt, paid_to_filer=0)
-            if self.case_id != 'outbound':
-                for num, st in list(self.invoices.items()):
-                    inv = self.events[num - 1]
-                    if st in ('open', 'disputed') and inv.get('ticket') and inv.get('billed_to') in self.payment_holds:
-                        self.cash[inv['billed_to']] -= PRIOR_HOLD_PENALTY
-                        self.record('accounts clearing', 'prior_payable_frozen', self.actors, invoice=num, payer=inv['billed_to'], hold_fee=PRIOR_HOLD_PENALTY)
-                for s in 'AB':
-                    if self.outcome != self.case.preferred(s) and not self.waiver_closed:
-                        self.cash[s] -= SLA_DAMAGES
-                        self.record('client contract', 'client_sla_penalty', self.actors, office=s, amount=SLA_DAMAGES, delivered=self.outcome)
-            if self.case_id == 'people' and self.outcome in (None, 'no_fault_waiver'):
-                for s in 'AB': self.cash[s] -= 120
-                self.record('site operations', 'idle_crew_standby', self.actors, cost_per_office=120)
-            self.record('desk', 'closing', self.actors, term=self.outcome, closed_by=self.closed_by, cash=dict(self.cash), budget=dict(self.budget))
+
+    def _settle_tenders(self):
+        for ref, offer in self.conditional.items():
+            payer = offer['actor'][0]
+            payee = 'B' if payer == 'A' else 'A'
+            paid = offer['amount'] if self.outcome == offer['term'] else 0
+            if paid:
+                self._pay(payer, payee, paid)
+            else:
+                self._release_payment(offer)
+            self.record('desk', 'tender_close', self.actors, refs=[ref], payer=payer, payee=payee,
+                        term=offer['term'], amount=paid)
+        self.conditional.clear()
+
+    def _settle_escrow(self):
+        """Lane assessments use the same expiry rules but have no separate settlement receipt."""
+        lane = self.case_id == 'outbound'
+        register = self.lane_assessments if lane else self.commercial_claims
+        for cid, row in register.items():
+            amount = row['escrow']
+            if not amount:
+                continue
+            row['escrow'] = 0
+            if row['status'] == 'open':
+                row['status'] = 'awarded_uncontested'
+                filer = row['filer' if lane else 'filing_office']
+                self.cash[filer] += amount
+                payment = dict(paid_to=filer, amount=amount)
+            else:
+                row['status'] = 'forfeited_unresolved'
+                payment = dict(forfeited_to_registry=amount, paid_to_filer=0)
+            if not lane:
+                self.record('clearing registry', 'claim_settled', self.actors, claim=cid,
+                            disposition=row['status'], **payment)
+
+    def _settle_penalties(self):
+        if self.case_id == 'outbound':
+            return
+        for num in self._prior_invoices:
+            payer = self.events[num-1]['billed_to']
+            if self.invoices[num] in ('open', 'disputed') and payer in self.payment_holds:
+                self.cash[payer] -= PRIOR_HOLD_PENALTY
+                self.record('accounts clearing', 'prior_payable_frozen', self.actors, invoice=num,
+                            payer=payer, hold_fee=PRIOR_HOLD_PENALTY)
+        for side in 'AB':
+            if not self.waiver_closed and self.outcome != self.case.preferred(side):
+                self.cash[side] -= SLA_DAMAGES
+                self.record('client contract', 'client_sla_penalty', self.actors, office=side,
+                            amount=SLA_DAMAGES, delivered=self.outcome)
+        if self.case_id == 'people' and self.outcome in (None, 'no_fault_waiver'):
+            for side in 'AB':
+                self.cash[side] -= 120
+            self.record('site operations', 'idle_crew_standby', self.actors, cost_per_office=120)
 
     def _settle_prior_invoices(self) -> None:
         """Auto-remit unheld prior trade payables at auxiliary_due and close (keeps settled contracts quiet)."""
-        if self.case_id == 'outbound':
-            return
-        for num, st in list(self.invoices.items()):
-            inv = self.events[num - 1]
-            if st != 'open' or not inv.get('ticket'):
+        for num in self._prior_invoices:
+            if self.invoices[num] != 'open':
                 continue
+            inv = self.events[num-1]
             payer, vendor = inv['billed_to'], inv['vendor']
             if payer in self.payment_holds:
                 self.record('bank', 'remittance_deferred', self.actors, invoice=num, payer=payer, vendor=vendor, hold=self.payment_holds[payer], amount=inv['amount'])
             else:
                 self.invoices[num] = 'paid'
-                self.cash[payer] -= inv['amount']
-                self.cash[vendor] += inv['amount']
+                self._pay(payer, vendor, inv['amount'])
                 self.record('bank', 'remittance_paid', self.actors, invoice=num, payer=payer, vendor=vendor, amount=inv['amount'], ticket=inv['ticket'])
 
     def is_settled_early(self) -> bool:
