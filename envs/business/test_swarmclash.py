@@ -909,11 +909,13 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             self.assertEqual(row['verified'], 'False')
             self.assertEqual((row['net_cash'], row['failure_modes'], row['output_status_contracts']), ('', '', ''))
 
-    def test_first_auth_failure_stops_remaining_desks(self):
-        with mock.patch.object(portfolio, 'invoke_chat_completion', side_effect=api.FatalAPIError('401')) as call:
+    def test_first_auth_failure_stops_before_building_the_other_desks(self):
+        self.args.m, self.args.rounds = 128, 1
+        with (mock.patch.object(Ledger, 'desk_packet', autospec=True, side_effect=Ledger.desk_packet) as build,
+              mock.patch.object(portfolio, 'invoke_chat_completion', side_effect=api.FatalAPIError('401')) as call):
             with self.assertRaises(api.FatalAPIError):
                 portfolio.run_portfolio(self.args, self.path)
-            self.assertEqual(call.call_count, 1)
+            self.assertEqual((call.call_count, build.call_count), (1, 1))
 
     def test_suite_never_retries_a_programming_error_as_a_transport_failure(self):
         self.args.suite, self.args.parallel_jobs, self.args.job_retries = 'core', 1, 2
@@ -959,16 +961,18 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             started.set()
             released.wait(2)
             return 'late reply'
-        jobs = {i: lambda cancel: 'ok' for i in range(7)}
-        jobs['slow'] = slow
+        # A stalled first task must not block later desks from filling the other slot.
+        jobs = {'slow': slow}
+        jobs.update(dict.fromkeys(range(7), lambda cancel: 'ok'))
         saved = []
         def save(key, reply):
             if key == 'slow':
                 saved.append(reply)
                 released.set()
-        with portfolio.ThreadPoolExecutor(max_workers=9) as pool:
-            replies, count = portfolio.collect_hedged_tasks(pool, jobs, hedge_after=0.01, on_result=save)
-        self.assertEqual((replies['slow'], count, saved), ('winner', 1, ['winner']))
+        with portfolio.ThreadPoolExecutor(max_workers=2) as pool:
+            replies, count = portfolio.collect_hedged_tasks(pool, jobs.items(), max_pending=2,
+                                                             hedge_after=0.01, on_result=save)
+        self.assertEqual((len(replies), replies['slow'], count, saved), (8, 'winner', 1, ['winner']))
 
     def test_hedges_have_a_shared_limit_per_shift(self):
         gate = threading.Event()

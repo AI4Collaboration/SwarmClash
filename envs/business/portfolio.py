@@ -76,6 +76,7 @@ DEFAULT_SETTLEMENT_CAP = MAX_OPERATING_OFFER_V7
 DEFAULT_SEEDS = (1, 2)  # Odd starts with A, even with B. This is not a model sampling seed.
 LEGACY_SEEDS = (21, 22)  # Only for reading existing output directories.
 DEFAULT_MAX_DECISIONS = 1024
+MAX_WORKERS = 512
 TEAM_SIZES = (2, 4, 8, 16)
 CORE_CASES = (('industrial', 'operations'), ('bio', 'procurement'), ('tech', 'sales'))
 SUITE_PRESETS = ('core', 'scale', 'full')
@@ -214,11 +215,13 @@ def _limiter(args):
     return AdaptiveLimiter(auto_max_concurrency())
 
 
-def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: float = 0,
+def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks, *, max_pending=MAX_WORKERS, hedge_after: float = 0,
                          hedge_limit: int = 1, stop_event=None, on_result=None) -> tuple[dict, int]:
-    """Wake only on completed work, a hedge deadline or cancellation."""
-    if not tasks:
-        return {}, 0
+    """Pull (key, task) pairs as slots free up. Only hedge the tail of the whole shift."""
+    if max_pending < 1:
+        raise ValueError('Pending task limit must be positive')
+    source = iter(tasks.items() if isinstance(tasks, dict) else tasks)
+    submitted = 0
     results, lats, inflight, hedged = {}, [], {}, set()
     ready = queue.SimpleQueue()
     group = RequestCancellation(stop_event)
@@ -239,16 +242,17 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
     def submit(k, fn):
         cev = RequestCancellation(group)
         f = pool.submit(invoke, fn, cev)
-        inflight[f] = (k, cev)
+        inflight[f] = (k, cev, fn)
         f.add_done_callback(ready.put)
 
     def next_wait():
         delay = 0.25
-        if drain_error or not hedge_after or len(hedged) >= hedge_limit or len(results) < 0.85 * len(tasks):
+        if (source is not None or drain_error or not hedge_after or len(hedged) >= hedge_limit
+                or len(results) < 0.85 * submitted):
             return delay
         threshold = max(hedge_after, 2 * statistics.median(lats))
         now = time.monotonic()
-        for fut, (key, cancel) in list(inflight.items()):
+        for fut, (key, cancel, fn) in list(inflight.items()):
             start = cancel.started_at
             if start is None or fut.done() or key in results or key in hedged:
                 continue
@@ -259,19 +263,26 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
                 delay = min(delay, remaining)
             else:
                 hedged.add(key)
-                submit(key, tasks[key])
+                submit(key, fn)
                 if len(hedged) >= hedge_limit:
                     break
         return delay
 
     try:
-        for k, fn in tasks.items():
-            submit(k, fn)
-        while len(results) < len(tasks):
-            if not inflight and drain_error:
-                raise drain_error
+        while True:
             if stop_event is not None and stop_event.is_set():
                 raise InterruptedError('Stopped')
+            while source is not None and not drain_error and len(inflight) < max_pending:
+                task = next(source, None)
+                if task is None:
+                    source = None
+                    break
+                submit(*task)
+                submitted += 1
+            if source is None and len(results) == submitted:
+                return results, len(hedged)
+            if not inflight:
+                raise drain_error or ValueError('Task keys must be unique')
             try:
                 done = [ready.get(timeout=next_wait())]
             except queue.Empty:
@@ -279,10 +290,10 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
             while not ready.empty():
                 done.append(ready.get_nowait())
             # Persist successful peers even when a different task failed in this batch.
-            completed = [(f, f.exception()) for f in done if not f.cancelled()]
+            completed = [(f, f.exception()) for f in done if f in inflight]
             completed.sort(key=lambda item: (item[1] is not None, not isinstance(item[1], FatalAPIError)))
             for fut, error in completed:
-                k, _ = inflight.pop(fut)
+                k, _, _ = inflight.pop(fut)
                 if isinstance(error, FatalAPIError):
                     raise error
                 if k in results:
@@ -292,7 +303,7 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
                     # A blocked hedge does not invalidate a successful original.
                     drain_error = drain_error or error
                     continue
-                if error and any(other == k for other, _ in inflight.values()):
+                if error and any(other == k for other, _, _ in inflight.values()):
                     continue
                 if on_result and error and not isinstance(error, InterruptedError):
                     # Don't discard responses already being generated for
@@ -307,15 +318,14 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
                 if on_result:
                     on_result(k, results[k])
                 if k in hedged:
-                    for key, cancel in inflight.values():
+                    for key, cancel, _ in inflight.values():
                         if k == key:
                             cancel.set()
                 if hedge_after:
                     lats.append(latency)
-        return results, len(hedged)
     finally:
         group.set()
-        for fut, (_, cancel) in inflight.items():
+        for fut, (_, cancel, _) in inflight.items():
             cancel.set()
             fut.cancel()
 
@@ -753,7 +763,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
     total_hedges = pf.hedges or 0
 
     capacity = args.max_concurrency or auto_max_concurrency()
-    workers = min(capacity, meta['total_agents'] + (args.hedge_limit if args.hedge_after else 0), 512)
+    workers = min(capacity, meta['total_agents'] + (args.hedge_limit if args.hedge_after else 0), MAX_WORKERS)
     with (nullcontext(decision_pool) if decision_pool else ThreadPoolExecutor(max_workers=workers)) as pool:
         for r in range(pf.round + 1, pf.rounds + 1):
             if stop_event is not None and stop_event.is_set():
@@ -763,11 +773,12 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
             journal = folder / f'pending-{r:02}-{pf.contract_id}.jsonl'
             files = checkpoints.pop(f'{r:02}', set())
             done_map, hedges = _collect_shift(pf, active, journal, _load_pending(files), pool,
-                                              meta, api_cfg, args, stop_event)
+                                              meta, api_cfg, args, stop_event, workers)
             total_hedges += hedges
             record = _apply_shift(pf, meta, active, done_map)
             record['runtime'] = dict(elapsed_s=round(time.monotonic() - t0, 6), hedges=total_hedges)
             save_json(folder / f'shift-{r:02}.json', record)
+            del record, done_map
             # Only discard paid decisions after the shift is atomically committed.
             if active:
                 files.add(journal)
@@ -781,35 +792,38 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
     return _store_summary(folder, config_hash, verified, stamp)
 
 
-def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfg, args, stop_event):
-    tasks, cached, pending = {}, {}, {}
+def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfg, args, stop_event, workers):
+    if not active:
+        return {}, 0
+    cached, pending = {}, {}
     prev2, prev = pf.cutoffs
-    for actor in active or ():
-        packet = pf.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
-        name = f'pending-{pf.round:02}-c{pf.contract_id:03}-{actor}'
-        fingerprint = digest(packet)
-        hit = saved.get(name)
-        if hit is not None and hit[0] == fingerprint:
-            cached[actor] = hit[1]
-            continue
-        pending[actor] = (name, fingerprint)
-        model = meta['team_a_model' if actor[0] == 'A' else 'team_b_model']
-        tasks[actor] = partial(_request_decision, model, packet, api_cfg)
-    if not tasks:
-        return cached, 0
+
+    def tasks():
+        # Only the collector reads the frozen ledger, even with concurrent calls.
+        for actor in active:
+            packet = pf.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
+            name = f'pending-{pf.round:02}-c{pf.contract_id:03}-{actor}'
+            fingerprint = digest(packet)
+            hit = saved.get(name)
+            if hit is not None and hit[0] == fingerprint:
+                cached[actor] = hit[1]
+                continue
+            pending[actor] = (name, fingerprint)
+            model = meta['team_a_model' if actor[0] == 'A' else 'team_b_model']
+            yield actor, partial(_request_decision, model, packet, api_cfg)
 
     def checkpoint(actor, result):
         # Only the collector writes the winning reply. A cancelled hedge
         # cannot replace it or recreate a deleted checkpoint.
-        name, fingerprint = pending[actor]
+        name, fingerprint = pending.pop(actor)
         line = json.dumps([name, fingerprint, result], ensure_ascii=False, separators=(',', ':'))
         journal.write((line + '\n').encode())
 
     with log_path.open('ab', buffering=0) as journal:
         if journal.tell():
             journal.write(b'\n')  # isolate a possible torn final record on resume
-        results, hedges = collect_hedged_tasks(pool, tasks, hedge_after=args.hedge_after, hedge_limit=args.hedge_limit,
-                                               stop_event=stop_event, on_result=checkpoint)
+        results, hedges = collect_hedged_tasks(pool, tasks(), max_pending=workers, hedge_after=args.hedge_after,
+                                               hedge_limit=args.hedge_limit, stop_event=stop_event, on_result=checkpoint)
     results.update(cached)
     return results, hedges
 
@@ -1057,7 +1071,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     # Share actual request slots across parallel suite trials.
     par = min(len(jobs), args.parallel_jobs or 4)
     with (_log_invocation(out_dir, request_budget), _stop_on_signal(stop_ev),
-          ThreadPoolExecutor(max_workers=min(conc, 512)) as decision_pool,
+          ThreadPoolExecutor(max_workers=min(conc, MAX_WORKERS)) as decision_pool,
           ThreadPoolExecutor(max_workers=par) as pool):
         summaries = list(pool.map(_run_one, jobs))
     report = dict(jobs=summaries, planned_decisions=planned, usage=request_budget.summary(),
