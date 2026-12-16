@@ -417,11 +417,12 @@ def _format_user_content(prompt, *, use_cache: bool):
     return blocks
 
 
-def _message_hash(content):
+def _message_hash(prompt, content):
     """Reuse the untrimmed user message instead of serializing the whole packet twice."""
-    if isinstance(content, str):
-        return 'text:' + digest(content)
-    return 'blocks:' + digest(_dumps(content))
+    # Formatting joins the two history windows, but wire trimming treats them separately.
+    split = len(prompt.get('events') or ()) if isinstance(prompt, dict) else 0
+    layout, text = ('text', content) if isinstance(content, str) else ('blocks', _dumps(content))
+    return f'{layout}:{split}:{digest(text)}'
 
 
 def matches_prompt(prompt, fingerprint):
@@ -431,7 +432,7 @@ def matches_prompt(prompt, fingerprint):
     if ':' not in fingerprint:
         return digest(prompt) == fingerprint
     content = _format_user_content(prompt, use_cache=fingerprint.startswith('blocks:'))
-    return _message_hash(content) == fingerprint
+    return _message_hash(prompt, content) == fingerprint
 
 
 def _encode_request(payload, prompt, use_cache, limit):
@@ -737,7 +738,7 @@ def invoke_chat_completion(
             headers['Authorization'] = f'Bearer {api_key}'
 
         body, omitted = _encode_request(payload, prompt, use_cache, max_request_bytes)
-        return headers, body, omitted, _message_hash(user_msg)
+        return headers, body, omitted, _message_hash(prompt, user_msg)
 
     attempts, retries = 0, 0
     retry_usage = []

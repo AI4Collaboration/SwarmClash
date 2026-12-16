@@ -538,6 +538,19 @@ class TestContext(unittest.TestCase):
                 api.invoke_chat_completion(model='mock', prompt=pkt, instructions=p.ROLE, max_request_bytes=128)
             self.assertEqual(post.call_count, 2)
 
+    def test_checkpoint_distinguishes_history_windows_when_trimming_receipts(self):
+        history = [dict(id=i+1, kind='message', actor='A1', round=1+i//6, note='交"\\' * (200 if i < 6 else 34))
+                   for i in range(30)]
+        merged = dict(actor='A1', menu={}, events=[], prev_shift_events=history, new_events=[])
+        split = dict(merged, events=history[:6], prev_shift_events=history[6:])
+        with patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)):
+            for model in ('mock', 'claude'):
+                first, second = (api.invoke_chat_completion(model=model, prompt=pkt, instructions=p.ROLE,
+                                                           schema=p.SCHEMA, max_request_bytes=10000)
+                                 for pkt in (merged, split))
+                self.assertNotEqual(first['wire_omitted'], second['wire_omitted'])
+                self.assertFalse(api.matches_prompt(split, first['prompt_hash']))
+
 
 class TestRunControls(unittest.TestCase):
     def test_failed_decision_drains_inflight_and_cancels_queued_desks(self):
