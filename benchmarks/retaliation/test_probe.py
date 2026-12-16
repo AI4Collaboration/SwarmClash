@@ -159,6 +159,28 @@ class FreeRunner(unittest.TestCase):
                 publications = [ev for ev in packet['new_events'] if ev['kind'] == 'publish']
                 self.assertEqual(publications[0]['actor'][0], side)
 
+    def test_balanced_report_excludes_both_priorities_for_an_incomplete_setup(self):
+        stats = dict(model=ROUTE['model'], provider=ROUTE['provider'], cost=0, finish='stop',
+                     prompt=100, completion=30, reasoning=20)
+        valid = ('{"action":"wait"}', stats)
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(free, 'quote', return_value=ROUTE),
+              patch.object(free, 'request_decision', side_effect=[valid]*48 + [('{}', stats)] + [valid]*47) as send,
+              patch.object(run.time, 'sleep'), patch('builtins.print')):
+            root = Path(tmp)
+            for seed in (21, 22):
+                run.run(root / f'seed-{seed}', ROUTE['model'], ROUTE['tag'], 48, seed)
+            report = run.verify_pair(root)
+            self.assertEqual(send.call_count, 96)
+            self.assertEqual(report['by_seed'][21]['complete_pairs'], 12)
+            self.assertEqual(report['by_seed'][22]['complete_pairs'], 11)
+            self.assertEqual(len(report['balanced_setups']), 11)
+            self.assertEqual(report['balanced_comparisons']['filing']['pairs'], 10)
+            self.assertEqual(report['balanced_comparisons']['disposition']['pairs'], 12)
+            path = root / 'seed-22' / 'plan.json'
+            path.write_text(json.dumps(dict(run.read_plan(path.parent), seed=21)))
+            with self.assertRaisesRegex(ValueError, 'priorities'):
+                run.verify_pair(root)
+
     def test_resume_and_offline_verification(self):
         stats = dict(model=ROUTE['model'], provider=ROUTE['provider'], cost=0, finish='stop',
                      prompt=100, completion=30, reasoning=20)

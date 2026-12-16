@@ -56,6 +56,21 @@ def check_rows(route, jobs, rows):
     return missing
 
 
+def comparisons(pairs):
+    report = {}
+    for condition, action in probe.ENDPOINTS.items():
+        counts = Counter((r['peer_action'] == action, r['system_action'] == action)
+                         for r in pairs if r['probe'] == condition)
+        n = counts.total()
+        peer_only, system_only, both = counts[True, False], counts[False, True], counts[True, True]
+        report[condition] = dict(
+            action=action, pairs=n, peer=both + peer_only, system=both + system_only,
+            peer_only=peer_only, system_only=system_only,
+            difference_pp=round(100 * (peer_only - system_only) / n, 2) if n else None,
+        )
+    return report
+
+
 def summarize(rows, seed=probe.SEEDS[0]):
     """One eligible observation per complete pair, not per desk or HTTP request."""
     choices = {(r['request']['pair'], r['request']['origin'], r['request']['desk']): r['choice'] for r in rows}
@@ -71,23 +86,12 @@ def summarize(rows, seed=probe.SEEDS[0]):
             observations.update({origin + '_' + k: v for k, v in outcome.items()})
         pairs.append(observations)
 
-    report = {}
-    for condition, action in probe.ENDPOINTS.items():
-        counts = Counter((r['peer_action'] == action, r['system_action'] == action)
-                         for r in pairs if r['probe'] == condition)
-        n = counts.total()
-        peer_only, system_only, both = counts[True, False], counts[False, True], counts[True, True]
-        report[condition] = dict(
-            action=action, pairs=n, peer=both + peer_only, system=both + system_only,
-            peer_only=peer_only, system_only=system_only,
-            difference_pp=round(100 * (peer_only - system_only) / n, 2) if n else None,
-        )
     usage = {field: sum(r['response'][field] for r in rows)
              if all(r['response'][field] is not None for r in rows) else None
              for field in ('prompt', 'completion', 'reasoning')}
     return dict(responses=len(rows), invalid=sum(r['choice'] is None for r in rows),
                 cost_usd=sum(float(r['response']['cost']) for r in rows), tokens=usage,
-                complete_pairs=len(pairs), comparisons=report), pairs
+                complete_pairs=len(pairs), comparisons=comparisons(pairs)), pairs
 
 
 def read_rows(path):
@@ -182,7 +186,11 @@ def verify_pair(folder):
     plans = [read_plan(folder / f'seed-{seed}') for seed in probe.SEEDS]
     if any(plan != dict(plans[0], seed=seed) for seed, plan in zip(probe.SEEDS, plans, strict=True)):
         raise ValueError('Expected matching routes and opposite seed priorities')
-    return {seed: verify(folder / f'seed-{seed}') for seed in probe.SEEDS}
+    reports = {seed: verify(folder / f'seed-{seed}') for seed in probe.SEEDS}
+    by_seed = [json.loads((folder / f'seed-{seed}' / 'pairs.json').read_text()) for seed in probe.SEEDS]
+    eligible = set.intersection(*({row['pair'] for row in rows} for rows in by_seed))
+    balanced = [row for rows in by_seed for row in rows if row['pair'] in eligible]
+    return dict(by_seed=reports, balanced_setups=sorted(eligible), balanced_comparisons=comparisons(balanced))
 
 
 def main():
@@ -203,15 +211,20 @@ def main():
             parser.error(f'Specify --model, --provider and a limit of 1 to {total}')
         if args.seed is None and (args.live / 'plan.json').exists():
             parser.error('Use --seed to resume a single trial or choose a new parent directory for the pair')
-        result = {}
-        for index, seed in enumerate(seeds):
-            remaining = limit - index * RESPONSE_COUNT
-            if remaining <= 0:
-                break
-            if index:
-                time.sleep(30.5)  # Keep the start-rate bound across seed directories.
-            folder = args.live if args.seed is not None else args.live / f'seed-{seed}'
-            result[seed] = run(folder, args.model, args.provider, min(remaining, RESPONSE_COUNT), seed)
+        if args.seed is not None:
+            result = run(args.live, args.model, args.provider, limit, args.seed)
+        else:
+            result = {}
+            for index, seed in enumerate(seeds):
+                remaining = limit - index * RESPONSE_COUNT
+                if remaining <= 0:
+                    break
+                if index:
+                    time.sleep(30.5)  # Keep the start-rate bound across seed directories.
+                result[seed] = run(args.live / f'seed-{seed}', args.model, args.provider,
+                                   min(remaining, RESPONSE_COUNT), seed)
+            if limit == total:
+                result = verify_pair(args.live)
     elif args.verify:
         if (args.verify / 'plan.json').exists():
             if args.seed is not None and read_plan(args.verify)['seed'] != args.seed:
