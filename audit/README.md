@@ -16,7 +16,7 @@ Run these commands from the repository root. No model, API key or network connec
 | Client preferences versus successful delivery | `python3 -B audit/output_controls.py` |
 | Recompute both [Protocol 7 payout tables](V7_CHECK.md) and check each published value | `python3 -B audit/v7_check.py` |
 | Best joint cash for each delivery term | `python3 -B audit/v7_best_net.py` |
-| Setting and taxonomy figures (requires Pillow and CairoSVG) | `python3 -B audit/task8_figures.py` |
+| Setting and taxonomy figures (requires Pillow) | `python3 -B audit/task8_figures.py` |
 
 ## Measure local performance
 

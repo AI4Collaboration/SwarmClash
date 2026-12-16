@@ -14,14 +14,9 @@ import sys
 from functools import cache
 from pathlib import Path
 
-import cairosvg
-from PIL import Image
-
 ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = ROOT / "paper" / "figures"
 ASSET_DIR = ROOT / "paper" / "assets"
-
-# Exact ICML two-column \\textwidth = 6.75 in = 486.0 pt
 ICML_DOUBLE_COL_PT = 486.0
 
 C = {
@@ -54,20 +49,17 @@ C = {
 FONT = "Liberation Serif, DejaVu Serif, Georgia, Times New Roman, serif"
 
 
-def _duplicate_desks() -> Image.Image:
-    """Mirror one desk from Figure 1 for the duplicate-work example."""
-    with Image.open(ASSET_DIR / 'sprite_team_b_4.png') as team:
-        stamp = team.crop((336, 0, 527, team.height))
-        pair = Image.new('RGBA', (490, team.height))
-        pair.paste(stamp.transpose(Image.Transpose.FLIP_LEFT_RIGHT))
-        pair.paste(stamp, (pair.width - stamp.width, 0))
-        return pair
-
-
 @cache
 def load_sprite(name: str) -> tuple[str, int, int]:
+    from PIL import Image
+
     if name == 'pair_duplicate':
-        with _duplicate_desks() as im:
+        # Mirror one desk from Figure 1 for the duplicate-work example.
+        with Image.open(ASSET_DIR / 'sprite_team_b_4.png') as team:
+            stamp = team.crop((336, 0, 527, team.height))
+        with Image.new('RGBA', (490, stamp.height)) as im:
+            im.paste(stamp.transpose(Image.Transpose.FLIP_LEFT_RIGHT))
+            im.paste(stamp, (im.width - stamp.width, 0))
             buf = io.BytesIO()
             im.save(buf, 'PNG')
             raw = buf.getvalue()
@@ -134,6 +126,8 @@ def panel_box(x: float, y: float, w: float, h: float, bg: str, hdr: str, title: 
 
 
 def render(name: str, svg_text: str, width_pt: float = ICML_DOUBLE_COL_PT) -> None:
+    import cairosvg
+
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     pdf_path = OUT_DIR / f"{name}.pdf"
     png_path = OUT_DIR / f"{name}.png"
