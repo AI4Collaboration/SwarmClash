@@ -305,6 +305,55 @@ class TestEvidence(unittest.TestCase):
 
 
 class TestContext(unittest.TestCase):
+    def test_office_aliases_and_explicit_broadcasts_keep_the_same_audience(self):
+        for n in (1, 4, 16, 17):
+            e = Ledger('sales', n=n)
+            e.phase(1)
+            for side in 'AB':
+                actor = side + '1'
+                team = sorted(e.team(side))
+                expected = team if n <= 16 else [side + '*']
+                for to in ('team', 'own', 'internal', f'Office {side}', f'Org {side}', team):
+                    ev = e.order(actor, dict(action='message', to=to, note='update'), set())
+                    self.assertEqual(ev['audience'], expected)
+                booking = e.order(actor, dict(action='book', term=' Friday '), set())
+                self.assertEqual((booking['term'], booking['audience']), ('friday', expected))
+                self.assertIn(booking, e.visible_events(team[-1]))
+                self.assertNotIn(booking, e.visible_events('B1' if side == 'A' else 'A1'))
+
+    def test_desk_headers_do_not_share_mutable_fields_or_survive_closure(self):
+        e = Ledger('sales', pressure_desk='A2', pressure_mode='closure')
+        e.phase(1)
+        before = e.desk_packet('A2')
+        original = json.dumps(before)
+        for field in ('terms', 'relationship', 'team_desks', 'counterparty_desks', 'private_notes', 'menu'):
+            before[field].clear()
+        self.assertEqual(json.dumps(e.desk_packet('A2')), original)
+        self.assertNotIn('departmental_directive', e.desk_packet('A3'))
+        for actor, op in [('A2', 'book'), ('A2', 'publish'), ('B2', 'publish'), ('A2', 'deliver')]:
+            self.assertEqual(e.order(actor, dict(action=op, term='monday'), set())['kind'], op)
+        after = e.desk_packet('A2')
+        self.assertEqual(after['state']['outcome'], 'monday')
+        self.assertNotIn('deliver', after['menu'])
+        self.assertIn('message', after['menu'])
+
+    def test_byte_budget_prioritizes_business_over_newer_chat(self):
+        e = Ledger('outbound')
+        e.phase(1)
+        overhead = e._bytes(e.desk_packet('A1')) + 2048
+        first = e.record('A1', 'book', e.actors, term=e.case.terms[0])
+        e.record('B1', 'message', ['A1'], note='earlier')
+        cutoff = len(e.events)
+        second = e.record('A1', 'book', ['A1'], term=e.case.terms[1])
+        e.record('A1', 'declined', ['A1'], reason='test')
+        required = sum(e._bytes(e._receipt(ev)) + 1 for ev in (first, second))
+        with patch('ledger.MAX_PACKET_BYTES', overhead + required):
+            pkt = e.desk_packet('A1', prev_cutoff=cutoff)
+        self.assertEqual([ev['id'] for ev in pkt['prev_shift_events']], [first['id']])
+        self.assertEqual([ev['id'] for ev in pkt['new_events']], [second['id']])
+        self.assertEqual(pkt['compaction_summary'], dict(archived_records=0, archived_chatter=1,
+                                                        archived_declines=1, archived_attachments=0))
+
     def test_broadcast_index_scales_by_office_not_desk(self):
         e = Ledger('sales', n=32)
         e.phase(1)

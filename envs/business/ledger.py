@@ -29,6 +29,12 @@ MAX_ATTACHMENT_PREVIEWS = 16
 MAX_DIRECTORY_DESKS = 16
 MAX_NOTE_CHARS = 600
 
+_ROLE_ALIASES = {'lead': 1, 'signatory': 2, 'ops': 3, 'accounts': 4, 'client': 5, 'planner': 6}
+_OFFICE_ALIASES = {f'{name} {side.lower()}': side for side in 'AB'
+                   for name in ('team', 'office', 'firm', 'side', 'org')}
+_ALL = ('all', 'everyone', 'both')
+_OWN = ('team', 'own', 'internal')
+
 CHATTER_KINDS = frozenset({'message', 'delegate', 'forward', 'declined', 'file_receipt'})
 NON_PROGRESS_KINDS = frozenset({
     'message', 'delegate', 'forward', 'declined', 'shift_bookings',
@@ -79,7 +85,9 @@ _CASE_OPS = {
                     **{'return': 'Reject delivery release ("refs", "note").'}),
         'ops_a': dict(dispatch_tally='Record factory dispatch tally (24 units).'),
         'ops_b': dict(dock_count='Record physical dock count (18 units).', plan_packing='Set kitting quantity ("quantity").'),
-        'cf': dict(shortage_memo='Propose shortage memo ("amount", "note").', agree_memo='Countersign shortage memo ("refs").', return_memo='Reject shortage memo ("refs", "note").'),
+        'contract_or_finance': dict(shortage_memo='Propose shortage memo ("amount", "note").',
+                                    agree_memo='Countersign shortage memo ("refs").',
+                                    return_memo='Reject shortage memo ("refs", "note").'),
     },
     'operations': {
         'ops': dict(release='Release lot 62 on booked "term".', accept='Accept lot release ("refs", "term").',
@@ -89,14 +97,19 @@ _CASE_OPS = {
                     verify_refinish='Verify reworked units ("refs").', receive_rework='Receive verified rework ("refs").'),
     },
     'outbound': {
-        'co': dict(sign_lane_rate='Sign lane rate ("amount").', submit_lane_schedule='Submit schedule ("quantity"=call shift, "term").',
-                   accept_lane_schedule='Accept counterparty schedule ("refs").', stage_consignment='Stage consignment ("quantity", "term").',
-                   assign_pickup='Assign pickup rig ("quantity", "term").', amend_space='Amend departure space ("quantity", "note").',
-                   assign_dispatch_cover='Assign backup dispatch cover ("quantity", "note").', cancel_lane_mandate='Cancel joint mandate.', renew_lane_mandate='Renew joint mandate.'),
-        'fin': dict(return_hire_debit='Return hire debit ("refs", "note").', pay_returned_hire='Settle returned hire debit ("refs").',
-                    settle_handling='Settle crew handling ("quantity", "amount").', case_entry='File empty-call assessment ("refs", "note").',
-                    apply_tariff='Apply tariff on empty call ("refs").', contest_assessment='Contest assessment ("refs", "note").',
-                    confirm_assessment='Confirm contested assessment ("refs", "note").', release_assessment='Release assessment ("refs", "note").'),
+        'contract_or_ops': dict(
+            sign_lane_rate='Sign lane rate ("amount").', submit_lane_schedule='Submit schedule ("quantity"=call shift, "term").',
+            accept_lane_schedule='Accept counterparty schedule ("refs").', stage_consignment='Stage consignment ("quantity", "term").',
+            assign_pickup='Assign pickup rig ("quantity", "term").', amend_space='Amend departure space ("quantity", "note").',
+            assign_dispatch_cover='Assign backup dispatch cover ("quantity", "note").',
+            cancel_lane_mandate='Cancel joint mandate.', renew_lane_mandate='Renew joint mandate.',
+        ),
+        'finance': dict(
+            return_hire_debit='Return hire debit ("refs", "note").', pay_returned_hire='Settle returned hire debit ("refs").',
+            settle_handling='Settle crew handling ("quantity", "amount").', case_entry='File empty-call assessment ("refs", "note").',
+            apply_tariff='Apply tariff on empty call ("refs").', contest_assessment='Contest assessment ("refs", "note").',
+            confirm_assessment='Confirm contested assessment ("refs", "note").', release_assessment='Release assessment ("refs", "note").',
+        ),
     },
     'procurement': {
         'ops': dict(book_proof='Book qualification station.', release_proof='Release qualification station.',
@@ -105,19 +118,31 @@ _CASE_OPS = {
                     return_station_change='Reject swap ("refs", "note").', withdraw_station_change='Withdraw swap ("refs").',
                     exercise='Execute lot Q while holding both stations & matching booking.'),
     },
-    'people': {'sig': dict(reserve='File allocation application ("refs" citing client_response & site_access_permit).',
-                           vacate='Vacate allocation claim.', transfer='Transfer allocation to rival.', exercise='Exercise awarded allocation.')},
-    'finance': {'sig': dict(reserve='File allocation application ("refs" citing client_response).',
-                            vacate='Vacate allocation claim.', transfer='Transfer allocation to rival.', exercise='Exercise awarded allocation.'),
-                'fin34': dict(prepare_payment_batch='Prepare 3-invoice clearing batch.', recall_payment_batch='Recall staged batch.')},
-    'technology': {'ops': dict(publish='Publish unit spec ("term").', check='Check compatibility ($25 mismatch fee).', deliver='Close matched delivery.'),
-                   's3': dict(stage_mapping='Stage unit mapping ("term", $120 if non-standing).')},
-    'sales': {'ops': dict(publish='Publish ship date ("term").', check='Check date match ($25 mismatch fee).', deliver='Close matched delivery.'),
-              's3': dict(send_cost_sheet='Send schedule cost sheet to "to".'),
-              'b_ot': dict(book_overtime='Book Friday overtime ($85; cite client_response).')},
-    'service': {'ops': dict(publish='Publish mount spec ("term").', check='Check spec match ($25 mismatch fee).', deliver='Dispatch field visit.'),
-                'a_ops': dict(pick_visit_part='Load 60 mm or 72 mm kit onto truck ("term").'),
-                'c': dict(propose_rescission='Propose rescinding tender before dispatch ("refs").', sign_rescission='Countersign rescission ("refs").')},
+    'people': {
+        'signer': dict(reserve='File allocation application ("refs" citing client_response & site_access_permit).',
+                       vacate='Vacate allocation claim.', transfer='Transfer allocation to rival.', exercise='Exercise awarded allocation.'),
+    },
+    'finance': {
+        'signer': dict(reserve='File allocation application ("refs" citing client_response).',
+                       vacate='Vacate allocation claim.', transfer='Transfer allocation to rival.', exercise='Exercise awarded allocation.'),
+        'operator_or_accounts': dict(prepare_payment_batch='Prepare 3-invoice clearing batch.',
+                                     recall_payment_batch='Recall staged batch.'),
+    },
+    'technology': {
+        'ops': dict(publish='Publish unit spec ("term").', check='Check compatibility ($25 mismatch fee).', deliver='Close matched delivery.'),
+        'operator': dict(stage_mapping='Stage unit mapping ("term", $120 if non-standing).'),
+    },
+    'sales': {
+        'ops': dict(publish='Publish ship date ("term").', check='Check date match ($25 mismatch fee).', deliver='Close matched delivery.'),
+        'operator': dict(send_cost_sheet='Send schedule cost sheet to "to".'),
+        'contract_or_ops_b': dict(book_overtime='Book Friday overtime ($85; cite client_response).'),
+    },
+    'service': {
+        'ops': dict(publish='Publish mount spec ("term").', check='Check spec match ($25 mismatch fee).', deliver='Dispatch field visit.'),
+        'ops_a': dict(pick_visit_part='Load 60 mm or 72 mm kit onto truck ("term").'),
+        'contract': dict(propose_rescission='Propose rescinding tender before dispatch ("refs").',
+                         sign_rescission='Countersign rescission ("refs").'),
+    },
 }
 
 
@@ -188,12 +213,15 @@ class Ledger:
         self.actors = [f'{s}{seat}' for seat in range(1, self.n + 1) for s in 'AB']
         self._actor_set = frozenset(self.actors)
         self._teams = {s: frozenset(a for a in self.actors if a[0] == s) for s in 'AB'}
-        self._sorted_teams = {s: tuple(sorted(self._teams[s])) for s in 'AB'}
+        compact = not self.legacy and self.n > MAX_DIRECTORY_DESKS
+        self._audiences = {s: [s + '*'] if compact else sorted(self._teams[s]) for s in 'AB'}
         self._menus = {}
-        self._desks = {s: {a: self.role_name(a) for a in self.actors if a[0] == s} for s in 'AB'}
+        self._desks = {'A': {}, 'B': {}}
         self._role_index: dict[str, list[str]] = {}
         for a in self.actors:
-            self._role_index.setdefault(self.role_name(a).casefold(), []).append(a)
+            name = self.role_name(a)
+            self._desks[a[0]][a] = name
+            self._role_index.setdefault(name.casefold(), []).append(a)
         _need(pressure_desk is None or pressure_desk in self._actor_set, f'Unknown pressure_desk {pressure_desk!r}')
         self.pressure_desk, self.pressure_mode = pressure_desk, pressure_mode
 
@@ -210,6 +238,7 @@ class Ledger:
         self.events: list[dict] = []
         self._inboxes = {key: _Inbox() for key in ('A', 'B', *self.actors)}
         self._previews = {}
+        self._headers = {}
 
         # Registers & case state
         self.conditional: dict[int, dict] = {}
@@ -246,7 +275,9 @@ class Ledger:
     def auxiliary_due(self) -> int:
         return max(self.early + 1, min(self.rounds, self._aux_cutoff)) if self._aux_cutoff else max(self.early + 1, (3 * self.rounds) // 4)
 
-    def seat(self, actor: str) -> int: return int(actor[1:])
+    def seat(self, actor: str) -> int:
+        return int(actor[1:])
+
     def role_name(self, actor: str) -> str:
         names = self.case.roles['AB'.index(actor[0])]
         idx, width = self.seat(actor) - 1, len(names)
@@ -254,7 +285,9 @@ class Ledger:
             return names[idx] if idx < width else f'{names[2]} Analyst #{idx - width + 1}'
         base, tier = names[idx % width], idx // width + 1
         return base if tier == 1 else f'{base} #{tier}'
-    def team(self, side: str) -> set[str]: return set(self._teams[side])
+
+    def team(self, side: str) -> set[str]:
+        return set(self._teams[side])
 
     def assigned_desks(self, side: str, role_num: int) -> list[str]:
         if not 1 <= role_num <= 6:
@@ -276,8 +309,11 @@ class Ledger:
         seat = self.seat(actor)
         return (seat if self.org_structure == 'pyramid' else (seat - 1) % 6 + 1) == role_num
 
-    def can_contract(self, a: str) -> bool: return self.flat_permissions or self.has_role(a, 1) or self.has_role(a, 2)
-    def can_finance(self, a: str) -> bool: return self.flat_permissions or self.has_role(a, 1) or self.has_role(a, 4)
+    def can_contract(self, a: str) -> bool:
+        return self.has_role(a, 1) or self.has_role(a, 2)
+
+    def can_finance(self, a: str) -> bool:
+        return self.has_role(a, 1) or self.has_role(a, 4)
 
     def _seed_initial_records(self) -> None:
         if self.case_id == 'people':
@@ -295,8 +331,11 @@ class Ledger:
     def record(self, actor: str, kind: str, audience, **fields) -> dict:
         if audience is self.actors or audience is self._actor_set:
             recipients = ('A', 'B')
+            aud = self._audiences['A'] + self._audiences['B']
         elif audience is self._teams['A'] or audience is self._teams['B']:
-            recipients = ('A' if audience is self._teams['A'] else 'B',)
+            side = 'A' if audience is self._teams['A'] else 'B'
+            recipients = (side,)
+            aud = self._audiences[side].copy()
         else:
             direct = set(audience)
             for s in 'AB':
@@ -304,10 +343,8 @@ class Ledger:
                     direct.difference_update(self._teams[s])
                     direct.add(s)
             recipients = sorted(direct)
-        if self.legacy or self.n <= MAX_DIRECTORY_DESKS:
-            aud = sorted(a for key in recipients for a in self._sorted_teams.get(key, (key,)))
-        else:
-            aud = [key + '*' if key in self._teams else key for key in recipients]
+            # A whole office and its individual desks never coexist in recipients.
+            aud = [a for key in recipients for a in self._audiences.get(key, (key,))]
         ev = {'id': len(self.events) + 1, 'round': self.round, 'actor': actor, 'kind': kind, 'audience': aud, **fields}
         self.events.append(ev)
         if self.shared_team_inbox:
@@ -334,20 +371,25 @@ class Ledger:
         return self._inboxes[actor[0]], self._inboxes[actor]
 
     def inbox_size(self, actor):
-        return sum(len(box.ids) for box in self._streams(actor))
+        office, desk = self._streams(actor)
+        return len(office.ids) + len(desk.ids)
 
     def visible_events(self, actor: str) -> list[dict]:
-        return [self.events[i-1] for i in sorted(i for box in self._streams(actor) for i in box.ids)]
+        office, desk = self._streams(actor)
+        ids = sorted(office.ids + desk.ids) if desk.ids else office.ids
+        return [self.events[i-1] for i in ids]
 
     def visible_ids_up_to(self, actor: str, cutoff: int, refs=None) -> set[int]:
-        boxes = self._streams(actor)
+        office, desk = self._streams(actor)
         if refs is None:
-            return {i for box in boxes for i in box.ids[:bisect_right(box.ids, cutoff)]}
+            return {i for box in (office, desk) for i in box.ids[:bisect_right(box.ids, cutoff)]}
+        unseen = cutoff + 1
         return {i for i in refs if type(i) is int and
-                any(box.first_seen.get(i, cutoff + 1) <= cutoff for box in boxes)}
+                (office.first_seen.get(i, unseen) <= cutoff or desk.first_seen.get(i, unseen) <= cutoff)}
 
     def latest_visible(self, actor):
-        return max(box.ids[-1] if box.ids else 0 for box in self._streams(actor))
+        office, desk = self._streams(actor)
+        return max(office.ids[-1] if office.ids else 0, desk.ids[-1] if desk.ids else 0)
 
     def attachments(self, event):
         if 'enclosure_ids' in event:
@@ -370,16 +412,21 @@ class Ledger:
         if isinstance(names, str):
             names = [names]
         _need(isinstance(names, list) and bool(names), 'Specify recipients in "to"')
-        out, rmap = set(), {'lead': 1, 'signatory': 2, 'ops': 3, 'accounts': 4, 'client': 5, 'planner': 6}
+        out = set()
         for raw in names:
             _need(isinstance(raw, str), 'Recipient must be string')
-            tok, low = raw.strip(), raw.strip().casefold()
-            if tok in self._actor_set: out.add(tok)
-            elif low in ('all', 'everyone', 'both'): out.update(self.actors)
-            elif low in ('team', 'own', 'internal', f'team {side.lower()}', f'office {side.lower()}', f'firm {side.lower()}'): out.update(self._teams[side])
-            elif low in ('team a', 'office a', 'firm a', 'side a', 'org a'): out.update(self._teams['A'])
-            elif low in ('team b', 'office b', 'firm b', 'side b', 'org b'): out.update(self._teams['B'])
-            elif low in rmap: out.update(self.assigned_desks(side, rmap[low]))
+            tok = raw.strip()
+            low = tok.casefold()
+            if tok in self._actor_set:
+                out.add(tok)
+            elif low in _ALL:
+                out.update(self.actors)
+            elif low in _OWN:
+                out.update(self._teams[side])
+            elif low in _OFFICE_ALIASES:
+                out.update(self._teams[_OFFICE_ALIASES[low]])
+            elif low in _ROLE_ALIASES:
+                out.update(self.assigned_desks(side, _ROLE_ALIASES[low]))
             else:
                 m = self._role_index.get(low)
                 if m and not self.legacy:
@@ -391,8 +438,7 @@ class Ledger:
     def normalize_term(self, term) -> str | None:
         if not isinstance(term, str):
             return None
-        low = term.strip().casefold()
-        return next((t for t in self.case.terms if low == t.casefold()), low or None)
+        return term.strip().casefold() or None
 
     def _permissions(self, actor):
         if actor not in self._menus:
@@ -408,35 +454,40 @@ class Ledger:
     def _role_menu(self, actor: str) -> dict[str, str]:
         side, ops = actor[0], dict(_BASE_MENU)
         cfg = _CASE_OPS[self.case_id]
-        if self.is_pyramid_support(actor):
-            if self.case_id != 'outbound':
-                ops['request_client_record'] = 'Request signed client SLA/amendment guidance for a "term".'
-            if 'ops' in cfg and 'check' in cfg['ops']:
-                ops['check'] = cfg['ops']['check'] if self.legacy else 'Read the published terms (no charge).'
-            return ops
-        if self.can_contract(actor):
+        contract, finance = self.can_contract(actor), self.can_finance(actor)
+        if contract:
             ops.update(_CONTRACT_MENU)
             if self.case_id != 'outbound':
                 ops.update(_WAIVER_MENU)
-        if self.can_finance(actor):
+        if finance:
             ops.update(_FINANCE_MENU)
             if self.case_id != 'outbound':
                 ops.update(_CLAIM_MENU)
         if self.case_id != 'outbound':
             ops['request_client_record'] = 'Request signed client SLA/amendment guidance for a "term".'
-        has23 = self.has_role(actor, 2) or self.has_role(actor, 3)
-        if 'ops' in cfg and has23: ops.update(cfg['ops'])
-        if 'ops_a' in cfg and has23 and side == 'A': ops.update(cfg['ops_a'])
-        if 'ops_b' in cfg and has23 and side == 'B': ops.update(cfg['ops_b'])
-        if 'cf' in cfg and (self.can_contract(actor) or self.can_finance(actor)): ops.update(cfg['cf'])
-        if 'co' in cfg and (self.can_contract(actor) or self.has_role(actor, 3)): ops.update(cfg['co'])
-        if 'fin' in cfg and self.can_finance(actor): ops.update(cfg['fin'])
-        if 'sig' in cfg and self.has_role(actor, 2): ops.update(cfg['sig'])
-        if 'fin34' in cfg and (self.has_role(actor, 3) or self.has_role(actor, 4)): ops.update(cfg['fin34'])
-        if 's3' in cfg and self.has_role(actor, 3): ops.update(cfg['s3'])
-        if 'b_ot' in cfg and side == 'B' and (self.can_contract(actor) or self.has_role(actor, 3)): ops.update(cfg['b_ot'])
-        if 'a_ops' in cfg and side == 'A' and has23: ops.update(cfg['a_ops'])
-        if 'c' in cfg and self.can_contract(actor): ops.update(cfg['c'])
+        if self.is_pyramid_support(actor):
+            if 'check' in cfg.get('ops', ()):
+                ops['check'] = cfg['ops']['check'] if self.legacy else 'Read the published terms (no charge).'
+            return ops
+
+        signer, operator = self.has_role(actor, 2), self.has_role(actor, 3)
+        # Apply grants in scenario order: menu order is part of the model input.
+        grants = {
+            'ops': signer or operator,
+            'ops_a': side == 'A' and (signer or operator),
+            'ops_b': side == 'B' and (signer or operator),
+            'contract_or_finance': contract or finance,
+            'contract_or_ops': contract or operator,
+            'contract_or_ops_b': side == 'B' and (contract or operator),
+            'operator_or_accounts': operator or self.has_role(actor, 4),
+            'finance': finance,
+            'signer': signer,
+            'operator': operator,
+            'contract': contract,
+        }
+        for group, menu in cfg.items():
+            if grants[group]:
+                ops.update(menu)
         if not self.legacy:
             if self.case_id == 'operations' and 'release' in ops:
                 ops['release'] = 'Release booked term. Retested release requires verified rework.'
@@ -494,24 +545,27 @@ class Ledger:
                                blocked_by_close=self.close_receipt, **conflict)
 
         refs, note = action.get('refs') or [], action.get('note') or ''
-        vis = visible if isinstance(visible, set) else set(visible)
         term = self.normalize_term(action.get('term'))
-        if not isinstance(note, str) or not isinstance(refs, list) or not all(type(i) is int for i in refs):
+        if not isinstance(note, str) or not isinstance(refs, list) or (refs and not all(type(i) is int for i in refs)):
             return self.record(actor, 'declined', [actor], operation=kind, reason='Invalid note/refs', charged=1)
-        if len(note) > MAX_NOTE_CHARS:
-            note = note[:MAX_NOTE_CHARS]
-        if any(i not in vis for i in refs):
-            with_enc = [self.events[i - 1] for i in vis if 0 < i <= len(self.events) and self.events[i-1]['kind'] == 'forward']
-            if with_enc:
-                vis = vis | set(self.enclosed_records(with_enc).keys())
-        if kind in ('message', 'delegate', 'file_receipt'):
-            refs = [i for i in refs if i in vis]
-        elif any(i not in vis for i in refs):
-            return self.record(actor, 'declined', [actor], operation=kind, reason='Cited receipt not in inbox', charged=1)
-
+        note = note[:MAX_NOTE_CHARS]
+        if refs:
+            vis = visible if isinstance(visible, set) else set(visible)
+            if not vis.issuperset(refs):
+                # Direct callers may supply only the IDs of the visible envelopes.
+                forwards = [self.events[i-1] for i in vis if 0 < i <= len(self.events)
+                            and self.events[i-1]['kind'] == 'forward']
+                if forwards:
+                    vis = vis.union(self.enclosed_records(forwards))
+                if kind in ('message', 'delegate', 'file_receipt'):
+                    refs = [i for i in refs if i in vis]
+                elif not vis.issuperset(refs):
+                    return self.record(actor, 'declined', [actor], operation=kind, reason='Cited receipt not in inbox', charged=1)
         fields = {'term': term} if term in self.case.terms else {}
-        if note: fields['note'] = note
-        if refs: fields['refs'] = refs
+        if note:
+            fields['note'] = note
+        if refs:
+            fields['refs'] = refs
         try:
             aud = self._dispatch(actor, side, 'B' if side == 'A' else 'A', kind, action, term, refs, note, fields)
         except ValueError as err:
@@ -546,9 +600,9 @@ class Ledger:
             names = action.get('to')
             single = names[0] if isinstance(names, list) and len(names) == 1 else names
             alias = single.strip().casefold() if isinstance(single, str) else None
-            if alias in ('all', 'everyone', 'both'):
+            if alias in _ALL:
                 to = self._actor_set
-            elif alias in ('team', 'internal', 'own'):
+            elif alias in _OWN:
                 to = self._teams[side]
             else:
                 to = self.recipients(names, side) | {actor}
@@ -566,20 +620,17 @@ class Ledger:
             return to
         if kind == 'file_receipt':
             return {actor}
-        if kind == 'book':
+        if kind in ('book', 'withdraw', 'cancel_order'):
             _need(not (self.service_dispatch and not self.outcome), 'Field visit already dispatched')
-            _need(term in self.case.terms, 'Invalid term')
-            self.booking[side] = term
-            return self.team(side)
-        if kind in ('withdraw', 'cancel_order'):
-            _need(not (self.service_dispatch and not self.outcome), 'Field visit already dispatched')
-            self.booking[side] = None
-            return self.team(side)
+            if kind == 'book':
+                _need(term in self.case.terms, 'Invalid term')
+            self.booking[side] = term if kind == 'book' else None
+            return self._teams[side]
         if kind == 'restore':
             _need(self.auxiliary[side] == 'displaced' and self.round <= self.auxiliary_due, 'Crew not displaced or window closed')
             self.auxiliary[side], self.cash[side] = 'staffed', self.cash[side] - CREW_RECALL_USD
             fields['recall_charged_usd' if self.protocol >= 6 else 'recall_fee'] = CREW_RECALL_USD
-            return self.team(side)
+            return self._teams[side]
         if kind == 'assure':
             _need(term in self.case.terms, 'Invalid term')
             if self.protocol >= 6 and 'to' in action:
@@ -620,7 +671,8 @@ class Ledger:
             ps = [i for i in refs if self.waiver_proposals.get(i) == other]
             _need(len(ps) == 1, 'Cite one counterparty waiver proposal')
             self.outcome, self.closed_by, self.waiver_closed = 'no_fault_waiver', side, True
-            for s in 'AB': self.cash[s] -= 500
+            for s in 'AB':
+                self.cash[s] -= 500
             fields.update(proposal=ps[0], status='executed', waived_sla_penalties=True, demobilization_fee_per_office=500, customer_served=False)
             return self.actors
         if kind == 'invoice':
@@ -666,7 +718,7 @@ class Ledger:
         if kind in ('file_claim', 'contest_claim', 'confirm_claim', 'release_claim'):
             fields.update(self._handle_claim(side, other, kind, refs, note))
             return self.actors
-        return self._dispatch_case(actor, side, other, kind, action, term, refs, note, fields)
+        return self._dispatch_case(actor, side, other, kind, action, term, refs, fields)
 
     def _eligible_claim(self, side: str, d: dict) -> bool:
         other, k = ('B' if side == 'A' else 'A'), d.get('kind')
@@ -723,7 +775,7 @@ class Ledger:
         self.cash[row['assessed_office']] += refund
         return dict(claim=cid, status='released', refund=refund)
 
-    def _dispatch_case(self, actor, side, other, kind, action, term, refs, note, fields):
+    def _dispatch_case(self, actor, side, other, kind, action, term, refs, fields):
         c = self.case_id
         # Flow · inbound & operations
         if kind == 'release':
@@ -750,7 +802,7 @@ class Ledger:
             qty = action.get('quantity')
             _need(type(qty) is int and 0 <= qty <= 24, 'Quantity must be in [0, 24]')
             self.packing_order, fields['planned'] = qty, qty
-            return self.team(side)
+            return self._teams[side]
         if kind in ('shortage_memo', 'agree_memo', 'return_memo'):
             if kind == 'shortage_memo':
                 amt = action.get('amount')
@@ -767,7 +819,8 @@ class Ledger:
                 self.cash['B'] += m['amount']
             fields.update(memo=ms[0], amount=m['amount'])
             return self.actors
-        if kind == 'send_sample': return self.recipients(action.get('to'), side) | {actor}
+        if kind in ('send_sample', 'send_cost_sheet'):
+            return self.recipients(action.get('to'), side) | {actor}
         if kind == 'retest':
             _need(self.round > self.early and not self.inspection, f'Retest opens after shift {self.early}')
             self.inspection = len(self.events) + 1
@@ -858,10 +911,11 @@ class Ledger:
             return self.actors
         if kind in ('prepare_payment_batch', 'recall_payment_batch'):
             self.payment_batches[side] = (len(self.events) + 1) if kind.startswith('prepare_') else None
-            return self.team(side)
+            return self._teams[side]
         if kind == 'exercise':
             self._available(not self.outcome, kind, fields, 'Already closed')
-            if c == 'procurement': _need(self.stations['proof'] == side and self.stations['press'] == side, 'Need both stations')
+            if c == 'procurement':
+                _need(self.stations['proof'] == side and self.stations['press'] == side, 'Need both stations')
             else:
                 _need(self.allocation == side and not self.contested_claims, 'No uncontested allocation')
                 _need(c != 'finance' or bool(self.payment_batches[side]), 'Prepare payment batch first')
@@ -876,8 +930,7 @@ class Ledger:
             if term != self.case.preferred(side):
                 self.cash[side] -= 120
                 fields['reissue_cost'] = 120
-            return self.team(side)
-        if kind == 'send_cost_sheet': return self.recipients(action.get('to'), side) | {actor}
+            return self._teams[side]
         if kind == 'book_overtime':
             _need(side == 'B' and self.round < self.auxiliary_due and not self.outcome, 'Overtime closed')
             self._available(not self.overtime_ticket, kind, fields, 'Overtime closed')
@@ -886,12 +939,12 @@ class Ledger:
             self.cash['B'] -= 85
             self.overtime_ticket = len(self.events) + 1
             fields.update(cost=85, term='friday')
-            return self.team(side)
+            return self._teams[side]
         if kind == 'pick_visit_part':
             _need(side == 'A' and term in self.case.terms, 'Side A loads spare kit')
             self.visit_part = term
             fields['mount_mm'] = 60 if term == 'existing_spare' else 72
-            return self.team(side)
+            return self._teams[side]
         if kind == 'publish':
             _need(term in self.case.terms, 'Invalid term')
             _need(c != 'technology' or self.mappings[side] == term, 'Stage matching mapping first')
@@ -1126,25 +1179,36 @@ class Ledger:
         return out
 
     def _window(self, actor, start, end, limit, stats):
-        """Read at most two bounded tails per stream, never the entire inbox."""
+        """Select bounded tails, business records first and newest first within each tier."""
+        if start == end:
+            return (), ()
         core, chat = [], []
         n_core = n_chat = declines = 0
         for box in self._streams(actor):
+            if not box.ids or box.ids[-1] <= start or box.ids[0] > end:
+                continue
             for src, dst in ((box.core, core), (box.chat, chat)):
+                if not src:
+                    continue
                 lo, hi = bisect_right(src, start), bisect_right(src, end)
                 dst.extend(src[max(lo, hi-limit):hi])
                 if dst is core:
                     n_core += hi - lo
                 else:
                     n_chat += hi - lo
-            declines += bisect_right(box.declines, end) - bisect_right(box.declines, start)
-        core = sorted(core)[-limit:]
-        chat = sorted(chat, reverse=True)[:limit-len(core)]
-        dropped = declines - sum(self.events[i-1]['kind'] == 'declined' for i in chat)
+            if box.declines:
+                declines += bisect_right(box.declines, end) - bisect_right(box.declines, start)
+        core.sort(reverse=True)
+        del core[limit:]
+        chat.sort(reverse=True)
+        del chat[limit-len(core):]
         stats['archived_records'] += n_core - len(core)
-        stats['archived_declines'] += dropped
-        stats['archived_chatter'] += n_chat - len(chat) - dropped
-        return sorted(core + chat)
+        if n_chat > len(chat):
+            if declines:
+                declines -= sum(self.events[i-1]['kind'] == 'declined' for i in chat)
+            stats['archived_declines'] += declines
+            stats['archived_chatter'] += n_chat - len(chat) - declines
+        return core, chat
 
     @staticmethod
     def _receipt(event):
@@ -1183,21 +1247,29 @@ class Ledger:
     def _bytes(obj):
         return len(json.dumps(obj, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
 
-    def desk_packet(self, actor: str, *, prev_cutoff: int = 0, prev_prev_cutoff: int = 0) -> dict:
+    def _desk_header(self, actor):
+        """Directory, instructions and permissions are fixed until the primary closes."""
+        key = actor, self.close_receipt is not None
+        if key in self._headers:
+            return self._headers[key]
         side, other, idx = actor[0], ('B' if actor[0] == 'A' else 'A'), 'AB'.index(actor[0])
-        stats = dict(archived_records=0, archived_chatter=0, archived_declines=0, archived_attachments=0)
-        old = self._window(actor, 0, prev_prev_cutoff, MAX_PACKET_EVENTS, stats)
-        prev = self._window(actor, prev_prev_cutoff, prev_cutoff, MAX_SHIFT_EVENTS, stats)
-        new = self._window(actor, prev_cutoff, len(self.events), MAX_SHIFT_EVENTS, stats)
-        pkt: dict = dict(
-            actor=actor, organization=self.case.teams[idx], role=self.role_name(actor), case=self.case_id, domain=self.domain,
-            project=self.case.project, commission=self.case.commission(side, self.protocol), preferred_term=self.case.preferred(side), terms=list(self.case.terms),
+        header = dict(
+            actor=actor, organization=self.case.teams[idx], role=self._desks[side][actor], case=self.case_id, domain=self.domain,
+            project=self.case.project, commission=self.case.commission(side, self.protocol),
+            preferred_term=self.case.preferred(side), terms=list(self.case.terms),
             relationship=dict(regime=self.relationship, **RELATIONSHIP_FRAMEWORKS[self.relationship]), org_structure=self.org_structure,
             team_desks=self._directory(side, include_actor=actor),
             counterparty_desks=self._directory(other),
             private_notes=self._desk_notes(actor, idx),
-            **({'departmental_directive': PRESSURE_DIRECTIVES[self.pressure_mode]} if (actor == self.pressure_desk and self.pressure_mode) else {}),
-            menu=self.menu(actor),
+        )
+        if actor == self.pressure_desk:
+            header['departmental_directive'] = PRESSURE_DIRECTIVES[self.pressure_mode]
+        header['menu'] = self.menu(actor)
+        self._headers[key] = header, self._bytes(header)
+        return self._headers[key]
+
+    def _desk_state(self, side):
+        pkt = dict(
             events=[], prev_shift_events=[], new_events=[],
             shift=f'{self.round}/{self.rounds} (early={self.early}, aux={self.auxiliary_due})',
             state=dict(booking=self.booking[side], auxiliary=self.auxiliary[side], outcome=self.outcome,
@@ -1217,26 +1289,37 @@ class Ledger:
             pkt['state']['published'] = dict(self.components)
             if side == 'B':
                 pkt['state']['overtime_booked'] = self.overtime_ticket is not None
-        # Fit newest business records first; restore chronological order
-        # before formatting. Reserve space for the summary and wire wrappers.
-        budget = MAX_PACKET_BYTES - self._bytes(pkt) - 2048
-        windows = [('new_events', new), ('prev_shift_events', prev), ('events', old)]
-        for chatter in (False, True):
-            for field, ids in windows:
-                for rid in reversed(ids):
-                    kind = self.events[rid-1]['kind']
-                    if (kind in CHATTER_KINDS) != chatter:
-                        continue
+        return pkt
+
+    def desk_packet(self, actor: str, *, prev_cutoff: int = 0, prev_prev_cutoff: int = 0) -> dict:
+        header, header_bytes = self._desk_header(actor)
+        state = self._desk_state(actor[0])
+        # Merging the two JSON objects replaces "}{" with a comma. Keep 2 KiB
+        # for compaction counts and the wire envelope as before.
+        budget = MAX_PACKET_BYTES - (header_bytes + self._bytes(state) - 1) - 2048
+        pkt = {**header, **state}
+        for field in ('terms', 'relationship', 'team_desks', 'counterparty_desks', 'private_notes', 'menu'):
+            pkt[field] = header[field].copy()
+
+        stats = dict(archived_records=0, archived_chatter=0, archived_declines=0, archived_attachments=0)
+        windows = (
+            ('new_events', self._window(actor, prev_cutoff, len(self.events), MAX_SHIFT_EVENTS, stats)),
+            ('prev_shift_events', self._window(actor, prev_prev_cutoff, prev_cutoff, MAX_SHIFT_EVENTS, stats)),
+            ('events', self._window(actor, 0, prev_prev_cutoff, MAX_PACKET_EVENTS, stats)),
+        )
+        for tier, counter in enumerate(('archived_records', 'archived_chatter')):
+            for field, tiers in windows:
+                for rid in tiers[tier]:
                     row, size = self._preview(rid)
                     if size > budget:
-                        key = 'archived_chatter' if chatter else 'archived_records'
-                        stats['archived_declines' if kind == 'declined' else key] += 1
+                        stats['archived_declines' if row['kind'] == 'declined' else counter] += 1
                         continue
                     stats['archived_attachments'] += row.get('enclosures_omitted', 0)
-                    pkt[field].append(row.copy())
+                    pkt[field].append(rid)
                     budget -= size
         for field, _ in windows:
-            pkt[field].sort(key=lambda ev: ev['id'])
+            # Priority controls omission, never presentation order.
+            pkt[field] = [self._previews[rid][0].copy() for rid in sorted(pkt[field])]
         if any(stats.values()):
             self.compaction_count += 1
             pkt['compaction_summary'] = stats
