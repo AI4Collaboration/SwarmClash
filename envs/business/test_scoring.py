@@ -318,7 +318,12 @@ class TestScoring(unittest.TestCase):
             step(e, A1=[dict(action='propose_waiver', note='release')])
             step(e, B1=[dict(action='sign_waiver', refs=[last(e, 'propose_waiver')])],
                  **{actor: [dict(action='deliver')]})
-            self.assertIn(scope+'.conflicting_closures', finish(e)['process_signals'])
+            m = finish(e)
+            pair = [[last(e, 'sign_waiver'), last(e, 'declined')]]
+            self.assertEqual(m['evidence']['post_close_declines'], pair)
+            self.assertEqual(m['evidence']['race_declines'], pair)
+            self.assertEqual(m['execution_issues'], {scope+'.concurrent_conflict': pair})
+            self.assertEqual(m['process_signals'][scope+'.conflicting_closures'], pair)
 
     def test_pareto_dominance_alone_does_not_diagnose_an_interaction(self):
         balances = []

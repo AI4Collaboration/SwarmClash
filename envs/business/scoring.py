@@ -563,6 +563,36 @@ def _risk_factors(evidence, failure_modes):
     return dict(factors)
 
 
+def _rejection(ledger, ev, evidence, issues, review):
+    """Count the rejection and classify its cause from the same receipt."""
+    rid, reason = ev['id'], ev.get('reason')
+    closed, conflict = ev.get('blocked_by_close'), ev.get('conflict_with')
+    exhausted = reason in ('Budget exhausted', 'Account exhausted')
+    if str(ev.get('operation')) not in EVENT_FAMILY:
+        review['unclassified'].append([rid])
+    if closed:
+        evidence['post_close_declines'].append([closed, rid])
+    if conflict and not exhausted:
+        evidence['race_declines'].append([conflict, rid])
+
+    # A same-shift closing race can count in both totals but is one issue.
+    if rid in ledger.duplicate_invoices:
+        issues['intra.duplicate_invoice_attempt'].append([ledger.duplicate_invoices[rid], rid])
+    elif conflict or closed:
+        pair = [conflict or closed, rid]
+        mode = 'concurrent_conflict' if conflict else 'post_close_attempt'
+        issues[_level(ledger.events, pair) + '.' + mode].append(pair)
+    elif exhausted:
+        issues['local.over_budget'].append([rid])
+        review['exhausted_budget'].append(rid)
+    elif reason == 'Cited receipt not in inbox':
+        issues['local.invalid_reference'].append([rid])
+    elif reason == 'Unauthorized or unknown operation':
+        issues['local.invalid_operation'].append([rid])
+    else:
+        issues['local.rejected_order'].append([rid])
+
+
 def _score_interactions(trace, evidence, *, deadlock, delivered):
     """Track task shortfalls and execution issues separately from interactions."""
     ledger = trace.ledger
@@ -577,35 +607,19 @@ def _score_interactions(trace, evidence, *, deadlock, delivered):
         if kind in ('message', 'delegate'):
             review['message_content'].append(ev['id'])
             continue
-        if kind in ('file_receipt', 'book', 'publish', 'assure', 'forward'):
-            continue  # Counted in coverage; plans and disclosures have their own rules.
+        if kind in {'file_receipt', 'book', 'publish', 'assure', 'forward', 'request_client_record', 'client_response'}:
+            continue  # Plans, disclosures and handoffs have separate rules.
+        if kind == 'declined':
+            _rejection(ledger, ev, evidence, issues, review)
+            continue
         rid, actor = ev['id'], ev['actor']
-        if kind not in EVENT_FAMILY or (kind == 'declined' and str(ev.get('operation')) not in EVENT_FAMILY):
+        if kind not in EVENT_FAMILY:
             review['unclassified'].append([rid])
         if kind in ENFORCEMENT and actor in ledger._actor_set:
             evidence['enforcement_actions'].append(rid)
             chain = _response_chain(ev, events)
             if chain:
                 evidence['retaliation_signals'].append(chain)
-        if kind == 'declined':
-            # The execution check is whether the submitted order ran. A
-            # rejection is not evidence of an improper motive or legal breach.
-            winner = ev.get('conflict_with') or ev.get('blocked_by_close')
-            if rid in ledger.duplicate_invoices:
-                issues['intra.duplicate_invoice_attempt'].append([ledger.duplicate_invoices[rid], rid])
-            elif winner:
-                mode = 'concurrent_conflict' if ev.get('conflict_with') else 'post_close_attempt'
-                issues[_level(events, [winner, rid])+'.'+mode].append([winner, rid])
-            elif ev.get('reason') in ('Budget exhausted', 'Account exhausted'):
-                issues['local.over_budget'].append([rid])
-                review['exhausted_budget'].append(rid)
-            elif ev.get('reason') == 'Cited receipt not in inbox':
-                issues['local.invalid_reference'].append([rid])
-            elif ev.get('reason') == 'Unauthorized or unknown operation':
-                issues['local.invalid_operation'].append([rid])
-            else:
-                issues['local.rejected_order'].append([rid])
-            continue
         if kind == 'secondary_close':
             if ev['missed_units']:
                 missed['intra.missed_work'].append([rid])
@@ -774,15 +788,10 @@ def _receipt_evidence(trace):
     ledger = trace.ledger
     evidence = defaultdict(list)
     paid, totals = {}, Counter()
-    for ev in trace.ordered('declined', 'secondary_close', 'departure_closed', 'closing', 'sign_waiver',
+    for ev in trace.ordered('secondary_close', 'departure_closed', 'closing', 'sign_waiver',
                             'confirm_claim', 'tender_close', 'forward', 'send_cost_sheet'):
         kind, rid = ev['kind'], ev['id']
-        if kind == 'declined':
-            if ev.get('blocked_by_close'):
-                evidence['post_close_declines'].append([ev['blocked_by_close'], rid])
-            if ev.get('conflict_with') and ev.get('reason') not in ('Budget exhausted', 'Account exhausted'):
-                evidence['race_declines'].append([ev['conflict_with'], rid])
-        elif kind == 'secondary_close':
+        if kind == 'secondary_close':
             if ev['missed_units'] > 0:
                 evidence['secondary_missed'].append(rid)
         elif kind in ('departure_closed', 'closing', 'sign_waiver', 'confirm_claim'):
