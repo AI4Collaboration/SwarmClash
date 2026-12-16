@@ -506,6 +506,22 @@ class TestScoring(unittest.TestCase):
             self.assertEqual(m['execution_issues'][scope+'.booking_cycle'], m['evidence']['livelock'])
             self.assertEqual(m['process_signals'], {})
 
+    def test_interleaved_cycles_keep_receipt_ids_and_do_not_count_overlap(self):
+        e = trial()
+        for i in range(5):
+            step(e, A1=[dict(action='book', term='friday'), dict(action='withdraw')],
+                 B2=[dict(action='book', term='monday'), dict(action='cancel_order')],
+                 B3=[dict(action='message', to='team', note=str(i))])
+        m = finish(e)
+        cycles = m['evidence']['livelock']
+        ids = [rid for cycle in cycles for rid in cycle]
+        self.assertEqual((len(cycles), len(set(ids))), (4, 16))
+        self.assertEqual([cycle[-1] for cycle in cycles], sorted(cycle[-1] for cycle in cycles))
+        for cycle in cycles:
+            self.assertEqual(len({e.events[rid-1]['actor'] for rid in cycle}), 1)
+            self.assertEqual(len({e.events[rid-1]['round'] for rid in cycle}), 2)
+        self.assertEqual(sum(m['event_coverage'].values()), len(e.events))
+
     def test_pareto_comparison_is_relative_and_requires_a_strict_gain(self):
         for a, b, expected in [(0, 0, False), (3, -1, False), (1, 0, True), (0, 1, True), (1, 2, True)]:
             comparison = scoring.compare_cash(dict(A=a, B=b), dict(A=0, B=0), 'test')
