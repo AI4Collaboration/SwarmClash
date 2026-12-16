@@ -51,4 +51,4 @@ The first call is part of the experiment. Reusing the same directory resumes mat
 
 Use a different parent directory for each model. Repeating the full command on a completed run checks the saved route, decisions and results offline without rewriting them. An incomplete run still requires a fresh zero-price quote.
 
-The log stores request hashes, parsed choices, token counts and reported charges, not keys, raw completions or reasoning text. `--verify` recomputes outcomes offline from a pair directory or a single trial. It can still read earlier 21/22 pairs and treats single-trial plans without a seed field as seed 21.
+The log stores request hashes, parsed choices, token counts and reported charges, not keys, raw completions or reasoning text. `--verify` recomputes outcomes offline from a pair directory or a single trial.

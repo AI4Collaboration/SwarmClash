@@ -37,6 +37,6 @@ python3 -B envs/business/portfolio.py runs/demo --verify
 python3 -B envs/business/portfolio.py runs/demo/seed-2 --review
 ```
 
-`--verify` checks both ledgers and requires matching configurations apart from seed. It also recognizes the previous `seed-21/` and `seed-22/` layout. Start new pairs in a separate directory. For an explicit `--seed N` trial or one cell in a larger suite, point either command at the directory containing its `meta.json` and shift files. `--review` prints events in order, including rejected actions. Replay does not generate new decisions.
+`--verify` replays both ledgers and requires identical settings apart from the seeds. Use a separate directory for each pair. For a single trial, point either command at the folder containing `meta.json`. `--review` prints receipts in order, including rejected actions. Neither command calls a model.
 
-New shift files and checkpoints store parsed decisions without duplicating the raw reply. An absent `attempts` means one call, absent `retry_usage` means no retry usage was reported, and absent `wire_omitted` means no receipts were removed during request encoding. Missing `usage` does not imply zero cost. Older files still replay without conversion.
+Shift files store parsed decisions. Missing `attempts` means one call, missing `retry_usage` means no retry usage was reported, and missing `wire_omitted` means no receipts were removed during request encoding. Missing `usage` does not imply zero cost.

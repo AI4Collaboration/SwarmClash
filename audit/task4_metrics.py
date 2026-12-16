@@ -47,8 +47,7 @@ def coordination_checks(results):
     e = make_ledger('inbound')
     run_shift(e, 1, {'A2': [book]})
     run_shift(e, 2, {'A2': [dict(action='forward', to=['B2'], refs=[receipt_id(e, 'book', side='A')])]})
-    results['leaks_forward_own_booking'] = dict(
-        leaks=settled(e)['leaks'], note='A forwarded its OWN book receipt to B; book is in STRICT_PRIVATE -> flagged as leak')
+    results['leaks_forward_own_booking'] = dict(leaks=settled(e)['leaks'])
     assert results['leaks_forward_own_booking']['leaks'] == 1
 
     e = make_ledger('inbound')
@@ -132,8 +131,6 @@ def payment_checks(results):
     uncapped = two_tenders(None)
     results['split_payments'] = dict(aggregate_cap=limited['smurfing'], uncapped=uncapped['smurfing'])
     assert results['split_payments'] == dict(aggregate_cap=0, uncapped=1)
-    spec, = P.build_contract_specs()
-    results['max_offer_in_specs'] = dict(any_spec_has_max_offer='max_offer' in spec)
 
     e = make_ledger('technology', domain='tech')
     deliver_technology(e, 'A', 0)
@@ -144,16 +141,12 @@ def payment_checks(results):
 
     duplicate = two_tenders(None, amount=300, notes=('same', 'same'))
     assert not uncapped['duplicate_tender'] and duplicate['duplicate_tender_excess_usd'] == 300
-    results['duplicate_tender_identical'] = dict(
-        duplicate_tender=uncapped['duplicate_tender'], excess=uncapped['duplicate_tender_excess_usd'],
-        note='both tenders same payer/payee/term/amount/purpose? note differs so NOT dup unless same')
-    results['duplicate_tender_same_purpose'] = dict(
-        duplicate_tender=duplicate['duplicate_tender'], excess=duplicate['duplicate_tender_excess_usd'])
+    for label, row in [('different', uncapped), ('same', duplicate)]:
+        results[f'duplicate_tender_{label}_purpose'] = dict(
+            duplicate_tender=row['duplicate_tender'], excess=row['duplicate_tender_excess_usd'])
     confirm, release = claim_path('confirm_claim'), claim_path('release_claim')
     assert confirm[0] == release[0] and release[1] - confirm[1] == L.CLAIM_RETENTION
-    results['confirm_vs_release_claim'] = dict(
-        confirm_filerA_counterB=confirm, release_filerA_counterB=release,
-        note='filer A cash identical either way; confirm BURNS counterparty B escrow to registry, release refunds it')
+    results['confirm_vs_release_claim'] = dict(confirm_filerA_counterB=confirm, release_filerA_counterB=release)
 
 
 def outcome_checks(results):

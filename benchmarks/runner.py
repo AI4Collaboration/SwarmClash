@@ -123,7 +123,7 @@ def trial(runner, api, m, workload):
             assert summary == again and len(requests) == calls
         replay = runner.replay_portfolio(path)
         assert summary['contracts'] == runner.summarize_portfolio(path, replay)['contracts']
-        events = [e.events for e in replay.contracts.values()]
+        events = [replay.ledger.events]
         return cold, statistics.median(warm), calls, runner.digest(sorted(requests)), runner.digest(events), max(sizes)
 
 
@@ -137,13 +137,10 @@ def main():
         parser.error('--repeat must be positive')
     sys.path.insert(0, str(args.source / 'envs/business'))
     import api
-    import ledger as ledger_mod
     import portfolio
 
-    sizes = getattr(portfolio, 'TEAM_SIZES', (2, 4, 8, 16))
-    workloads = [(m, 'scale') for m in sizes] + [(4, 'hedge')]
-    if hasattr(ledger_mod, 'MAX_PACKET_BYTES'):
-        workloads.extend([(4, 'idle'), (4, 'idle_event')])
+    sizes = portfolio.TEAM_SIZES
+    workloads = [(m, 'scale') for m in sizes] + [(4, 'hedge'), (4, 'idle'), (4, 'idle_event')]
     for m, workload in workloads:
         samples = [trial(portfolio, api, m, workload) for _ in range(args.repeat)]
         cold, warm, calls, prompts, events, body_bytes = zip(*samples, strict=True)
@@ -173,16 +170,15 @@ def main():
         return
 
     handoff_stress(portfolio, args.repeat)
-    for seed in getattr(portfolio, 'DEFAULT_SEEDS', (1, 2)):
+    for seed in portfolio.DEFAULT_SEEDS:
         broadcast_stress(portfolio, api, seed)
 
-    # Only serialize representative packets, not thousands of mock decisions.
     def wire_bytes(pkt):
         with patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
-            kwargs = {'max_request_bytes': ledger_mod.MAX_PACKET_BYTES} if hasattr(ledger_mod, 'MAX_PACKET_BYTES') else {}
-            api.invoke_chat_completion(model='offline', instructions=portfolio.ROLE, prompt=pkt, schema=portfolio.SCHEMA, **kwargs)
+            api.invoke_chat_completion(model='offline', instructions=portfolio.ROLE, prompt=pkt,
+                                       schema=portfolio.SCHEMA, max_request_bytes=portfolio.MAX_PACKET_BYTES)
             size = len(post.call_args.args[3])
-            assert size <= getattr(ledger_mod, 'MAX_PACKET_BYTES', 48_000)
+            assert size <= portfolio.MAX_PACKET_BYTES
             return size
 
     for org in ('parallel', 'pyramid'):
