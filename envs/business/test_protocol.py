@@ -228,6 +228,24 @@ class TestProtocol(unittest.TestCase):
             return pf.ledger.stations['press']
         self.assertEqual([winner(s) for s in (21, 22, 21)], ['A', 'B', 'A'])
 
+    def test_sparse_orders_preserve_interleaving_cutoff_and_per_desk_limit(self):
+        e = Ledger('sales', n=32)
+        e.phase(1)
+        request = dict(action='request_client_record', term='friday')
+        approval = e.execute_orders({'B1': [request]})[-1]['id']
+        e.phase(2)
+        with self.assertRaisesRegex(ValueError, 'Unknown desks'):
+            e.execute_orders({'B33': []})
+        send = dict(action='forward', refs=[approval], to='B2')
+        book = dict(action='book_overtime', refs=[approval])
+        actions = [dict(action='file_receipt')] * (p.MAX_ACTIONS_PER_SHIFT + 2)
+        events = e.execute_orders({'B2': [book], 'A31': actions, 'B1': [send]})
+        self.assertEqual([ev['actor'] for ev in events], ['B1', 'B2'] + ['A31'] * p.MAX_ACTIONS_PER_SHIFT)
+        self.assertEqual(events[1]['reason'], 'Cited receipt not in inbox')
+        self.assertEqual(len(actions), p.MAX_ACTIONS_PER_SHIFT + 2)
+        e.phase(3)
+        self.assertEqual(e.execute_orders({'B2': [book]})[0]['kind'], 'book_overtime')
+
     def test_tender_cannot_pay_twice_after_delivery(self):
         specs = p.build_contract_specs(case='sales', settlement_cap=500)
         pf = p.PortfolioLedger(specs, protocol=6)

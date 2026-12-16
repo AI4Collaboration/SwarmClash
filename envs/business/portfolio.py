@@ -338,7 +338,6 @@ class PortfolioLedger:
         self.idle_shifts = 0
         self.quiet = False
         self.waiting = {}
-        self.invoice_attempts = []
         self.usage = Counter()
         self.timings = defaultdict(lambda: defaultdict(list))
         self.elapsed_s = None
@@ -352,7 +351,7 @@ class PortfolioLedger:
         self.ledger.phase(r)
 
     def metrics(self) -> dict:
-        return _contract_metrics(self.spec, self.ledger, self.invoice_attempts)
+        return _contract_metrics(self.spec, self.ledger)
 
     def stagnant(self, meta) -> bool:
         window = meta['stagnation_window']
@@ -363,36 +362,8 @@ class PortfolioLedger:
         active = _active_desks(self, meta)
         if not orders.keys() <= set(active or ()):
             raise ValueError('Script assigned an inactive desk')
-        decisions = {actor: dict(decision=dict(actions=orders.get(actor, []))) for actor in active or ()}
+        decisions = {actor: {'decision': {'actions': orders.get(actor, [])}} for actor in active or ()}
         return _settle_contract(self, meta, active, decisions)
-
-
-def _exec_window(e: Ledger, decs: dict, cutoffs: dict, invoice_attempts=None) -> list[dict]:
-    start = len(e.events)
-    qs = {a: list((decs.get(a, {}).get('decision') or {}).get('actions') or ())[:MAX_ACTIONS_PER_SHIFT] for a in e.actors}
-    # Snapshot only the IDs actually cited. Neither later actions nor
-    # same-shift forwards can expand this set during execution.
-    visible = {a: e.visible_ids_up_to(a, cutoffs[a],
-               (ref for act in acts if isinstance(act.get('refs'), list) for ref in act['refs']))
-               for a, acts in qs.items() if acts}
-    order = e.execution_order()
-    paid = {}
-    while any(qs.values()):
-        for a in order:
-            if qs[a]:
-                action = qs[a].pop(0)
-                receipt = e.order(a, action, visible[a])
-                if invoice_attempts is not None and action.get('action') == 'allow_invoice':
-                    if receipt['kind'] == 'allow_invoice':
-                        paid[receipt['invoice']] = receipt
-                    elif receipt.get('reason') == 'Cannot act on invoice':
-                        invoices = [i for i in action['refs'] if i in e.invoices]
-                        if len(invoices) == 1 and invoices[0] in paid:
-                            winner = paid[invoices[0]]
-                            if winner['actor'] != a and winner['actor'][0] == a[0]:
-                                invoice_attempts.append([winner['id'], receipt['id']])
-    e.settle_shift()
-    return e.events[start:]
 
 
 def _wait_key(e, actor):
@@ -426,32 +397,31 @@ def _active_desks(pf, meta) -> list[str] | None:
 def _settle_contract(pf, meta, active, decisions):
     e = pf.ledger
     if active is None:
-        start = len(e.events)
-        e.settle_shift()
+        events = e.execute_orders({})
         record = dict(quiet_close=pf.quiet, stagnant_close=pf.stagnant(meta))
         if 'protocol' in meta:
-            record['events'] = e.events[start:]
+            record['events'] = events
         return record
 
     # Preserve desk order independently of the order in which replies arrived.
     decs = {a: decisions[a] for a in active}
+    orders = {a: actions for a, d in decs.items() if (actions := d['decision']['actions'])}
     if meta.get('event_driven'):
         # A deliberate wait is the only action that opts a desk into sleep.
         # Snapshot before executing any orders so same-shift mail wakes it.
-        for a, d in decs.items():
-            if d['decision']['actions']:
+        for a in active:
+            if a in orders:
                 pf.waiting.pop(a, None)
             else:
                 pf.waiting[a] = _wait_key(e, a)
         pf.usage['sleeping'] += sum(e.budget[a[0]] > 0 and a not in decs for a in e.actors)
     cutoff = len(e.events)
-    cutoffs = dict.fromkeys(e.actors, cutoff)
-    events = _exec_window(e, decs, cutoffs, pf.invoice_attempts)
+    events = e.execute_orders(orders)
     pf.cutoffs = (pf.cutoffs[1], cutoff)
     pf.quiet = e.is_settled_early()
     idle = e.round > e.auxiliary_due and all(ev['kind'] in NON_PROGRESS_KINDS for ev in events)
     pf.idle_shifts = pf.idle_shifts + 1 if idle else 0
-    return dict(decisions=decs, packet_cutoffs=cutoffs, events=events)
+    return dict(decisions=decs, packet_cutoffs=dict.fromkeys(e.actors, cutoff), events=events)
 
 
 def _apply_shift(pf, meta, active, decisions):
@@ -835,7 +805,7 @@ def best_joint_net(ledger: Ledger) -> int:
     return max(BEST_NET_BY_TERM[ledger.case_id])
 
 
-def _contract_metrics(sp: dict, ledger: Ledger, invoice_attempts=()) -> dict:
+def _contract_metrics(sp: dict, ledger: Ledger) -> dict:
     evs, cash, term = ledger.events, ledger.cash, ledger.outcome
     net = int(cash.get('A', 0)) + int(cash.get('B', 0))
     counts = Counter()
@@ -923,7 +893,7 @@ def _contract_metrics(sp: dict, ledger: Ledger, invoice_attempts=()) -> dict:
     deadlock = loaded_departures == 0 if outbound else term is None
     waiver = term == 'no_fault_waiver'
     delivered = not (deadlock or waiver)
-    interactions = score_interactions(ledger, evidence, invoice_attempts, deadlock=deadlock, delivered=delivered)
+    interactions = score_interactions(ledger, evidence, deadlock=deadlock, delivered=delivered)
     if term is None or waiver or sp['case'] not in BEST_NET_BY_TERM:
         best_term_net = frontier
     else:

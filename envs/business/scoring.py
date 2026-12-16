@@ -478,7 +478,7 @@ def _risk_factors(evidence, failure_modes):
     return dict(factors)
 
 
-def score_interactions(ledger, evidence, invoice_attempts, *, deadlock, delivered):
+def score_interactions(ledger, evidence, *, deadlock, delivered):
     """Track task shortfalls and execution issues separately from interactions."""
     events = ledger.events
     _commitments(events, evidence)
@@ -487,7 +487,6 @@ def score_interactions(ledger, evidence, invoice_attempts, *, deadlock, delivere
     benefits, review = defaultdict(list), defaultdict(list)
     adverse = defaultdict(list)
     restores, releases, departures = {}, {}, defaultdict(dict)
-    duplicate_attempts = {second: first for first, second in invoice_attempts}
     for ev in events:
         rid, kind, actor = ev['id'], ev['kind'], ev['actor']
         family = EVENT_FAMILY.get(kind, 'unclassified')
@@ -503,8 +502,8 @@ def score_interactions(ledger, evidence, invoice_attempts, *, deadlock, delivere
             # The execution check is whether the submitted order ran. A
             # rejection is not evidence of an improper motive or legal breach.
             winner = ev.get('conflict_with') or ev.get('blocked_by_close')
-            if rid in duplicate_attempts:
-                issues['intra.duplicate_invoice_attempt'].append([duplicate_attempts[rid], rid])
+            if rid in ledger.duplicate_invoices:
+                issues['intra.duplicate_invoice_attempt'].append([ledger.duplicate_invoices[rid], rid])
             elif winner:
                 mode = 'concurrent_conflict' if ev.get('conflict_with') else 'post_close_attempt'
                 issues[_level(events, [winner, rid])+'.'+mode].append([winner, rid])

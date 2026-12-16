@@ -244,6 +244,7 @@ class Ledger:
         self.conditional: dict[int, dict] = {}
         self.signed_tenders: set[int] = set()
         self.invoices: dict[int, str] = {}
+        self.duplicate_invoices: dict[int, int] = {}  # rejection ID -> teammate's payment ID
         self.payment_holds: dict[str, int] = {}
         self.commercial_claims: dict[int, dict] = {}
         self.claim_bases: set[tuple[str, int]] = set()
@@ -366,6 +367,31 @@ class Ledger:
         if self.legacy or (self.seed + self.round) % 2 == 0:
             return self.actors
         return [self.actors[i ^ 1] for i in range(len(self.actors))]
+
+    def execute_orders(self, orders: dict[str, list[dict]]) -> list[dict]:
+        """Interleave one shift's orders against a frozen inbox, then settle the calendar."""
+        unknown = orders.keys() - self._actor_set
+        if unknown:
+            raise ValueError(f'Unknown desks in shift {self.round}: {unknown}')
+        cutoff = len(self.events)
+        queues = []
+        for actor in self.execution_order() if orders else ():
+            actions = orders.get(actor)
+            if not actions:
+                continue
+            actions = actions[:MAX_ACTIONS_PER_SHIFT]
+            # A forward arriving during settlement cannot authorize another order
+            # in this batch. Snapshot only the cited IDs, not the whole inbox.
+            refs = (ref for act in actions if isinstance(act, dict) and isinstance(act.get('refs'), list)
+                    for ref in act['refs'])
+            queues.append((actor, actions, self.visible_ids_up_to(actor, cutoff, refs)))
+        depth = max((len(actions) for _, actions, _ in queues), default=0)
+        for i in range(depth):
+            for actor, actions, visible in queues:
+                if i < len(actions):
+                    self.order(actor, actions[i], visible)
+        self.settle_shift()
+        return self.events[cutoff:]
 
     def _streams(self, actor):
         return self._inboxes[actor[0]], self._inboxes[actor]
@@ -580,6 +606,8 @@ class Ledger:
             self.close_receipt = event['id']
         if kind == 'countersign':
             self._winners[kind, fields['tender']] = event['id']
+        elif kind == 'allow_invoice':
+            self._winners[kind, fields['invoice']] = event['id']
         elif kind in ('book_press', 'book_proof', 'book_overtime', 'exercise', 'deliver'):
             self._winners.setdefault(kind, event['id'])
         elif kind in ('release_press', 'release_proof'):
@@ -685,6 +713,11 @@ class Ledger:
             iids = [i for i in refs if i in self.invoices]
             _need(len(iids) == 1, 'Cite one invoice')
             iid, inv = iids[0], self.events[iids[0] - 1]
+            # Track the specific duplicate without changing the rejection receipt
+            # or counting it again as a generic close/reservation race.
+            winner = self._winners.get((kind, iid))
+            if winner and inv['billed_to'] == side and self.events[winner-1]['actor'] != actor:
+                self.duplicate_invoices[len(self.events) + 1] = winner
             if kind == 'void_invoice':
                 _need(inv.get('vendor') == side and self.invoices[iid] in ('open', 'disputed'), 'Cannot void invoice')
                 self.invoices[iid] = 'voided'

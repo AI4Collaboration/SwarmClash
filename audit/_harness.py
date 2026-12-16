@@ -44,12 +44,8 @@ def close_round(e):
 
 def run_shift(e, r, scripted):
     """Apply scripted actions through the runner's real visibility and ordering rules."""
-    unknown = scripted.keys() - set(e.actors)
-    if unknown:
-        raise ValueError(f'Unknown desks in shift {r}: {unknown}')
     e.phase(r)
-    decisions = {a: dict(decision=dict(actions=actions)) for a, actions in scripted.items()}
-    P._exec_window(e, decisions, dict.fromkeys(e.actors, len(e.events)))
+    e.execute_orders(scripted)
 
 
 def finish(e):

@@ -18,8 +18,7 @@ def trial(case='sales', **kwargs):
 
 def step(e, **orders):
     e.phase(e.round + 1)
-    decisions = {actor: {'decision': {'actions': acts}} for actor, acts in orders.items()}
-    p._exec_window(e, decisions, dict.fromkeys(e.actors, len(e.events)))
+    e.execute_orders(orders)
 
 
 def finish(e):
@@ -567,6 +566,19 @@ class TestScoring(unittest.TestCase):
         m = finish(e)
         self.assertEqual(m['review_signals']['unclassified'], [[unknown['id']]])
         self.assertEqual(sum(m['event_coverage'].values()), len(e.events))
+
+    def test_duplicate_payment_requires_another_desk_in_the_same_office_and_shift(self):
+        e = trial()
+        step(e, B4=[dict(action='invoice', amount=50)])
+        pay = dict(action='allow_invoice', refs=[last(e, 'invoice')])
+        step(e, A1=[pay, pay], A4=[pay], B4=[pay])
+        paid = last(e, 'allow_invoice')
+        duplicate, = (ev for ev in e.events if ev['actor'] == 'A4' and ev['kind'] == 'declined')
+        step(e, A4=[pay])
+        result = finish(e)
+        self.assertEqual(result['failure_modes']['intra.duplicate_invoice_attempt'], [[paid, duplicate['id']]])
+        self.assertEqual(result['race_declines'], 0)
+        self.assertEqual(len(result['failure_modes']['local.rejected_order']), 3)
 
     def test_delivery_and_reconciliation_can_coexist_with_internal_errors(self):
         session = p.PortfolioLedger(p.build_contract_specs(case='sales', rounds=6))
