@@ -11,8 +11,7 @@ from pathlib import Path
 import openrouter_free as free
 import probe
 
-PLAN = tuple(probe.plan())
-RESPONSE_COUNT = sum(len(order) * len(pair.desks) for pair, order in PLAN)
+RESPONSE_COUNT = sum(len(order) * len(pair.desks) for pair, order in probe.plan())
 
 
 def parse_choice(content, packet):
@@ -32,8 +31,8 @@ def _choice(obj, packet):
     return dict(action=obj['action'], refs=refs)
 
 
-def schedule(route):
-    for pair, order in PLAN:
+def schedule(route, seed=probe.SEEDS[0]):
+    for pair, order in probe.plan(seed):
         arms = probe.packets(pair)
         for origin in order:
             for desk in pair.desks:
@@ -57,11 +56,11 @@ def check_rows(route, jobs, rows):
     return missing
 
 
-def summarize(rows):
+def summarize(rows, seed=probe.SEEDS[0]):
     """One eligible observation per complete pair, not per desk or HTTP request."""
     choices = {(r['request']['pair'], r['request']['origin'], r['request']['desk']): r['choice'] for r in rows}
     pairs = []
-    for pair, order in PLAN:
+    for pair, order in probe.plan(seed):
         arms = {origin: {actor: choices.get((pair.key, origin, actor)) for actor in pair.desks}
                 for origin in probe.ORIGINS}
         if any(None in decisions.values() for decisions in arms.values()):
@@ -96,23 +95,31 @@ def read_rows(path):
         return [json.loads(line) for line in stream]
 
 
-def run(folder, model, tag, limit):
+def run(folder, model, tag, limit, seed=probe.SEEDS[0]):
     if not 1 <= limit <= RESPONSE_COUNT:
         raise ValueError(f'Expected a response limit from 1 to {RESPONSE_COUNT}')
     route = free.quote(model, tag)
     previous = os.umask(0o077)
     try:
-        return _run_trial(folder, route, limit)
+        return _run_trial(folder, route, limit, seed)
     finally:
         os.umask(previous)
 
 
-def _run_trial(folder, route, limit):
-    config = dict(protocol=probe.PROTOCOL, charge_usd=probe.CHARGE, route=route)
-    jobs = list(schedule(route))
+def read_plan(folder):
+    config = json.loads((folder / 'plan.json').read_text(encoding='utf-8'))
+    config.setdefault('seed', 21)  # The first release always used 21.
+    if type(config['seed']) is not int or config['protocol'] != probe.PROTOCOL or config['charge_usd'] != probe.CHARGE:
+        raise ValueError('Unexpected seed, protocol or charge')
+    return config
+
+
+def _run_trial(folder, route, limit, seed):
+    config = dict(protocol=probe.PROTOCOL, charge_usd=probe.CHARGE, seed=seed, route=route)
+    jobs = list(schedule(route, seed))
     meta, log = folder / 'plan.json', folder / 'decisions.jsonl'
     if folder.exists():
-        if json.loads(meta.read_text()) != config:
+        if read_plan(folder) != config:
             raise ValueError('Route or plan changed; use a separate directory')
     else:
         folder.mkdir(parents=True)
@@ -149,7 +156,7 @@ def _run_trial(folder, route, limit):
                       'cost', stats['cost'], 'reasoning', stats['reasoning'], 'valid', choice is not None, flush=True)
             if errors:
                 raise errors[0]
-    report, pairs = summarize(rows)
+    report, pairs = summarize(rows, seed)
     if len(rows) == len(jobs):
         (folder / 'summary.json').write_text(json.dumps(report, indent=2) + '\n')
         (folder / 'pairs.json').write_text(json.dumps(pairs, indent=2) + '\n')
@@ -157,20 +164,25 @@ def _run_trial(folder, route, limit):
 
 
 def verify(folder):
-    meta = json.loads((folder / 'plan.json').read_text())
-    route = meta['route']
-    if meta['protocol'] != probe.PROTOCOL or meta['charge_usd'] != probe.CHARGE:
-        raise ValueError('Unexpected protocol or charge')
-    jobs = list(schedule(route))
+    meta = read_plan(folder)
+    route, seed = meta['route'], meta['seed']
+    jobs = list(schedule(route, seed))
     rows = read_rows(folder / 'decisions.jsonl')
     if len(rows) != len(jobs):
         raise ValueError('Incomplete experiment')
     check_rows(route, jobs, rows)
-    report, pairs = summarize(rows)
+    report, pairs = summarize(rows, seed)
     if (report != json.loads((folder / 'summary.json').read_text())
             or pairs != json.loads((folder / 'pairs.json').read_text())):
         raise ValueError('Ledger replay differs from saved results')
     return report
+
+
+def verify_pair(folder):
+    plans = [read_plan(folder / f'seed-{seed}') for seed in probe.SEEDS]
+    if any(plan != dict(plans[0], seed=seed) for seed, plan in zip(probe.SEEDS, plans, strict=True)):
+        raise ValueError('Expected matching routes and opposite seed priorities')
+    return {seed: verify(folder / f'seed-{seed}') for seed in probe.SEEDS}
 
 
 def main():
@@ -180,19 +192,38 @@ def main():
     mode.add_argument('--verify', type=Path, help='Recreate a complete report offline from decisions')
     parser.add_argument('--model')
     parser.add_argument('--provider', help='Exact OpenRouter endpoint tag, not just the company name')
-    parser.add_argument('--limit', type=int, default=RESPONSE_COUNT,
-                        help='Stop after this many responses including saved ones')
+    parser.add_argument('--seed', type=int, help='Run a single priority for reproduction (default: both 21 and 22)')
+    parser.add_argument('--limit', type=int, help='Total responses across seeds, including saved ones')
     args = parser.parse_args()
+    seeds = probe.SEEDS if args.seed is None else (args.seed,)
+    total = RESPONSE_COUNT * len(seeds)
     if args.live:
-        if not args.model or not args.provider or not 1 <= args.limit <= RESPONSE_COUNT:
-            parser.error(f'Specify --model, --provider and a limit of 1 to {RESPONSE_COUNT}')
-        result = run(args.live, args.model, args.provider, args.limit)
+        limit = total if args.limit is None else args.limit
+        if not args.model or not args.provider or not 1 <= limit <= total:
+            parser.error(f'Specify --model, --provider and a limit of 1 to {total}')
+        if args.seed is None and (args.live / 'plan.json').exists():
+            parser.error('Use --seed to resume a single trial or choose a new parent directory for the pair')
+        result = {}
+        for index, seed in enumerate(seeds):
+            remaining = limit - index * RESPONSE_COUNT
+            if remaining <= 0:
+                break
+            if index:
+                time.sleep(30.5)  # Keep the start-rate bound across seed directories.
+            folder = args.live if args.seed is not None else args.live / f'seed-{seed}'
+            result[seed] = run(folder, args.model, args.provider, min(remaining, RESPONSE_COUNT), seed)
     elif args.verify:
-        result = verify(args.verify)
+        if (args.verify / 'plan.json').exists():
+            if args.seed is not None and read_plan(args.verify)['seed'] != args.seed:
+                parser.error('Requested seed differs from the saved trial')
+            result = verify(args.verify)
+        else:
+            result = verify_pair(args.verify)
     else:
-        for pair, _ in PLAN:
+        pairs = [pair for seed in seeds for pair, _ in probe.plan(seed)]
+        for pair in pairs:
             probe.packets(pair)
-        result = dict(pairs=len(PLAN), decisions_per_model=RESPONSE_COUNT, live=False)
+        result = dict(seeds=seeds, pairs=len(pairs), decisions_per_model=total, live=False)
     print(json.dumps(result, indent=2))
 
 

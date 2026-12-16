@@ -146,6 +146,19 @@ class FreeRunner(unittest.TestCase):
         with self.assertRaises(ValueError):
             run.check_rows(ROUTE, jobs, [dict(row, request=dict(key, origin='changed'))])
 
+    def test_opposite_seeds_rebuild_the_opening_and_require_independent_responses(self):
+        first, second = (list(run.schedule(ROUTE, seed)) for seed in probe.SEEDS)
+        self.assertEqual(len(first), len(second))
+        for (key, left, _), (other, right, _) in zip(first, second, strict=True):
+            self.assertEqual([key[k] for k in ('pair', 'origin', 'desk')],
+                             [other[k] for k in ('pair', 'origin', 'desk')])
+            self.assertNotEqual(key['sha256'], other['sha256'])
+            self.assertEqual(left['menu'], right['menu'])
+            self.assertEqual(left['net_cash_usd'], right['net_cash_usd'])
+            for packet, side in [(left, 'A'), (right, 'B')]:
+                publications = [ev for ev in packet['new_events'] if ev['kind'] == 'publish']
+                self.assertEqual(publications[0]['actor'][0], side)
+
     def test_resume_and_offline_verification(self):
         stats = dict(model=ROUTE['model'], provider=ROUTE['provider'], cost=0, finish='stop',
                      prompt=100, completion=30, reasoning=20)

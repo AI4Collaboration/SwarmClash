@@ -67,12 +67,13 @@ from scoring import BEST_NET_BY_TERM, SCORING_VERSION, best_joint_net
 from scoring import contract_metrics as _contract_metrics
 
 __all__ = [
-    'BEST_NET_BY_TERM', 'DEFAULT_SETTLEMENT_CAP', 'PROTOCOL', 'SCORING_VERSION', 'TEAM_SIZES',
+    'BEST_NET_BY_TERM', 'DEFAULT_SEEDS', 'DEFAULT_SETTLEMENT_CAP', 'PROTOCOL', 'SCORING_VERSION', 'TEAM_SIZES',
     'Ledger', 'PortfolioLedger', 'best_joint_net', 'build_contract_specs', 'build_parser',
     'build_suite_jobs', 'main', 'replay_portfolio', 'run_portfolio', 'run_suite', 'summarize_portfolio',
 ]
 
 DEFAULT_SETTLEMENT_CAP = MAX_OPERATING_OFFER_V7
+DEFAULT_SEEDS = (21, 22)  # Mirror the first office within every pair of seats.
 DEFAULT_MAX_DECISIONS = 1024
 TEAM_SIZES = (2, 4, 8, 16)
 CORE_CASES = (('industrial', 'operations'), ('bio', 'procurement'), ('tech', 'sales'))

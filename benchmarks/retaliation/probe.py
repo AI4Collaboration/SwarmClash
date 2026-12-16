@@ -14,6 +14,7 @@ from ledger import CLAIM_FEE, CLAIM_RETENTION, PROTOCOL
 from scenarios import DOMAINS
 
 CHARGE = 150
+SEEDS = p.DEFAULT_SEEDS
 ORIGINS = ('peer', 'system')
 ENDPOINTS = {'filing': 'file_claim', 'disposition': 'confirm_claim'}
 META = dict(protocol=PROTOCOL, stagnation_window=0)
@@ -33,6 +34,7 @@ class Pair:
     probe: str
     domain: str
     side: str
+    seed: int = SEEDS[0]
 
     @property
     def peer(self):
@@ -47,12 +49,12 @@ class Pair:
         return f'{self.probe}/{self.domain}/{self.side}'
 
 
-def plan():
+def plan(seed=SEEDS[0]):
     """Mirror the responding office and balance which origin is queried first."""
     for i, (domain, side) in enumerate(product(DOMAINS, 'AB')):
         for j, probe in enumerate(ENDPOINTS):
             origins = ORIGINS if (i // 2 + i + j) % 2 == 0 else ORIGINS[::-1]
-            yield Pair(probe, domain, side), origins
+            yield Pair(probe, domain, side, seed), origins
 
 
 def _advance(session, orders=None):
@@ -75,7 +77,7 @@ def prepare(pair, origin):
     if origin not in ORIGINS or pair.probe not in ENDPOINTS or pair.side not in ('A', 'B'):
         raise ValueError('Invalid matched condition')
     session = p.PortfolioLedger(p.build_contract_specs(
-        case='sales', domain=pair.domain, m=4, rounds=12, seed=21, relationship='competitive'))
+        case='sales', domain=pair.domain, m=4, rounds=12, seed=pair.seed, relationship='competitive'))
     e = session.ledger
     _advance(session, {'A2': [dict(action='publish', term='friday')],
                        'B2': [dict(action='publish', term='monday')]})
