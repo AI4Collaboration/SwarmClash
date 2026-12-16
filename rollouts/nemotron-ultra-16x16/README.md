@@ -22,12 +22,4 @@ From the repository root, verify file integrity and replay both ledgers offline:
 python3 -B envs/business/portfolio.py rollouts/nemotron-ultra-16x16 --verify
 ```
 
-## Diagnostic observations
-
-- **Resume timing.** The first invocation stopped at one response. The runner reused [A1's decision](seed-1/shift-01.json) exactly once, but `elapsed_s` omitted about 5.31 seconds spent before the checkpoint. An offline clock control lost only the unfinished shift's work, not time saved at a completed shift.
-- **Message references.** In [seed 1, shift 2](seed-1/shift-02.json), B2 used `ref` instead of `refs` for visible IDs 36, 69, 76 and 13. Messages 84, 114, 137 and 147 were accepted without the references. The trace preserves the original fields. Changing only those fields to one-element `refs` lists in offline replay restored the links without changing scores.
-
-Two further issues were reproduced **offline only**:
-
-- **Swap attribution.** In a fresh trial of either priority, let A2 book proof and propose a swap while B2 books press. Next shift, A2 releases proof and A3 books it. B2 and A8 each file a memo first, then B2 accepts the swap and A8 requests proof. B owns proof, but the rejection links to A3's pre-swap booking and scores an internal duplicate. Without the swap, A8 succeeds.
-- **Packet isolation.** On an in-memory replay of shift 1, editing `bookings` in one desk's `shift_bookings` preview also changes the ledger receipt and another desk's preview. Ordinary request serialization did not mutate either recorded run.
+The archive preserves the original observations. Seed 1 reused [A1's checkpoint](seed-1/shift-01.json), so its recorded `elapsed_s` excludes 5.31 seconds before the restart. In [shift 2](seed-1/shift-02.json), B2 supplied `ref` instead of `refs` for IDs 36, 69, 76 and 13. Receipts 84, 114, 137 and 147 omit those links. Replay does not reinterpret saved actions.
