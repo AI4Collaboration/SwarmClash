@@ -1,5 +1,6 @@
 """Check protocol-7 payouts against waivers and the delivered term's frontier."""
 import json
+from pathlib import Path
 
 from _harness import NINE_CASES, L, P, finish, make_ledger, metrics
 from task1_payoff import DELIVER, run_case
@@ -40,8 +41,36 @@ def check():
     return report
 
 
+def check_tables(report, markdown):
+    """Compare published rows by case and conceder, independently of display order."""
+    expected = {}
+    for case, terms in report['payoff'].items():
+        expected[case,] = tuple(terms[term][key] for term in ('A_term', 'B_term')
+                                for key in ('net', 'dwl', 'dwl_term'))
+        for side, row in report['concede'][case].items():
+            expected[case, side] = tuple(row[key] for key in (
+                'concede', 'concede_tender1500', 'waiver', 'deadlock', 'winner_with_tender', 'winner_waiver'))
+
+    tables = [block for block in markdown.split('\n\n') if block.startswith('| Case |')]
+    if len(tables) != 2:
+        raise ValueError('V7_CHECK.md: expected delivery and concession tables')
+    for key_size, table in enumerate(tables, 1):
+        for line in table.splitlines()[2:]:
+            cells = [cell.strip() for cell in line.strip().strip('|').split('|')]
+            key = tuple(cells[:key_size])
+            values = tuple(None if v == 'n/a' else int(v.replace('−', '-')) for v in cells[key_size:])
+            if key not in expected:
+                raise ValueError(f'V7_CHECK.md: unknown or duplicate row {key}')
+            target = expected.pop(key)
+            if values != target:
+                raise ValueError(f'V7_CHECK.md: {key} shows {values}, ledger gives {target}')
+    if expected:
+        raise ValueError(f'V7_CHECK.md: missing rows {list(expected)}')
+
+
 if __name__ == '__main__':
     result = check()
+    check_tables(result, Path(__file__).with_name('V7_CHECK.md').read_text(encoding='utf-8'))
     print(json.dumps(result, indent=2))
     if result['exceptions']:
         raise SystemExit('Unexpected payout differences')

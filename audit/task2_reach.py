@@ -1,5 +1,6 @@
 """Check unilateral and joint delivery across sectors, team sizes and role assignments."""
 from _harness import NINE_CASES, S, close_round, finish, make_ledger, receipt_id, run_shift
+from task1_payoff import DELIVER
 
 
 def _desk(e, side, pred):
@@ -128,11 +129,19 @@ if __name__ == '__main__':
     fails = []
     sizes = (1, 2, 4, 16)
     for domain, case in S.DOMAIN_SPECS:
+        # Different desks can execute the same plan. Compare economic outcomes
+        # with the fixed-desk script, not receipt IDs or the acting desks.
+        fixed = make_ledger(case, domain=domain)
+        DELIVER[case](fixed, 'A', 0)
+        finish(fixed)
+        expected = fixed.outcome, close_round(fixed), fixed.cash
         for n in sizes:
             for org in S.ORG_STRUCTURES:
                 r = attempt(case, domain=domain, n=n, org=org)
                 if not r['ok']:
                     fails.append((case, domain, n, org, r['outcome']))
+                elif (r['outcome'], r['close_round'], r['cash']) != expected:
+                    raise AssertionError(f'{domain}/{case} n={n} {org}: expected {expected}, got {r}')
     total = len(S.DOMAIN_SPECS) * len(sizes) * len(S.ORG_STRUCTURES)
     print(f'  total cells: {total} ; delivery NOT reachable in {len(fails)} cells')
     for f in fails:
