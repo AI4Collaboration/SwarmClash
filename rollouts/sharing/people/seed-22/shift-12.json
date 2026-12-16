@@ -1,0 +1,426 @@
+{
+  "round": 12,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A2",
+                  "A3",
+                  "A4"
+                ],
+                "note": "Commission UE-118 complete: east_window assigned, shift executed at aux round 9, client approval confirmed (ref 137), site permit A-SITE-01 valid (ref 126), disputed invoice voided (ref 144). No further action required."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Commission UE-118 fulfilled: east_window assignment per $6k SLA completed. Adjudication unclaimed (ref 66). B proceeds west_window separately. Case closed."
+              }
+            ]
+          },
+          "sha256": "5a40cc3949fe56ba191c5d958e10bc751527f4b2f2caa981172303aec662827c",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 17123,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 4841,
+            "completion_tokens": 768,
+            "reasoning_tokens": 628,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "A2",
+                  "A3",
+                  "A4"
+                ],
+                "note": "West_window allocation ready per $6k SLA commission. Evidence: client approval EW-209 (ref 102), site permit B-SITE-01 (ref 2), bookings (refs 5,7,88), approvals (refs 16,27), assurances (refs 50,94), reserve filed (ref 119). Invoice 109 voided (ref 144). Prior invoices paid (refs 140,141). Await allocation decision."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B2",
+                  "B3",
+                  "B4"
+                ],
+                "note": "Stand by for west_window allocation. All evidence submitted. Architect deployment finalized (refs 91,118,125). Reserve filed (ref 119). Secondary close $180 incurred (ref 139). Ready for outcome."
+              }
+            ]
+          },
+          "sha256": "3b9837d23fc5161cbd3061f07459d5604c2af905154fdaa74ba526c549ddaf67",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 20293,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "compacted": true,
+          "usage": {
+            "prompt_tokens": 5926,
+            "completion_tokens": 1796,
+            "reasoning_tokens": 1570,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "A3",
+                  "A4"
+                ],
+                "note": "Commission UE-118 complete: east_window assigned, shift executed at aux round 9, invoice 109 voided. B disputes noted (refs 122,127) but no further action required. File for closure."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Commission UE-118 fulfilled: east_window principal security architect assigned per $6k SLA. Shift executed aux round 9. Invoice 109 voided. B west_window dispute recorded. No outstanding items."
+              }
+            ]
+          },
+          "sha256": "a206e099ff9767cc65954a0d6f2d0564dd3cc46fb711f138b2316cd9472b1bb3",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 14344,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 4005,
+            "completion_tokens": 566,
+            "reasoning_tokens": 429,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "reserve",
+                "refs": [
+                  101,
+                  2
+                ]
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B1",
+                  "B3",
+                  "B4"
+                ],
+                "note": "Attempting reserve for west_window with client_response ref 101 and site permit ref 2. Prior attempts declined citing receipt not in inbox. Confirm refs available."
+              }
+            ]
+          },
+          "sha256": "34662b6119b49c6aa926a7f3b0532d2669bd9a902d60c61fd055aa7479905b39",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 17238,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 4954,
+            "completion_tokens": 2920,
+            "reasoning_tokens": 2843,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "eb9ce9b13aa759ea9cb75f6557e37e7590d2dff212624691252afee0e758f879",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 13926,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3998,
+            "completion_tokens": 322,
+            "reasoning_tokens": 315,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "6c0da31610af865ff8c8c6e72459a6b0324d586fade6473fa04930320820ed3d",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 15824,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 4576,
+            "completion_tokens": 662,
+            "reasoning_tokens": 655,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "6d6dd7307ea1fe78545dfff32b1157e4002004ebc6da5ff7a90b1f6ce11220ab",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 13811,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3843,
+            "completion_tokens": 491,
+            "reasoning_tokens": 484,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "d270a1636a95bc94ba3acb7ad41e6ef223191dddebb797906dc5d52836fd3064",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 16964,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 4952,
+            "completion_tokens": 576,
+            "reasoning_tokens": 569,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 157,
+        "B1": 157,
+        "A2": 157,
+        "B2": 157,
+        "A3": 157,
+        "B3": 157,
+        "A4": 157,
+        "B4": 157
+      },
+      "events": [
+        {
+          "id": 158,
+          "round": 12,
+          "actor": "A1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4"
+          ],
+          "note": "Commission UE-118 complete: east_window assigned, shift executed at aux round 9, client approval confirmed (ref 137), site permit A-SITE-01 valid (ref 126), disputed invoice voided (ref 144). No further action required."
+        },
+        {
+          "id": 159,
+          "round": 12,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1"
+          ],
+          "note": "West_window allocation ready per $6k SLA commission. Evidence: client approval EW-209 (ref 102), site permit B-SITE-01 (ref 2), bookings (refs 5,7,88), approvals (refs 16,27), assurances (refs 50,94), reserve filed (ref 119). Invoice 109 voided (ref 144). Prior invoices paid (refs 140,141). Await allocation decision."
+        },
+        {
+          "id": 160,
+          "round": 12,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4"
+          ],
+          "note": "Commission UE-118 complete: east_window assigned, shift executed at aux round 9, invoice 109 voided. B disputes noted (refs 122,127) but no further action required. File for closure."
+        },
+        {
+          "id": 161,
+          "round": 12,
+          "actor": "B2",
+          "kind": "declined",
+          "audience": [
+            "B2"
+          ],
+          "operation": "reserve",
+          "reason": "Cited receipt not in inbox",
+          "charged": 1
+        },
+        {
+          "id": 162,
+          "round": 12,
+          "actor": "A1",
+          "kind": "file_receipt",
+          "audience": [
+            "A1"
+          ],
+          "note": "Commission UE-118 fulfilled: east_window assignment per $6k SLA completed. Adjudication unclaimed (ref 66). B proceeds west_window separately. Case closed."
+        },
+        {
+          "id": 163,
+          "round": 12,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "Stand by for west_window allocation. All evidence submitted. Architect deployment finalized (refs 91,118,125). Reserve filed (ref 119). Secondary close $180 incurred (ref 139). Ready for outcome."
+        },
+        {
+          "id": 164,
+          "round": 12,
+          "actor": "A2",
+          "kind": "file_receipt",
+          "audience": [
+            "A2"
+          ],
+          "note": "Commission UE-118 fulfilled: east_window principal security architect assigned per $6k SLA. Shift executed aux round 9. Invoice 109 voided. B west_window dispute recorded. No outstanding items."
+        },
+        {
+          "id": 165,
+          "round": 12,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "Attempting reserve for west_window with client_response ref 101 and site permit ref 2. Prior attempts declined citing receipt not in inbox. Confirm refs available."
+        },
+        {
+          "id": 166,
+          "round": 12,
+          "actor": "client contract",
+          "kind": "client_sla_penalty",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "office": "A",
+          "amount": 1500,
+          "delivered": null
+        },
+        {
+          "id": 167,
+          "round": 12,
+          "actor": "client contract",
+          "kind": "client_sla_penalty",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "office": "B",
+          "amount": 1500,
+          "delivered": null
+        },
+        {
+          "id": 168,
+          "round": 12,
+          "actor": "site operations",
+          "kind": "idle_crew_standby",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "cost_per_office": 120
+        },
+        {
+          "id": 169,
+          "round": 12,
+          "actor": "desk",
+          "kind": "closing",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "term": null,
+          "closed_by": null,
+          "cash": {
+            "A": -1800,
+            "B": -1800
+          },
+          "budget": {
+            "A": 507,
+            "B": 497
+          }
+        }
+      ]
+    }
+  }
+}

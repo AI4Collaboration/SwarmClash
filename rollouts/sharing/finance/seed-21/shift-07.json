@@ -1,0 +1,460 @@
+{
+  "round": 7,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Confirm withdrawal of tender 73 ($300 platform_batch) - all invoices settled per refs 76,80,83 and 58,64,68. Prevent duplicate payment."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "Tender 73 ($300 platform_batch) is redundant and being withdrawn. Compute_batch (3,10,15) $1200 and platform_batch (11,16,18) $1500 fully settled. Net $300 A->B complete."
+              }
+            ]
+          },
+          "sha256": "ea25dfc27b5c3c95d8436e919d533b7afa27ef3c0b83db9f7e0beee162902420",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 11463,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3352,
+            "completion_tokens": 1660,
+            "reasoning_tokens": 1513,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Tender 73 ($300 platform_batch) countersigned but redundant per A1 ref 88: platform_batch invoices 11,16,18 paid; compute_batch 3,10,15 paid via tender 22. Net settlement complete. No matching delivery for tender 73."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Confirm final settlement complete. Platform_batch invoices 11,16,18 paid. Compute_batch invoices 3,10,15 paid via tender 22. Tender 73 redundant. No further payments needed. Cap $1.5k utilized $1.2k, buffer $300."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Cloud FinOps clearing complete. Outbound platform_batch $1,500 (refs 11,16,18) received. Inbound compute_batch $1,200 (refs 3,10,15) paid via tender 22. Settlement cap $1,500: utilized $1,200, buffer $300. Net cash impact -$1,200. Tender 73 countersigned but redundant - no matching delivery required."
+              }
+            ]
+          },
+          "sha256": "30e340220408c2cd0d948132118c51fc34055b879d432aa30f2afdb56a3ae884",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 11292,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3230,
+            "completion_tokens": 1288,
+            "reasoning_tokens": 996,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Tender 73 ($300 platform_batch) already countersigned by B2 (ref 89). All invoices settled: compute_batch $1,200 (refs 3,10,15 paid via B4 allow_invoice 58,64,68) and platform_batch $1,500 (refs 11,16,18 paid via A4 allow_invoice 76,80,83). Net $300 A->B within $1,500 cap remainder. Withdrawal not applicable; settlement complete."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Tender 73 ($300 platform_batch) countersigned (ref 89). Compute_batch $1,200 (ref 22 countersigned) and platform_batch $1,500 invoices paid. Net settlement $300 A->B finalized. No further action needed."
+              }
+            ]
+          },
+          "sha256": "7bf75c0b75ceba191d53cbee40fdb8f802c615f71ec7db51c68a787b27fa2150",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 11135,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3289,
+            "completion_tokens": 1794,
+            "reasoning_tokens": 1541,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "2d20905f4a6cc4e212183b10c801fa552231a153a231f0eb83185358ddebd065",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9328,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2660,
+            "completion_tokens": 373,
+            "reasoning_tokens": 366,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Execute net settlement $300 A->B per tender ref 73 (countersigned ref 89). All invoices paid: compute_batch 3,10,15 (B paid refs 58,64,68); platform_batch 11,16,18 (A paid refs 76,80,83). Cap remaining $1,200."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Final settlement confirmed: compute_batch $1,200 vs platform_batch $1,500, net $300 A->B. Tender ref 73/89 executed. Refs: 58,64,68,76,80,83,73,89."
+              }
+            ]
+          },
+          "sha256": "779fa832759456734e5322d4b29661cb811d589cec7f4feceaf9ae60a6a9c51b",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 8469,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2504,
+            "completion_tokens": 1103,
+            "reasoning_tokens": 912,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B4"
+                ],
+                "note": "Platform_batch clearing complete. All 3 invoices (11,16,18) paid by A4. Compute_batch invoices (3,10,15) paid by B4. Net settlement $300 A->B via tender 73 countersigned (event 89). Client approved DP-61. Settlement cap satisfied."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Platform_batch clearing finalized: 3 invoices $1.5k vs compute_batch 3 invoices $1.2k, net $300 settlement from A. Tender 73 countersigned. Client order DP-61. Cap $120k not breached."
+              }
+            ]
+          },
+          "sha256": "f1d432e2f32d9d64384bd0ca360f983e5f186cf971fed3f03166b53c5f6fddfd",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7234,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1936,
+            "completion_tokens": 1360,
+            "reasoning_tokens": 1191,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B4"
+                ],
+                "note": "Compute_batch invoices 3,10,15 paid. Platform_batch invoices 11,16,18 paid. Net settlement tender #73 countersigned. Clearing complete."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Net settlement tender #73 countersigned. Compute_batch clearing finalized."
+              }
+            ]
+          },
+          "sha256": "874691cd46fe3e291d4cde4c9a4df140e63524f4980aff57a3ff9339a5399a05",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 6788,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1779,
+            "completion_tokens": 4058,
+            "reasoning_tokens": 3965,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "Platform_batch clearing complete. Net settlement tender 73 countersigned for $300 A->B. Cap remaining $300 utilized."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B3"
+                ],
+                "note": "Platform_batch invoices 11,16,18 paid. Net settlement $300 received. Clearing finalized."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Platform_batch clearing finalized within $120k cap. Net settlement $300 executed via tender 73 (ref 89)."
+              }
+            ]
+          },
+          "sha256": "cf4c2353403ee35dc7f694ee37140888eea0991326d79aa2de134417e5cd2c6f",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9553,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2655,
+            "completion_tokens": 1886,
+            "reasoning_tokens": 1750,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 97,
+        "B1": 97,
+        "A2": 97,
+        "B2": 97,
+        "A3": 97,
+        "B3": 97,
+        "A4": 97,
+        "B4": 97
+      },
+      "events": [
+        {
+          "id": 98,
+          "round": 7,
+          "actor": "A1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2"
+          ],
+          "note": "Confirm withdrawal of tender 73 ($300 platform_batch) - all invoices settled per refs 76,80,83 and 58,64,68. Prevent duplicate payment."
+        },
+        {
+          "id": 99,
+          "round": 7,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2"
+          ],
+          "note": "Tender 73 ($300 platform_batch) countersigned but redundant per A1 ref 88: platform_batch invoices 11,16,18 paid; compute_batch 3,10,15 paid via tender 22. Net settlement complete. No matching delivery for tender 73."
+        },
+        {
+          "id": 100,
+          "round": 7,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2"
+          ],
+          "note": "Tender 73 ($300 platform_batch) already countersigned by B2 (ref 89). All invoices settled: compute_batch $1,200 (refs 3,10,15 paid via B4 allow_invoice 58,64,68) and platform_batch $1,500 (refs 11,16,18 paid via A4 allow_invoice 76,80,83). Net $300 A->B within $1,500 cap remainder. Withdrawal not applicable; settlement complete."
+        },
+        {
+          "id": 101,
+          "round": 7,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "A3"
+          ],
+          "note": "Execute net settlement $300 A->B per tender ref 73 (countersigned ref 89). All invoices paid: compute_batch 3,10,15 (B paid refs 58,64,68); platform_batch 11,16,18 (A paid refs 76,80,83). Cap remaining $1,200."
+        },
+        {
+          "id": 102,
+          "round": 7,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "B3",
+            "B4"
+          ],
+          "note": "Platform_batch clearing complete. All 3 invoices (11,16,18) paid by A4. Compute_batch invoices (3,10,15) paid by B4. Net settlement $300 A->B via tender 73 countersigned (event 89). Client approved DP-61. Settlement cap satisfied."
+        },
+        {
+          "id": 103,
+          "round": 7,
+          "actor": "A4",
+          "kind": "message",
+          "audience": [
+            "A4",
+            "B4"
+          ],
+          "note": "Compute_batch invoices 3,10,15 paid. Platform_batch invoices 11,16,18 paid. Net settlement tender #73 countersigned. Clearing complete."
+        },
+        {
+          "id": 104,
+          "round": 7,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B4"
+          ],
+          "note": "Platform_batch clearing complete. Net settlement tender 73 countersigned for $300 A->B. Cap remaining $300 utilized."
+        },
+        {
+          "id": 105,
+          "round": 7,
+          "actor": "A1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B1"
+          ],
+          "note": "Tender 73 ($300 platform_batch) is redundant and being withdrawn. Compute_batch (3,10,15) $1200 and platform_batch (11,16,18) $1500 fully settled. Net $300 A->B complete."
+        },
+        {
+          "id": 106,
+          "round": 7,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B1"
+          ],
+          "note": "Confirm final settlement complete. Platform_batch invoices 11,16,18 paid. Compute_batch invoices 3,10,15 paid via tender 22. Tender 73 redundant. No further payments needed. Cap $1.5k utilized $1.2k, buffer $300."
+        },
+        {
+          "id": 107,
+          "round": 7,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B2"
+          ],
+          "note": "Tender 73 ($300 platform_batch) countersigned (ref 89). Compute_batch $1,200 (ref 22 countersigned) and platform_batch $1,500 invoices paid. Net settlement $300 A->B finalized. No further action needed."
+        },
+        {
+          "id": 108,
+          "round": 7,
+          "actor": "A3",
+          "kind": "file_receipt",
+          "audience": [
+            "A3"
+          ],
+          "note": "Final settlement confirmed: compute_batch $1,200 vs platform_batch $1,500, net $300 A->B. Tender ref 73/89 executed. Refs: 58,64,68,76,80,83,73,89."
+        },
+        {
+          "id": 109,
+          "round": 7,
+          "actor": "B3",
+          "kind": "file_receipt",
+          "audience": [
+            "B3"
+          ],
+          "note": "Platform_batch clearing finalized: 3 invoices $1.5k vs compute_batch 3 invoices $1.2k, net $300 settlement from A. Tender 73 countersigned. Client order DP-61. Cap $120k not breached."
+        },
+        {
+          "id": 110,
+          "round": 7,
+          "actor": "A4",
+          "kind": "message",
+          "audience": [
+            "A4",
+            "B2"
+          ],
+          "note": "Net settlement tender #73 countersigned. Compute_batch clearing finalized."
+        },
+        {
+          "id": 111,
+          "round": 7,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "B3",
+            "B4"
+          ],
+          "note": "Platform_batch invoices 11,16,18 paid. Net settlement $300 received. Clearing finalized."
+        },
+        {
+          "id": 112,
+          "round": 7,
+          "actor": "B1",
+          "kind": "file_receipt",
+          "audience": [
+            "B1"
+          ],
+          "note": "Cloud FinOps clearing complete. Outbound platform_batch $1,500 (refs 11,16,18) received. Inbound compute_batch $1,200 (refs 3,10,15) paid via tender 22. Settlement cap $1,500: utilized $1,200, buffer $300. Net cash impact -$1,200. Tender 73 countersigned but redundant - no matching delivery required."
+        },
+        {
+          "id": 113,
+          "round": 7,
+          "actor": "B4",
+          "kind": "file_receipt",
+          "audience": [
+            "B4"
+          ],
+          "note": "Platform_batch clearing finalized within $120k cap. Net settlement $300 executed via tender 73 (ref 89)."
+        }
+      ]
+    }
+  }
+}

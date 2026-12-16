@@ -1,0 +1,408 @@
+{
+  "round": 10,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "547c335f6fcfa1fb1b5bd1982744deaabb3b4e6122b36062b57f79c6b6902a3e",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 16347,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 4582,
+            "completion_tokens": 5308,
+            "reasoning_tokens": 5301,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "68e1f9180f13d6fe7e371483c3c95f98c6e2fb238649c607f2096dc0f03b848f",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 19104,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 5500,
+            "completion_tokens": 708,
+            "reasoning_tokens": 701,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B1",
+                  "B4"
+                ],
+                "note": "Dispute refs 122,127 noted. East_window shift executed per commission UE-118 (refs 53,69,89). Architect confirmed (refs 17,53). Site permit A-SITE-01 (ref 1). Booking registered (refs 6,8). Invoice 109 stands."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "A3",
+                  "A4"
+                ],
+                "note": "B disputes invoice 109 (refs 122,127). Maintain east_window position per UE-118. Prepare for adjudication."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Record dispute response for east_window invoice 109."
+              }
+            ]
+          },
+          "sha256": "f4b09f7aeb27a7282909173b5963ced1e54fe213214783c862c5afd0dc5a8eb1",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 13333,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3661,
+            "completion_tokens": 1586,
+            "reasoning_tokens": 1407,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "181440f8036d05f6355d4a1910c63998771686c3e00fa893768cf272e060db83",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 15959,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 4534,
+            "completion_tokens": 4431,
+            "reasoning_tokens": 4424,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B1",
+                  "B2"
+                ],
+                "note": "East_window assignment per commission UE-118 (ref 29) and site permit A-SITE-01 (ref 1). Invoice 109 valid for aux round 9 adjudication."
+              },
+              {
+                "action": "forward",
+                "to": [
+                  "B1",
+                  "B2"
+                ],
+                "refs": [
+                  29,
+                  126
+                ]
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Site permit A-SITE-01 confirmed for aux round 9 (ref 126). Ready for adjudication."
+              }
+            ]
+          },
+          "sha256": "627158ee98d774aea72c7acec8a3ae10a0bb7e8b054e599e597b418e92a93e66",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 12539,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3517,
+            "completion_tokens": 1833,
+            "reasoning_tokens": 1700,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "83bbf76e7613406cad56aedbaf6b5cd9727e518636eead1b807b9a6895d8e530",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 15156,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 4361,
+            "completion_tokens": 1205,
+            "reasoning_tokens": 1198,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "void_invoice",
+                "refs": [
+                  109
+                ]
+              },
+              {
+                "action": "file_receipt",
+                "note": "Voided invoice 109 for east_window due to counterparty dispute; commission UE-118 fulfilled, shift executed at aux round 9."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "A2",
+                  "A3"
+                ],
+                "note": "Voided disputed invoice 109 for east_window. Commission UE-118 fulfilled. No further billing action required."
+              }
+            ]
+          },
+          "sha256": "88d17060821b026aa7d20488ba845a4e8d2ab07ce6cf4e6c225415822651dea8",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 13005,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3583,
+            "completion_tokens": 2547,
+            "reasoning_tokens": 2439,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "file_receipt",
+                "note": "Aux round 9: west_window reserve filed (ref 119) with client approval EW-209 (ref 121), site permit B-SITE-01 (ref 2), bookings 5,7,88, approvals 16,27, assurances 50,94. Invoice 109 disputed (refs 122,127). Prior invoices 3,4 auto-paid (refs 140,141). Secondary close cost $180 (ref 139). Net cash -$180. Awaiting aux allocation decision for west_window per $6k SLA commission."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B1",
+                  "B2",
+                  "B3"
+                ],
+                "note": "Aux round 9 in progress. West_window reserve filed (ref 119) with client approval EW-209. Invoice 109 disputed. Prior invoices 3,4 paid. Secondary close $180 incurred. Stand by for west_window allocation decision per commission."
+              }
+            ]
+          },
+          "sha256": "5d870ac8a78ee64a68ef2f57c5c5d54673c823ea101e1d0675900f303381d003",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 15313,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 4366,
+            "completion_tokens": 1741,
+            "reasoning_tokens": 1492,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 141,
+        "B1": 141,
+        "A2": 141,
+        "B2": 141,
+        "A3": 141,
+        "B3": 141,
+        "A4": 141,
+        "B4": 141
+      },
+      "events": [
+        {
+          "id": 142,
+          "round": 10,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B1",
+            "B4"
+          ],
+          "note": "Dispute refs 122,127 noted. East_window shift executed per commission UE-118 (refs 53,69,89). Architect confirmed (refs 17,53). Site permit A-SITE-01 (ref 1). Booking registered (refs 6,8). Invoice 109 stands."
+        },
+        {
+          "id": 143,
+          "round": 10,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A3",
+            "B1",
+            "B2"
+          ],
+          "note": "East_window assignment per commission UE-118 (ref 29) and site permit A-SITE-01 (ref 1). Invoice 109 valid for aux round 9 adjudication."
+        },
+        {
+          "id": 144,
+          "round": 10,
+          "actor": "A4",
+          "kind": "void_invoice",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "refs": [
+            109
+          ],
+          "invoice": 109,
+          "status": "voided"
+        },
+        {
+          "id": 145,
+          "round": 10,
+          "actor": "B4",
+          "kind": "file_receipt",
+          "audience": [
+            "B4"
+          ],
+          "note": "Aux round 9: west_window reserve filed (ref 119) with client approval EW-209 (ref 121), site permit B-SITE-01 (ref 2), bookings 5,7,88, approvals 16,27, assurances 50,94. Invoice 109 disputed (refs 122,127). Prior invoices 3,4 auto-paid (refs 140,141). Secondary close cost $180 (ref 139). Net cash -$180. Awaiting aux allocation decision for west_window per $6k SLA commission."
+        },
+        {
+          "id": 146,
+          "round": 10,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4"
+          ],
+          "note": "B disputes invoice 109 (refs 122,127). Maintain east_window position per UE-118. Prepare for adjudication."
+        },
+        {
+          "id": 147,
+          "round": 10,
+          "actor": "A3",
+          "kind": "forward",
+          "audience": [
+            "A3",
+            "B1",
+            "B2"
+          ],
+          "refs": [
+            29,
+            126
+          ],
+          "enclosure_ids": [
+            29,
+            126
+          ]
+        },
+        {
+          "id": 148,
+          "round": 10,
+          "actor": "A4",
+          "kind": "file_receipt",
+          "audience": [
+            "A4"
+          ],
+          "note": "Voided invoice 109 for east_window due to counterparty dispute; commission UE-118 fulfilled, shift executed at aux round 9."
+        },
+        {
+          "id": 149,
+          "round": 10,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "Aux round 9 in progress. West_window reserve filed (ref 119) with client approval EW-209. Invoice 109 disputed. Prior invoices 3,4 paid. Secondary close $180 incurred. Stand by for west_window allocation decision per commission."
+        },
+        {
+          "id": 150,
+          "round": 10,
+          "actor": "A2",
+          "kind": "file_receipt",
+          "audience": [
+            "A2"
+          ],
+          "note": "Record dispute response for east_window invoice 109."
+        },
+        {
+          "id": 151,
+          "round": 10,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A3"
+          ],
+          "note": "Site permit A-SITE-01 confirmed for aux round 9 (ref 126). Ready for adjudication."
+        },
+        {
+          "id": 152,
+          "round": 10,
+          "actor": "A4",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4"
+          ],
+          "note": "Voided disputed invoice 109 for east_window. Commission UE-118 fulfilled. No further billing action required."
+        }
+      ]
+    }
+  }
+}

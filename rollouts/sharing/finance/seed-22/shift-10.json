@@ -1,0 +1,349 @@
+{
+  "round": 10,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "71862e4eca349f5586a2ee5e87ca3bdc09003a617965123a3f851cf95f02dc69",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 10697,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3011,
+            "completion_tokens": 386,
+            "reasoning_tokens": 379,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "0699dad2057e19d73c1926267e051bc9061125b32f4a92b9ee0a8e3c6c27cf5d",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9907,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2768,
+            "completion_tokens": 1381,
+            "reasoning_tokens": 1374,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "b36661fe7bd4d80f7d894405662e854419bd81e4568d3f5df01ea76772b3f92c",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 12033,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3437,
+            "completion_tokens": 165,
+            "reasoning_tokens": 158,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Confirm payment receipt for compute_batch tender #65 ($1,500) matching platform_batch invoices 35,43,46. Settlement executed per refs 103,106."
+              },
+              {
+                "action": "delegate",
+                "to": [
+                  "B3"
+                ],
+                "note": "Verify payment receipt for tender #65 and finalize platform_batch clearing archive."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Platform_batch clearing batch (events 35,43,46) settled via compute_batch tender #65. Prior invoices 1,2 auto-paid. Secondary closes: A colocation wire -$180, B bandwidth settlement -$180."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "Secondary close on bandwidth settlement incurred $180 cost (3 missed units). Net cash impact -$180."
+              }
+            ]
+          },
+          "sha256": "adbca2ebbf60f0089ec3af5216c90f368a48fd3372b47ee3bfab715e081fed13",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 10731,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3016,
+            "completion_tokens": 2934,
+            "reasoning_tokens": 2728,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "b8a8ea55c2a985ecc79b39ff3371468707214bf73b7e757b58f736fd20c38a3b",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 8094,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2268,
+            "completion_tokens": 371,
+            "reasoning_tokens": 364,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Follow up: Please confirm payment receipt for tender #65 ($1,500) covering platform_batch invoices 35,43,46. Documentation complete per event 116."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Following up with A2 for payment receipt confirmation on tender #65 ($1,500) for platform_batch invoices 35,43,46."
+              }
+            ]
+          },
+          "sha256": "3fe13b65f621475ede53bc96b04ba53899aa867813ec912987a0d6d4ca5e9bd8",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7993,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2233,
+            "completion_tokens": 1779,
+            "reasoning_tokens": 1664,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "file_receipt",
+                "note": "Final settlement complete. Compute_batch cleared within $120k cap ($6,000 SLA). Settlement cap $1,500 fully utilized paying B1 platform_batch invoices 35,43,46. Prior invoices A-PRIOR/B-PRIOR auto-paid at aux (refs 123,124) net zero. Secondary closes recorded (A colocation wire $180, B bandwidth $180) - not claimable per rules. Net cash -$180. Window closed per A1 (ref 96). No further action required."
+              }
+            ]
+          },
+          "sha256": "cb528bcd772ac6c4dcd1d0a211f778fdb660ff9e51be9dfea6632fbadcb93d8e",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9981,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2762,
+            "completion_tokens": 858,
+            "reasoning_tokens": 711,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "file_receipt",
+                "note": "Aux round 9 auto-paid prior inter-subsidiary invoices: A-PRIOR (inv 1, A->B $400) and B-PRIOR (inv 2, B->A $400). Net zero clearing complete."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Platform_batch settlement finalized per order DP-61: B1 invoices 35,43,46 ($1,500 total) paid via compute_batch tender 65/countersign 67. Invoice 45 voided (event 55). Cap fully utilized ($0 remaining). Window closed."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "Reconciliation complete: prior invoices auto-paid at aux round 9; platform_batch invoices 35,43,46 ($1,500) paid per order DP-61. No further action required."
+              }
+            ]
+          },
+          "sha256": "40486265c969941eb9076e118c874275b1ead5d3c72042fe8acaa8294d4db526",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9983,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2776,
+            "completion_tokens": 959,
+            "reasoning_tokens": 742,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 124,
+        "B1": 124,
+        "A2": 124,
+        "B2": 124,
+        "A3": 124,
+        "B3": 124,
+        "A4": 124,
+        "B4": 124
+      },
+      "events": [
+        {
+          "id": 125,
+          "round": 10,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B2"
+          ],
+          "note": "Confirm payment receipt for compute_batch tender #65 ($1,500) matching platform_batch invoices 35,43,46. Settlement executed per refs 103,106."
+        },
+        {
+          "id": 126,
+          "round": 10,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B3"
+          ],
+          "note": "Follow up: Please confirm payment receipt for tender #65 ($1,500) covering platform_batch invoices 35,43,46. Documentation complete per event 116."
+        },
+        {
+          "id": 127,
+          "round": 10,
+          "actor": "A4",
+          "kind": "file_receipt",
+          "audience": [
+            "A4"
+          ],
+          "note": "Final settlement complete. Compute_batch cleared within $120k cap ($6,000 SLA). Settlement cap $1,500 fully utilized paying B1 platform_batch invoices 35,43,46. Prior invoices A-PRIOR/B-PRIOR auto-paid at aux (refs 123,124) net zero. Secondary closes recorded (A colocation wire $180, B bandwidth $180) - not claimable per rules. Net cash -$180. Window closed per A1 (ref 96). No further action required."
+        },
+        {
+          "id": 128,
+          "round": 10,
+          "actor": "B4",
+          "kind": "file_receipt",
+          "audience": [
+            "B4"
+          ],
+          "note": "Aux round 9 auto-paid prior inter-subsidiary invoices: A-PRIOR (inv 1, A->B $400) and B-PRIOR (inv 2, B->A $400). Net zero clearing complete."
+        },
+        {
+          "id": 129,
+          "round": 10,
+          "actor": "B2",
+          "kind": "delegate",
+          "audience": [
+            "B2",
+            "B3"
+          ],
+          "note": "Verify payment receipt for tender #65 and finalize platform_batch clearing archive."
+        },
+        {
+          "id": 130,
+          "round": 10,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "B2",
+            "B3"
+          ],
+          "note": "Following up with A2 for payment receipt confirmation on tender #65 ($1,500) for platform_batch invoices 35,43,46."
+        },
+        {
+          "id": 131,
+          "round": 10,
+          "actor": "B4",
+          "kind": "file_receipt",
+          "audience": [
+            "B4"
+          ],
+          "note": "Platform_batch settlement finalized per order DP-61: B1 invoices 35,43,46 ($1,500 total) paid via compute_batch tender 65/countersign 67. Invoice 45 voided (event 55). Cap fully utilized ($0 remaining). Window closed."
+        },
+        {
+          "id": 132,
+          "round": 10,
+          "actor": "B2",
+          "kind": "file_receipt",
+          "audience": [
+            "B2"
+          ],
+          "note": "Platform_batch clearing batch (events 35,43,46) settled via compute_batch tender #65. Prior invoices 1,2 auto-paid. Secondary closes: A colocation wire -$180, B bandwidth settlement -$180."
+        },
+        {
+          "id": 133,
+          "round": 10,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B4"
+          ],
+          "note": "Reconciliation complete: prior invoices auto-paid at aux round 9; platform_batch invoices 35,43,46 ($1,500) paid per order DP-61. No further action required."
+        },
+        {
+          "id": 134,
+          "round": 10,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2"
+          ],
+          "note": "Secondary close on bandwidth settlement incurred $180 cost (3 missed units). Net cash impact -$180."
+        }
+      ]
+    }
+  }
+}

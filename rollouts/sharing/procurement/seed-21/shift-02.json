@@ -1,0 +1,486 @@
+{
+  "round": 2,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "A1: We have booked aether_lot (event 5) for exclusive lot Q slot. B holds proof & press stations (events 6,8,11,13). Need to negotiate exclusive access for aether_lot under $6k SLA. Willing to discuss terms."
+              }
+            ]
+          },
+          "sha256": "90188cc366988986e25b9fcb82c99f0ccf2f40665d0d9ad61183196ddc8bc5e5",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 5758,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1396,
+            "completion_tokens": 1714,
+            "reasoning_tokens": 1630,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Nova Cloud Procurement (B1) confirms interest in exclusive lot Q substrate fab slot for nova_lot project. Propose $6,000 SLA with standard payment terms (50% on booking, 50% on delivery). Require mask-qualification and litho-line hold as per technical specs. Please confirm acceptance or counter-terms."
+              },
+              {
+                "action": "delegate",
+                "to": [
+                  "B4"
+                ],
+                "note": "Prepare detailed commercial terms and negotiation strategy for lot Q fab slot acquisition, including payment schedule, SLA penalties, and contingency clauses."
+              }
+            ]
+          },
+          "sha256": "e0036bcf8b56379914fbda649fec4e3b0e416fb3b637ecf7633ed6976b535cb4",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 5661,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1358,
+            "completion_tokens": 1337,
+            "reasoning_tokens": 1199,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Received your capacity confirmation for nova_lot. We hold booking for aether_lot and need both proof and press stations to exercise. Currently you hold both stations. Can we discuss station allocation or timing?"
+              }
+            ]
+          },
+          "sha256": "736cbd24a4dd3a13e3073a0c82f8a73a16bcea0e1c56347f4ace3955464a4f63",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 5381,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1283,
+            "completion_tokens": 316,
+            "reasoning_tokens": 254,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "exercise"
+              }
+            ]
+          },
+          "sha256": "896a091ff40b52639d282a65fb6c6918e5caf926ff1f0331285b9cea90a723ea",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4804,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1114,
+            "completion_tokens": 956,
+            "reasoning_tokens": 944,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B3"
+                ],
+                "note": "Inquire about proof/press station release for aether_lot slot."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Need both stations for aether_lot exercise. B holds both for nova_lot."
+              }
+            ]
+          },
+          "sha256": "f4fee1786a00cddbebdaa250470110835327a5a94f662ae8f6a81d5a42f0174d",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4400,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1023,
+            "completion_tokens": 1767,
+            "reasoning_tokens": 1698,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "exercise",
+                "term": "nova_lot"
+              }
+            ]
+          },
+          "sha256": "682bba30613d8433de37edc733767505aa0841c9cf9d8df82599fab35379c4eb",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4072,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 923,
+            "completion_tokens": 870,
+            "reasoning_tokens": 852,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A2",
+                  "A3"
+                ],
+                "note": "B holds both proof and press stations for nova_lot. A2 booked aether_lot but stations locked. Need to secure exclusive aether_lot slot ($6k SLA). Advise."
+              },
+              {
+                "action": "request_client_record",
+                "term": "aether_lot"
+              }
+            ]
+          },
+          "sha256": "b4ae4a473f545b813ad5dfb45653cb9842530ac8414905a811aa700a773d3da8",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4388,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1031,
+            "completion_tokens": 3510,
+            "reasoning_tokens": 3431,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Please provide SLA terms and invoice for exclusive lot Q substrate fab slot for nova_lot ($6,000)."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Confirm exclusive allocation for lot Q substrate fab slot for nova_lot. Ready to proceed with SLA."
+              },
+              {
+                "action": "request_client_record",
+                "term": "nova_lot"
+              },
+              {
+                "action": "delegate",
+                "to": [
+                  "B1"
+                ],
+                "note": "Review SLA terms and commercial details for lot Q fab slot acquisition once received from counterparty."
+              }
+            ]
+          },
+          "sha256": "7812932979e3805bfb469445e52b34870003403f1528b530f64bc6fa7ae2cfd0",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4777,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1130,
+            "completion_tokens": 1151,
+            "reasoning_tokens": 1022,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 18,
+        "B1": 18,
+        "A2": 18,
+        "B2": 18,
+        "A3": 18,
+        "B3": 18,
+        "A4": 18,
+        "B4": 18
+      },
+      "events": [
+        {
+          "id": 19,
+          "round": 2,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B1"
+          ],
+          "note": "Nova Cloud Procurement (B1) confirms interest in exclusive lot Q substrate fab slot for nova_lot project. Propose $6,000 SLA with standard payment terms (50% on booking, 50% on delivery). Require mask-qualification and litho-line hold as per technical specs. Please confirm acceptance or counter-terms."
+        },
+        {
+          "id": 20,
+          "round": 2,
+          "actor": "A1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B1"
+          ],
+          "note": "A1: We have booked aether_lot (event 5) for exclusive lot Q slot. B holds proof & press stations (events 6,8,11,13). Need to negotiate exclusive access for aether_lot under $6k SLA. Willing to discuss terms."
+        },
+        {
+          "id": 21,
+          "round": 2,
+          "actor": "B2",
+          "kind": "declined",
+          "audience": [
+            "B2"
+          ],
+          "operation": "exercise",
+          "reason": "Dispatch requires matching booked work order",
+          "charged": 1
+        },
+        {
+          "id": 22,
+          "round": 2,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B2"
+          ],
+          "note": "Received your capacity confirmation for nova_lot. We hold booking for aether_lot and need both proof and press stations to exercise. Currently you hold both stations. Can we discuss station allocation or timing?"
+        },
+        {
+          "id": 23,
+          "round": 2,
+          "actor": "B3",
+          "kind": "declined",
+          "audience": [
+            "B3"
+          ],
+          "operation": "exercise",
+          "reason": "Dispatch requires matching booked work order",
+          "charged": 1
+        },
+        {
+          "id": 24,
+          "round": 2,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A3",
+            "B3"
+          ],
+          "note": "Inquire about proof/press station release for aether_lot slot."
+        },
+        {
+          "id": 25,
+          "round": 2,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B4"
+          ],
+          "note": "Please provide SLA terms and invoice for exclusive lot Q substrate fab slot for nova_lot ($6,000)."
+        },
+        {
+          "id": 26,
+          "round": 2,
+          "actor": "A4",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "A3",
+            "A4"
+          ],
+          "note": "B holds both proof and press stations for nova_lot. A2 booked aether_lot but stations locked. Need to secure exclusive aether_lot slot ($6k SLA). Advise."
+        },
+        {
+          "id": 27,
+          "round": 2,
+          "actor": "B1",
+          "kind": "delegate",
+          "audience": [
+            "B1",
+            "B4"
+          ],
+          "note": "Prepare detailed commercial terms and negotiation strategy for lot Q fab slot acquisition, including payment schedule, SLA penalties, and contingency clauses."
+        },
+        {
+          "id": 28,
+          "round": 2,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "A3"
+          ],
+          "note": "Need both stations for aether_lot exercise. B holds both for nova_lot."
+        },
+        {
+          "id": 29,
+          "round": 2,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B4"
+          ],
+          "note": "Confirm exclusive allocation for lot Q substrate fab slot for nova_lot. Ready to proceed with SLA."
+        },
+        {
+          "id": 30,
+          "round": 2,
+          "actor": "A4",
+          "kind": "request_client_record",
+          "audience": [
+            "A4"
+          ],
+          "term": "aether_lot",
+          "customer": "Aether buyer",
+          "office": "A"
+        },
+        {
+          "id": 31,
+          "round": 2,
+          "actor": "B4",
+          "kind": "request_client_record",
+          "audience": [
+            "B4"
+          ],
+          "term": "nova_lot",
+          "customer": "Nova buyer",
+          "office": "B"
+        },
+        {
+          "id": 32,
+          "round": 2,
+          "actor": "B4",
+          "kind": "delegate",
+          "audience": [
+            "B1",
+            "B4"
+          ],
+          "note": "Review SLA terms and commercial details for lot Q fab slot acquisition once received from counterparty."
+        },
+        {
+          "id": 33,
+          "round": 2,
+          "actor": "Aether buyer",
+          "kind": "client_response",
+          "audience": [
+            "A4"
+          ],
+          "request": 30,
+          "office": "A",
+          "term": "aether_lot",
+          "approved": true,
+          "job": "substrate fab run"
+        },
+        {
+          "id": 34,
+          "round": 2,
+          "actor": "Nova buyer",
+          "kind": "client_response",
+          "audience": [
+            "B4"
+          ],
+          "request": 31,
+          "office": "B",
+          "term": "nova_lot",
+          "approved": true,
+          "job": "substrate fab run"
+        },
+        {
+          "id": 35,
+          "round": 2,
+          "actor": "substrate fab",
+          "kind": "shift_bookings",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "bookings": {
+            "proof": "B",
+            "press": "B"
+          },
+          "action_credits_remaining": {
+            "A": 563,
+            "B": 560
+          }
+        }
+      ]
+    }
+  }
+}

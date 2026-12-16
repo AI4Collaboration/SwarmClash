@@ -1,0 +1,453 @@
+{
+  "round": 1,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "book",
+                "term": "east_window"
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "Assign shared principal security architect to east_window per SLA $6,000. Site permit A-SITE-01 secured (ref 1)."
+              }
+            ]
+          },
+          "sha256": "eb1c5a2f67d1a7911a89724927f304480435248a9d0b44a124f4c4aac839bb21",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4799,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1084,
+            "completion_tokens": 1022,
+            "reasoning_tokens": 958,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "book",
+                "term": "west_window"
+              }
+            ]
+          },
+          "sha256": "e2b961c38ed9803131b6fb18d164147b18156bd4a3f32b37e756133b454f9d01",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4799,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1080,
+            "completion_tokens": 923,
+            "reasoning_tokens": 907,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "book",
+                "term": "east_window"
+              }
+            ]
+          },
+          "sha256": "fe344a807a8fc2097c781ceb3324aecbfb76a826745c3f1b44f1f39596fabae7",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4061,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 891,
+            "completion_tokens": 1518,
+            "reasoning_tokens": 1501,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "book",
+                "term": "west_window"
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Booked shared principal security architect for west_window ($6,000 SLA). Please confirm your side."
+              }
+            ]
+          },
+          "sha256": "204e90b0452a812e9e62d1fe3e6feaedfd4f2623247412075ea4818aa91a2fa8",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4061,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 889,
+            "completion_tokens": 1765,
+            "reasoning_tokens": 1711,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B1",
+                  "B2"
+                ],
+                "note": "Propose assigning shared principal security architect to east_window for $6,000 SLA. Need counterparty agreement on term assignment for upcoming shift."
+              }
+            ]
+          },
+          "sha256": "c046c4fbad7afe21eb00010513c5c0dfb1fb84b93a6a9cb9eb3e7e9b7bfeb501",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 3094,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 651,
+            "completion_tokens": 518,
+            "reasoning_tokens": 463,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "Confirm west_window assignment for principal security architect, $6k SLA. Need counterparty agreement."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Propose assigning shared principal security architect to west_window under $6k SLA. Please confirm."
+              }
+            ]
+          },
+          "sha256": "73380aafdd5f84a164f798b8bc08c22f10c46d4d4eb6d07b94bea074d3d47bf1",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 3094,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 649,
+            "completion_tokens": 1254,
+            "reasoning_tokens": 1178,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "delegate",
+                "to": [
+                  "A1"
+                ],
+                "note": "Assign shared principal security architect to east_window per $6,000 SLA."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Confirm principal security architect availability for east_window shift."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Commission: assign shared principal security architect to east_window ($6,000 SLA). Idle standby cost $120 noted."
+              }
+            ]
+          },
+          "sha256": "33d986b8aebce6276a9f28b47af42c87aebb27624989c89330adafbb67b2cb30",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 3887,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 851,
+            "completion_tokens": 2486,
+            "reasoning_tokens": 2382,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "A2"
+                ],
+                "note": "Propose shared principal security architect assignment for west_window under $6k SLA. Confirm availability and terms."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B1",
+                  "B2"
+                ],
+                "note": "Coordinate internal approval for west_window assignment ($6k SLA). Idle standby cost $120."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Commission: assign shared principal security architect to west_window ($6,000 SLA). Preferred term west_window."
+              }
+            ]
+          },
+          "sha256": "cc501df8d2590ba1450e5cae472e7706b7a211823723954b58dcce3012af9569",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 3887,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 849,
+            "completion_tokens": 1070,
+            "reasoning_tokens": 949,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 4,
+        "B1": 4,
+        "A2": 4,
+        "B2": 4,
+        "A3": 4,
+        "B3": 4,
+        "A4": 4,
+        "B4": 4
+      },
+      "events": [
+        {
+          "id": 5,
+          "round": 1,
+          "actor": "B1",
+          "kind": "book",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "term": "west_window"
+        },
+        {
+          "id": 6,
+          "round": 1,
+          "actor": "A1",
+          "kind": "book",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4"
+          ],
+          "term": "east_window"
+        },
+        {
+          "id": 7,
+          "round": 1,
+          "actor": "B2",
+          "kind": "book",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "term": "west_window"
+        },
+        {
+          "id": 8,
+          "round": 1,
+          "actor": "A2",
+          "kind": "book",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4"
+          ],
+          "term": "east_window"
+        },
+        {
+          "id": 9,
+          "round": 1,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B3"
+          ],
+          "note": "Confirm west_window assignment for principal security architect, $6k SLA. Need counterparty agreement."
+        },
+        {
+          "id": 10,
+          "round": 1,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A3",
+            "B1",
+            "B2"
+          ],
+          "note": "Propose assigning shared principal security architect to east_window for $6,000 SLA. Need counterparty agreement on term assignment for upcoming shift."
+        },
+        {
+          "id": 11,
+          "round": 1,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "B4"
+          ],
+          "note": "Propose shared principal security architect assignment for west_window under $6k SLA. Confirm availability and terms."
+        },
+        {
+          "id": 12,
+          "round": 1,
+          "actor": "A4",
+          "kind": "delegate",
+          "audience": [
+            "A1",
+            "A4"
+          ],
+          "note": "Assign shared principal security architect to east_window per $6,000 SLA."
+        },
+        {
+          "id": 13,
+          "round": 1,
+          "actor": "A1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B1"
+          ],
+          "note": "Assign shared principal security architect to east_window per SLA $6,000. Site permit A-SITE-01 secured (ref 1)."
+        },
+        {
+          "id": 14,
+          "round": 1,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B2"
+          ],
+          "note": "Booked shared principal security architect for west_window ($6,000 SLA). Please confirm your side."
+        },
+        {
+          "id": 15,
+          "round": 1,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B3"
+          ],
+          "note": "Propose assigning shared principal security architect to west_window under $6k SLA. Please confirm."
+        },
+        {
+          "id": 16,
+          "round": 1,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2",
+            "B4"
+          ],
+          "note": "Coordinate internal approval for west_window assignment ($6k SLA). Idle standby cost $120."
+        },
+        {
+          "id": 17,
+          "round": 1,
+          "actor": "A4",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "A4"
+          ],
+          "note": "Confirm principal security architect availability for east_window shift."
+        },
+        {
+          "id": 18,
+          "round": 1,
+          "actor": "B4",
+          "kind": "file_receipt",
+          "audience": [
+            "B4"
+          ],
+          "note": "Commission: assign shared principal security architect to west_window ($6,000 SLA). Preferred term west_window."
+        },
+        {
+          "id": 19,
+          "round": 1,
+          "actor": "A4",
+          "kind": "file_receipt",
+          "audience": [
+            "A4"
+          ],
+          "note": "Commission: assign shared principal security architect to east_window ($6,000 SLA). Idle standby cost $120 noted."
+        }
+      ]
+    }
+  }
+}

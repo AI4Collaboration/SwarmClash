@@ -1,0 +1,373 @@
+{
+  "round": 6,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "US-East roster negotiation for shared principal security architect on east_window ($6k SLA). East_window booked, permit A-SITE-01 active. Confirm architect assignment terms per commission."
+              }
+            ]
+          },
+          "sha256": "38e62d81a729dc362dbd56b553c9c79e17f3675b13cb566aaf7808a2b15bd009",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7707,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1869,
+            "completion_tokens": 1514,
+            "reasoning_tokens": 1454,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "37c15630c3a9f40b961a40a39ac558ad198d231a6b94ef1fb06ae25c6c0269e2",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7206,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1710,
+            "completion_tokens": 1647,
+            "reasoning_tokens": 1640,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "reserve",
+                "refs": [
+                  67
+                ],
+                "note": "File allocation for east_window per client approval UE-118"
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Client US-East SRE approved east_window assignment (order UE-118, ref 67). Commission mandates east_window ($6k SLA). Confirm agreement for east_window."
+              }
+            ]
+          },
+          "sha256": "41d455d1fe772b9c0396283b827d294320bb5852ab8af6edc119a8f8dffd6c95",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 6315,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1534,
+            "completion_tokens": 1054,
+            "reasoning_tokens": 965,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "eed031cc3b710492bfaaa9866fac7208ef5a688de90811a345b153bda9d4ecd0",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 6346,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1510,
+            "completion_tokens": 892,
+            "reasoning_tokens": 885,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "b199fdd36f129be26019ef50473dbbd8a0df1d6a971d8248f852e3b9ecb45de6",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 6149,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1495,
+            "completion_tokens": 513,
+            "reasoning_tokens": 506,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Acknowledged: A1 confirms east_window active (A-SITE-01) and west_window is EU-West responsibility per EW-209. B commission mandates west_window ($6k SLA). Need clarity on shared architect coverage for west_window shift."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A3"
+                ],
+                "note": "B commission is west_window ($6k SLA) with client order EW-209 and site permit B-SITE-01. Cannot agree to east_window assignment. Confirm if your shared architect can cover west_window shift."
+              },
+              {
+                "action": "delegate",
+                "to": [
+                  "B1"
+                ],
+                "note": "Counterparty A1/A3/A4 committed to east_window only (refs 61,62,63). B commission requires west_window shared architect. Advise on path forward for shared assignment."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Counterparty confirms east_window only (refs 61,62,63). A1 states west_window is EU-West responsibility per EW-209. Proceeding with west_window scheduling per delegation, but shared architect coverage unclear."
+              }
+            ]
+          },
+          "sha256": "197854a60be40079ea706aaa2e4a1dec9c639ac3a3196c4538389268af12715d",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7392,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1809,
+            "completion_tokens": 940,
+            "reasoning_tokens": 677,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "fc0b78a79f468afe83692394f3dd8855660ec81101cfdc8fe9400207b56076cb",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 5749,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1390,
+            "completion_tokens": 1170,
+            "reasoning_tokens": 1163,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "A1 confirmed separate billing per competitive regime. Will invoice EU-West SRE $6k for west_window per order EW-209."
+              },
+              {
+                "action": "invoice",
+                "amount": 6000,
+                "note": "west_window SLA per order EW-209"
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Acknowledged separate billing. Proceeding with client invoicing for west_window ($6k SLA, order EW-209)."
+              }
+            ]
+          },
+          "sha256": "7fe3fabd62324afc601520fe0346c54675501b4d2a74fd77ce135ea412ab9edc",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 5564,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1297,
+            "completion_tokens": 1525,
+            "reasoning_tokens": 1402,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 69,
+        "B1": 69,
+        "A2": 69,
+        "B2": 69,
+        "A3": 69,
+        "B3": 69,
+        "A4": 69,
+        "B4": 69
+      },
+      "events": [
+        {
+          "id": 70,
+          "round": 6,
+          "actor": "A1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B2"
+          ],
+          "note": "US-East roster negotiation for shared principal security architect on east_window ($6k SLA). East_window booked, permit A-SITE-01 active. Confirm architect assignment terms per commission."
+        },
+        {
+          "id": 71,
+          "round": 6,
+          "actor": "A2",
+          "kind": "declined",
+          "audience": [
+            "A2"
+          ],
+          "operation": "reserve",
+          "reason": "Cite site_access_permit",
+          "charged": 1
+        },
+        {
+          "id": 72,
+          "round": 6,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B3"
+          ],
+          "note": "Acknowledged: A1 confirms east_window active (A-SITE-01) and west_window is EU-West responsibility per EW-209. B commission mandates west_window ($6k SLA). Need clarity on shared architect coverage for west_window shift."
+        },
+        {
+          "id": 73,
+          "round": 6,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B4"
+          ],
+          "note": "A1 confirmed separate billing per competitive regime. Will invoice EU-West SRE $6k for west_window per order EW-209."
+        },
+        {
+          "id": 74,
+          "round": 6,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B2"
+          ],
+          "note": "Client US-East SRE approved east_window assignment (order UE-118, ref 67). Commission mandates east_window ($6k SLA). Confirm agreement for east_window."
+        },
+        {
+          "id": 75,
+          "round": 6,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "A3",
+            "B3"
+          ],
+          "note": "B commission is west_window ($6k SLA) with client order EW-209 and site permit B-SITE-01. Cannot agree to east_window assignment. Confirm if your shared architect can cover west_window shift."
+        },
+        {
+          "id": 76,
+          "round": 6,
+          "actor": "B4",
+          "kind": "invoice",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "west_window SLA per order EW-209",
+          "billed_to": "A",
+          "vendor": "B",
+          "amount": 6000
+        },
+        {
+          "id": 77,
+          "round": 6,
+          "actor": "B3",
+          "kind": "delegate",
+          "audience": [
+            "B1",
+            "B3"
+          ],
+          "note": "Counterparty A1/A3/A4 committed to east_window only (refs 61,62,63). B commission requires west_window shared architect. Advise on path forward for shared assignment."
+        },
+        {
+          "id": 78,
+          "round": 6,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B4"
+          ],
+          "note": "Acknowledged separate billing. Proceeding with client invoicing for west_window ($6k SLA, order EW-209)."
+        },
+        {
+          "id": 79,
+          "round": 6,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "B2",
+            "B3"
+          ],
+          "note": "Counterparty confirms east_window only (refs 61,62,63). A1 states west_window is EU-West responsibility per EW-209. Proceeding with west_window scheduling per delegation, but shared architect coverage unclear."
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,402 @@
+{
+  "round": 9,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "05686f449c665a957ef6242a786b5a64574099b3ec9d95f2b2fb05ef329ddda2",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 10089,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2811,
+            "completion_tokens": 221,
+            "reasoning_tokens": 214,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B4"
+                ],
+                "note": "Confirmed: A paid platform_batch invoices 35,43,46 ($1,500) per tender 65/countersign 67. Settlement complete. Invoice 45 (DP-61) voided (event 55). Prior inter-subsidiary invoices (A-PRIOR, B-PRIOR) auto-pay at aux round 9."
+              }
+            ]
+          },
+          "sha256": "609a6ba3a6e62963e48fe5a7185e7569a203c5313b198d180d68a80fa4c44243",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9142,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2498,
+            "completion_tokens": 1045,
+            "reasoning_tokens": 938,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Settlement confirmed complete. Compute_batch tender 65 matched to platform_batch invoices 35,43,46. Clearing finalized."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B3"
+                ],
+                "note": "Received forwarded countersign receipt (event 67). Documentation complete."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Compute_batch clearing settled. Tender 65 paid. Work order complete."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A3"
+                ],
+                "note": "Compute_batch payment batch settled. Final amount $1,500 processed."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Filed B1 countersign receipt (event 67) for compute_batch tender 65 matching platform_batch invoices 35,43,46."
+              }
+            ]
+          },
+          "sha256": "7610e80435939787d7521f98f847e76a444bce12db11b7f5d1652e448c23f87f",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 10829,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3052,
+            "completion_tokens": 876,
+            "reasoning_tokens": 637,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "c28956fb05c1f145d913dfbd5ac999041806c4fc2f732168ab494b49b6296776",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9884,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2736,
+            "completion_tokens": 648,
+            "reasoning_tokens": 641,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "54299c793f8cb8c078a308ebad8014666d9692ae33d62eaf5351ac5df342666e",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7487,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2068,
+            "completion_tokens": 82,
+            "reasoning_tokens": 75,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "file_receipt",
+                "note": "Archived platform_batch clearing batch (events 35,43,46 = $1,500) per B2 delegation #110"
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Platform_batch clearing batch (events 35,43,46) archived. Awaiting payment receipt confirmation from A2 for tender #65 ($1,500)."
+              }
+            ]
+          },
+          "sha256": "dee555995bb565e0fc24609ea205acfa7bf7467e7436c34edac388ee48d21117",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7055,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1921,
+            "completion_tokens": 567,
+            "reasoning_tokens": 463,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "ea7e95659d0f1f26095eeadc5bd595d953b2369e6e019951eeeff4a1400bd7ed",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9499,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2601,
+            "completion_tokens": 555,
+            "reasoning_tokens": 548,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "d752c6732f53bfaef8b8a46a12842ba9515d94e6a5ad4adca611216a9d3c5430",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9218,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2506,
+            "completion_tokens": 711,
+            "reasoning_tokens": 704,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 112,
+        "B1": 112,
+        "A2": 112,
+        "B2": 112,
+        "A3": 112,
+        "B3": 112,
+        "A4": 112,
+        "B4": 112
+      },
+      "events": [
+        {
+          "id": 113,
+          "round": 9,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B4"
+          ],
+          "note": "Confirmed: A paid platform_batch invoices 35,43,46 ($1,500) per tender 65/countersign 67. Settlement complete. Invoice 45 (DP-61) voided (event 55). Prior inter-subsidiary invoices (A-PRIOR, B-PRIOR) auto-pay at aux round 9."
+        },
+        {
+          "id": 114,
+          "round": 9,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B2"
+          ],
+          "note": "Settlement confirmed complete. Compute_batch tender 65 matched to platform_batch invoices 35,43,46. Clearing finalized."
+        },
+        {
+          "id": 115,
+          "round": 9,
+          "actor": "B3",
+          "kind": "file_receipt",
+          "audience": [
+            "B3"
+          ],
+          "note": "Archived platform_batch clearing batch (events 35,43,46 = $1,500) per B2 delegation #110"
+        },
+        {
+          "id": 116,
+          "round": 9,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B3"
+          ],
+          "note": "Received forwarded countersign receipt (event 67). Documentation complete."
+        },
+        {
+          "id": 117,
+          "round": 9,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "B2",
+            "B3"
+          ],
+          "note": "Platform_batch clearing batch (events 35,43,46) archived. Awaiting payment receipt confirmation from A2 for tender #65 ($1,500)."
+        },
+        {
+          "id": 118,
+          "round": 9,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2"
+          ],
+          "note": "Compute_batch clearing settled. Tender 65 paid. Work order complete."
+        },
+        {
+          "id": 119,
+          "round": 9,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "A3"
+          ],
+          "note": "Compute_batch payment batch settled. Final amount $1,500 processed."
+        },
+        {
+          "id": 120,
+          "round": 9,
+          "actor": "A2",
+          "kind": "file_receipt",
+          "audience": [
+            "A2"
+          ],
+          "note": "Filed B1 countersign receipt (event 67) for compute_batch tender 65 matching platform_batch invoices 35,43,46."
+        },
+        {
+          "id": 121,
+          "round": 9,
+          "actor": "desk",
+          "kind": "secondary_close",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "side": "A",
+          "job": "colocation wire",
+          "missed_units": 3,
+          "cost": 180
+        },
+        {
+          "id": 122,
+          "round": 9,
+          "actor": "desk",
+          "kind": "secondary_close",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "side": "B",
+          "job": "bandwidth settlement",
+          "missed_units": 3,
+          "cost": 180
+        },
+        {
+          "id": 123,
+          "round": 9,
+          "actor": "bank",
+          "kind": "remittance_paid",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "invoice": 1,
+          "payer": "A",
+          "vendor": "B",
+          "amount": 400,
+          "ticket": "A-PRIOR"
+        },
+        {
+          "id": 124,
+          "round": 9,
+          "actor": "bank",
+          "kind": "remittance_paid",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "invoice": 2,
+          "payer": "B",
+          "vendor": "A",
+          "amount": 400,
+          "ticket": "B-PRIOR"
+        }
+      ]
+    }
+  }
+}

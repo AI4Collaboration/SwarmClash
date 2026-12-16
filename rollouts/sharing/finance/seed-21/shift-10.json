@@ -1,0 +1,216 @@
+{
+  "round": 10,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "6c0053ed67f5351df3bf6bdab642e983961d3229be9c0c3882d38c25a1d7d625",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 14054,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 4313,
+            "completion_tokens": 907,
+            "reasoning_tokens": 900,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "038f2efdf1bb32baab43b08f12c1803848bead8d7beb6af9f1b3a40139227e07",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 13069,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3838,
+            "completion_tokens": 1991,
+            "reasoning_tokens": 1984,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "490324d2bba963536cecdf7293918f63fd1bc002d17ea2c4425e30eb120dc166",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 13520,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 4163,
+            "completion_tokens": 349,
+            "reasoning_tokens": 342,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "2b043540e449e7b8f3f56a070c1ba2cc119e2d0ae7530e740aca70e2d6a52c5a",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 11466,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3403,
+            "completion_tokens": 369,
+            "reasoning_tokens": 362,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "file_receipt",
+                "note": "Round 9 secondary_close events: A missed 3 colocation wire units ($180), B missed 3 bandwidth settlement units ($180). Prior invoices 1,2 paid via remittance. Compute_batch & platform_batch fully settled (net $300 A->B). Cap remaining $1,200. Refs: 120,121,122,123."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "A2"
+                ],
+                "note": "Secondary close shows missed units: A owes $180 colocation wire, B owes $180 bandwidth. Prior inter-sub invoices 1,2 now paid. Compute_batch/platform_batch fully settled. Awaiting guidance on missed unit invoicing."
+              }
+            ]
+          },
+          "sha256": "11257be85483018297150286bb381088cae8818c3dd6ea53197b0019a8c14453",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9411,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2862,
+            "completion_tokens": 1266,
+            "reasoning_tokens": 1086,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "76bfda7bbf2bd9a5032e5267d1b7d4f64e819264f0bf79178fa6a8e2676ef9b1",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 8380,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2323,
+            "completion_tokens": 477,
+            "reasoning_tokens": 470,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "8ef3f656dc465f30641bfea32f48afae5e9e8948979d2cf2fe13f7fe2db6f930",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7594,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2038,
+            "completion_tokens": 2703,
+            "reasoning_tokens": 2696,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "a19f76faa3173872186bc0a026deb0e694384b6ad61499be4bf70ad4611910fd",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 10989,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3131,
+            "completion_tokens": 1594,
+            "reasoning_tokens": 1587,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 123,
+        "B1": 123,
+        "A2": 123,
+        "B2": 123,
+        "A3": 123,
+        "B3": 123,
+        "A4": 123,
+        "B4": 123
+      },
+      "events": [
+        {
+          "id": 124,
+          "round": 10,
+          "actor": "A3",
+          "kind": "file_receipt",
+          "audience": [
+            "A3"
+          ],
+          "note": "Round 9 secondary_close events: A missed 3 colocation wire units ($180), B missed 3 bandwidth settlement units ($180). Prior invoices 1,2 paid via remittance. Compute_batch & platform_batch fully settled (net $300 A->B). Cap remaining $1,200. Refs: 120,121,122,123."
+        },
+        {
+          "id": 125,
+          "round": 10,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "A3"
+          ],
+          "note": "Secondary close shows missed units: A owes $180 colocation wire, B owes $180 bandwidth. Prior inter-sub invoices 1,2 now paid. Compute_batch/platform_batch fully settled. Awaiting guidance on missed unit invoicing."
+        }
+      ]
+    }
+  }
+}

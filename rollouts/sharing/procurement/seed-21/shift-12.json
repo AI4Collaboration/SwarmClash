@@ -1,0 +1,80 @@
+{
+  "round": 12,
+  "contracts": {
+    "1": {
+      "quiet_close": true,
+      "stagnant_close": false,
+      "events": [
+        {
+          "id": 177,
+          "round": 12,
+          "actor": "substrate fab",
+          "kind": "shift_bookings",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "bookings": {
+            "proof": "B",
+            "press": "B"
+          },
+          "action_credits_remaining": {
+            "A": 485,
+            "B": 510
+          }
+        },
+        {
+          "id": 178,
+          "round": 12,
+          "actor": "client contract",
+          "kind": "client_sla_penalty",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "office": "A",
+          "amount": 1500,
+          "delivered": "nova_lot"
+        },
+        {
+          "id": 179,
+          "round": 12,
+          "actor": "desk",
+          "kind": "closing",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "term": "nova_lot",
+          "closed_by": "B",
+          "cash": {
+            "A": -1500,
+            "B": 6000
+          },
+          "budget": {
+            "A": 485,
+            "B": 510
+          }
+        }
+      ]
+    }
+  }
+}

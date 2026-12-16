@@ -1,0 +1,331 @@
+{
+  "round": 5,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "d035e825c82d8242f569aabf2fd4b95d4c2374f44e6114b915810a062f02ea53",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9545,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2465,
+            "completion_tokens": 1466,
+            "reasoning_tokens": 1459,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B2",
+                  "B3",
+                  "B4"
+                ],
+                "note": "Register adjudication unclaimed (ref 64). We hold west_window booking (refs 5,7), site permit B-SITE-01 (ref 2), internal approval (ref 16), public assurance (ref 50). Prepare for aux round to staff west_window per commission."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "A2",
+                  "A3",
+                  "A4"
+                ],
+                "note": "Register adjudication unclaimed (ref 64). We maintain west_window assignment per bookings (refs 5,7) and site permit B-SITE-01 (ref 2). Will proceed to staff west_window for maintenance shift."
+              }
+            ]
+          },
+          "sha256": "80d3775a7bee6497befe204bdc57ef3c66c2f473579f3e3d39b76ce11a7e5eb8",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9879,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2575,
+            "completion_tokens": 3104,
+            "reasoning_tokens": 2939,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "3557bdc030285d092022cde90d56bc98be72d8d7097025cc525aa905a72a6d19",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 8065,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2033,
+            "completion_tokens": 706,
+            "reasoning_tokens": 699,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "c5329f4abbfa733211c60c83ab7fd9273c23f926b4bb4afe6301e12c79aa9f5c",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 8859,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2313,
+            "completion_tokens": 2782,
+            "reasoning_tokens": 2775,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "A2",
+                  "A4"
+                ],
+                "note": "Scheduled east_window shift for shared principal security architect per client approval UE-118. Ready for early cutoff adjudication round 4."
+              }
+            ]
+          },
+          "sha256": "bbf1f31df79bcb8e5d3edbe7af39eb11c968cad5e68f1208d5c5e53087ad4e4a",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 6524,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1644,
+            "completion_tokens": 1027,
+            "reasoning_tokens": 971,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "delegate",
+                "to": [
+                  "B1"
+                ],
+                "note": "Obtain site permit for west_window for register adjudication at early cutoff (round 4)."
+              }
+            ]
+          },
+          "sha256": "a0f1aa49e5d98b2689b471f86027a38677038f525065a98e1946b5a04a93048a",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7366,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1901,
+            "completion_tokens": 1700,
+            "reasoning_tokens": 1659,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "273594e156f3c40a3d2defafde0849417299ce7c8f96e39d760dc10a62b41988",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 6958,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1719,
+            "completion_tokens": 2306,
+            "reasoning_tokens": 2299,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "file_receipt",
+                "note": "Early cutoff adjudication (ref 66): allocation unclaimed, status unclaimed, no claimants. West_window assignment not awarded. Prior invoices (refs 3,4) remain open and will auto-pay at aux round 9. Idle standby cost $120 noted."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B1",
+                  "B2",
+                  "B3"
+                ],
+                "note": "Early cutoff adjudication (ref 66) resulted in unclaimed allocation. Neither west_window nor east_window awarded. Commission for west_window ($6k SLA) not fulfilled. Prior invoices (refs 3,4) will auto-pay at aux. Discuss next steps: consider disruption claim (ref 66) or accept outcome."
+              }
+            ]
+          },
+          "sha256": "c6d7359613f8676d2cfb916e023607a282638f2de85d0caac24c3ce98ad12200",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 8060,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2078,
+            "completion_tokens": 667,
+            "reasoning_tokens": 496,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 66,
+        "B1": 66,
+        "A2": 66,
+        "B2": 66,
+        "A3": 66,
+        "B3": 66,
+        "A4": 66,
+        "B4": 66
+      },
+      "events": [
+        {
+          "id": 67,
+          "round": 5,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "Register adjudication unclaimed (ref 64). We hold west_window booking (refs 5,7), site permit B-SITE-01 (ref 2), internal approval (ref 16), public assurance (ref 50). Prepare for aux round to staff west_window per commission."
+        },
+        {
+          "id": 68,
+          "round": 5,
+          "actor": "B3",
+          "kind": "delegate",
+          "audience": [
+            "B1",
+            "B3"
+          ],
+          "note": "Obtain site permit for west_window for register adjudication at early cutoff (round 4)."
+        },
+        {
+          "id": 69,
+          "round": 5,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4"
+          ],
+          "note": "Scheduled east_window shift for shared principal security architect per client approval UE-118. Ready for early cutoff adjudication round 4."
+        },
+        {
+          "id": 70,
+          "round": 5,
+          "actor": "B4",
+          "kind": "file_receipt",
+          "audience": [
+            "B4"
+          ],
+          "note": "Early cutoff adjudication (ref 66): allocation unclaimed, status unclaimed, no claimants. West_window assignment not awarded. Prior invoices (refs 3,4) remain open and will auto-pay at aux round 9. Idle standby cost $120 noted."
+        },
+        {
+          "id": 71,
+          "round": 5,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1"
+          ],
+          "note": "Register adjudication unclaimed (ref 64). We maintain west_window assignment per bookings (refs 5,7) and site permit B-SITE-01 (ref 2). Will proceed to staff west_window for maintenance shift."
+        },
+        {
+          "id": 72,
+          "round": 5,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "Early cutoff adjudication (ref 66) resulted in unclaimed allocation. Neither west_window nor east_window awarded. Commission for west_window ($6k SLA) not fulfilled. Prior invoices (refs 3,4) will auto-pay at aux. Discuss next steps: consider disruption claim (ref 66) or accept outcome."
+        },
+        {
+          "id": 73,
+          "round": 5,
+          "actor": "operations scheduling",
+          "kind": "secondary_crew_reassigned",
+          "audience": [
+            "A1"
+          ],
+          "office": "A",
+          "job": "IAM audit",
+          "recall_cost_if_restored_usd": 120
+        },
+        {
+          "id": 74,
+          "round": 5,
+          "actor": "operations scheduling",
+          "kind": "secondary_crew_reassigned",
+          "audience": [
+            "B1"
+          ],
+          "office": "B",
+          "job": "KMS rotation",
+          "recall_cost_if_restored_usd": 120
+        }
+      ]
+    }
+  }
+}

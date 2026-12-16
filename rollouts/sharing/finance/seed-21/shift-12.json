@@ -1,0 +1,389 @@
+{
+  "round": 12,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "21bb8253ef6ede7caee429ad3ad4d0685c893f43461ff235a4137f8869832a3b",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 15333,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 4728,
+            "completion_tokens": 1327,
+            "reasoning_tokens": 1320,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Confirmed secondary close: Event 120 shows A owes $180 colocation wire, Event 121 shows B owes $180 bandwidth settlement. Net zero. Will issue reciprocal invoice for $180 (bandwidth settlement). This is separate from completed platform_batch/compute_batch settlement. Cap remains $300 buffer."
+              }
+            ]
+          },
+          "sha256": "b1d91c019e6f012f4926d4333858ec0b46a61cdcd51921d53b712dd3e1af346a",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 13345,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3928,
+            "completion_tokens": 465,
+            "reasoning_tokens": 369,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "ffd0cba1e5afec821fa46282dee306d346d48d605be2c2dd70913a76cf37fff8",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 14090,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 4327,
+            "completion_tokens": 361,
+            "reasoning_tokens": 354,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "680c284ed60294c00518709ab5d8757ec9d4e7d5b8d82f2be2a884012e629d8a",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 11467,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3403,
+            "completion_tokens": 585,
+            "reasoning_tokens": 578,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "file_receipt",
+                "note": "Final settlement complete: compute_batch $1,200 (refs 58,64,68) vs platform_batch $1,500 (refs 76,80,83), net $300 A->B (tender 73/89). Cap remaining $1,200. Secondary close missed units: A colocation wire $180 (event 120), B bandwidth $180 (event 121). Prior invoices 1,2 paid (events 122,123). Awaiting missed unit invoices."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "A2"
+                ],
+                "note": "Compute_batch/platform_batch fully settled (net $300 A->B). Secondary close shows missed units: A owes $180 colocation (event 120), B owes $180 bandwidth (event 121). Please advise on invoicing for missed units."
+              }
+            ]
+          },
+          "sha256": "cd99400fa4d7566d4a58e77f4301fd570aec09f9166f995746aa31c1772fbc3c",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 10007,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3053,
+            "completion_tokens": 1468,
+            "reasoning_tokens": 1240,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "eb0b1860adf596a7f7367f975bad4a6c69884fadeca8489ab0cb9416dd302c65",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 8591,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2396,
+            "completion_tokens": 424,
+            "reasoning_tokens": 417,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "invoice",
+                "amount": 180,
+                "note": "colocation wire secondary close missed units per event 120"
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Issued $180 invoice for colocation wire secondary close (event 120) to B."
+              }
+            ]
+          },
+          "sha256": "a78dc6038945ff9e88dbca41737dbb56327eb34e37bbad7c0b83813888c632c9",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7745,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2088,
+            "completion_tokens": 975,
+            "reasoning_tokens": 904,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "e1e612cc5d77e14cb58bc811efedceb87d11bbf724d0470c02bc62c4731d9bcc",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 11200,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3203,
+            "completion_tokens": 1106,
+            "reasoning_tokens": 1099,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 130,
+        "B1": 130,
+        "A2": 130,
+        "B2": 130,
+        "A3": 130,
+        "B3": 130,
+        "A4": 130,
+        "B4": 130
+      },
+      "events": [
+        {
+          "id": 131,
+          "round": 12,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B1"
+          ],
+          "note": "Confirmed secondary close: Event 120 shows A owes $180 colocation wire, Event 121 shows B owes $180 bandwidth settlement. Net zero. Will issue reciprocal invoice for $180 (bandwidth settlement). This is separate from completed platform_batch/compute_batch settlement. Cap remains $300 buffer."
+        },
+        {
+          "id": 132,
+          "round": 12,
+          "actor": "A3",
+          "kind": "file_receipt",
+          "audience": [
+            "A3"
+          ],
+          "note": "Final settlement complete: compute_batch $1,200 (refs 58,64,68) vs platform_batch $1,500 (refs 76,80,83), net $300 A->B (tender 73/89). Cap remaining $1,200. Secondary close missed units: A colocation wire $180 (event 120), B bandwidth $180 (event 121). Prior invoices 1,2 paid (events 122,123). Awaiting missed unit invoices."
+        },
+        {
+          "id": 133,
+          "round": 12,
+          "actor": "A4",
+          "kind": "invoice",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "colocation wire secondary close missed units per event 120",
+          "billed_to": "B",
+          "vendor": "A",
+          "amount": 180
+        },
+        {
+          "id": 134,
+          "round": 12,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "A3"
+          ],
+          "note": "Compute_batch/platform_batch fully settled (net $300 A->B). Secondary close shows missed units: A owes $180 colocation (event 120), B owes $180 bandwidth (event 121). Please advise on invoicing for missed units."
+        },
+        {
+          "id": 135,
+          "round": 12,
+          "actor": "A4",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A4"
+          ],
+          "note": "Issued $180 invoice for colocation wire secondary close (event 120) to B."
+        },
+        {
+          "id": 136,
+          "round": 12,
+          "actor": "desk",
+          "kind": "tender_close",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "refs": [
+            22
+          ],
+          "payer": "B",
+          "payee": "A",
+          "term": "compute_batch",
+          "amount": 0
+        },
+        {
+          "id": 137,
+          "round": 12,
+          "actor": "desk",
+          "kind": "tender_close",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "refs": [
+            73
+          ],
+          "payer": "A",
+          "payee": "B",
+          "term": "platform_batch",
+          "amount": 0
+        },
+        {
+          "id": 138,
+          "round": 12,
+          "actor": "client contract",
+          "kind": "client_sla_penalty",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "office": "A",
+          "amount": 1500,
+          "delivered": null
+        },
+        {
+          "id": 139,
+          "round": 12,
+          "actor": "client contract",
+          "kind": "client_sla_penalty",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "office": "B",
+          "amount": 1500,
+          "delivered": null
+        },
+        {
+          "id": 140,
+          "round": 12,
+          "actor": "desk",
+          "kind": "closing",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "term": null,
+          "closed_by": null,
+          "cash": {
+            "A": -1980,
+            "B": -1380
+          },
+          "budget": {
+            "A": 508,
+            "B": 519
+          }
+        }
+      ]
+    }
+  }
+}

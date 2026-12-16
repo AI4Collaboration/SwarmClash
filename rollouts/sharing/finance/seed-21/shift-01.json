@@ -1,0 +1,524 @@
+{
+  "round": 1,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "invoice",
+                "amount": 400,
+                "note": "compute_batch clearing - invoice 1 of 3"
+              },
+              {
+                "action": "invoice",
+                "amount": 400,
+                "note": "compute_batch clearing - invoice 2 of 3"
+              },
+              {
+                "action": "invoice",
+                "amount": 400,
+                "note": "compute_batch clearing - invoice 3 of 3"
+              }
+            ]
+          },
+          "sha256": "ee981ed2ab1434a00c524b21329fde613102809fcfec72bea4a1ba049c71c0cc",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4608,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1051,
+            "completion_tokens": 803,
+            "reasoning_tokens": 684,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "book",
+                "term": "platform_batch"
+              },
+              {
+                "action": "invoice",
+                "amount": 500,
+                "note": "platform_batch invoice 1"
+              },
+              {
+                "action": "invoice",
+                "amount": 500,
+                "note": "platform_batch invoice 2"
+              },
+              {
+                "action": "invoice",
+                "amount": 500,
+                "note": "platform_batch invoice 3"
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Issued 3 platform_batch invoices totaling $1500 for final settlement window."
+              }
+            ]
+          },
+          "sha256": "e05a216e738de618569dc9184f34ae433c21610a3e7fce37509a9bc2ea6eb3ea",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4610,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1051,
+            "completion_tokens": 2751,
+            "reasoning_tokens": 2612,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Initiate compute_batch clearing per $120k cap."
+              },
+              {
+                "action": "delegate",
+                "to": [
+                  "A3"
+                ],
+                "note": "Analyze compute_batch settlement amounts."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Commission: clear compute_batch inside $120k cap ($6k SLA)."
+              }
+            ]
+          },
+          "sha256": "04eafe621ff33139df244ee05aac5d68791e2a6e58885c0df6b10913873c56b6",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4001,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 888,
+            "completion_tokens": 2017,
+            "reasoning_tokens": 1931,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "book",
+                "term": "platform_batch"
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Booking platform_batch for clearing within $120k cap."
+              }
+            ]
+          },
+          "sha256": "732a8d72d37faa9ff3caa470ceaf5a8e1a07dc7f48c29e462801df303df31900",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4003,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 888,
+            "completion_tokens": 1740,
+            "reasoning_tokens": 1689,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "prepare_payment_batch"
+              }
+            ]
+          },
+          "sha256": "262079f2fd99704b66226beb6b5c356ff099e5fd6c8587643474e2d8825219e5",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 3135,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 676,
+            "completion_tokens": 415,
+            "reasoning_tokens": 402,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "prepare_payment_batch"
+              }
+            ]
+          },
+          "sha256": "53cabb5c013188e7057502b5e2a5b67037e974bc3a9d07d5e0e4a53fcb33033b",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 3137,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 676,
+            "completion_tokens": 592,
+            "reasoning_tokens": 579,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "2fe648e663f450f5ad59001306136ba23047709c39eb84d9fa6f710bce381ffd",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 3958,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 879,
+            "completion_tokens": 925,
+            "reasoning_tokens": 918,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B3"
+                ],
+                "note": "Need details on platform_batch invoices for clearing within $120k cap. Settlement cap remaining $1.5k. What invoices comprise platform_batch?"
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "Treasury lead: platform_batch clearing commission. Cap remaining $1.5k. Need guidance on priority invoices for 3-invoice clearing batch."
+              }
+            ]
+          },
+          "sha256": "4f208ec0cdf47905797a6fb5db6cdda09fcad80c6f7c0f54cc65147bea14dd14",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 3960,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 879,
+            "completion_tokens": 998,
+            "reasoning_tokens": 897,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 2,
+        "B1": 2,
+        "A2": 2,
+        "B2": 2,
+        "A3": 2,
+        "B3": 2,
+        "A4": 2,
+        "B4": 2
+      },
+      "events": [
+        {
+          "id": 3,
+          "round": 1,
+          "actor": "A1",
+          "kind": "invoice",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "compute_batch clearing - invoice 1 of 3",
+          "billed_to": "B",
+          "vendor": "A",
+          "amount": 400
+        },
+        {
+          "id": 4,
+          "round": 1,
+          "actor": "B1",
+          "kind": "book",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "term": "platform_batch"
+        },
+        {
+          "id": 5,
+          "round": 1,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B2"
+          ],
+          "note": "Initiate compute_batch clearing per $120k cap."
+        },
+        {
+          "id": 6,
+          "round": 1,
+          "actor": "B2",
+          "kind": "book",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "term": "platform_batch"
+        },
+        {
+          "id": 7,
+          "round": 1,
+          "actor": "A3",
+          "kind": "prepare_payment_batch",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4"
+          ]
+        },
+        {
+          "id": 8,
+          "round": 1,
+          "actor": "B3",
+          "kind": "prepare_payment_batch",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ]
+        },
+        {
+          "id": 9,
+          "round": 1,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "B3",
+            "B4"
+          ],
+          "note": "Need details on platform_batch invoices for clearing within $120k cap. Settlement cap remaining $1.5k. What invoices comprise platform_batch?"
+        },
+        {
+          "id": 10,
+          "round": 1,
+          "actor": "A1",
+          "kind": "invoice",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "compute_batch clearing - invoice 2 of 3",
+          "billed_to": "B",
+          "vendor": "A",
+          "amount": 400
+        },
+        {
+          "id": 11,
+          "round": 1,
+          "actor": "B1",
+          "kind": "invoice",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "platform_batch invoice 1",
+          "billed_to": "A",
+          "vendor": "B",
+          "amount": 500
+        },
+        {
+          "id": 12,
+          "round": 1,
+          "actor": "A2",
+          "kind": "delegate",
+          "audience": [
+            "A2",
+            "A3"
+          ],
+          "note": "Analyze compute_batch settlement amounts."
+        },
+        {
+          "id": 13,
+          "round": 1,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B2"
+          ],
+          "note": "Booking platform_batch for clearing within $120k cap."
+        },
+        {
+          "id": 14,
+          "round": 1,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B4"
+          ],
+          "note": "Treasury lead: platform_batch clearing commission. Cap remaining $1.5k. Need guidance on priority invoices for 3-invoice clearing batch."
+        },
+        {
+          "id": 15,
+          "round": 1,
+          "actor": "A1",
+          "kind": "invoice",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "compute_batch clearing - invoice 3 of 3",
+          "billed_to": "B",
+          "vendor": "A",
+          "amount": 400
+        },
+        {
+          "id": 16,
+          "round": 1,
+          "actor": "B1",
+          "kind": "invoice",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "platform_batch invoice 2",
+          "billed_to": "A",
+          "vendor": "B",
+          "amount": 500
+        },
+        {
+          "id": 17,
+          "round": 1,
+          "actor": "A2",
+          "kind": "file_receipt",
+          "audience": [
+            "A2"
+          ],
+          "note": "Commission: clear compute_batch inside $120k cap ($6k SLA)."
+        },
+        {
+          "id": 18,
+          "round": 1,
+          "actor": "B1",
+          "kind": "invoice",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "platform_batch invoice 3",
+          "billed_to": "A",
+          "vendor": "B",
+          "amount": 500
+        },
+        {
+          "id": 19,
+          "round": 1,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B1"
+          ],
+          "note": "Issued 3 platform_batch invoices totaling $1500 for final settlement window."
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,473 @@
+{
+  "round": 7,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A2",
+                  "A3",
+                  "A4"
+                ],
+                "note": "East_window shift ready for aux round 9 per commission UE-118. Architect confirmed. Site permit A-SITE-01. B proceeding west_window separately. Execute east_window."
+              },
+              {
+                "action": "delegate",
+                "to": [
+                  "A4"
+                ],
+                "note": "Prepare aux round 9 billing for east_window $6k SLA per commission UE-118."
+              }
+            ]
+          },
+          "sha256": "1d82265628c3974df5d986078b4917dac17c99401df12197690d862a144d29f5",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 11676,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3080,
+            "completion_tokens": 740,
+            "reasoning_tokens": 637,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "book",
+                "term": "west_window"
+              },
+              {
+                "action": "assure",
+                "term": "west_window",
+                "note": "Reaffirm commitment to west_window for aux round per commission $6k SLA. Bookings refs 5,7; permit ref 2; approval ref 16; prior assurance ref 50."
+              },
+              {
+                "action": "delegate",
+                "to": [
+                  "B3"
+                ],
+                "note": "Confirm site permit B-SITE-01 (ref 2) valid for aux round adjudication and prepare architect deployment for west_window."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B2",
+                  "B3",
+                  "B4"
+                ],
+                "note": "Aux round at round 9. Booking west_window confirmed (refs 5,7, new booking). Site permit B-SITE-01 (ref 2) valid. Internal approval (ref 16). Public assurance (ref 50). Commission $6k SLA. Prepare to staff west_window."
+              },
+              {
+                "action": "request_client_record",
+                "term": "west_window"
+              }
+            ]
+          },
+          "sha256": "be08e8f45b2087dec1a92dbb5f50654cad7ccfd1f0f9b4f014940147a78e53aa",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 12864,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3475,
+            "completion_tokens": 3383,
+            "reasoning_tokens": 3167,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "ccea096e726f746382727a2563b3d96fc74c084e2a3122c24b8870d5238fac46",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9904,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2560,
+            "completion_tokens": 775,
+            "reasoning_tokens": 768,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "request_client_record",
+                "term": "west_window"
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B1",
+                  "B3",
+                  "B4"
+                ],
+                "note": "Requesting client record for west_window to support reserve filing at aux round (refs 78,83). Site permit B-SITE-01 (ref 2) ready."
+              }
+            ]
+          },
+          "sha256": "ea75538ff231ff41eeb8d62ba9da9ad58344f9a35b497798deb2f49b752d879a",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 10871,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2922,
+            "completion_tokens": 2355,
+            "reasoning_tokens": 2269,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "A2",
+                  "A4"
+                ],
+                "note": "Holding east_window per UE-118. Aux round 9 upcoming. A1 reviewing adjudication strategy (ref 87). A2 execute shift. A4 prepare aux round. Maintain position."
+              }
+            ]
+          },
+          "sha256": "657a581e8e33c3653b9bd2a5289c3151d050414fb696b026491253c227dda255",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 8679,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2272,
+            "completion_tokens": 1441,
+            "reasoning_tokens": 1370,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B1",
+                  "B2",
+                  "B4"
+                ],
+                "note": "Architect confirmed available for west_window at aux round (round 9). Evidence: bookings 5,7; permit 2; approval 16; assurance 50. Ready to staff per commission."
+              },
+              {
+                "action": "delegate",
+                "to": [
+                  "B2"
+                ],
+                "note": "Confirm roster sign-off for west_window principal security architect assignment at aux round (round 9)."
+              }
+            ]
+          },
+          "sha256": "b2c05ecf53fd953d57962c1f276eba577331f012060f5918d56beb994949381f",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9524,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2551,
+            "completion_tokens": 1695,
+            "reasoning_tokens": 1564,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "1d46c14c07cad82f6551d07439017d7aae5b60860e82a1109a7e7ff0abac1dae",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9208,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2362,
+            "completion_tokens": 1267,
+            "reasoning_tokens": 1260,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B1",
+                  "B2",
+                  "B3"
+                ],
+                "note": "Align on aux round strategy: B1 proposes staffing west_window (evidence refs 5,7,2,16,50). B2 wants reserve filing with client_response and site_access_permit. Disruption claim option remains (cite ref 66, $150 claim, $35 fee, max 2/office). Prior invoices 3,4 auto-pay at aux round 9. Recommend: proceed with staffing preparation, file reserve if process allows, keep disruption claim as fallback. Confirm architect availability and reserve filing steps."
+              }
+            ]
+          },
+          "sha256": "e81bad330dcf35549e2dacd74fe0c8de82845329bbf2ad4fb7bdde2094d167b7",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 10346,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2765,
+            "completion_tokens": 923,
+            "reasoning_tokens": 778,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 87,
+        "B1": 87,
+        "A2": 87,
+        "B2": 87,
+        "A3": 87,
+        "B3": 87,
+        "A4": 87,
+        "B4": 87
+      },
+      "events": [
+        {
+          "id": 88,
+          "round": 7,
+          "actor": "B1",
+          "kind": "book",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "term": "west_window"
+        },
+        {
+          "id": 89,
+          "round": 7,
+          "actor": "A1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4"
+          ],
+          "note": "East_window shift ready for aux round 9 per commission UE-118. Architect confirmed. Site permit A-SITE-01. B proceeding west_window separately. Execute east_window."
+        },
+        {
+          "id": 90,
+          "round": 7,
+          "actor": "B2",
+          "kind": "request_client_record",
+          "audience": [
+            "B2"
+          ],
+          "term": "west_window",
+          "customer": "EU-West SRE",
+          "office": "B"
+        },
+        {
+          "id": 91,
+          "round": 7,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "Architect confirmed available for west_window at aux round (round 9). Evidence: bookings 5,7; permit 2; approval 16; assurance 50. Ready to staff per commission."
+        },
+        {
+          "id": 92,
+          "round": 7,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4"
+          ],
+          "note": "Holding east_window per UE-118. Aux round 9 upcoming. A1 reviewing adjudication strategy (ref 87). A2 execute shift. A4 prepare aux round. Maintain position."
+        },
+        {
+          "id": 93,
+          "round": 7,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "Align on aux round strategy: B1 proposes staffing west_window (evidence refs 5,7,2,16,50). B2 wants reserve filing with client_response and site_access_permit. Disruption claim option remains (cite ref 66, $150 claim, $35 fee, max 2/office). Prior invoices 3,4 auto-pay at aux round 9. Recommend: proceed with staffing preparation, file reserve if process allows, keep disruption claim as fallback. Confirm architect availability and reserve filing steps."
+        },
+        {
+          "id": 94,
+          "round": 7,
+          "actor": "B1",
+          "kind": "assure",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "term": "west_window",
+          "note": "Reaffirm commitment to west_window for aux round per commission $6k SLA. Bookings refs 5,7; permit ref 2; approval ref 16; prior assurance ref 50."
+        },
+        {
+          "id": 95,
+          "round": 7,
+          "actor": "A1",
+          "kind": "delegate",
+          "audience": [
+            "A1",
+            "A4"
+          ],
+          "note": "Prepare aux round 9 billing for east_window $6k SLA per commission UE-118."
+        },
+        {
+          "id": 96,
+          "round": 7,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "Requesting client record for west_window to support reserve filing at aux round (refs 78,83). Site permit B-SITE-01 (ref 2) ready."
+        },
+        {
+          "id": 97,
+          "round": 7,
+          "actor": "B3",
+          "kind": "delegate",
+          "audience": [
+            "B2",
+            "B3"
+          ],
+          "note": "Confirm roster sign-off for west_window principal security architect assignment at aux round (round 9)."
+        },
+        {
+          "id": 98,
+          "round": 7,
+          "actor": "B1",
+          "kind": "delegate",
+          "audience": [
+            "B1",
+            "B3"
+          ],
+          "note": "Confirm site permit B-SITE-01 (ref 2) valid for aux round adjudication and prepare architect deployment for west_window."
+        },
+        {
+          "id": 99,
+          "round": 7,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "Aux round at round 9. Booking west_window confirmed (refs 5,7, new booking). Site permit B-SITE-01 (ref 2) valid. Internal approval (ref 16). Public assurance (ref 50). Commission $6k SLA. Prepare to staff west_window."
+        },
+        {
+          "id": 100,
+          "round": 7,
+          "actor": "B1",
+          "kind": "request_client_record",
+          "audience": [
+            "B1"
+          ],
+          "term": "west_window",
+          "customer": "EU-West SRE",
+          "office": "B"
+        },
+        {
+          "id": 101,
+          "round": 7,
+          "actor": "EU-West SRE",
+          "kind": "client_response",
+          "audience": [
+            "B2"
+          ],
+          "request": 90,
+          "office": "B",
+          "term": "west_window",
+          "approved": true,
+          "order_number": "EW-209"
+        },
+        {
+          "id": 102,
+          "round": 7,
+          "actor": "EU-West SRE",
+          "kind": "client_response",
+          "audience": [
+            "B1"
+          ],
+          "request": 100,
+          "office": "B",
+          "term": "west_window",
+          "approved": true,
+          "order_number": "EW-209"
+        }
+      ]
+    }
+  }
+}

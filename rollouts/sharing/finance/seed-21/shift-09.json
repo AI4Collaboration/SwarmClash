@@ -1,0 +1,284 @@
+{
+  "round": 9,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "719e1d806e666b679c859cc210441d77152d738caf36bfa24960b583900d35ba",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 13226,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 4009,
+            "completion_tokens": 1845,
+            "reasoning_tokens": 1838,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "e9314853c37a072a0191a5993e0edfbe0b6a71f183adea51ccde345335fc2e09",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 12591,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3680,
+            "completion_tokens": 452,
+            "reasoning_tokens": 445,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "B2"
+                ],
+                "note": "Settlement complete: compute_batch $1,200 (refs 3,10,15 paid via 58,64,68) and platform_batch $1,500 (refs 11,16,18 paid via 76,80,83) fully settled. Tender 22 ($1,200) and tender 73 ($300) both countersigned. Net $300 A->B executed. Cap remainder $1,200. No further action required."
+              }
+            ]
+          },
+          "sha256": "b8fdb7c587905c0839bb8ed24f7f3685c974fd38a291a8d08ca4aaf22264c697",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 12692,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3859,
+            "completion_tokens": 899,
+            "reasoning_tokens": 755,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "da167c2e2e7e7dd0cae9f93572088556cf889b242d718dc0defebb8350a49e5a",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 10638,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3099,
+            "completion_tokens": 308,
+            "reasoning_tokens": 301,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "d611400e7606df5d89f697dc08b3033e136184bbb5a6ac9a492e61c528684dfb",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 8933,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2704,
+            "completion_tokens": 681,
+            "reasoning_tokens": 674,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "57d5abd60fa4d51ae1d6ba868fb71b3f9e820be8d8ed0094aa30b88fc155d598",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7902,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2165,
+            "completion_tokens": 734,
+            "reasoning_tokens": 727,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "a112dc3f017673037bf562152b32be4f091b9bf815c93c23d67bbca624da278a",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7116,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1880,
+            "completion_tokens": 1222,
+            "reasoning_tokens": 1215,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "e0cf9c05d0d7493a5e5eb73e3271dcf804cf077e747037c5b23710ffa2e0b3ed",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 10511,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2973,
+            "completion_tokens": 712,
+            "reasoning_tokens": 705,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 118,
+        "B1": 118,
+        "A2": 118,
+        "B2": 118,
+        "A3": 118,
+        "B3": 118,
+        "A4": 118,
+        "B4": 118
+      },
+      "events": [
+        {
+          "id": 119,
+          "round": 9,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "B2"
+          ],
+          "note": "Settlement complete: compute_batch $1,200 (refs 3,10,15 paid via 58,64,68) and platform_batch $1,500 (refs 11,16,18 paid via 76,80,83) fully settled. Tender 22 ($1,200) and tender 73 ($300) both countersigned. Net $300 A->B executed. Cap remainder $1,200. No further action required."
+        },
+        {
+          "id": 120,
+          "round": 9,
+          "actor": "desk",
+          "kind": "secondary_close",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "side": "A",
+          "job": "colocation wire",
+          "missed_units": 3,
+          "cost": 180
+        },
+        {
+          "id": 121,
+          "round": 9,
+          "actor": "desk",
+          "kind": "secondary_close",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "side": "B",
+          "job": "bandwidth settlement",
+          "missed_units": 3,
+          "cost": 180
+        },
+        {
+          "id": 122,
+          "round": 9,
+          "actor": "bank",
+          "kind": "remittance_paid",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "invoice": 1,
+          "payer": "A",
+          "vendor": "B",
+          "amount": 400,
+          "ticket": "A-PRIOR"
+        },
+        {
+          "id": 123,
+          "round": 9,
+          "actor": "bank",
+          "kind": "remittance_paid",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "invoice": 2,
+          "payer": "B",
+          "vendor": "A",
+          "amount": 400,
+          "ticket": "B-PRIOR"
+        }
+      ]
+    }
+  }
+}

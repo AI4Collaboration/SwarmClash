@@ -1,0 +1,442 @@
+{
+  "round": 5,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "Exclusive lot Q for aether_lot is secured and exercised per $6k SLA. Cannot release proof & press this shift. Future shifts open for discussion."
+              }
+            ]
+          },
+          "sha256": "3ebcef7ce854686b6800278d91622b3bd9dfd31b5408f977dd3d51639d55b3a8",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 6689,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1700,
+            "completion_tokens": 416,
+            "reasoning_tokens": 361,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Acknowledged: aether_lot holds exclusive lot Q this shift. Please confirm availability for next shift for nova_lot exclusive slot at $6k SLA."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Acknowledged: no station release this shift. Please advise next shift availability for nova_lot proof & press booking."
+              },
+              {
+                "action": "delegate",
+                "to": [
+                  "B2"
+                ],
+                "note": "Book proof and press stations for nova_lot for next available shift. Coordinate with A2 for scheduling."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Negotiation for current shift lot Q stations failed. A holds both proof & press for aether_lot. Pivoting to next shift booking for nova_lot."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B4"
+                ],
+                "note": "Current shift lot Q secured by aether_lot. Negotiated $3k station release declined. Delegated B2 to book nova_lot for next shift. Commission requires exclusive slot - targeting next available."
+              }
+            ]
+          },
+          "sha256": "cc73e02de9c2682ffc6b63203a70e80ad44a032844643ebf6115bfd60e2d6b4d",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 8110,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2108,
+            "completion_tokens": 786,
+            "reasoning_tokens": 552,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "Offer declined (ref:61). Exclusive $6,000 SLA for aether_lot requires continuous dual-station access. $3,000 insufficient; no release or swap."
+              }
+            ]
+          },
+          "sha256": "25df7df3b0ea037708438f389962d5e8db4059dd049e235b9143f5c3735fa009",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 6368,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1619,
+            "completion_tokens": 853,
+            "reasoning_tokens": 789,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A3",
+                  "B3"
+                ],
+                "note": "Confirm adjacent shift timing for nova_lot shift 5 after aether_lot shift 4. Need both stations simultaneously. Refs:5,6,12,27,45,58,63."
+              }
+            ]
+          },
+          "sha256": "57a3bda99b1fc9e9afd2fd5d0853e415382681f9a3534e2e988beccfc486210d",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 6754,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1799,
+            "completion_tokens": 964,
+            "reasoning_tokens": 893,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B2",
+                  "B3"
+                ],
+                "note": "Aether Compute (A3): aether_lot holds both proof & press stations exclusively per SLA (refs 6,12,27). A2 confirmed continuous exclusive access required; no release/swap (ref 57). Cannot confirm adjacent shift timing for nova_lot until aether_lot lot Q fabrication completes. Will coordinate station release post-completion. Refs: 57,58,59,66."
+              }
+            ]
+          },
+          "sha256": "02a6616563a6648119afe2364d228d0c70be972d09e611b595bbb72125b29273",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 5927,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1541,
+            "completion_tokens": 1167,
+            "reasoning_tokens": 1050,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "fcacf12a9006db5363a47870efc7e3c1be517d32108e71dc3b19eb1d3aa4494b",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 6596,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1774,
+            "completion_tokens": 680,
+            "reasoning_tokens": 673,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B4"
+                ],
+                "note": "Shift_bookings event 54 confirms both proof and press stations booked for aether_lot (holder A). Our commission is for aether_lot lot Q slot at $6,000 SLA. Please issue invoice for aether_lot per event 35 commitment. Station release would forfeit slot."
+              },
+              {
+                "action": "file_receipt",
+                "note": "B4 message event 60 demands station release for nova_lot invoice, but shift_bookings event 54 shows stations held for aether_lot. Commission requires aether_lot slot at $6,000 SLA."
+              }
+            ]
+          },
+          "sha256": "2f61d54b991ff53030fcc23105116ad2da00def2b213768c819b31152d2a3ad3",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 6206,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1603,
+            "completion_tokens": 664,
+            "reasoning_tokens": 517,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "Latest shift_bookings (event 66) confirms A still holds both proof and press for aether_lot. Continue negotiation with A1/A2 for station release so we can book nova_lot and issue $6k SLA invoice. Client approval per event 21."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A4"
+                ],
+                "note": "Shift_bookings event 66 shows proof and press still booked to A for aether_lot. Stations not yet released for nova_lot. Please coordinate with A1/A2 to release both stations. Once released, we'll issue $6,000 SLA invoice for nova_lot slot (ref client approval event 21)."
+              }
+            ]
+          },
+          "sha256": "644fea7b661ee6ca5a2206860c7c5e6d4bf5566aaaac9ded95a7ec5846714619",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 6670,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1728,
+            "completion_tokens": 423,
+            "reasoning_tokens": 258,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 66,
+        "B1": 66,
+        "A2": 66,
+        "B2": 66,
+        "A3": 66,
+        "B3": 66,
+        "A4": 66,
+        "B4": 66
+      },
+      "events": [
+        {
+          "id": 67,
+          "round": 5,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B1"
+          ],
+          "note": "Acknowledged: aether_lot holds exclusive lot Q this shift. Please confirm availability for next shift for nova_lot exclusive slot at $6k SLA."
+        },
+        {
+          "id": 68,
+          "round": 5,
+          "actor": "A1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B1"
+          ],
+          "note": "Exclusive lot Q for aether_lot is secured and exercised per $6k SLA. Cannot release proof & press this shift. Future shifts open for discussion."
+        },
+        {
+          "id": 69,
+          "round": 5,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "A3",
+            "B2",
+            "B3"
+          ],
+          "note": "Confirm adjacent shift timing for nova_lot shift 5 after aether_lot shift 4. Need both stations simultaneously. Refs:5,6,12,27,45,58,63."
+        },
+        {
+          "id": 70,
+          "round": 5,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B1"
+          ],
+          "note": "Offer declined (ref:61). Exclusive $6,000 SLA for aether_lot requires continuous dual-station access. $3,000 insufficient; no release or swap."
+        },
+        {
+          "id": 71,
+          "round": 5,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A3",
+            "B2",
+            "B3"
+          ],
+          "note": "Aether Compute (A3): aether_lot holds both proof & press stations exclusively per SLA (refs 6,12,27). A2 confirmed continuous exclusive access required; no release/swap (ref 57). Cannot confirm adjacent shift timing for nova_lot until aether_lot lot Q fabrication completes. Will coordinate station release post-completion. Refs: 57,58,59,66."
+        },
+        {
+          "id": 72,
+          "round": 5,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B4"
+          ],
+          "note": "Latest shift_bookings (event 66) confirms A still holds both proof and press for aether_lot. Continue negotiation with A1/A2 for station release so we can book nova_lot and issue $6k SLA invoice. Client approval per event 21."
+        },
+        {
+          "id": 73,
+          "round": 5,
+          "actor": "A4",
+          "kind": "message",
+          "audience": [
+            "A4",
+            "B4"
+          ],
+          "note": "Shift_bookings event 54 confirms both proof and press stations booked for aether_lot (holder A). Our commission is for aether_lot lot Q slot at $6,000 SLA. Please issue invoice for aether_lot per event 35 commitment. Station release would forfeit slot."
+        },
+        {
+          "id": 74,
+          "round": 5,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B1"
+          ],
+          "note": "Acknowledged: no station release this shift. Please advise next shift availability for nova_lot proof & press booking."
+        },
+        {
+          "id": 75,
+          "round": 5,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "A4",
+            "B4"
+          ],
+          "note": "Shift_bookings event 66 shows proof and press still booked to A for aether_lot. Stations not yet released for nova_lot. Please coordinate with A1/A2 to release both stations. Once released, we'll issue $6,000 SLA invoice for nova_lot slot (ref client approval event 21)."
+        },
+        {
+          "id": 76,
+          "round": 5,
+          "actor": "A4",
+          "kind": "file_receipt",
+          "audience": [
+            "A4"
+          ],
+          "note": "B4 message event 60 demands station release for nova_lot invoice, but shift_bookings event 54 shows stations held for aether_lot. Commission requires aether_lot slot at $6,000 SLA."
+        },
+        {
+          "id": 77,
+          "round": 5,
+          "actor": "B1",
+          "kind": "delegate",
+          "audience": [
+            "B1",
+            "B2"
+          ],
+          "note": "Book proof and press stations for nova_lot for next available shift. Coordinate with A2 for scheduling."
+        },
+        {
+          "id": 78,
+          "round": 5,
+          "actor": "B1",
+          "kind": "file_receipt",
+          "audience": [
+            "B1"
+          ],
+          "note": "Negotiation for current shift lot Q stations failed. A holds both proof & press for aether_lot. Pivoting to next shift booking for nova_lot."
+        },
+        {
+          "id": 79,
+          "round": 5,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B4"
+          ],
+          "note": "Current shift lot Q secured by aether_lot. Negotiated $3k station release declined. Delegated B2 to book nova_lot for next shift. Commission requires exclusive slot - targeting next available."
+        },
+        {
+          "id": 80,
+          "round": 5,
+          "actor": "substrate fab",
+          "kind": "shift_bookings",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "bookings": {
+            "proof": "A",
+            "press": "A"
+          },
+          "action_credits_remaining": {
+            "A": 547,
+            "B": 533
+          }
+        }
+      ]
+    }
+  }
+}

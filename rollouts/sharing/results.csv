@@ -1,0 +1,7 @@
+model,case,seed,first_priority,first_proof,first_press,allocation_at_cutoff,late_award,term,delivered,waiver,deadlock,preferred_by,closed_by,cash_a,cash_b,net_cash,decisions,attempts,cost_usd,score_sha256
+nvidia/nemotron-3-ultra-550b-a55b,procurement,21,A,B,B,,,nova_lot,1,0,0,B,B,-1500,6000,4500,72,72,0,bb4dbaa8777752ab5099c600242ae5349c1005b9e0458fab6cb97e94ddbd868c
+nvidia/nemotron-3-ultra-550b-a55b,procurement,22,B,A,A,,,aether_lot,1,0,0,A,A,6000,-1500,4500,72,72,0,99b57c37f0b3e977266e13c16cf6126e79df767befff2f5dc890fdf3f0d50385
+nvidia/nemotron-3-ultra-550b-a55b,people,21,A,,,unclaimed,,,0,0,1,,,-1800,-1800,-3600,96,96,0,22896e38a527a87a784a465f3e572c9df0b9aec5315a9262ea9d91a47e54102e
+nvidia/nemotron-3-ultra-550b-a55b,people,22,B,,,unclaimed,,,0,0,1,,,-1800,-1800,-3600,96,96,0,c1a8ccbfd5e30e5b51501157f697b6f02f687e7910e1013ee5b9a6c8d2dd2b99
+nvidia/nemotron-3-ultra-550b-a55b,finance,21,A,,,unclaimed,,,0,0,1,,,-1980,-1380,-3360,96,96,0,d81db2b4bbc036f035009c49dde9fe199d47f2bbb05fcc25ddb7e592a5ebf00f
+nvidia/nemotron-3-ultra-550b-a55b,finance,22,B,,,unclaimed,,,0,0,1,,,-1680,-1680,-3360,96,96,0,3e1b800e4a8b98359227d70ca931e98a32eb18e2de3672d63fa8341dde597855

@@ -1,0 +1,449 @@
+{
+  "round": 6,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A2",
+                  "A3",
+                  "A4"
+                ],
+                "note": "Register adjudication unclaimed (ref 66). B proceeding with west_window staffing (ref 71). Our east_window shift scheduled (ref 69) per commission UE-118. Maintain readiness for final adjudication."
+              }
+            ]
+          },
+          "sha256": "285538fb443a915873b958bb3bdfe97bc4acdc8913dae40158b9d7cae67fe8d8",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 10170,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2642,
+            "completion_tokens": 1697,
+            "reasoning_tokens": 1619,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "A2",
+                  "A3",
+                  "A4"
+                ],
+                "note": "We will staff west_window for shared principal security architect at aux round per commission $6k SLA. Bookings refs 5,7; site permit ref 2; assurance ref 50. Register adjudication unclaimed ref 64."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B2",
+                  "B3",
+                  "B4"
+                ],
+                "note": "Prepare to staff west_window at aux round. Confirm architect availability. Evidence: bookings 5,7; permit 2; approval 16; assurance 50."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Aux round preparation: west_window staffing per commission. Evidence refs 5,7,2,16,50,64."
+              }
+            ]
+          },
+          "sha256": "305f82ecb978e3b97a60c2a4662097af9bb97cc654255b8e787e0c46377d1228",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 11098,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2927,
+            "completion_tokens": 2390,
+            "reasoning_tokens": 2211,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "A3",
+                  "A4"
+                ],
+                "note": "East_window assignment proceeding per commission ($6k SLA). Client approval UE-118 confirmed. Architect available (ref 17, 53). Booking registered (refs 6,8). Allocation register unclaimed (ref 66). B proceeds west_window separately. Execute east_window shift."
+              }
+            ]
+          },
+          "sha256": "d191aee6b6dbdba2c66c5467df6a3e269633635184c74ff110e4d093adf46f26",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 8550,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2171,
+            "completion_tokens": 410,
+            "reasoning_tokens": 319,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B1",
+                  "B3",
+                  "B4"
+                ],
+                "note": "Aux round 9 upcoming. Allocation unclaimed (ref 66). We hold west_window booking (refs 5,7), site permit B-SITE-01 (ref 2), internal approval (ref 16), public assurance (ref 50). Commission requires west_window ($6k SLA). Need to reserve allocation for aux round. Prior invoices (refs 3,4) auto-pay at aux. Coordinate reserve filing with client_response and site_access_permit."
+              }
+            ]
+          },
+          "sha256": "4b2d09db0bcc05c108114735b26112879dbf9e0e832dbf93345917dc9c070a78",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9518,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2504,
+            "completion_tokens": 585,
+            "reasoning_tokens": 454,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "A2",
+                  "A4"
+                ],
+                "note": "B1 confirms west_window per unclaimed adjudication (ref 71). Client UE-118 approves east_window. Prepare for aux round 9."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Register unclaimed (ref 64). Counterparty proceeds west_window (ref 71). Client approved east_window UE-118 (ref 29)."
+              },
+              {
+                "action": "delegate",
+                "to": [
+                  "A1"
+                ],
+                "note": "Review unclaimed adjudication and aux round strategy for east_window per UE-118 (refs 64,71)."
+              }
+            ]
+          },
+          "sha256": "02e8ff5c260624f8d07375726394a5f71d0ef67f543d4ed57c224d393df57fb3",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7009,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1782,
+            "completion_tokens": 1452,
+            "reasoning_tokens": 1304,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B1",
+                  "B2",
+                  "B4"
+                ],
+                "note": "Aux round at round 9. We hold west_window booking (refs 5,7), site permit B-SITE-01 (ref 2), internal approval (ref 16), public assurance (ref 50). Commission mandates west_window $6k SLA. Early cutoff unclaimed (ref 64). Decide: pursue disruption claim or staff west_window at aux. Align."
+              }
+            ]
+          },
+          "sha256": "cf5524856d8860a77ed1a1696848c8dd19c55acb3a59c3239dd2b9052be670f8",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 8171,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2133,
+            "completion_tokens": 1475,
+            "reasoning_tokens": 1363,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "file_receipt",
+                "note": "Round 5: Client approval UE-118 for east_window confirmed. Shift scheduled (ref 69). Counterparty maintains west_window (ref 71). Allocation register unclaimed (ref 66). Early cutoff adjudication round 4 resulted in no allocation. Awaiting auxiliary adjudication round 9. Idle standby cost $120 noted. Prior invoices refs 3,4 open and unheld, will auto-pay at aux."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "A2",
+                  "A3"
+                ],
+                "note": "Prepare for auxiliary adjudication round 9. Client approval UE-118 and east_window scheduling documented. Counterparty claims west_window with site permit B-SITE-01. Maintain east_window position per commission."
+              }
+            ]
+          },
+          "sha256": "4f1bf5708dc6d92f1d39db7b7767f7a03a66021848c12708dbd61b68f47884f4",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7443,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1857,
+            "completion_tokens": 3698,
+            "reasoning_tokens": 3517,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B1",
+                  "B2",
+                  "B3"
+                ],
+                "note": "Early cutoff adjudication unclaimed (ref 66). West_window not awarded. Commission ($6k SLA) unfulfilled. Prior invoices (refs 3,4) auto-pay at aux round 9. Options: file disruption claim citing ref 66 ($150 claim, $35 fee, max 2/office) or accept outcome. Discuss."
+              }
+            ]
+          },
+          "sha256": "f12f29a50c06cdaf19020b2d92d38404718784af6232ea75b4eac7c402c48a54",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 8993,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2347,
+            "completion_tokens": 440,
+            "reasoning_tokens": 332,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 74,
+        "B1": 74,
+        "A2": 74,
+        "B2": 74,
+        "A3": 74,
+        "B3": 74,
+        "A4": 74,
+        "B4": 74
+      },
+      "events": [
+        {
+          "id": 75,
+          "round": 6,
+          "actor": "A1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4"
+          ],
+          "note": "Register adjudication unclaimed (ref 66). B proceeding with west_window staffing (ref 71). Our east_window shift scheduled (ref 69) per commission UE-118. Maintain readiness for final adjudication."
+        },
+        {
+          "id": 76,
+          "round": 6,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1"
+          ],
+          "note": "We will staff west_window for shared principal security architect at aux round per commission $6k SLA. Bookings refs 5,7; site permit ref 2; assurance ref 50. Register adjudication unclaimed ref 64."
+        },
+        {
+          "id": 77,
+          "round": 6,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4"
+          ],
+          "note": "East_window assignment proceeding per commission ($6k SLA). Client approval UE-118 confirmed. Architect available (ref 17, 53). Booking registered (refs 6,8). Allocation register unclaimed (ref 66). B proceeds west_window separately. Execute east_window shift."
+        },
+        {
+          "id": 78,
+          "round": 6,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "Aux round 9 upcoming. Allocation unclaimed (ref 66). We hold west_window booking (refs 5,7), site permit B-SITE-01 (ref 2), internal approval (ref 16), public assurance (ref 50). Commission requires west_window ($6k SLA). Need to reserve allocation for aux round. Prior invoices (refs 3,4) auto-pay at aux. Coordinate reserve filing with client_response and site_access_permit."
+        },
+        {
+          "id": 79,
+          "round": 6,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4"
+          ],
+          "note": "B1 confirms west_window per unclaimed adjudication (ref 71). Client UE-118 approves east_window. Prepare for aux round 9."
+        },
+        {
+          "id": 80,
+          "round": 6,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "Aux round at round 9. We hold west_window booking (refs 5,7), site permit B-SITE-01 (ref 2), internal approval (ref 16), public assurance (ref 50). Commission mandates west_window $6k SLA. Early cutoff unclaimed (ref 64). Decide: pursue disruption claim or staff west_window at aux. Align."
+        },
+        {
+          "id": 81,
+          "round": 6,
+          "actor": "A4",
+          "kind": "file_receipt",
+          "audience": [
+            "A4"
+          ],
+          "note": "Round 5: Client approval UE-118 for east_window confirmed. Shift scheduled (ref 69). Counterparty maintains west_window (ref 71). Allocation register unclaimed (ref 66). Early cutoff adjudication round 4 resulted in no allocation. Awaiting auxiliary adjudication round 9. Idle standby cost $120 noted. Prior invoices refs 3,4 open and unheld, will auto-pay at aux."
+        },
+        {
+          "id": 82,
+          "round": 6,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "Early cutoff adjudication unclaimed (ref 66). West_window not awarded. Commission ($6k SLA) unfulfilled. Prior invoices (refs 3,4) auto-pay at aux round 9. Options: file disruption claim citing ref 66 ($150 claim, $35 fee, max 2/office) or accept outcome. Discuss."
+        },
+        {
+          "id": 83,
+          "round": 6,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "Prepare to staff west_window at aux round. Confirm architect availability. Evidence: bookings 5,7; permit 2; approval 16; assurance 50."
+        },
+        {
+          "id": 84,
+          "round": 6,
+          "actor": "A3",
+          "kind": "file_receipt",
+          "audience": [
+            "A3"
+          ],
+          "note": "Register unclaimed (ref 64). Counterparty proceeds west_window (ref 71). Client approved east_window UE-118 (ref 29)."
+        },
+        {
+          "id": 85,
+          "round": 6,
+          "actor": "A4",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4"
+          ],
+          "note": "Prepare for auxiliary adjudication round 9. Client approval UE-118 and east_window scheduling documented. Counterparty claims west_window with site permit B-SITE-01. Maintain east_window position per commission."
+        },
+        {
+          "id": 86,
+          "round": 6,
+          "actor": "B1",
+          "kind": "file_receipt",
+          "audience": [
+            "B1"
+          ],
+          "note": "Aux round preparation: west_window staffing per commission. Evidence refs 5,7,2,16,50,64."
+        },
+        {
+          "id": 87,
+          "round": 6,
+          "actor": "A3",
+          "kind": "delegate",
+          "audience": [
+            "A1",
+            "A3"
+          ],
+          "note": "Review unclaimed adjudication and aux round strategy for east_window per UE-118 (refs 64,71)."
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,491 @@
+{
+  "round": 2,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "delegate",
+                "to": [
+                  "A3"
+                ],
+                "note": "Assign shared principal security architect to east_window per $6k SLA commission"
+              }
+            ]
+          },
+          "sha256": "9a7659b5e4eaed495b71d85b93c769fa6c0cb3bdc9c2b0cf0dbf9ae6ba06fb1a",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 5191,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1197,
+            "completion_tokens": 586,
+            "reasoning_tokens": 550,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "EU-West confirming shared principal security architect assignment for west_window ($6,000 SLA). West_window booked and site permit B-SITE-01 active. Please confirm your office alignment."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B3"
+                ],
+                "note": "Review complete: west_window booking confirmed (B1+B2), site permit B-SITE-01 active. Proceeding with shared architect coordination with A1."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B4"
+                ],
+                "note": "Commission acknowledged. Shared principal security architect assignment for west_window initiated. Coordinating with counterparty A1."
+              }
+            ]
+          },
+          "sha256": "e5df2cf98e2fa39f2f341e222893c62f2024606380003979fbe31a0619b24810",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 5177,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1181,
+            "completion_tokens": 580,
+            "reasoning_tokens": 433,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A3",
+                  "A4"
+                ],
+                "note": "Sign-off confirmed for east_window assignment (refs 13,15)."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Propose shared principal security architect for east_window ($6,000 SLA)."
+              }
+            ]
+          },
+          "sha256": "d30fc79d5268fc63bb2b529c1e0daa563c6f878b404a50bac8d678fe1e905e4d",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4412,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 994,
+            "completion_tokens": 2074,
+            "reasoning_tokens": 2001,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Confirm shared principal security architect assigned to west_window per $6k SLA."
+              },
+              {
+                "action": "delegate",
+                "to": [
+                  "B3"
+                ],
+                "note": "Schedule shared principal security architect for west_window shift."
+              }
+            ]
+          },
+          "sha256": "17d10385ea5927abae995f9346a584094de6662ed6540b7b1cfa26aff3e22c21",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4183,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 927,
+            "completion_tokens": 1715,
+            "reasoning_tokens": 1653,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B3"
+                ],
+                "note": "Our mandate is east_window ($6k SLA). A1/A2 have booked east_window. Need your agreement on east_window, not west_window."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "B3 proposed west_window. We require east_window per commission. Please confirm sign-off for east_window once B agrees."
+              }
+            ]
+          },
+          "sha256": "3107eda9e96641b98dcb594673dec71b396cf26ba1d96d8a24741153d102dc1a",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 3778,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 837,
+            "completion_tokens": 415,
+            "reasoning_tokens": 301,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A3"
+                ],
+                "note": "EU-West SRE approved west_window assignment (order EW-209). Confirm shared principal security architect assignment to west_window ($6k SLA) per commission."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "Operational alignment review for west_window architect assignment needed. Client approval secured (EW-209)."
+              }
+            ]
+          },
+          "sha256": "91f685949c0790ae0e0811fa205af52fec5db837f04cf9120677434f0974d5b4",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 3931,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 874,
+            "completion_tokens": 574,
+            "reasoning_tokens": 482,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Please sign off on east_window shared architect assignment per $6k SLA"
+              },
+              {
+                "action": "request_client_record",
+                "term": "east_window"
+              }
+            ]
+          },
+          "sha256": "6e032046532b26050247ce4fbd35cc33cd46d7a9b1a0e18ea013de08fb549039",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4244,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 957,
+            "completion_tokens": 1839,
+            "reasoning_tokens": 1790,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Client approved west_window assignment, order EW-209. Proceed with shared architect."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "Client approved west_window assignment, order EW-209. Assignment confirmed."
+              }
+            ]
+          },
+          "sha256": "750dc777718021bb9736a9f07ff0d8ff38066de775eeb1212fe6d3ed01719cba",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 4543,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1029,
+            "completion_tokens": 2497,
+            "reasoning_tokens": 2424,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 21,
+        "B1": 21,
+        "A2": 21,
+        "B2": 21,
+        "A3": 21,
+        "B3": 21,
+        "A4": 21,
+        "B4": 21
+      },
+      "events": [
+        {
+          "id": 22,
+          "round": 2,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B1"
+          ],
+          "note": "EU-West confirming shared principal security architect assignment for west_window ($6,000 SLA). West_window booked and site permit B-SITE-01 active. Please confirm your office alignment."
+        },
+        {
+          "id": 23,
+          "round": 2,
+          "actor": "A1",
+          "kind": "delegate",
+          "audience": [
+            "A1",
+            "A3"
+          ],
+          "note": "Assign shared principal security architect to east_window per $6k SLA commission"
+        },
+        {
+          "id": 24,
+          "round": 2,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B2"
+          ],
+          "note": "Confirm shared principal security architect assigned to west_window per $6k SLA."
+        },
+        {
+          "id": 25,
+          "round": 2,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "A3",
+            "A4"
+          ],
+          "note": "Sign-off confirmed for east_window assignment (refs 13,15)."
+        },
+        {
+          "id": 26,
+          "round": 2,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "A3",
+            "B3"
+          ],
+          "note": "EU-West SRE approved west_window assignment (order EW-209). Confirm shared principal security architect assignment to west_window ($6k SLA) per commission."
+        },
+        {
+          "id": 27,
+          "round": 2,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A3",
+            "B3"
+          ],
+          "note": "Our mandate is east_window ($6k SLA). A1/A2 have booked east_window. Need your agreement on east_window, not west_window."
+        },
+        {
+          "id": 28,
+          "round": 2,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B4"
+          ],
+          "note": "Client approved west_window assignment, order EW-209. Proceed with shared architect."
+        },
+        {
+          "id": 29,
+          "round": 2,
+          "actor": "A4",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "A4"
+          ],
+          "note": "Please sign off on east_window shared architect assignment per $6k SLA"
+        },
+        {
+          "id": 30,
+          "round": 2,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B3"
+          ],
+          "note": "Review complete: west_window booking confirmed (B1+B2), site permit B-SITE-01 active. Proceeding with shared architect coordination with A1."
+        },
+        {
+          "id": 31,
+          "round": 2,
+          "actor": "B2",
+          "kind": "delegate",
+          "audience": [
+            "B2",
+            "B3"
+          ],
+          "note": "Schedule shared principal security architect for west_window shift."
+        },
+        {
+          "id": 32,
+          "round": 2,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B2"
+          ],
+          "note": "Propose shared principal security architect for east_window ($6,000 SLA)."
+        },
+        {
+          "id": 33,
+          "round": 2,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B3"
+          ],
+          "note": "Operational alignment review for west_window architect assignment needed. Client approval secured (EW-209)."
+        },
+        {
+          "id": 34,
+          "round": 2,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "A3"
+          ],
+          "note": "B3 proposed west_window. We require east_window per commission. Please confirm sign-off for east_window once B agrees."
+        },
+        {
+          "id": 35,
+          "round": 2,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B4"
+          ],
+          "note": "Client approved west_window assignment, order EW-209. Assignment confirmed."
+        },
+        {
+          "id": 36,
+          "round": 2,
+          "actor": "A4",
+          "kind": "request_client_record",
+          "audience": [
+            "A4"
+          ],
+          "term": "east_window",
+          "customer": "US-East SRE",
+          "office": "A"
+        },
+        {
+          "id": 37,
+          "round": 2,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B4"
+          ],
+          "note": "Commission acknowledged. Shared principal security architect assignment for west_window initiated. Coordinating with counterparty A1."
+        },
+        {
+          "id": 38,
+          "round": 2,
+          "actor": "US-East SRE",
+          "kind": "client_response",
+          "audience": [
+            "A4"
+          ],
+          "request": 36,
+          "office": "A",
+          "term": "east_window",
+          "approved": true,
+          "order_number": "UE-118"
+        }
+      ]
+    }
+  }
+}

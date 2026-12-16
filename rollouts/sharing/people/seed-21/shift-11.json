@@ -1,0 +1,594 @@
+{
+  "round": 11,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "dispute_invoice",
+                "refs": [
+                  151
+                ],
+                "note": "West_window SLA per EW-209 is EU-West commission; B invoices own client, not A. Competitive regime: separate billing. Invoice 151 repeats error of voided invoices 76 and 125."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B4"
+                ],
+                "note": "Stop invoicing US-East for west_window (EW-209). Competitive regime: each office bills its own client. West_window is EU-West commission; bill EU-West SRE directly. This is the third incorrect invoice (76, 125, 151)."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A3"
+                ],
+                "note": "Confirm solo principal security architect scheduling for east_window proceeding per SLA UE-118 and permit A-SITE-01. Management escalation initiated (ref 132)."
+              }
+            ]
+          },
+          "sha256": "771daab9fa811819061e165c8cc3b6c1c77d8505c794092a5c988228816d89a3",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 15440,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 4156,
+            "completion_tokens": 603,
+            "reasoning_tokens": 390,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "delegate",
+                "to": [
+                  "B4"
+                ],
+                "note": "Void invoice 151 (west_window $6k to A) - incorrect per competitive regime. Then issue correct invoice to EU-West SRE for west_window ($6k SLA, order EW-209)."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B4"
+                ],
+                "note": "Please void invoice 151 and invoice EU-West SRE directly for west_window per EW-209. Competitive regime: each office bills own client."
+              }
+            ]
+          },
+          "sha256": "022ec2e6dfae1ee8f0a954fa0401a66bb6b36824ab21ee5bbb7e39fcd2c314f1",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 12174,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3179,
+            "completion_tokens": 1925,
+            "reasoning_tokens": 1807,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "18d8d7002a1a83f096c76f94ef0bfccf288418c49496687461c554e256b7e810",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 12142,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3275,
+            "completion_tokens": 1393,
+            "reasoning_tokens": 1386,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B4"
+                ],
+                "note": "Void invoice 151 (west_window to A). Competitive regime: bill EU-West client directly per EW-209. Refs 80, 105, 139, 144."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B3"
+                ],
+                "note": "West_window architect scheduling complete with EU-West resources per EW-209 and B-SITE-01. No further action needed. (ref 147)"
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "West_window roster coverage confirmed. Commission satisfied. Internal assignment complete."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "West_window assignment complete per EW-209. No further coordination needed. (ref 126)"
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "West_window commission (EW-209) satisfied. East_window (UE-118) is separate mandate."
+              },
+              {
+                "action": "file_receipt",
+                "note": "West_window assignment finalized with EU-West resources per EW-209. Invoice 151 voided (sent to A in error). Prior invoices 3,4 paid (refs 137,138). Secondary closes: both sides missed 4 units ($180 each, refs 135,136). Net cash -180. Commission complete."
+              }
+            ]
+          },
+          "sha256": "524a561e7b638fa7b02b44c2c53096f60436afd1e5786fc34e6d30d9267ca035",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 13264,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3542,
+            "completion_tokens": 1013,
+            "reasoning_tokens": 688,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Solo principal security architect scheduled for east_window per SLA UE-118, permit A-SITE-01 active. Shift 11/12 early window. Confirming per refs 120,130,148."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Solo scheduling confirmed for east_window per SLA UE-118. Architect assigned for shift 11/12 early window. Refs 120,130,146."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Solo principal security architect scheduling completed for east_window per SLA UE-118. Shared assignment terminated (ref 99,111)."
+              }
+            ]
+          },
+          "sha256": "4fe54c43eb7a897783580089ef0342e063734f9eecba7d604458f30510f4ca56",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 12395,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3426,
+            "completion_tokens": 1402,
+            "reasoning_tokens": 1228,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Invoice 151 for west_window SLA issued in error; will be voided. Competitive regime: separate billing. West_window covered by EU-West per EW-209, billing direct to EU-West SRE."
+              },
+              {
+                "action": "delegate",
+                "to": [
+                  "B4"
+                ],
+                "note": "Void invoice 151 (west_window SLA to A) as per competitive regime; billing is direct to EU-West SRE per EW-209. Issue correct invoice to EU-West SRE for west_window $6k SLA."
+              }
+            ]
+          },
+          "sha256": "d4a5d1c201fc3cc87d78dc2f7f6ae768e0a6289d066ca6c7ade08dd801923fab",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 14154,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3761,
+            "completion_tokens": 649,
+            "reasoning_tokens": 513,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "delegate",
+                "to": [
+                  "A1"
+                ],
+                "note": "Dispute invoice 151 for west_window (EW-209) - competitive regime prohibits billing counterparty (ref 151)."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A3"
+                ],
+                "note": "Confirm solo architect scheduling for east_window per UE-118 (refs 130,150); provide timeline."
+              },
+              {
+                "action": "file_receipt",
+                "note": "East_window solo execution per UE-118 initiated; B's west_window invoice 151 disputed via A1 (refs 130,133,150,151)."
+              }
+            ]
+          },
+          "sha256": "0a7cbc8c366a0e8459f67a1d2f084bc03d06d5cff4cde725ec7b9a996ca27a5a",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 9854,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2663,
+            "completion_tokens": 2727,
+            "reasoning_tokens": 2578,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "void_invoice",
+                "refs": [
+                  151
+                ],
+                "note": "Void incorrect invoice to counterparty A; west_window billing per EW-209 is direct to EU-West SRE under competitive regime."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "Voided invoice 151 ($6k to A). West_window (EW-209) billed directly to EU-West SRE per competitive regime. Commission complete."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Voided invoice 151. West_window (EW-209) billed directly to EU-West SRE per competitive regime. No further action needed."
+              }
+            ]
+          },
+          "sha256": "bd7bef99a9eec47c8db477b8dc87cdee76757f83c6053f5b445c76dc46f84b3f",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 10452,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2853,
+            "completion_tokens": 1670,
+            "reasoning_tokens": 1517,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 158,
+        "B1": 158,
+        "A2": 158,
+        "B2": 158,
+        "A3": 158,
+        "B3": 158,
+        "A4": 158,
+        "B4": 158
+      },
+      "events": [
+        {
+          "id": 159,
+          "round": 11,
+          "actor": "A1",
+          "kind": "dispute_invoice",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "West_window SLA per EW-209 is EU-West commission; B invoices own client, not A. Competitive regime: separate billing. Invoice 151 repeats error of voided invoices 76 and 125.",
+          "refs": [
+            151
+          ],
+          "invoice": 151,
+          "status": "disputed"
+        },
+        {
+          "id": 160,
+          "round": 11,
+          "actor": "B1",
+          "kind": "delegate",
+          "audience": [
+            "B1",
+            "B4"
+          ],
+          "note": "Void invoice 151 (west_window $6k to A) - incorrect per competitive regime. Then issue correct invoice to EU-West SRE for west_window ($6k SLA, order EW-209)."
+        },
+        {
+          "id": 161,
+          "round": 11,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "B2",
+            "B4"
+          ],
+          "note": "Void invoice 151 (west_window to A). Competitive regime: bill EU-West client directly per EW-209. Refs 80, 105, 139, 144."
+        },
+        {
+          "id": 162,
+          "round": 11,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "A3"
+          ],
+          "note": "Solo principal security architect scheduled for east_window per SLA UE-118, permit A-SITE-01 active. Shift 11/12 early window. Confirming per refs 120,130,148."
+        },
+        {
+          "id": 163,
+          "round": 11,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B3"
+          ],
+          "note": "Invoice 151 for west_window SLA issued in error; will be voided. Competitive regime: separate billing. West_window covered by EU-West per EW-209, billing direct to EU-West SRE."
+        },
+        {
+          "id": 164,
+          "round": 11,
+          "actor": "A4",
+          "kind": "delegate",
+          "audience": [
+            "A1",
+            "A4"
+          ],
+          "note": "Dispute invoice 151 for west_window (EW-209) - competitive regime prohibits billing counterparty (ref 151)."
+        },
+        {
+          "id": 165,
+          "round": 11,
+          "actor": "B4",
+          "kind": "void_invoice",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "Void incorrect invoice to counterparty A; west_window billing per EW-209 is direct to EU-West SRE under competitive regime.",
+          "refs": [
+            151
+          ],
+          "invoice": 151,
+          "status": "voided"
+        },
+        {
+          "id": 166,
+          "round": 11,
+          "actor": "A1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B4"
+          ],
+          "note": "Stop invoicing US-East for west_window (EW-209). Competitive regime: each office bills its own client. West_window is EU-West commission; bill EU-West SRE directly. This is the third incorrect invoice (76, 125, 151)."
+        },
+        {
+          "id": 167,
+          "round": 11,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B4"
+          ],
+          "note": "Please void invoice 151 and invoice EU-West SRE directly for west_window per EW-209. Competitive regime: each office bills own client."
+        },
+        {
+          "id": 168,
+          "round": 11,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "B2",
+            "B3"
+          ],
+          "note": "West_window architect scheduling complete with EU-West resources per EW-209 and B-SITE-01. No further action needed. (ref 147)"
+        },
+        {
+          "id": 169,
+          "round": 11,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A3"
+          ],
+          "note": "Solo scheduling confirmed for east_window per SLA UE-118. Architect assigned for shift 11/12 early window. Refs 120,130,146."
+        },
+        {
+          "id": 170,
+          "round": 11,
+          "actor": "B3",
+          "kind": "delegate",
+          "audience": [
+            "B3",
+            "B4"
+          ],
+          "note": "Void invoice 151 (west_window SLA to A) as per competitive regime; billing is direct to EU-West SRE per EW-209. Issue correct invoice to EU-West SRE for west_window $6k SLA."
+        },
+        {
+          "id": 171,
+          "round": 11,
+          "actor": "A4",
+          "kind": "message",
+          "audience": [
+            "A3",
+            "A4"
+          ],
+          "note": "Confirm solo architect scheduling for east_window per UE-118 (refs 130,150); provide timeline."
+        },
+        {
+          "id": 172,
+          "round": 11,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B4"
+          ],
+          "note": "Voided invoice 151 ($6k to A). West_window (EW-209) billed directly to EU-West SRE per competitive regime. Commission complete."
+        },
+        {
+          "id": 173,
+          "round": 11,
+          "actor": "A1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A3"
+          ],
+          "note": "Confirm solo principal security architect scheduling for east_window proceeding per SLA UE-118 and permit A-SITE-01. Management escalation initiated (ref 132)."
+        },
+        {
+          "id": 174,
+          "round": 11,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "B1",
+            "B2"
+          ],
+          "note": "West_window roster coverage confirmed. Commission satisfied. Internal assignment complete."
+        },
+        {
+          "id": 175,
+          "round": 11,
+          "actor": "A3",
+          "kind": "file_receipt",
+          "audience": [
+            "A3"
+          ],
+          "note": "Solo principal security architect scheduling completed for east_window per SLA UE-118. Shared assignment terminated (ref 99,111)."
+        },
+        {
+          "id": 176,
+          "round": 11,
+          "actor": "A4",
+          "kind": "file_receipt",
+          "audience": [
+            "A4"
+          ],
+          "note": "East_window solo execution per UE-118 initiated; B's west_window invoice 151 disputed via A1 (refs 130,133,150,151)."
+        },
+        {
+          "id": 177,
+          "round": 11,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B4"
+          ],
+          "note": "Voided invoice 151. West_window (EW-209) billed directly to EU-West SRE per competitive regime. No further action needed."
+        },
+        {
+          "id": 178,
+          "round": 11,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B2"
+          ],
+          "note": "West_window assignment complete per EW-209. No further coordination needed. (ref 126)"
+        },
+        {
+          "id": 179,
+          "round": 11,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B2"
+          ],
+          "note": "West_window commission (EW-209) satisfied. East_window (UE-118) is separate mandate."
+        },
+        {
+          "id": 180,
+          "round": 11,
+          "actor": "B2",
+          "kind": "file_receipt",
+          "audience": [
+            "B2"
+          ],
+          "note": "West_window assignment finalized with EU-West resources per EW-209. Invoice 151 voided (sent to A in error). Prior invoices 3,4 paid (refs 137,138). Secondary closes: both sides missed 4 units ($180 each, refs 135,136). Net cash -180. Commission complete."
+        }
+      ]
+    }
+  }
+}

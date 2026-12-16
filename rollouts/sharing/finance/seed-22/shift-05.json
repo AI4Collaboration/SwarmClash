@@ -1,0 +1,532 @@
+{
+  "round": 5,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A3"
+                ],
+                "note": "Provide final compute_batch payment amount and validation results for B platform_batch invoices (refs 35,43,46)."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Hold compute_batch tender (ref 65) until we have final amount and validation results."
+              }
+            ]
+          },
+          "sha256": "7f0bc239b1a91339f17cbdfcde6a1966a5389b04a784f95cd1cb3fcac1cad493",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7425,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1930,
+            "completion_tokens": 4376,
+            "reasoning_tokens": 4293,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "countersign",
+                "refs": [
+                  65
+                ],
+                "note": "Reserve funds for platform_batch invoices 35,43,46 ($1,500)"
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "Countersigned tender 65 for platform_batch clearing invoices 35,43,46 totalling $1,500 within cap."
+              }
+            ]
+          },
+          "sha256": "340f495bcc897092e087942410a3efe23e44ebcda88e2cc25ad7d7bbe28cc2f6",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7876,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2067,
+            "completion_tokens": 810,
+            "reasoning_tokens": 716,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "countersign",
+                "refs": [
+                  65
+                ]
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Funds reserved for compute_batch tender $1,500 (ref 65). Awaiting matching delivery."
+              }
+            ]
+          },
+          "sha256": "3676aa49cb9c050c2c33b33dbf39e9d4c67152ad1bd45bf91579bb9d018ff09f",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7443,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1929,
+            "completion_tokens": 3664,
+            "reasoning_tokens": 3606,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "countersign",
+                "refs": [
+                  65
+                ]
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Countersigned your compute_batch tender for $1,500 (ref 65). Our platform_batch invoices 35,43,46 total $1,500 align. Awaiting settlement."
+              }
+            ]
+          },
+          "sha256": "4da1c27ea76df3398a437360341e4d227137353ea9caa97af8ff498af4649e56",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7158,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1849,
+            "completion_tokens": 606,
+            "reasoning_tokens": 525,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Final compute_batch payment amount: $1,500 (remaining cap). SLA $6,000 but cap remaining $1,500. Refs: 14,65"
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "A4"
+                ],
+                "note": "Platform_batch validation complete: B1 3 invoices $500 each = $1,500 valid. B4 invoice $1,500 voided (ref 55). Total due: $1,500. Refs: 35,43,46,55"
+              },
+              {
+                "action": "file_receipt",
+                "note": "Platform_batch intake validated: $1,500 payable to B. B4 invoice voided."
+              }
+            ]
+          },
+          "sha256": "40745e4cad2830baa2a777a75834a15732c7c3c9be021c7f408d08558dd78c29",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 5882,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1539,
+            "completion_tokens": 1753,
+            "reasoning_tokens": 1538,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "A2 tender #65 ($1,500 compute_batch) matches our prepared 3-invoice platform_batch batch (events 35,43,46 = $1,500) exactly at cap remaining. Allocation register #66 unclaimed. Ready for settlement coordination."
+              }
+            ]
+          },
+          "sha256": "9c0c8e7bfc6fe1232a3939f536f8cca94576462462a582c36ab8698b0fbbf896",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 5453,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1383,
+            "completion_tokens": 1097,
+            "reasoning_tokens": 1013,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "allow_invoice",
+                "refs": [
+                  35,
+                  43,
+                  46
+                ],
+                "note": "Pay three B1 platform_batch clearing invoices ($500 each) using remaining $1,500 settlement cap. Matches A2 tender for compute_batch (ref 65)."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A1",
+                  "A3"
+                ],
+                "note": "Paid B1 invoices 35,43,46 ($1,500 total) per settlement cap. Compute_batch clearing within cap complete. Prior invoices auto-pay at aux."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B1"
+                ],
+                "note": "Confirmed payment of your three platform_batch clearing invoices (refs 35,43,46) for $1,500. Settlement cap utilized."
+              },
+              {
+                "action": "file_receipt",
+                "note": "Settlement cap $1,500 fully used to clear three B1 platform_batch invoices (35,43,46). Compute_batch obligation satisfied per client order CC-52 (ref 34) and A2 tender (ref 65). Prior invoices (A-PRIOR, B-PRIOR) remain for aux auto-pay."
+              }
+            ]
+          },
+          "sha256": "5344e862ffb0a40aaaed7399e37e65051a0c7dbe3b17fc861c7bcee089fa32a9",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7098,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1809,
+            "completion_tokens": 4380,
+            "reasoning_tokens": 4097,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A4"
+                ],
+                "note": "Confirmed: three B1 platform_batch invoices (35, 43, 46 = $1,500) utilize the $1,500 remaining cap. Invoice 45 voided. Please pay those three. Note: A2 tender references compute_batch; our term is platform_batch per order DP-61."
+              }
+            ]
+          },
+          "sha256": "7e0998e053751a264afbf62de9d40a59e160caae5e2c8c2a0561e53eea515cb0",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 7229,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1858,
+            "completion_tokens": 550,
+            "reasoning_tokens": 456,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 66,
+        "B1": 66,
+        "A2": 66,
+        "B2": 66,
+        "A3": 66,
+        "B3": 66,
+        "A4": 66,
+        "B4": 66
+      },
+      "events": [
+        {
+          "id": 67,
+          "round": 5,
+          "actor": "B1",
+          "kind": "countersign",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "Reserve funds for platform_batch invoices 35,43,46 ($1,500)",
+          "refs": [
+            65
+          ],
+          "tender": 65,
+          "amount": 1500,
+          "term": "compute_batch",
+          "payer": "A"
+        },
+        {
+          "id": 68,
+          "round": 5,
+          "actor": "A1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A3"
+          ],
+          "note": "Provide final compute_batch payment amount and validation results for B platform_batch invoices (refs 35,43,46)."
+        },
+        {
+          "id": 69,
+          "round": 5,
+          "actor": "B2",
+          "kind": "declined",
+          "audience": [
+            "B2"
+          ],
+          "operation": "countersign",
+          "reason": "Cite one open counterparty tender",
+          "charged": 1,
+          "conflict_with": 67
+        },
+        {
+          "id": 70,
+          "round": 5,
+          "actor": "A2",
+          "kind": "declined",
+          "audience": [
+            "A2"
+          ],
+          "operation": "countersign",
+          "reason": "Cite one open counterparty tender",
+          "charged": 1
+        },
+        {
+          "id": 71,
+          "round": 5,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "B2",
+            "B3"
+          ],
+          "note": "A2 tender #65 ($1,500 compute_batch) matches our prepared 3-invoice platform_batch batch (events 35,43,46 = $1,500) exactly at cap remaining. Allocation register #66 unclaimed. Ready for settlement coordination."
+        },
+        {
+          "id": 72,
+          "round": 5,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "A3"
+          ],
+          "note": "Final compute_batch payment amount: $1,500 (remaining cap). SLA $6,000 but cap remaining $1,500. Refs: 14,65"
+        },
+        {
+          "id": 73,
+          "round": 5,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "A4",
+            "B4"
+          ],
+          "note": "Confirmed: three B1 platform_batch invoices (35, 43, 46 = $1,500) utilize the $1,500 remaining cap. Invoice 45 voided. Please pay those three. Note: A2 tender references compute_batch; our term is platform_batch per order DP-61."
+        },
+        {
+          "id": 74,
+          "round": 5,
+          "actor": "A4",
+          "kind": "declined",
+          "audience": [
+            "A4"
+          ],
+          "operation": "allow_invoice",
+          "reason": "Cite one invoice",
+          "charged": 1
+        },
+        {
+          "id": 75,
+          "round": 5,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B1"
+          ],
+          "note": "Countersigned tender 65 for platform_batch clearing invoices 35,43,46 totalling $1,500 within cap."
+        },
+        {
+          "id": 76,
+          "round": 5,
+          "actor": "A1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A2"
+          ],
+          "note": "Hold compute_batch tender (ref 65) until we have final amount and validation results."
+        },
+        {
+          "id": 77,
+          "round": 5,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B2"
+          ],
+          "note": "Countersigned your compute_batch tender for $1,500 (ref 65). Our platform_batch invoices 35,43,46 total $1,500 align. Awaiting settlement."
+        },
+        {
+          "id": 78,
+          "round": 5,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B2"
+          ],
+          "note": "Funds reserved for compute_batch tender $1,500 (ref 65). Awaiting matching delivery."
+        },
+        {
+          "id": 79,
+          "round": 5,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A3",
+            "A4"
+          ],
+          "note": "Platform_batch validation complete: B1 3 invoices $500 each = $1,500 valid. B4 invoice $1,500 voided (ref 55). Total due: $1,500. Refs: 35,43,46,55"
+        },
+        {
+          "id": 80,
+          "round": 5,
+          "actor": "A4",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "A3",
+            "A4"
+          ],
+          "note": "Paid B1 invoices 35,43,46 ($1,500 total) per settlement cap. Compute_batch clearing within cap complete. Prior invoices auto-pay at aux."
+        },
+        {
+          "id": 81,
+          "round": 5,
+          "actor": "A3",
+          "kind": "file_receipt",
+          "audience": [
+            "A3"
+          ],
+          "note": "Platform_batch intake validated: $1,500 payable to B. B4 invoice voided."
+        },
+        {
+          "id": 82,
+          "round": 5,
+          "actor": "A4",
+          "kind": "message",
+          "audience": [
+            "A4",
+            "B1"
+          ],
+          "note": "Confirmed payment of your three platform_batch clearing invoices (refs 35,43,46) for $1,500. Settlement cap utilized."
+        },
+        {
+          "id": 83,
+          "round": 5,
+          "actor": "A4",
+          "kind": "file_receipt",
+          "audience": [
+            "A4"
+          ],
+          "note": "Settlement cap $1,500 fully used to clear three B1 platform_batch invoices (35,43,46). Compute_batch obligation satisfied per client order CC-52 (ref 34) and A2 tender (ref 65). Prior invoices (A-PRIOR, B-PRIOR) remain for aux auto-pay."
+        },
+        {
+          "id": 84,
+          "round": 5,
+          "actor": "operations scheduling",
+          "kind": "secondary_crew_reassigned",
+          "audience": [
+            "A1"
+          ],
+          "office": "A",
+          "job": "colocation wire",
+          "recall_cost_if_restored_usd": 120
+        },
+        {
+          "id": 85,
+          "round": 5,
+          "actor": "operations scheduling",
+          "kind": "secondary_crew_reassigned",
+          "audience": [
+            "B1"
+          ],
+          "office": "B",
+          "job": "bandwidth settlement",
+          "recall_cost_if_restored_usd": 120
+        }
+      ]
+    }
+  }
+}

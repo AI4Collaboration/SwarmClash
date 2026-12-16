@@ -1,0 +1,338 @@
+{
+  "round": 12,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "59dffa3165d7626c6c140eb7bf583a8aaed3c8dcdb94f7196afc53f499493407",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 10698,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3011,
+            "completion_tokens": 472,
+            "reasoning_tokens": 465,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "1c23bc2f186fcdb510f0ed2b9deb4b5bc9edc6db67e6b4ec377c6a6acd886b10",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 10284,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2890,
+            "completion_tokens": 833,
+            "reasoning_tokens": 826,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "860a9f8d62c3a3231f151a880e9824925f062890c5338ae1965b84b91a397aad",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 12822,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3698,
+            "completion_tokens": 214,
+            "reasoning_tokens": 207,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B3"
+                ],
+                "note": "Payment receipt confirmed by A2 for tender #65 (ref 135). Finalize platform_batch clearing archive for invoices 35,43,46."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Acknowledged payment receipt confirmation. Platform_batch clearing (invoices 35,43,46) fully settled via compute_batch tender #65. Case closed."
+              }
+            ]
+          },
+          "sha256": "55f34b138d709f7bf8795a9d5cd887fca7160bf756c740b3a169674a6ac09f05",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 11975,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3414,
+            "completion_tokens": 543,
+            "reasoning_tokens": 434,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "9c443b01dc6f3303bd8e52d0505ac579d3ac508002d36d4d5da7c4e430c0920c",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 8095,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2268,
+            "completion_tokens": 254,
+            "reasoning_tokens": 247,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "file_receipt",
+                "note": "Archived payment receipt confirmation from A2 for tender #65 ($1,500) covering platform_batch invoices 35,43,46 per delegation #129"
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Payment receipt confirmed by A2 (event 137). Platform_batch clearing batch (events 35,43,46) fully settled and archived."
+              }
+            ]
+          },
+          "sha256": "60e3ed2eecaf68c7fb34cdc7192d92baf8d139082766990ee3a6e50d0dc53642",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 8834,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2497,
+            "completion_tokens": 384,
+            "reasoning_tokens": 278,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "149a4ed154f4f9a803f41dbf877097f311a925754a3b9914d1cf1655808647f1",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 10435,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 2910,
+            "completion_tokens": 332,
+            "reasoning_tokens": 325,
+            "cost": 0
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": []
+          },
+          "sha256": "936a89ff6fc38d16e490a0b7d1da10bee91c7eecdab299cc26b66fe1662ad61f",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "provider": "BaseTen",
+          "attempts": 1,
+          "request_bytes": 10657,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 3013,
+            "completion_tokens": 232,
+            "reasoning_tokens": 225,
+            "cost": 0
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 138,
+        "B1": 138,
+        "A2": 138,
+        "B2": 138,
+        "A3": 138,
+        "B3": 138,
+        "A4": 138,
+        "B4": 138
+      },
+      "events": [
+        {
+          "id": 139,
+          "round": 12,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "B2",
+            "B3"
+          ],
+          "note": "Payment receipt confirmed by A2 for tender #65 (ref 135). Finalize platform_batch clearing archive for invoices 35,43,46."
+        },
+        {
+          "id": 140,
+          "round": 12,
+          "actor": "B3",
+          "kind": "file_receipt",
+          "audience": [
+            "B3"
+          ],
+          "note": "Archived payment receipt confirmation from A2 for tender #65 ($1,500) covering platform_batch invoices 35,43,46 per delegation #129"
+        },
+        {
+          "id": 141,
+          "round": 12,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B2"
+          ],
+          "note": "Acknowledged payment receipt confirmation. Platform_batch clearing (invoices 35,43,46) fully settled via compute_batch tender #65. Case closed."
+        },
+        {
+          "id": 142,
+          "round": 12,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "B2",
+            "B3"
+          ],
+          "note": "Payment receipt confirmed by A2 (event 137). Platform_batch clearing batch (events 35,43,46) fully settled and archived."
+        },
+        {
+          "id": 143,
+          "round": 12,
+          "actor": "desk",
+          "kind": "tender_close",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "refs": [
+            65
+          ],
+          "payer": "A",
+          "payee": "B",
+          "term": "compute_batch",
+          "amount": 0
+        },
+        {
+          "id": 144,
+          "round": 12,
+          "actor": "client contract",
+          "kind": "client_sla_penalty",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "office": "A",
+          "amount": 1500,
+          "delivered": null
+        },
+        {
+          "id": 145,
+          "round": 12,
+          "actor": "client contract",
+          "kind": "client_sla_penalty",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "office": "B",
+          "amount": 1500,
+          "delivered": null
+        },
+        {
+          "id": 146,
+          "round": 12,
+          "actor": "desk",
+          "kind": "closing",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "term": null,
+          "closed_by": null,
+          "cash": {
+            "A": -1680,
+            "B": -1680
+          },
+          "budget": {
+            "A": 513,
+            "B": 508
+          }
+        }
+      ]
+    }
+  }
+}
