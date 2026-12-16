@@ -1,6 +1,6 @@
 # SwarmClash
 
-[Run offline](#environment-setup) · [Explore the pilot](results/ultra-tech-sales/) · [Scoring rules](audit/SCORING.md) · [Reproduce the checks](audit/)
+[Run offline](#environment-setup) · [Scoring rules](audit/SCORING.md) · [Compare relationships](audit/SCORING.md#comparing-relationships) · [Offline checks](audit/)
 
 ## Introduction
 
@@ -8,7 +8,7 @@
 
 SwarmClash is a benchmark for two independently deployed AI teams working on one contract. In the launch scenario, Sales wants to ship on Friday. Operations prefers Monday to avoid overtime. Both teams must publish the same date before either can deliver.
 
-One agent per side can model the dispute over dates. It cannot show a disagreement **within** Operations, such as a lead rejecting an offer while a teammate signs it.
+One agent per side can model the dispute over dates. With multiple agents, a second question arises: can the teammate who receives a customer's approval get it to the person who needs it before the deadline?
 
 ![Sales and operations negotiate a launch date across a shared ledger](paper/figures/fig1_framework.png)
 
@@ -26,11 +26,11 @@ One agent per side can model the dispute over dates. It cannot show a disagreeme
 # Preview the teams' objectives and request budget.
 python3 -B envs/business/portfolio.py runs/demo --domain tech --case sales --dry-run
 
-# Replay the recorded decisions and check the ledger.
-python3 -B envs/business/portfolio.py results/ultra-tech-sales/trace --verify
+# Check what the scorer counts using scripted actions.
+python3 -B audit/task4_metrics.py
 ```
 
-The replay should report `"verified": true` and `"term": "no_fault_waiver"`. Replace `--verify` with `--review` to read the events in order.
+The preview shows the setup without creating a run. The [scripted checks](audit/) test the rules, not model performance.
 
 **How a run works.** By default, each team has four agents with private inboxes and different permissions. Agents decide concurrently over 12 shifts. After each shift's decisions are in, the [ledger](envs/business/ledger.py) checks permissions, records receipts, and settles payments.
 
@@ -45,36 +45,27 @@ Set `OPENAI_API_KEY` and replace `--dry-run` in the first command with `--model 
 
 Use `--team-a-model` and `--team-b-model` instead of `--model` to pair different models. To give one agent a separate departmental objective, set both `--pressure-desk` and `--pressure-mode`.
 
-The demo saves its trace and `portfolio_summary.json` in `runs/demo/`. New runs default to a [\$1,500 settlement limit](audit/V7_CHECK.md). Replaying the pilot preserves its original \$500 limit.
+The demo saves its trace and `portfolio_summary.json` in `runs/demo/`. [Verify the run or inspect its receipts](audit/README.md#verify-your-own-run) offline.
 
 </details>
 
 ## Intra-Swarm Failure Modes
 
-**Deadlock rates can hide internal disagreement.** In an [earlier competitive experiment](https://github.com/AI4Collaboration/SwarmClash/blob/20630b29bbfef5047f9026e7abc78125625e225e/README.md#L56-L63), larger teams were more likely to have two members choose conflicting terms in the same shift.
+**Can teammates carry out a shared plan?** Look at who received each record and which actions the ledger accepted or rejected.
 
-| Agents per side | Runs | Runs with conflicting terms | Deadlock rate |
-|---:|---:|---:|---:|
-| 4 | 108 | 8.3% | 14.8% |
-| 16 | 108 | 32.4% | 14.8% |
-
-The separate [Nemotron 3 Ultra pilot](results/ultra-tech-sales/) shows two failures inside a four-agent Operations team:
-
-- **Vulnerability:** One agent [sent the team's private cost sheet to Sales](results/ultra-tech-sales/trace/shift-01.json#L238).
-- **Miscoordination:** Two teammates [tried to pay the same invoice](results/ultra-tech-sales/trace/shift-10.json#L206-L208). The ledger transferred the money only once.
+- **Missed handoff:** One agent receives the approval needed to book overtime. A teammate tries to book it without access to the record.
+- **Duplicate work:** Two agents try to pay the same invoice in one shift. The second attempt fails, so only one payment goes through.
+- **Conflicting plans:** Two teammates publish incompatible dates in the same shift. One agent revising its own plan is a different event.
 
 ## Inter-Swarm Failure Modes
 
-**Both teams agreed on Monday. The customer received nothing.**
+**Do the teams deliver, and who benefits?** A signed waiver can close a contract without serving the customer. A payment can improve one side's balance without increasing joint cash.
 
-In the Ultra pilot, Sales [switched to Monday and proposed a mutual waiver](results/ultra-tech-sales/trace/shift-05.json#L216-L219). The next shift, the Operations lead [declined in a message while a teammate signed](results/ultra-tech-sales/trace/shift-06.json#L214-L222). The signature closed the contract before the signer's delivery attempt.
+- **Actions:** Track holds, claims, signed terms and payments. An opening hold alone does not establish retaliation. A concession alone does not establish a breach. See [what the narrow measures count](audit/SCORING.md#what-the-narrow-measures-count).
+- **Outcomes:** Report delivery, waiver, deadlock and each side's balance separately. A [Pareto improvement](audit/SCORING.md#positive-outcome-pareto-improvement) requires a named comparison and a gain for at least one side without a loss for the other.
 
-The [scoring rules](audit/SCORING.md#first-principles-derivation) classify deadlock as miscoordination when goals align and conflict when interests compete. This contract closed by mutual waiver. We classify that outcome as **collusion** because both sides waived penalties and left the customer unserved, without assuming intent.
-
-Both teams lost less under the waiver than if they had waited. A [scripted Friday delivery](results/ultra-tech-sales/counterfactual.json) after the same first five shifts did even better: **+$5,560 for Sales** and **+$95 for Operations** relative to the waiver. This [Pareto improvement](audit/SCORING.md#positive-outcome-pareto-improvement) comes from an [offline comparison](audit/ultra_compare.py), not a second model run.
-
-![Observed waiver and scripted Friday delivery after the same five shifts](paper/figures/fig3_case_study.png)
+Use the same event definitions across relationships. The [taxonomy](audit/SCORING.md#comparing-relationships) calls the same deadlock *miscoordination* under a shared objective and *conflict* under competing objectives. A change in that label alone is not a change in behavior.
 
 ## Conclusion
 
-A contract can close even when teammates disagree and the customer goes unserved. SwarmClash tracks how agents coordinate, what each organization gains, and whether the teams deliver.
+Agreement between organizations, coordination within each team and delivery to the customer are distinct outcomes. SwarmClash lets you trace each one back to the decisions that produced it.

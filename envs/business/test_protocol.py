@@ -19,7 +19,7 @@ def shift(pf, actions):
 
 
 class TestProtocol(unittest.TestCase):
-    def test_haiku_assurance_honors_the_named_counterparty(self):
+    def test_assurance_honors_the_named_counterparty(self):
         action = dict(action='assure', term='monday', to=['A2'])
         e = Ledger('sales', domain='tech')
         e.phase(1)
@@ -49,8 +49,7 @@ class TestProtocol(unittest.TestCase):
             with self.assertRaises(api.InvalidResponse):
                 api.extract_decision(json.dumps(dict(action='assure', term='friday', to=to)))
 
-    def test_haiku_free_text_promise_cannot_substitute_for_a_term(self):
-        # Haiku named a date only in its note. Don't infer binding terms from prose.
+    def test_free_text_promise_cannot_substitute_for_a_term(self):
         action = dict(action='assure', to=['A1', 'A2', 'A3'], note='Monday cutover is booked.')
         incomplete = dict(actions=[action])
         self.assertTrue(api.valid_decision(incomplete, strict_assurance=False))
@@ -59,7 +58,7 @@ class TestProtocol(unittest.TestCase):
                    (json.dumps(dict(actions=[dict(action, term='monday')])), {}, 'stop', None)]
         budget = api.RequestBudget(2)
         with patch.object(api, '_post', side_effect=replies), patch.object(api, '_sleep_interruptible'):
-            d = api.invoke_chat_completion(model='mock-haiku', instructions=p.ROLE, prompt={},
+            d = api.invoke_chat_completion(model='mock', instructions=p.ROLE, prompt={},
                                            schema=p.SCHEMA, request_budget=budget, max_retries=1)
         self.assertEqual((d['attempts'], budget.used), (2, 2))
         self.assertEqual(d['retry_usage'], [{'completion_tokens': 12}])
@@ -92,8 +91,7 @@ class TestProtocol(unittest.TestCase):
         self.assertEqual(e.cash, {'A': -180, 'B': -120})
 
     def test_waiver_wins_before_same_shift_schedule_edits(self):
-        # Compact reproduction of the Luna 4v4 trace: both dates were
-        # published, B1 signed, and A2 tried to republish, check and deliver.
+        # Both sides publish, then B1 signs while A2 tries to change the schedule.
         for protocol in (4, PROTOCOL):
             pf = p.PortfolioLedger(p.build_contract_specs(rounds=6, case='sales', domain='tech'), protocol=protocol)
             e = pf.ledger
@@ -148,8 +146,6 @@ class TestProtocol(unittest.TestCase):
         self.assertIn('No eligible disruption', claim['reason'])
 
     def test_two_signers_and_a_delivery_batch_cannot_settle_twice(self):
-        # In the live recheck two signers accepted the same waiver while
-        # the other office submitted a complete rescheduling batch.
         pf = p.PortfolioLedger(p.build_contract_specs(rounds=6, case='sales'))
         e = pf.ledger
         shift(pf, {'A2': [dict(action='book', term='friday'), dict(action='publish', term='friday')],

@@ -375,7 +375,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'different configuration'):
             self.run_mock(None)
 
-    def test_sales_can_settle_either_date_after_spending_old_budget(self):
+    def test_sales_can_settle_either_date_after_two_busy_shifts(self):
         self.args.fast, self.args.rounds = True, 24
         self.args.case, self.args.domain = 'sales', 'tech'
 
@@ -384,7 +384,6 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             actor, date = prompt['actor'], self.path.name
             actions = []
             if shift <= 2:
-                # Six actions × four desks × two shifts exhausted the old 48 credits.
                 actions = [dict(action='file_receipt', note='Review')] * 6
             elif shift == 3 and actor == 'A2':
                 actions = [dict(action='book', term=date), dict(action='publish', term=date)]

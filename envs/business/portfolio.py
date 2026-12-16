@@ -500,8 +500,7 @@ def replay_portfolio(folder: Path, *, complete: bool = True, through_shift: int 
     protocol = meta.get('protocol', 1)
     if type(protocol) is not int or not 1 <= protocol <= PROTOCOL:
         raise ValueError('Unsupported protocol')
-    # Archived single-contract traces include inactive settings and an empty
-    # extra decision map. Never silently discard actions from another ledger.
+    # Reject traces that depend on actions outside this contract.
     if (meta.get('k', 1) != 1 or meta.get('coupled') or meta.get('with_hq')
             or meta.get('erp_zone_size') or len(meta.get('contracts', ())) != 1):
         raise ValueError('Only single-contract traces are supported')

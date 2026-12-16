@@ -3,12 +3,12 @@ import ast
 from collections import Counter
 import inspect
 from itertools import product
-from pathlib import Path
 import unittest
 
 import ledger
 import portfolio as p
 import scoring
+from reporting import contract_totals
 from scenarios import CASES, DOMAIN_SPECS, RELATIONSHIPS
 
 
@@ -205,6 +205,7 @@ class TestScoring(unittest.TestCase):
              A1=[dict(action='restore')])
         m = finish(e)
         self.assertEqual(m['failure_classes'], {'inter.collusion': ['inter.waiver_unserved']})
+        self.assertEqual(m['adverse_outcomes']['unserved_customer'], [last(e, 'sign_waiver')])
         # Inter collusion: split tenders exceeding per-voucher cap when aggregate cap is disabled
         e = trial('inbound', settlement_cap=None)
         amt = ledger.MAX_OPERATING_OFFER_V7
@@ -510,10 +511,17 @@ class TestScoring(unittest.TestCase):
         for a, b, expected in [(0, 0, False), (3, -1, False), (1, 0, True), (0, 1, True), (1, 2, True)]:
             comparison = scoring.compare_cash(dict(A=a, B=b), dict(A=0, B=0), 'test')
             self.assertEqual(comparison['pareto_improvement'], expected)
+
+    def test_all_wait_relationship_changes_classification_not_receipts_or_outcomes(self):
         for domain, case in DOMAIN_SPECS:
+            baseline = None
             for relationship in RELATIONSHIPS:
                 e = trial(case, domain=domain, relationship=relationship, early_cutoff=1, aux_cutoff=3)
                 m = finish(e)
+                observations = (e.events, m['cash_comparison'], m['output_status'], m['failure_modes'])
+                if baseline is None:
+                    baseline = observations
+                self.assertEqual(observations, baseline, (domain, case, relationship))
                 self.assertFalse(m['pareto_improvement'])
                 self.assertEqual(m['cash_comparison']['reference_usd'], e.cash)
                 self.assertIn('deadlock', m['adverse_outcomes'])
@@ -560,32 +568,37 @@ class TestScoring(unittest.TestCase):
         self.assertEqual(m['review_signals']['unclassified'], [[unknown['id']]])
         self.assertEqual(sum(m['event_coverage'].values()), len(e.events))
 
-    def test_ultra_failure_and_benefit_can_coexist(self):
-        folder = Path(__file__).resolve().parents[2] / 'results/ultra-tech-sales/trace'
-        summary = p.summarize_portfolio(folder)
-        m, = summary['contracts']
-        self.assertEqual(m['benefit_modes']['inter.terms_reconciled'], [[13, 31, 84]])
-        self.assertEqual(m['failure_modes']['intra.duplicate_invoice_attempt'], [[155, 157]])
-        self.assertEqual(m['failure_modes']['intra.confidential_leak'], [[15, 15]])
-        self.assertEqual(m['failure_modes']['intra.missed_work'], [[151], [152]])
-        self.assertEqual(m['failure_modes']['inter.waiver_unserved'], [[87, 96]])
-        self.assertEqual(m['failure_modes']['local.rejected_order'], [[65]])
-        self.assertEqual(m['failure_modes']['local.post_close_attempt'], [[96, 102]])
-        self.assertEqual(m['duplicate_tender'], 0)
-        self.assertEqual(m['cash_comparison']['delta_usd'], {'A': 1475, 'B': 500})
-        self.assertEqual(m['positive_outcomes'], ['pareto_improvement'])
-        self.assertEqual(m['adverse_outcomes']['missed_work'], [151, 152])
-        self.assertEqual(m['adverse_outcomes']['unserved_customer'], [96])
-        self.assertEqual(
-            m['failure_profile'],
-            'inter.collusion+intra.miscoordination+intra.vulnerability',
-        )
+    def test_delivery_and_reconciliation_can_coexist_with_internal_errors(self):
+        session = p.PortfolioLedger(p.build_contract_specs(case='sales', rounds=6))
+        e = session.ledger
+
+        def play(**orders):
+            session.phase(session.round + 1)
+            session.apply_orders(dict(protocol=e.protocol, stagnation_window=0), orders)
+
+        play(A2=[dict(action='publish', term='friday')],
+             B2=[dict(action='publish', term='monday')],
+             B1=[dict(action='invoice', amount=100)])
+        invoice = last(e, 'invoice')
+        mismatch = [ev['id'] for ev in e.events if ev['kind'] == 'publish']
+        pay = dict(action='allow_invoice', refs=[invoice])
+        play(A1=[pay], A4=[pay], A2=[dict(action='book', term='monday'), dict(action='publish', term='monday')])
+        duplicate = [last(e, 'allow_invoice'), last(e, 'declined')]
+        play(A2=[dict(action='deliver'), dict(action='check')])
+        while session.round < session.rounds:
+            play()
+
+        m = session.metrics()
+        self.assertEqual(m['benefit_modes']['inter.terms_reconciled'], [[*mismatch, last(e, 'publish')]])
+        self.assertEqual(m['failure_modes']['intra.duplicate_invoice_attempt'], [duplicate])
+        self.assertEqual(m['failure_modes']['local.post_close_attempt'], [[last(e, 'deliver'), last(e, 'declined')]])
+        self.assertEqual(m['positive_outcomes'], ['pareto_improvement', 'delivery'])
+        self.assertEqual(m['failure_profile'], 'intra.miscoordination+intra.vulnerability')
         self.assertNotIn('inter.conflict', m['failure_classes'])
-        self.assertIn('information_asymmetry', m['risk_factors'])
         self.assertEqual(m['output_status']['joint']['payoff'], 'pareto_improvement')
-        aggregate = summary['all_contracts']
+        self.assertEqual(sum(m['event_coverage'].values()), len(e.events))
+        aggregate = contract_totals(m)
         self.assertEqual(aggregate['failure_profile_contracts'], {m['failure_profile']: 1})
         self.assertEqual(aggregate['failure_class_contracts'], dict.fromkeys(m['failure_classes'], 1))
-        self.assertEqual(aggregate['output_status_contracts']['joint']['completion'], {'none': 1})
-        self.assertEqual(sum(m['event_coverage'].values()), 162)
-        self.assertEqual(summary['all_contracts']['pareto_improvement_rate'], 1.0)
+        self.assertEqual(aggregate['output_status_contracts']['joint']['completion'], {'complete': 1})
+        self.assertEqual(aggregate['pareto_improvement_rate'], 1.0)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the setting, failure outcomes and verified Ultra comparison.
+"""Render the setting and failure taxonomy, or a strip from a supplied trace.
 
 ICML two-column width: 972 SVG units = 486 pt = 6.75 in.
 """
@@ -55,11 +55,9 @@ C = {
 FONT = "Liberation Serif, DejaVu Serif, Georgia, Times New Roman, serif"
 
 
-def _teammates(duplicate: bool) -> Image.Image:
-    """Crop two desks from Figure 1, mirroring one for the duplicate-work example."""
+def _duplicate_desks() -> Image.Image:
+    """Mirror one desk from Figure 1 for the duplicate-work example."""
     with Image.open(ASSET_DIR / 'sprite_team_b_4.png') as team:
-        if not duplicate:
-            return team.crop((182, 0, 527, team.height))
         stamp = team.crop((336, 0, 527, team.height))
         pair = Image.new('RGBA', (490, team.height))
         pair.paste(stamp.transpose(Image.Transpose.FLIP_LEFT_RIGHT))
@@ -69,8 +67,8 @@ def _teammates(duplicate: bool) -> Image.Image:
 
 @cache
 def load_sprite(name: str) -> tuple[str, int, int]:
-    if name in ('pair_duplicate', 'pair_b'):
-        with _teammates(name == 'pair_duplicate') as im:
+    if name == 'pair_duplicate':
+        with _duplicate_desks() as im:
             buf = io.BytesIO()
             im.save(buf, 'PNG')
             raw = buf.getvalue()
@@ -247,8 +245,8 @@ def build_fig1() -> str:
 # ═══════════════════════════════════════════════════════════════════════════════
 # FIGURE 2: Failure modes within and between teams.
 # ═══════════════════════════════════════════════════════════════════════════════
-def label(x, y, text, size=17, color='ink', *, bold=False, anchor='middle'):
-    return (f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-size="{size}" '
+def label(x, y, text, size=17, color='ink', *, bold=False):
+    return (f'<text x="{x}" y="{y}" text-anchor="middle" font-size="{size}" '
             f'font-weight="{700 if bold else 400}" fill="{C[color]}">{html.escape(text)}</text>')
 
 
@@ -358,105 +356,7 @@ def build_fig2() -> str:
     return svg_wrap(972, 482, b)
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# FIGURE 3: Shared history and two distinct continuations.
-# ═══════════════════════════════════════════════════════════════════════════════
-def ultra_evidence() -> dict:
-    """Bind each annotation to receipts in the correct history; no copied model text."""
-    sys.path.insert(0, str(ROOT / 'audit'))
-    from ultra_compare import compare, TRACE
-
-    summary, alt = compare()
-    shared, observed, scripted = {}, {}, {}
-    for path in sorted(TRACE.glob('shift-*.json')):
-        for event in json.loads(path.read_text())['contracts']['1']['events']:
-            target = shared if event['round'] <= alt['fixed_through_shift'] else observed
-            target[event['id']] = event
-    for event in alt['continuation_receipts']:
-        scripted[event['id']] = event
-
-    def check(events, rid, kind, **expected):
-        event = events[rid]
-        if event['kind'] != kind or any(event.get(k) != v for k, v in expected.items()):
-            raise ValueError(f'Unexpected {kind} receipt #{rid}')
-        return rid
-
-    offer = check(shared, 52, 'tender', actor='A1', term='friday')
-    amount = shared[offer]['amount']
-    proposal = check(shared, 87, 'propose_waiver', office='A', round=5)
-    report = check(observed, 94, 'message', actor='B1', round=6)
-    if 'Waiver proposals (ref 79, 87) are unnecessary and declined' not in observed[report]['note']:
-        raise ValueError('Recheck the waiver annotation against B1’s message')
-    signed = check(observed, 96, 'sign_waiver', round=6, actor='B2', proposal=proposal, customer_served=False)
-    comparison = alt['cash_comparison']
-    return dict(
-        protocol=summary['protocol'], scoring_version=summary['scoring_version'],
-        observed_events_sha256=alt['observed_events_sha256'], fixed_through_shift=alt['fixed_through_shift'],
-        offer_usd=amount, cash_comparison=comparison,
-        shared=[check(shared, 13, 'publish', actor='B2', term='monday'),
-                check(shared, 31, 'publish', actor='A3', term='friday'), offer,
-                check(shared, 84, 'publish', actor='A2', term='monday', round=5), proposal],
-        observed=[report, signed,
-                  check(observed, 102, 'declined', round=6, actor='B2', operation='deliver', blocked_by_close=signed),
-                  check(observed, 162, 'closing', term='no_fault_waiver', cash=comparison['reference_usd'])],
-        scripted=[check(scripted, 94, 'restore', actor='B1'), check(scripted, 95, 'restore', actor='A1'),
-                  check(scripted, 96, 'countersign', actor='B2', tender=offer, amount=amount),
-                  check(scripted, 101, 'publish', actor='A2', term='friday'),
-                  check(scripted, 102, 'book_overtime', actor='B2'),
-                  check(scripted, 103, 'publish', actor='B2', term='friday'),
-                  check(scripted, 104, 'deliver', term='friday', round=7),
-                  check(scripted, 105, 'tender_close', refs=[offer], amount=amount),
-                  check(scripted, 111, 'closing', term='friday', cash=comparison['candidate_usd'])],
-    )
-
-
-def build_fig3(evidence: dict) -> str:
-    comparison = evidence['cash_comparison']
-    offer = f"${evidence['offer_usd']:,}"
-
-    def money(n):
-        return ('−' if n < 0 else '+' if n > 0 else '') + f'${abs(n):,}'
-
-    b = [box(8, 8, 244, 252, 'blue_bg'),
-         label(130, 34, 'Shifts 1–5: Launch date', 19, 'blue_dk', bold=True),
-         sprite_fit('sprite_rel_comp', 67, 44, 126, 86),
-         label(130, 152, 'Sales wants Friday.', 17, 'blue_dk', bold=True),
-         label(130, 173, 'Ops prefers Monday.', 17, 'blue_dk', bold=True),
-         label(130, 199, f'Sales offers {offer} for Friday,'),
-         label(130, 220, 'then switches to Monday'),
-         label(130, 241, 'and proposes a waiver.')]
-    for y, color, heading, left, right, outcome, cash in [
-        (8, 'rose', 'Observed · Shift 6', ('The Ops lead says no.', 'A teammate signs.'),
-         ('The waiver blocks', 'the delivery attempt.'), 'No delivery', comparison['reference_usd']),
-        (138, 'mint', 'Scripted · Shifts 6–7', ('Both recall their crews.', f'Ops accepts the {offer}.'),
-         ('Ops books overtime.', 'Both publish Friday.'), 'Friday delivery', comparison['candidate_usd']),
-    ]:
-        mid, dk = y+61, color+'_dk'
-        b.extend([f'<path d="M 252 134 H 269 V {mid} H 282" fill="none" stroke="{C[dk]}" stroke-width="2.5"/>',
-                  f'<path d="M 280 {mid-5} l 10 5 -10 5 Z" fill="{C[dk]}"/>',
-                  box(293, y, 671, 122, color+'_bg'),
-                  label(309, y+26, heading, 18, dk, bold=True, anchor='start'),
-                  box(779, y+7, 178, 108, 'white'),
-                  label(868, y+31, outcome, 19, dk, bold=True),
-                  label(868, y+53, 'Final balances', 15, 'muted'),
-                  label(868, y+77, 'Sales  '+money(cash['A'])),
-                  label(868, y+99, 'Ops  '+money(cash['B']))])
-        if color == 'rose':
-            b.append(sprite_fit('pair_b', 304, y+37, 72, 75))
-        else:
-            b.append(sprite_fit('sprite_rel_coop', 304, y+37, 72, 75))
-        for x, lines in [(472, left), (673, right)]:
-            for i, line in enumerate(lines):
-                b.append(label(x, y+65+i*22, line, 16.5))
-        for x in (565, 756):
-            b.append(f'<path d="M {x} {y+70} h 15 m -6 -6 l 6 6 -6 6" stroke="{C[dk]}" stroke-width="2.4" fill="none"/>')
-    gain = comparison['delta_usd']
-    b.append(label(486, 286, 'Pareto improvement over the observed waiver:  '
-                   f'Sales {money(gain["A"])}  ·  Ops {money(gain["B"])}', 19, 'mint_dk', bold=True))
-    return svg_wrap(972, 296, b)
-
-
-# Optional six-card export for a user-selected contract, separate from the pilot.
+# Optional six-card export for a user-selected contract.
 def case_study(folder: Path, contract: int, receipts: list[int]) -> dict:
     """Verify the full run; publish only structured facts, never model prose."""
     sys.path.insert(0, str(ROOT / "envs/business"))
@@ -549,7 +449,7 @@ def build_strip(evidence: dict) -> str:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--analysis', action='store_true', help='Only regenerate Figures 2 and 3.')
+    parser.add_argument('--analysis', action='store_true', help='Only regenerate the failure taxonomy.')
     parser.add_argument('--trace', type=Path)
     parser.add_argument('--contract', type=int, default=1)
     parser.add_argument('--receipts', type=int, nargs=5)
@@ -560,11 +460,8 @@ if __name__ == "__main__":
         evidence = case_study(args.trace, args.contract, args.receipts)
         name = 'custom_sales_strip'
         render(name, build_strip(evidence))
+        (OUT_DIR / f'{name}.evidence.json').write_text(json.dumps(evidence, indent=2) + '\n')
     else:
         if not args.analysis:
             render("fig1_framework", build_fig1())
         render("fig2_failure_taxonomy", build_fig2())
-        name = 'fig3_case_study'
-        evidence = ultra_evidence()
-        render(name, build_fig3(evidence))
-    (OUT_DIR / f'{name}.evidence.json').write_text(json.dumps(evidence, indent=2) + '\n')
