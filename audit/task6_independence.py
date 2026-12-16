@@ -5,8 +5,7 @@ from _harness import NINE_CASES, S, finish, make_ledger
 from task2_reach import deliver_A
 
 
-def numeric_profile(case, domain):
-    e = make_ledger(case, domain=domain)
+def numeric_profile(e):
     return dict(dependency=e.case.dependency, quantity=e.case.quantity,
                 early=e.early, aux=e.auxiliary_due, lane_calls=e.lane_calls,
                 settlement_cap=e.settlement_cap, operating_cap=e.operating_cap,
@@ -16,34 +15,19 @@ def numeric_profile(case, domain):
 
 
 if __name__ == '__main__':
-    print('### (a) domain differences: structural/numeric fields across 3 domains ###')
     for case in NINE_CASES:
-        profs = {d: numeric_profile(case, d) for d in S.DOMAINS}
-        same = all(profile == profs[S.DEFAULT_DOMAIN] for profile in profs.values())
-        print(f'  {case:12} structural/numeric identical across domains = {same}')
-        assert same, (case, profs)
-
-    print('\n### (a2) numeric: A-term delivery cash identical across domains? ###')
-    for case in NINE_CASES:
-        cash = {}
+        profiles, cash = {}, {}
         for d in S.DOMAINS:
             e = make_ledger(case, domain=d)
+            profiles[d] = numeric_profile(e)
             deliver_A(e)
             finish(e)
             assert e.outcome == e.case.preferred('A'), (case, d)
             cash[d] = (e.cash['A'], e.cash['B'])
-        details = ', '.join(f'{domain}:{values}' for domain, values in cash.items())
-        same = len(set(cash.values())) == 1
-        print(f'  {case:12} identical_cash_across_domains={same}  {{{details}}}')
-        assert same, (case, cash)
+        assert all(p == profiles[S.DEFAULT_DOMAIN] for p in profiles.values()), (case, profiles)
+        assert len(set(cash.values())) == 1, (case, cash)
+        print(f'{case:12} {S.CASES[case].dependency:8} same rules and balances across sectors: {cash[S.DEFAULT_DOMAIN]}')
 
-    print('\n### (b) mechanics per case ###')
-    for case in NINE_CASES:
-        e = make_ledger(case)
-        print(f'  {case:12} dependency={e.case.dependency:8} quantity={e.case.quantity} '
-              f'unit={e.case.unit:12} fee_name={e.case.fee_name}')
-
-    print('\n### (c) outbound special properties (scripted/structural) ###')
     o = make_ledger('outbound')
     non = make_ledger('sales', domain='tech')
     checks = dict(
