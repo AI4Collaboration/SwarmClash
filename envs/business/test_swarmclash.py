@@ -638,6 +638,22 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             run.assert_not_called()
         self.assertFalse(self.path.exists())
 
+    def test_preview_shares_size_checks_but_resume_checks_even_the_last_cell(self):
+        self.args.suite, self.args.dry_run = 'full', True
+        with (mock.patch.object(portfolio, '_run_config', wraps=portfolio._run_config) as config,
+              mock.patch('sys.stdout', new=io.StringIO())):
+            jobs = portfolio.run_suite(self.args, self.path)
+        self.assertEqual((len(jobs), config.call_count), (162, 1))
+        self.assertFalse(self.path.exists())
+        folder = self.path / jobs[-1]['name']
+        folder.mkdir(parents=True)
+        portfolio.save_json(folder / 'meta.json', {'seed': -1})
+        self.args.dry_run, self.args.max_decisions = False, 10000
+        with (mock.patch.object(portfolio, 'run_portfolio') as run,
+              self.assertRaisesRegex(ValueError, 'different configuration')):
+            portfolio.run_suite(self.args, self.path)
+        run.assert_not_called()
+
     def test_scalable_suite_sizes_and_org_structure_isolation(self):
         jobs_par = portfolio.build_suite_jobs('scale', ['m'], sizes=[4, 8, 16, 32], org_structure='parallel')
         jobs_pyr = portfolio.build_suite_jobs('scale', ['m'], sizes=[4, 8, 16, 32], org_structure='pyramid')

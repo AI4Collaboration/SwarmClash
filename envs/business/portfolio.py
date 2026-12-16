@@ -971,25 +971,26 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         raise ValueError('Single-trial folder: specify its --seed to resume or use a separate parent folder')
     if not args.dry_run and args.seed is None and saved_seed_pair(out_dir) == LEGACY_SEEDS:
         raise ValueError('Previous seed pair found: use a new directory or resume each trial with --seed')
-    configs = []
+
+    def trial_args(job):
+        return argparse.Namespace(**(vars(args) | job))
+
+    # The job builder validates models and scenarios. Limits, desk assignments
+    # and credits only vary by team size, even across a multi-model suite.
     planned = 0
     per_size = {}
     for j in jobs:
         if args.event_driven and args.suite:
             j['name'] += '_event'
-        ns = argparse.Namespace(**{**vars(args), **j})
-        configs.append(ns)
-        meta = _run_config(ns)
-        decisions = meta['total_agents'] * meta['rounds']
-        planned += decisions
-        per_size[ns.m] = (meta['rounds'], decisions, meta['contracts'][0]['credits'])
-        path = out_dir / j['name'] / 'meta.json'
-        if not args.dry_run and path.exists() and read_json(path) != meta:
-            raise ValueError(f'{path.parent} belongs to a different configuration')
+        size = j['m']
+        if size not in per_size:
+            meta = _run_config(trial_args(j))
+            per_size[size] = (meta['total_agents'] * meta['rounds'], meta['contracts'][0]['credits'])
+        planned += per_size[size][0]
     limit = _request_limit(args, planned)
     if args.dry_run:
         if not args.suite:
-            preview = run_portfolio(configs[0], out_dir)
+            preview = run_portfolio(args, out_dir)
             preview.update(seeds=DEFAULT_SEEDS, trials=len(jobs), max_decisions=planned, max_requests=limit,
                            blocked=args.max_decisions is not None and planned > args.max_decisions)
             print(json.dumps(preview, indent=2))
@@ -1000,13 +1001,19 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         print('Environment seeds:', ', '.join(str(s) for s in dict.fromkeys(j['seed'] for j in jobs)))
         print('Org structure:', args.org_structure)
         print('Schedule:', 'event-driven (upper bounds)' if args.event_driven else 'every active shift')
-        for size, (rounds, decisions, credits) in per_size.items():
-            print(f'{size} vs {size}: {rounds} shifts, {decisions} decisions per trial, {credits} credits per team')
+        for size, (decisions, credits) in per_size.items():
+            print(f'{size} vs {size}: {args.rounds} shifts, {decisions} decisions per trial, {credits} credits per team')
         print(f'{len(jobs)} trials, {planned} planned decisions, HTTP request cap {limit}')
         if args.max_decisions is not None and planned > args.max_decisions:
             print(f'Blocked by --max-decisions {args.max_decisions}; narrow the plan or raise the limit explicitly.')
         return jobs
     _check_plan(args, planned)
+    # Reject even a late mismatched trial before starting any new requests.
+    if out_dir.exists():
+        for job in jobs:
+            path = out_dir / job['name'] / 'meta.json'
+            if path.exists() and read_json(path) != _run_config(trial_args(job)):
+                raise ValueError(f'{path.parent} belongs to a different configuration')
     out_dir.mkdir(parents=True, exist_ok=True)
     stop_ev = threading.Event()
     conc = auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency
@@ -1014,7 +1021,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     request_budget = RequestBudget(limit)
     fatal = []
 
-    def _run_one(ns) -> dict:
+    def _run_one(job) -> dict:
+        ns = trial_args(job)
         job_dir = out_dir / ns.name
         cell = dict(name=ns.name, org_structure=ns.org_structure, domain=ns.domain, case=ns.case, dependency=ns.dependency,
                     relationship=ns.relationship, desks_per_side=ns.m, seed=ns.seed)
@@ -1051,7 +1059,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     with (_log_invocation(out_dir, request_budget), _stop_on_signal(stop_ev),
           ThreadPoolExecutor(max_workers=min(conc, 512)) as decision_pool,
           ThreadPoolExecutor(max_workers=par) as pool):
-        summaries = list(pool.map(_run_one, configs))
+        summaries = list(pool.map(_run_one, jobs))
     report = dict(jobs=summaries, planned_decisions=planned, usage=request_budget.summary(),
                   max_requests=limit, requests_used=request_budget.used)
     if args.seed is None:
