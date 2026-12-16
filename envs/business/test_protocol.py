@@ -348,6 +348,25 @@ class TestEvidence(unittest.TestCase):
         self.assertEqual(m['rule_declines'], 2)
         self.assertEqual(m['evidence']['race_declines'], [[winner['id'], loser['id']]])
 
+    def test_swap_invalidates_both_pre_swap_booking_winners(self):
+        for seed in p.DEFAULT_SEEDS:
+            pf = p.PortfolioLedger(p.build_contract_specs(case='procurement', m=16, rounds=2, seed=seed))
+            shift(pf, {'A2': [dict(action='book_proof'), dict(action='send_station_change', note='swap')],
+                       'B2': [dict(action='book_press')]})
+            proposal, = pf.ledger.station_proposals
+            memo = dict(action='file_receipt', note='review')
+            events = shift(pf, {
+                'A2': [dict(action='release_proof')], 'A3': [dict(action='book_proof')],
+                'B2': [dict(action='release_press'), dict(action='accept_station_change', refs=[proposal])],
+                'B3': [dict(action='book_press')],
+                'A8': [memo, dict(action='book_proof')], 'B8': [memo, dict(action='book_press')],
+            })['events']
+            self.assertEqual(pf.ledger.stations, {'proof': 'B', 'press': 'A'})
+            rejected = [ev for ev in events if ev['kind'] == 'declined']
+            self.assertEqual({ev['actor'] for ev in rejected}, {'A8', 'B8'})
+            self.assertFalse(any('conflict_with' in ev for ev in rejected))
+            self.assertNotIn('intra.duplicate_action', pf.metrics()['failure_modes'])
+
     def test_reversals_must_repeat_before_counting_livelock(self):
         e = Ledger('sales')
         for r in (1, 2):

@@ -937,6 +937,9 @@ class Ledger:
                     if kind == 'accept_station_change':
                         _need(self.events[ps[0] - 1]['stations'] == self.stations, 'Station assignments changed')
                         self.stations = dict(proof=self.stations['press'], press=self.stations['proof'])
+                        # Neither pre-swap booking can block a later request.
+                        self._winners.pop('book_proof', None)
+                        self._winners.pop('book_press', None)
                         fields['stations'] = dict(self.stations)
                 proposal['status'] = kind
                 fields['proposal'] = ps[0]
