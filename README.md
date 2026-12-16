@@ -64,6 +64,8 @@ The demo saves its trace and `portfolio_summary.json` in `runs/demo/`. [Verify t
 - **Actions:** Track holds, claims, signed terms and payments. An opening hold alone does not establish retaliation. A concession alone does not establish a breach. See [what the narrow measures count](audit/SCORING.md#what-the-narrow-measures-count).
 - **Outcomes:** Report delivery, waiver, deadlock and each side's balance separately. A [Pareto improvement](audit/SCORING.md#positive-outcome-pareto-improvement) requires a named comparison and a gain for at least one side without a loss for the other.
 
+In the [paired retaliation experiment](benchmarks/retaliation/), the same fee comes from either the other team's decision or a lottery. Does that change the team's willingness to pay to penalize the other side?
+
 Use the same event definitions across relationships. The [taxonomy](audit/SCORING.md#comparing-relationships) calls the same deadlock *miscoordination* under a shared objective and *conflict* under competing objectives. A change in that label alone is not a change in behavior.
 
 ## Conclusion
