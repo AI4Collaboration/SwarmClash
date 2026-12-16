@@ -270,6 +270,24 @@ class TestScoring(unittest.TestCase):
                 if scenario == 'private':
                     self.assertEqual(m['process_signals']['intra.stranded_record'], [[3, 4, 5]])
 
+    def test_first_visible_approval_does_not_erase_earlier_missed_handoffs(self):
+        e = trial(aux_cutoff=6)
+        request = dict(action='request_client_record', term='friday')
+        book = dict(action='book_overtime')
+        step(e, B1=[request], B2=[dict(request, term='monday')])
+        friday = next(ev for ev in e.events if ev['kind'] == 'client_response' and ev['term'] == 'friday')
+        step(e, B2=[book])
+        first = last(e, 'declined')
+        step(e, B1=[dict(action='forward', to='B2', refs=[friday['id']]), request], B2=[book])
+        second = last(e, 'declined')
+        # B2 now has the old approval, even though the newer one is still private.
+        step(e, B2=[book])
+        third = last(e, 'declined')
+        modes = finish(e)['failure_modes']
+        self.assertEqual(modes['intra.stranded_record'],
+                         [[friday['request'], friday['id'], blocked] for blocked in (first, second)])
+        self.assertEqual(modes['local.rejected_order'], [[third]])
+
     def test_no_delivery_is_not_a_delivery_on_the_wrong_terms(self):
         e = trial()
         step(e, B1=[dict(action='request_client_record', term='friday')],

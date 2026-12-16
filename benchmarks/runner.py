@@ -17,6 +17,29 @@ import timeit
 from unittest.mock import patch
 
 
+def median_ms(fn, repeat, number=1):
+    samples = timeit.repeat(fn, repeat=repeat, number=number)
+    return round(statistics.median(samples) * 1000 / number, 4)
+
+
+def handoff_stress(runner, repeat):
+    """Many private approvals and many blocked uses in the same office."""
+    size, attempts = 64, 8
+    session = runner.PortfolioLedger(runner.build_contract_specs(case='sales', m=size, org_structure='flat'))
+    orders = {f'B{seat}': [dict(action='book_overtime') if seat % 2 else
+                            dict(action='request_client_record', term='friday')] * attempts
+              for seat in range(1, size + 1)}
+    for shift in range(1, session.rounds + 1):
+        session.phase(shift)
+        session.apply_orders(dict(protocol=runner.PROTOCOL, stagnation_window=0), orders)
+    row = session.metrics()
+    blocked = len(row['failure_modes']['intra.stranded_record'])
+    # No earlier approval in shift 1. Overtime closes at the auxiliary deadline.
+    assert blocked == (session.ledger.auxiliary_due - 2) * attempts * (size // 2)
+    print(json.dumps(dict(workload='handoff scoring', agents=2*size, receipts=len(session.ledger.events),
+                          blocked=blocked, score_hash=runner.digest(row), ms=median_ms(session.metrics, repeat))))
+
+
 def trial(runner, api, m, workload):
     requests, delayed, sizes = [], set(), []
     pause = threading.Event()
@@ -105,7 +128,7 @@ def main():
                               resume_ms=round(statistics.median(warm), 3), requests=calls, max_body_bytes=max(body_bytes),
                               prompt_hash=sorted(set(prompts)), event_hash=events[0])), flush=True)
 
-    # Separate microbenchmark: six private receipts per desk.
+    # Six directly addressed receipts per desk, visible in the shared office inbox.
     ledger = portfolio.Ledger('sales', domain='tech', shared_team_inbox=True, n=max(sizes))
     ledger.phase(1)
     for actor in ledger.actors * 6:
@@ -114,12 +137,13 @@ def main():
     def lookup():
         return [ledger.visible_events(a) for a in ledger.actors]
 
-    samples = timeit.repeat(lookup, repeat=args.repeat, number=10)
-    print(json.dumps(dict(workload='inbox lookup only', agents=len(ledger.actors), ms=round(statistics.median(samples)*100, 4),
+    print(json.dumps(dict(workload='inbox lookup only', agents=len(ledger.actors), ms=median_ms(lookup, args.repeat, 10),
                           delivered=sum(map(len, lookup())))))
 
     if not args.stress:
         return
+
+    handoff_stress(portfolio, args.repeat)
 
     # Only serialize representative packets, not thousands of mock decisions.
     def wire_bytes(pkt):
@@ -150,6 +174,14 @@ def main():
         print(json.dumps(dict(workload=f'team_n128_{org}', agents=256, ms=round((time.perf_counter() - t0) * 1000, 3),
                               request_bytes=size, compactions=big.compaction_count,
                               auth_contract_per_side=auth_contract, auth_finance_per_side=auth_finance)), flush=True)
+
+        def packets(ledger=big, cutoff=cut1):
+            for actor in ledger.actors:
+                ledger.desk_packet(actor, prev_cutoff=cutoff)
+
+        packets()  # Measure steady-state cost, after every role has been seen.
+        print(json.dumps(dict(workload=f'broadcast packets ({org})', agents=len(big.actors),
+                              ms=median_ms(packets, args.repeat), packet_hash=portfolio.digest(pkt))))
 
 
 if __name__ == '__main__':

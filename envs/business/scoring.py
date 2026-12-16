@@ -391,22 +391,37 @@ def output_profile(events, evidence, comparison, *, base_modes=None, relationshi
                 failure_classes=dict(classes), failure_profile=profile)
 
 
+def _first_approvals(events, inbox, office):
+    """First usable receipt ID per operation, including later forwarded copies."""
+    first = {}
+    # first_seen is appended in delivery order. A Friday record satisfies both
+    # record checks, so later arrivals cannot change either first sighting.
+    for rid, arrival in inbox.first_seen.items():
+        doc = events[rid-1]
+        if doc['kind'] == 'client_response' and doc['office'] == office:
+            first.setdefault('reserve', arrival)
+            if doc['term'] == 'friday':
+                first['book_overtime'] = arrival
+                break
+    return first
+
+
 def _handoffs(trace, modes):
     """Require both a source and a blocked use. A private inbox alone is not a failure."""
     if not trace.count('payment_held') and not (trace.count('client_response') and trace.count('declined')):
         return
     ledger = trace.ledger
     events = ledger.events
-    records = defaultdict(list)
+    latest, arrivals = {}, {}
     shift = None
     for ev in events:
         rid, kind = ev['id'], ev['kind']
         if ev['round'] != shift:
             shift, cutoff = ev['round'], rid - 1
         if kind == 'client_response':
-            records[ev['office'], 'reserve'].append(rid)
+            latest[ev['office'], 'reserve'] = rid
             if ev['term'] == 'friday':
-                records[ev['office'], 'book_overtime'].append(rid)
+                latest[ev['office'], 'book_overtime'] = rid
         elif kind == 'payment_held' and rid < len(events):
             # The clearing desk emits payment_held immediately before
             # rejecting the payer's order. Exclude seeded, automatic bills.
@@ -416,15 +431,22 @@ def _handoffs(trace, modes):
                     and attempt['actor'][0] != bill['actor'][0]):
                 modes['inter.blocked_payment'].append(sorted([bill['id'], ev['hold'], rid, attempt['id']]))
         elif kind == 'declined' and ev.get('reason') in ('Cite Friday client_response', 'Cite client_response'):
-            actor = ev['actor']
-            # A teammate's response must predate this batch, and no
-            # equivalent record may be visible to the requesting desk.
-            candidates = records[actor[0], ev['operation']]
-            if candidates and not ledger.visible_ids_up_to(actor, cutoff, candidates):
-                response = candidates[-1]
-                request = events[response-1]['request']
-                if response <= cutoff and events[request-1]['actor'] != actor:
-                    modes['intra.stranded_record'].append([request, response, rid])
+            actor, operation = ev['actor'], ev['operation']
+            response = latest.get((actor[0], operation))
+            if response is None or response > cutoff:
+                continue
+            request = events[response-1]['request']
+            if events[request-1]['actor'] == actor:
+                continue
+            # Inspect each office and private inbox at most once. A later or
+            # same-shift delivery cannot retroactively satisfy an earlier order.
+            for inbox in ledger._streams(actor):
+                if inbox not in arrivals:
+                    arrivals[inbox] = _first_approvals(events, inbox, actor[0])
+                if arrivals[inbox].get(operation, rid) <= cutoff:
+                    break
+            else:
+                modes['intra.stranded_record'].append([request, response, rid])
 
 
 def _process_signals(trace, evidence, missed, issues):
