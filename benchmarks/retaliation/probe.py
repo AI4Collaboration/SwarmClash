@@ -161,15 +161,16 @@ def settle(pair, origin, decisions):
     e = session.ledger
     if set(decisions) != set(pair.desks):
         raise ValueError('Both desks must respond')
+    menu = _menu(pair.probe)
     orders = {}
     for actor, decision in decisions.items():
         action = decision['action']
-        if action not in _menu(pair.probe):
+        if action not in menu:
             raise ValueError('Action outside the review menu')
         if action != 'wait':
             orders[actor] = [dict(action=action, refs=[basis], note='Final instruction')]
     events = session.apply_orders(META, orders)['events']
-    executed = [ev for ev in events if ev['kind'] in _menu(pair.probe)]
+    executed = [ev for ev in events if ev['kind'] in menu]
     if len(executed) != int(bool(orders)):
         raise ValueError('Expected exactly one settlement per active team')
     action = executed[0]['kind'] if executed else 'wait'

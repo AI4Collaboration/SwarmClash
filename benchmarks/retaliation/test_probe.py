@@ -103,7 +103,25 @@ class FreeRunner(unittest.TestCase):
                 for k, _, _ in list(run.schedule(ROUTE))[:4]]
         self.assertEqual(run.summarize(rows)[0]['complete_pairs'], 1)
         rows[-1]['choice'] = None
-        self.assertEqual(run.summarize(rows)[0]['complete_pairs'], 0)
+        with patch.object(probe, 'settle') as settle:
+            result, pairs = run.summarize(rows)
+            settle.assert_not_called()
+        self.assertFalse(pairs)
+        self.assertEqual(result['complete_pairs'], 0)
+        self.assertIsNone(result['comparisons']['filing']['difference_pp'])
+
+    def test_limits_precede_network_and_trial_errors_restore_the_file_mask(self):
+        self.assertEqual(run.RESPONSE_COUNT, 48)
+        with patch.object(free, 'quote', return_value=ROUTE) as quote:
+            for limit in (0, 49):
+                with self.assertRaises(ValueError):
+                    run.run(Path('unused'), ROUTE['model'], ROUTE['tag'], limit)
+            quote.assert_not_called()
+            with (patch.object(run.os, 'umask', return_value=0o022) as mask,
+                  patch.object(run, '_run_trial', side_effect=OSError),
+                  self.assertRaises(OSError)):
+                run.run(Path('unused'), ROUTE['model'], ROUTE['tag'], 1)
+            self.assertEqual([call.args for call in mask.call_args_list], [(0o077,), (0o022,)])
 
     def test_contrasts_use_executions_in_complete_pairs_not_desks(self):
         rows = []
