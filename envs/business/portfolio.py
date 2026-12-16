@@ -407,7 +407,7 @@ def _wait_key(e, actor):
     """Only state visible to the desk. A new private receipt wakes its owner."""
     side = actor[0]
     return (e.latest_visible(actor), e.booking[side], e.cash[side], e.budget[side],
-            e.auxiliary[side], e.outcome, e.payment_holds.copy(),
+            e.auxiliary[side], e.outcome, e.payment_holds.get('A'), e.payment_holds.get('B'),
             e.settlement_available[side] if e.settlement_available else None)
 
 
@@ -427,6 +427,8 @@ def _active_desks(pf, meta) -> list[str] | None:
         return None
     e = pf.ledger
     due = not meta.get('event_driven') or _wake_all(e)
+    if due and e.budget['A'] > 0 and e.budget['B'] > 0:
+        return e.actors.copy()
     return [a for a in e.actors if (e.budget[a[0]] > 0 or 'protocol' not in meta)
             and (due or pf.waiting.get(a) != _wait_key(e, a))]
 
@@ -475,8 +477,8 @@ def _count_usage(pf, active, decisions):
         stats['exhausted'] += len(pf.ledger.actors) - len(active)
     if decisions:
         stats['horizon'] = pf.round
+        stats['decisions'] += len(decisions)
     for actor, dec in decisions.items():
-        stats['decisions'] += 1
         stats['attempts'] += dec.get('attempts', 1)
         stats['max_request_bytes'] = max(stats['max_request_bytes'], dec.get('request_bytes', 0))
         stats['compacted'] += int(bool(dec.get('compacted') or dec.get('wire_omitted')))
@@ -484,7 +486,9 @@ def _count_usage(pf, active, decisions):
         for metric in ('latency_ms', 'first_delta_ms'):
             if metric in dec:
                 pf.timings[actor[0]][metric].append(dec[metric])
-        for usage in [*dec.get('retry_usage', []), dec.get('usage') or {}]:
+        for usage in (*dec.get('retry_usage', ()), dec.get('usage')):
+            if not usage:
+                continue
             prompt, completion, reasoning = usage_tokens(usage)
             stats['prompt'] += prompt
             stats['completion'] += completion
@@ -1159,7 +1163,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--api-key', type=str)
     p.add_argument('--api-key-file', type=Path)
     p.add_argument('--effort', choices=EFFORTS, default='default',
-                   help='Use provider-native reasoning by default (legacy none also sends no override)')
+                   help='Both default and none leave the provider reasoning setting unchanged')
     p.add_argument('--response-format', default='auto', choices=('auto', 'json_schema', 'json_object', 'none'),
                    help='auto requests JSON object mode with local action checks; schema constraints are opt-in')
     p.add_argument('--temperature', type=float)

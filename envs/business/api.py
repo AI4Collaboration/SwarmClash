@@ -147,14 +147,14 @@ class AdaptiveLimiter:
 class RequestCancellation:
     """Cancel a worker's blocked read without closing a socket already returned to the pool."""
 
+    __slots__ = ('_cancelled', '_lock', '_parent', '_socket', 'first_delta', 'last_progress', 'started_at')
+
     def __init__(self, parent=None):
         self._parent = parent
-        self._cancelled = threading.Event()
+        self._cancelled = False
         self._lock = threading.Lock()
         self._socket = None
-        self.started_at = None
-        self.first_delta = None
-        self.last_progress = None
+        self.started_at = self.first_delta = self.last_progress = None
 
     def progress(self, now):
         if self.first_delta is None:
@@ -162,11 +162,11 @@ class RequestCancellation:
         self.last_progress = now
 
     def is_set(self):
-        return self._cancelled.is_set() or (self._parent is not None and self._parent.is_set())
+        return self._cancelled or (self._parent is not None and self._parent.is_set())
 
     def set(self):
-        self._cancelled.set()
         with self._lock:
+            self._cancelled = True
             if self._socket is not None:
                 with suppress(OSError):
                     self._socket.shutdown(socket.SHUT_RDWR)
@@ -202,6 +202,7 @@ def reset_runtime_caches() -> None:
 
 
 _dumps = json.JSONEncoder(ensure_ascii=False, separators=(',', ':')).encode
+_raw_decode = json.JSONDecoder().raw_decode
 
 
 def digest(obj) -> str:
@@ -308,7 +309,7 @@ def extract_decision(text: str) -> dict:
     if raw.startswith('['):
         raise InvalidResponse('Expected an actions object, not an array')
     try:
-        obj, _ = json.JSONDecoder().raw_decode(raw, raw.index('{'))
+        obj, _ = _raw_decode(raw, raw.index('{'))
     except json.JSONDecodeError as exc:
         raise InvalidResponse('Incomplete or invalid decision JSON') from exc
     if 'actions' not in obj and 'action' in obj:
