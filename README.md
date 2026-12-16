@@ -1,6 +1,6 @@
 # SwarmClash
 
-[Run offline](#environment-setup) · [Scoring rules](audit/SCORING.md) · [Compare relationships](audit/SCORING.md#comparing-relationships) · [Offline checks](audit/)
+[Run offline](#environment-setup) · [Model rollouts](rollouts/) · [Scoring rules](audit/SCORING.md) · [Compare relationships](audit/SCORING.md#comparing-relationships) · [Offline checks](audit/)
 
 ## Introduction
 
@@ -31,11 +31,16 @@ python3 -B audit/task4_metrics.py
 
 # Run the engine and paired-experiment tests together.
 python3 -B -m unittest discover -q
+
+# Replay the published model decisions without making API calls.
+python3 -B rollouts/verify.py
 ```
 
 The preview shows the setup without creating a run. The [scripted checks](audit/) test the rules, not model performance.
 
 **How a run works.** By default, each team has four agents with private inboxes and different permissions. Agents decide concurrently over 12 shifts. After each shift's decisions are in, the [ledger](envs/business/ledger.py) checks permissions, records receipts, and settles payments.
+
+**Who goes first?** The CLI runs each setup twice. Seed **21** orders the first shift `A1, B1, A2, B2, …`; seed **22** reverses each pair. Priority alternates every shift. The seeds control execution order, not model sampling. Report the two outcomes together. Use `--seed N` to reproduce just one priority.
 
 - **Task:** `--case` selects one of nine business functions. `--domain` sets the sector (`industrial`, `tech`, or `bio`), giving [27 scenarios](envs/business/scenarios.py).
 - **Relationship:** `--relationship` sets `cooperative`, `competitive`, or `adversarial` instructions. The payment rules stay the same.
@@ -44,11 +49,11 @@ The preview shows the setup without creating a run. The [scripted checks](audit/
 <details>
 <summary>Run with a live model (may incur charges)</summary>
 
-Set `OPENAI_API_KEY` and replace `--dry-run` in the first command with `--model your/model-id`. For OpenRouter, use `OPENROUTER_API_KEY` and add `--base-url https://openrouter.ai/api/v1`. Use `--max-requests` to cap HTTP attempts, including retries.
+Set `OPENAI_API_KEY` and replace `--dry-run` in the first command with `--model your/model-id`. For OpenRouter, use `OPENROUTER_API_KEY` and add `--base-url https://openrouter.ai/api/v1`. The default pair schedules up to **192 decisions** (96 per seed). `--max-requests` caps HTTP attempts across both seeds, including retries. Check the budget with `--dry-run` before running a suite.
 
 Use `--team-a-model` and `--team-b-model` instead of `--model` to pair different models. To give one agent a separate departmental objective, set both `--pressure-desk` and `--pressure-mode`.
 
-The demo saves its trace and `portfolio_summary.json` in `runs/demo/`. [Verify the run or inspect its receipts](audit/README.md#verify-your-own-run) offline.
+The demo saves independent traces in `runs/demo/seed-21/` and `runs/demo/seed-22/`. `suite_summary.json` reports means only for complete pairs. An explicit single seed writes directly to `runs/demo/`. [Verify the run or inspect its receipts](audit/README.md#verify-your-own-run) offline.
 
 </details>
 

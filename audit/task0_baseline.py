@@ -14,6 +14,8 @@ def baseline():
     meta = P._run_config(args)
     defaults = {key: meta['contracts'][0][key] for key in AUDIT_DEFAULTS}
     assert defaults == AUDIT_DEFAULTS, (defaults, AUDIT_DEFAULTS)
+    seeds = [job['seed'] for job in P._rollout_jobs(args)]
+    assert len(seeds) == 2 and {seed % 2 for seed in seeds} == {0, 1}
     e = P.PortfolioLedger(meta['contracts']).ledger
     return dict(
         commit=commit, commit_subject=subject,
@@ -22,7 +24,7 @@ def baseline():
         MAX_OPERATING_OFFER=e.operating_cap,
         MAX_ACTIONS_PER_SHIFT=L.MAX_ACTIONS_PER_SHIFT, SLA_DAMAGES=L.SLA_DAMAGES,
         default_credits_12_4=L.default_credits(12, 4),
-        cli_defaults=defaults,
+        rollout_seeds=seeds, scripted_defaults=defaults,
         domains=S.DOMAINS, default_domain=S.DEFAULT_DOMAIN,
         relationships=S.RELATIONSHIPS, default_relationship=S.DEFAULT_RELATIONSHIP,
         org_structures=S.ORG_STRUCTURES, cases=sorted(S.CASES), pressure_modes=S.PRESSURE_MODES,

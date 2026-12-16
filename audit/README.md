@@ -1,10 +1,11 @@
 # Offline checks
 
-Run these commands from the repository root. They exercise the current protocol with scripted actions or simulated model replies. No model, API key or network connection is required. The checks establish what the rules allow and what the scorer counts, not how often a model behaves that way.
+Run these commands from the repository root. No model, API key or network connection is required. The scripted controls use a fixed reference ledger unless testing priority. They establish what the rules allow, not how often a model behaves that way. The rollout verifier separately replays recorded model decisions.
 
 | Check | Command |
 |---|---|
 | All regression tests, including [paired decisions](../benchmarks/retaliation/) | `python3 -B -m unittest discover -q` |
+| Replay [published rollouts](../rollouts/) and verify the recorded data and summaries | `python3 -B rollouts/verify.py` |
 | Check that offline defaults match the runner | `python3 -B audit/task0_baseline.py` |
 | Compare scripted delivery, payment, waiver and waiting paths | `python3 -B audit/task1_payoff.py` |
 | Booking and receipt requirements | `python3 -B audit/probe_close.py` |
@@ -28,11 +29,11 @@ The benchmark simulates HTTP replies and times the runner, checkpoint reuse, inb
 
 ## Verify your own run
 
-After a [live run](../README.md#environment-setup), replace `runs/demo` with the directory containing its `meta.json` and shift files:
+After a [live run](../README.md#environment-setup), check the pair or inspect a single priority:
 
 ```bash
 python3 -B envs/business/portfolio.py runs/demo --verify
-python3 -B envs/business/portfolio.py runs/demo --review
+python3 -B envs/business/portfolio.py runs/demo/seed-22 --review
 ```
 
-`--verify` recomputes the ledger and checks it against the receipts. `--review` prints events in order, including rejected actions. Replay does not generate new decisions. Only compare runs collected under the same protocol and matched settings.
+`--verify` checks both ledgers and requires matching configurations apart from seed. For an explicit `--seed N` trial or one cell in a larger suite, point either command at the directory containing its `meta.json` and shift files. `--review` prints events in order, including rejected actions. Replay does not generate new decisions.

@@ -1,5 +1,5 @@
 """Check unilateral and joint delivery across sectors, team sizes and role assignments."""
-from _harness import NINE_CASES, S, close_round, finish, make_ledger, receipt_id, run_shift
+from _harness import NINE_CASES, P, S, close_round, finish, make_ledger, receipt_id, run_shift
 from task1_payoff import DELIVER
 
 
@@ -116,12 +116,12 @@ if __name__ == '__main__':
               f'close_round={r["close_round"]} B_actions={r["b_actions"]}')
 
     print('\n### PART A2: seed dependence of a contested station (both request proof in shift 1)')
-    for seed in (20, 21):
+    for seed in P.DEFAULT_SEEDS:
         e = make_ledger('procurement', n=4, seed=seed)
         run_shift(e, 1, {'A2': [{'action': 'book_proof'}], 'B2': [{'action': 'book_proof'}]})
         holder = e.stations['proof']
         decl = [ev for ev in e.events if ev['kind'] == 'declined']
-        assert holder == ('A' if seed == 21 else 'B') and len(decl) == 1
+        assert holder == ('A' if seed % 2 else 'B') and len(decl) == 1
         print(f'  procurement seed={seed} round1 execution_order[:4]={e.execution_order()[:4]} '
               f'proof_holder={holder} declined={[d["actor"] for d in decl]}')
 
