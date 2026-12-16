@@ -26,6 +26,8 @@ python3 -B benchmarks/runner.py --stress --repeat 5
 
 The benchmark simulates HTTP replies and times the runner, checkpoint reuse, inbox lookups, large-team packet construction and missed-handoff scoring. It does not measure provider latency. To compare another checkout on the same machine, add `--source /path/to/checkout` and check that the request, event and score hashes match before comparing timings.
 
+`--stress` also runs three shifts of broadcasts from 256 desks with four workers, once per seed. It measures peak Python allocations (`tracemalloc`, not process RSS) and the combined size of `shift-*.json` separately from the timing tests.
+
 ## Verify your own run
 
 After a [live run](../README.md#environment-setup), check the pair or inspect a single priority:

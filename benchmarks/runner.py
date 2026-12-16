@@ -40,6 +40,35 @@ def handoff_stress(runner, repeat):
                           blocked=blocked, score_hash=runner.digest(row), ms=median_ms(session.metrics, repeat))))
 
 
+def broadcast_stress(runner, api, seed):
+    """Measure allocation separately from timing, with far more desks than workers."""
+    import tracemalloc
+
+    requests = []
+    reply = json.dumps(dict(actions=[dict(action='message', to='all', note='x' * 200)]))
+
+    def transport(endpoint, path, headers, body, *args):
+        # A recording mock would itself keep every request body alive.
+        requests.append(hashlib.sha256(body).hexdigest())
+        return reply, {}, 'stop', None
+
+    with tempfile.TemporaryDirectory() as folder, patch.object(api, '_post', transport):
+        path = Path(folder)
+        args = runner.build_parser().parse_args([
+            folder, '--m', '128', '--rounds', '3', '--max-concurrency', '4', '--seed', str(seed),
+            '--domain', 'tech', '--case', 'sales', '--model', 'offline', '--api-key', 'offline'])
+        tracemalloc.start()
+        try:
+            summary = runner.run_portfolio(args, path)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert summary['verified'] and summary['decisions'] == len(requests) == 256 * 3
+        print(json.dumps(dict(workload='broadcast run', seed=seed, agents=256, workers=4,
+                              peak_python_bytes=peak, shift_bytes=sum(p.stat().st_size for p in path.glob('shift-*.json')),
+                              prompt_hash=runner.digest(sorted(requests)), score_hash=runner.digest(summary['contracts']))))
+
+
 def trial(runner, api, m, workload):
     requests, delayed, sizes = [], set(), []
     pause = threading.Event()
@@ -144,6 +173,8 @@ def main():
         return
 
     handoff_stress(portfolio, args.repeat)
+    for seed in getattr(portfolio, 'DEFAULT_SEEDS', (1, 2)):
+        broadcast_stress(portfolio, api, seed)
 
     # Only serialize representative packets, not thousands of mock decisions.
     def wire_bytes(pkt):
