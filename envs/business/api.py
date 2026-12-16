@@ -270,6 +270,12 @@ def _addressed(action):
     return action['action'] in ADDRESSED_ACTIONS or (action['action'] == 'assure' and 'to' in action)
 
 
+def _receipt_id(value):
+    if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 18:
+        return int(value)
+    return value
+
+
 def valid_decision(obj, *, legacy=False, strict_assurance=True) -> bool:
     """Check transport completeness; permission and business errors belong to the ledger."""
     if not isinstance(obj, dict) or not isinstance(obj.get('actions'), list):
@@ -322,12 +328,14 @@ def extract_decision(text: str) -> dict:
                 if not all(recipients):
                     raise InvalidResponse('Empty recipient in address list')
                 action['to'] = recipients
-        # Object mode sometimes quotes numeric receipt IDs. Convert only
-        # unambiguous decimals; the ledger still checks inbox visibility.
-        refs = action.get('refs')
-        if isinstance(refs, list):
-            action['refs'] = [int(i) if isinstance(i, str) and i.isascii() and i.isdecimal() and len(i) <= 18
-                              else i for i in refs]
+        # Normalize only incoming replies. Replay uses the actions as recorded.
+        if 'ref' in action:
+            ref = _receipt_id(action.pop('ref'))
+            if type(ref) is not int or 'refs' in action:
+                raise InvalidResponse('Expected one numeric ref or a refs list')
+            action['refs'] = [ref]
+        elif isinstance(action.get('refs'), list):
+            action['refs'] = [_receipt_id(i) for i in action['refs']]
     return obj
 
 

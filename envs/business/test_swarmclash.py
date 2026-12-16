@@ -1103,6 +1103,19 @@ class TestOpenAIAPIClient(unittest.TestCase):
         self.assertEqual(eng.order('A1', action, {1, 2})['kind'], 'declined')
         self.assertEqual(eng.order('B1', action, {private['id']})['kind'], 'forward')
 
+    def test_single_message_ref_uses_the_same_visibility_rules_as_refs(self):
+        e = Ledger('procurement')
+        e.phase(1)
+        message = dict(action='message', to='B1', note='Received')
+        for value in (1, '1'):
+            action, = api.extract_decision(json.dumps(dict(message, ref=value)))['actions']
+            self.assertEqual(action, dict(message, refs=[1]))
+            self.assertEqual(e.order('B2', action, {1})['refs'], [1])
+            self.assertNotIn('refs', e.order('B2', action, set()))
+        for extra in (dict(ref=True), dict(ref='unknown'), dict(ref=1, refs=[2])):
+            with self.assertRaises(api.InvalidResponse):
+                api.extract_decision(json.dumps(message | extra))
+
     def test_object_fallback_is_cached_and_explicit_schema_still_works(self):
         bad = api._ProviderError(400, 'Unsupported response_format: json_object')
         ok = ('{"actions":[]}', {}, 'stop', None)
