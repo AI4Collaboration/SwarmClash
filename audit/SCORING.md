@@ -90,4 +90,4 @@ python3 -B audit/task4_metrics.py
 python3 -B audit/task8_figures.py
 ```
 
-The figure check requires Pillow and CairoSVG. `python3 -B paper/make_figures.py` renders the two conceptual figures. See [the offline checks](README.md) for how to inspect a run of your own.
+The figure check requires Pillow and CairoSVG. Run `python3 -B paper/make_figures.py` to regenerate the PNGs and export both PDFs locally in `paper/figures/`. See [the offline checks](README.md) to inspect a run.
