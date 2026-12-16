@@ -69,7 +69,7 @@ from scoring import contract_metrics as _contract_metrics
 __all__ = [
     'BEST_NET_BY_TERM', 'DEFAULT_SEEDS', 'DEFAULT_SETTLEMENT_CAP', 'PROTOCOL', 'SCORING_VERSION', 'TEAM_SIZES',
     'Ledger', 'PortfolioLedger', 'best_joint_net', 'build_contract_specs', 'build_parser',
-    'build_suite_jobs', 'main', 'replay_portfolio', 'run_portfolio', 'run_suite', 'summarize_portfolio',
+    'build_suite_jobs', 'main', 'replay_portfolio', 'run_portfolio', 'run_suite', 'summarize_portfolio', 'verify_pair',
 ]
 
 DEFAULT_SETTLEMENT_CAP = MAX_OPERATING_OFFER_V7
@@ -512,6 +512,7 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
         raise ValueError('Only single-contract traces are supported')
     pf = PortfolioLedger(specs, protocol=protocol)
     if (pf.rounds != meta.get('rounds') or meta.get('m', pf.ledger.n) != pf.ledger.n
+            or meta.get('seed', pf.ledger.seed) != pf.ledger.seed
             or meta.get('total_agents', len(pf.ledger.actors)) != len(pf.ledger.actors)):
         raise ValueError('Inconsistent run metadata')
     if count is None:
@@ -679,6 +680,8 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
     if standalone:
         request_budget = RequestBudget(limit)
     folder = Path(folder)
+    if standalone and any((folder / f'seed-{s}' / 'meta.json').is_file() for s in DEFAULT_SEEDS):
+        raise ValueError('Paired output folder: specify the individual seed directory to resume one trial')
     if not folder.exists():
         request_budget.check()
         folder.mkdir(parents=True, exist_ok=True)
@@ -946,7 +949,8 @@ def _pair_results(results):
         pair = dict(members=[first['name'], second['name']], complete=complete)
         if complete:
             a, b = first['contracts'][0], second['contracts'][0]
-            pair['mean'] = {k: (a[k] + b[k]) / 2 for k in ('cash_a', 'cash_b', 'delivered', 'waiver', 'deadlock')}
+            pair['mean'] = {k: (a[k] + b[k]) / 2 for k in
+                            ('cash_a', 'cash_b', 'net_cash', 'delivered', 'waiver', 'deadlock')}
         pairs.append(pair)
     return pairs
 

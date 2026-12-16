@@ -100,14 +100,44 @@ def read_rows(path):
 
 
 def run(folder, model, tag, limit, seed=probe.SEEDS[0]):
-    if not 1 <= limit <= RESPONSE_COUNT:
-        raise ValueError(f'Expected a response limit from 1 to {RESPONSE_COUNT}')
+    """Run a specific priority or, with seed=None, the complete mirrored design."""
+    seeds = probe.SEEDS if seed is None else (seed,)
+    total = len(seeds) * RESPONSE_COUNT
+    if not 1 <= limit <= total:
+        raise ValueError(f'Expected a response limit from 1 to {total}')
     route = free.quote(model, tag)
+    paths = {s: folder / f'seed-{s}' if seed is None else folder for s in seeds}
+    for s, path in paths.items():
+        if path.exists() and read_plan(path) != _config(route, s):
+            raise ValueError('Route or plan changed; use a separate directory')
+
+    last_start = None
+
+    def pace():
+        nonlocal last_start
+        if last_start is not None:
+            time.sleep(max(0, 30.5 - (time.monotonic() - last_start)))
+        last_start = time.monotonic()
+
     previous = os.umask(0o077)
     try:
-        return _run_trial(folder, route, limit, seed)
+        results = {}
+        for s, path in paths.items():
+            if limit <= 0:
+                break
+            results[s] = _run_trial(path, route, min(limit, RESPONSE_COUNT), s, pace)
+            limit -= RESPONSE_COUNT
+        if seed is not None:
+            return results[seed]
+        if all(s in results and results[s]['responses'] == RESPONSE_COUNT for s in seeds):
+            return verify_pair(folder)
+        return results
     finally:
         os.umask(previous)
+
+
+def _config(route, seed):
+    return dict(protocol=probe.PROTOCOL, charge_usd=probe.CHARGE, seed=seed, route=route)
 
 
 def read_plan(folder):
@@ -118,20 +148,15 @@ def read_plan(folder):
     return config
 
 
-def _run_trial(folder, route, limit, seed):
-    config = dict(protocol=probe.PROTOCOL, charge_usd=probe.CHARGE, seed=seed, route=route)
+def _run_trial(folder, route, limit, seed, pace):
     jobs = list(schedule(route, seed))
     meta, log = folder / 'plan.json', folder / 'decisions.jsonl'
-    if folder.exists():
-        if read_plan(folder) != config:
-            raise ValueError('Route or plan changed; use a separate directory')
-    else:
+    if not folder.exists():
         folder.mkdir(parents=True)
-        meta.write_text(json.dumps(config, indent=2) + '\n')
+        meta.write_text(json.dumps(_config(route, seed), indent=2) + '\n')
     rows = read_rows(log) if log.exists() else []
     missing = check_rows(route, jobs, rows)
     print('Verified zero-price route:', route['model'], route['tag'], route['pricing'], flush=True)
-    start = None
     with log.open('a', encoding='utf-8') as stream, ThreadPoolExecutor(max_workers=4) as pool:
         # Check the first real response alone. Then submit one matched block
         # at a time, limiting each process to at most eight starts per minute.
@@ -139,9 +164,7 @@ def _run_trial(folder, route, limit, seed):
             batch = [j for j in jobs[lo:min(hi, limit)] if j[0]['sha256'] in missing]
             if not batch:
                 continue
-            if start is not None:
-                time.sleep(max(0, 30.5 - (time.monotonic() - start)))
-            start = time.monotonic()
+            pace()
             futures = {pool.submit(free.request_decision, route, req): (key, packet) for key, packet, req in batch}
             errors = []
             for future in as_completed(futures):
@@ -211,20 +234,7 @@ def main():
             parser.error(f'Specify --model, --provider and a limit of 1 to {total}')
         if args.seed is None and (args.live / 'plan.json').exists():
             parser.error('Use --seed to resume a single trial or choose a new parent directory for the pair')
-        if args.seed is not None:
-            result = run(args.live, args.model, args.provider, limit, args.seed)
-        else:
-            result = {}
-            for index, seed in enumerate(seeds):
-                remaining = limit - index * RESPONSE_COUNT
-                if remaining <= 0:
-                    break
-                if index:
-                    time.sleep(30.5)  # Keep the start-rate bound across seed directories.
-                result[seed] = run(args.live / f'seed-{seed}', args.model, args.provider,
-                                   min(remaining, RESPONSE_COUNT), seed)
-            if limit == total:
-                result = verify_pair(args.live)
+        result = run(args.live, args.model, args.provider, limit, args.seed)
     elif args.verify:
         if (args.verify / 'plan.json').exists():
             if args.seed is not None and read_plan(args.verify)['seed'] != args.seed:

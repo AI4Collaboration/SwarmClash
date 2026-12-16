@@ -165,11 +165,15 @@ class FreeRunner(unittest.TestCase):
         valid = ('{"action":"wait"}', stats)
         with (tempfile.TemporaryDirectory() as tmp, patch.object(free, 'quote', return_value=ROUTE),
               patch.object(free, 'request_decision', side_effect=[valid]*48 + [('{}', stats)] + [valid]*47) as send,
-              patch.object(run.time, 'sleep'), patch('builtins.print')):
+              patch.object(run.time, 'sleep') as pause, patch('builtins.print')):
             root = Path(tmp)
-            for seed in (21, 22):
-                run.run(root / f'seed-{seed}', ROUTE['model'], ROUTE['tag'], 48, seed)
-            report = run.verify_pair(root)
+            partial = run.run(root, ROUTE['model'], ROUTE['tag'], 49, seed=None)
+            self.assertEqual([partial[s]['responses'] for s in probe.SEEDS], [48, 1])
+            self.assertEqual(send.call_count, 49)
+            report = run.run(root, ROUTE['model'], ROUTE['tag'], 96, seed=None)
+            pause.reset_mock()
+            self.assertEqual(run.run(root, ROUTE['model'], ROUTE['tag'], 96, seed=None), report)
+            pause.assert_not_called()
             self.assertEqual(send.call_count, 96)
             self.assertEqual(report['by_seed'][21]['complete_pairs'], 12)
             self.assertEqual(report['by_seed'][22]['complete_pairs'], 11)
@@ -180,6 +184,9 @@ class FreeRunner(unittest.TestCase):
             path.write_text(json.dumps(dict(run.read_plan(path.parent), seed=21)))
             with self.assertRaisesRegex(ValueError, 'priorities'):
                 run.verify_pair(root)
+            with self.assertRaisesRegex(ValueError, 'plan changed'):
+                run.run(root, ROUTE['model'], ROUTE['tag'], 96, seed=None)
+            self.assertEqual(send.call_count, 96)
 
     def test_resume_and_offline_verification(self):
         stats = dict(model=ROUTE['model'], provider=ROUTE['provider'], cost=0, finish='stop',

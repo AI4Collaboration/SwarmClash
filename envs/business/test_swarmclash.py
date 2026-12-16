@@ -505,7 +505,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         portfolio.save_json(shift, record)
         path = self.path / 'meta.json'
         meta = portfolio.read_json(path)
-        for key in ('m', 'total_agents'):
+        for key in ('m', 'total_agents', 'seed'):
             portfolio.save_json(path, {**meta, key: 100})
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'metadata'):
                 portfolio.replay_portfolio(self.path)
@@ -813,6 +813,9 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             self.assertEqual(portfolio.main(args), 0)
             self.assertEqual(post.call_count, 16)
             self.assertEqual(portfolio.main([str(self.path), '--verify']), 0)
+            with self.assertRaisesRegex(ValueError, 'Paired output folder'):
+                portfolio.main([*args, '--seed', '21'])
+            self.assertFalse((self.path / 'meta.json').exists())
             self.assertEqual(post.call_count, 16)
         pair, = portfolio.read_json(self.path / 'suite_summary.json')['pairs']
         self.assertEqual(pair['mean']['deadlock'], 1)
