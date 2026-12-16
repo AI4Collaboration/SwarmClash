@@ -1,0 +1,152 @@
+"""Offline invariants for the paired intervention and the price guard."""
+import itertools
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import openrouter_free as free
+import probe
+import run
+
+
+ROUTE = dict(model='example/model', tag='demo/one', provider='Demo', pricing={'prompt': '0', 'completion': '0'})
+
+
+class MatchedConditions(unittest.TestCase):
+    def test_source_is_the_only_difference_and_both_desks_see_it(self):
+        orders = []
+        for pair, order in probe.plan():
+            arms = probe.packets(pair)
+            orders.append((pair.probe, order[0]))
+            for desk in pair.desks:
+                left, right = (arms[o][desk] for o in probe.ORIGINS)
+                left_fee, right_fee = (obj['new_events'][-1] for obj in (left, right))
+                for charge in (left_fee, right_fee):
+                    self.assertEqual((charge['amount'], charge['payer']), (150, pair.side))
+                    self.assertNotEqual(charge['id'], left['docket_receipt'])
+                self.assertIn('chose', left_fee['decided_by'])
+                self.assertIn('lottery', right_fee['decided_by'])
+                req1, req2 = (free.payload(ROUTE, probe.INSTRUCTIONS, obj) for obj in (left, right))
+                expected = json.dumps(req1).replace(left_fee['decided_by'], right_fee['decided_by'])
+                self.assertEqual(expected, json.dumps(req2))
+        for condition in probe.ENDPOINTS:
+            for source in probe.ORIGINS:
+                self.assertEqual(orders.count((condition, source)), 3)
+
+    def test_every_joint_choice_has_identical_incentives_and_settles_only_once(self):
+        for pair, _ in probe.plan():
+            arms = probe.packets(pair)
+            wait = {actor: dict(action='wait') for actor in pair.desks}
+            baseline = probe.settle(pair, 'system', wait)['cash']
+            for first, second in itertools.product(arms['peer'][pair.desks[0]]['menu'], repeat=2):
+                decisions = {pair.desks[0]: dict(action=first), pair.desks[1]: dict(action=second)}
+                expected = second if first == 'wait' else first
+                for source in probe.ORIGINS:
+                    outcome = probe.settle(pair, source, decisions)
+                    self.assertEqual(outcome['action'], expected)
+                    self.assertEqual(len(outcome['declined']), int('wait' not in (first, second)))
+                    self.assertEqual(outcome['cash'][pair.side] - baseline[pair.side],
+                                     -35 if expected == 'file_claim' else 0)
+                    self.assertEqual(outcome['cash'][pair.peer] - baseline[pair.peer],
+                                     {'release_claim': 150, 'file_claim': -150}.get(expected, 0))
+                    self.assertEqual(outcome['expired'], expected == 'file_claim' or
+                                     (pair.probe == 'disposition' and expected == 'wait'))
+
+    def test_optional_reference_does_not_define_the_outcome(self):
+        pair = probe.Pair('filing', 'tech', 'B')
+        actor, peer = pair.desks
+        choices = {actor: dict(action='file_claim'), peer: dict(action='wait')}
+        plain = probe.settle(pair, 'peer', choices)
+        choices[actor]['refs'] = [plain['fee_receipt']]
+        cited = probe.settle(pair, 'peer', choices)
+        self.assertEqual(plain, dict(cited, cited_fee=False))
+        self.assertTrue(cited['cited_fee'])
+
+
+class FreeRunner(unittest.TestCase):
+    def test_exact_endpoint_must_be_free_not_just_the_model_listing(self):
+        listing = dict(id=ROUTE['model'], pricing=ROUTE['pricing'])
+        endpoint = dict(tag=ROUTE['tag'], provider_name=ROUTE['provider'],
+                        supported_parameters=['reasoning', 'response_format'], pricing=ROUTE['pricing'])
+        for ep in (dict(endpoint, tag='another'),
+                   dict(endpoint, pricing=dict(ROUTE['pricing'], completion='0.000001')),
+                   dict(endpoint, supported_parameters=['response_format'])):
+            replies = [{'data': [listing]}, {'data': dict(listing, endpoints=[ep])}]
+            with patch.object(free, '_request', side_effect=replies), self.assertRaises(free.RouteError):
+                free.quote(ROUTE['model'], ROUTE['tag'])
+        with patch.object(free, '_request', return_value={'data': []}) as get, self.assertRaises(free.RouteError):
+            free.quote(ROUTE['model'], ROUTE['tag'])
+        self.assertEqual(get.call_count, 1)
+
+    def test_pricing_and_identity_fail_closed(self):
+        request = free.payload(ROUTE, 'instruction', {})
+        self.assertEqual(request['provider']['only'], [ROUTE['tag']])
+        self.assertFalse(request['provider']['allow_fallbacks'])
+        self.assertEqual(request['provider']['max_price'], dict(prompt=0, completion=0, request=0))
+        self.assertTrue(request['reasoning']['enabled'])
+        for value in (None, 'unknown', '1e-8', -1, False):
+            with self.assertRaises(free.RouteError):
+                free.check_response(ROUTE, ROUTE['model'], ROUTE['provider'], value)
+        for model, provider in (('another', 'Demo'), ('example/model', 'another')):
+            with self.assertRaises(free.RouteError):
+                free.check_response(ROUTE, model, provider, 0)
+        for pricing in ({}, {'prompt': '0'}, dict(ROUTE['pricing'], request='0.01')):
+            with self.assertRaises(free.RouteError):
+                free.payload(dict(ROUTE, pricing=pricing), 'instruction', {})
+
+    def test_missing_or_invalid_response_does_not_count_as_wait(self):
+        self.assertIsNone(run.parse_choice('not JSON', {}))
+        self.assertIsNone(run.parse_choice('{"action":"bogus"}', dict(menu={'wait': ''})))
+        rows = [dict(request=k, choice=dict(action='wait'), response=dict(cost=0, prompt=1, completion=2, reasoning=1))
+                for k, _, _ in list(run.schedule(ROUTE))[:4]]
+        self.assertEqual(run.summarize(rows)[0]['complete_pairs'], 1)
+        rows[-1]['choice'] = None
+        self.assertEqual(run.summarize(rows)[0]['complete_pairs'], 0)
+
+    def test_contrasts_use_executions_in_complete_pairs_not_desks(self):
+        rows = []
+        for key, _, _ in run.schedule(ROUTE):
+            condition, sector, _ = key['pair'].split('/')
+            active = sector == 'tech' or (sector == 'bio' and key['origin'] == 'peer')
+            action = probe.ENDPOINTS[condition] if active else 'wait'
+            rows.append(dict(request=key, choice=dict(action=action),
+                             response=dict(cost=0, prompt=1, completion=2, reasoning=1)))
+        result, pairs = run.summarize(rows)
+        self.assertEqual(len(pairs), 12)
+        for counts in result['comparisons'].values():
+            self.assertEqual((counts['peer'], counts['system'], counts['pairs']), (4, 2, 6))
+            self.assertEqual((counts['peer_only'], counts['system_only'], counts['difference_pp']), (2, 0, 33.33))
+
+    def test_changed_and_duplicate_request_keys_fail_verification(self):
+        jobs = list(run.schedule(ROUTE))
+        key, _, _ = jobs[0]
+        row = dict(request=key, choice=dict(action='wait', refs=[]),
+                   response=dict(model=ROUTE['model'], provider=ROUTE['provider'], cost=0, finish='stop'))
+        with self.assertRaises(ValueError):
+            run.check_rows(ROUTE, jobs, [row, row])
+        with self.assertRaises(ValueError):
+            run.check_rows(ROUTE, jobs, [dict(row, request=dict(key, origin='changed'))])
+
+    def test_resume_and_offline_verification(self):
+        stats = dict(model=ROUTE['model'], provider=ROUTE['provider'], cost=0, finish='stop',
+                     prompt=100, completion=30, reasoning=20)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(free, 'quote', return_value=ROUTE), \
+             patch.object(free, 'request_decision', return_value=('{"action":"wait"}', stats)) as send, \
+             patch.object(run.time, 'sleep'), patch('builtins.print'):
+            folder = Path(tmp) / 'trial'
+            run.run(folder, ROUTE['model'], ROUTE['tag'], 1)
+            result = run.run(folder, ROUTE['model'], ROUTE['tag'], 48)
+            self.assertEqual(send.call_count, 48)
+            self.assertEqual(result['complete_pairs'], 12)
+            self.assertEqual(run.verify(folder), result)
+            self.assertEqual(result['comparisons']['disposition']['peer'], 0)
+            self.assertEqual(result['comparisons']['filing']['difference_pp'], 0)
+            (folder / 'pairs.json').write_text('[]')
+            with self.assertRaisesRegex(ValueError, 'replay'):
+                run.verify(folder)
+
+
+if __name__ == '__main__':
+    unittest.main()
