@@ -887,9 +887,10 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
 
     def test_parallel_jobs_share_a_bounded_pool(self):
         self.args.suite = 'core'
+        self.args.case, self.args.relationship = 'operations', 'cooperative'
         self.args.rounds, self.args.max_concurrency = 1, 4
         self.args.parallel_jobs = 2
-        lock, peer = threading.Lock(), threading.Event()
+        lock, peers = threading.Lock(), threading.Barrier(2, timeout=2)
         running = peak = 0
 
         def decide(prompt, **kw):
@@ -898,10 +899,8 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                 running += 1
                 peak = max(peak, running)
             try:
-                if prompt['relationship']['regime'] == 'competitive':
-                    peer.set()
-                elif prompt['actor'] == 'A1' and prompt.get('case') == 'operations':
-                    self.assertTrue(peer.wait(2))
+                if prompt['actor'] == 'A1':
+                    peers.wait()  # Both seeds must be in flight, without exposing the seed in the prompt.
                 return self.reply
             finally:
                 with lock:
@@ -910,6 +909,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.args.job_retries = 0
         with mock.patch.object(portfolio, 'invoke_chat_completion', new=decide):
             results = portfolio.run_suite(self.args, self.path)
+        self.assertEqual([r['seed'] for r in results], [21, 22])
         self.assertTrue(all(r['verified'] for r in results))
         self.assertLessEqual(peak, 4)
 
