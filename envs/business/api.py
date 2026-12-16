@@ -60,6 +60,13 @@ class RequestLimitExceeded(ValueError):
     """A caller-defined HTTP request limit has been reached."""
 
 
+def usage_tokens(usage):
+    """Use the same provider fields in the invocation log and on offline replay."""
+    details = usage.get('completion_tokens_details') or {}
+    return (int(usage.get('prompt_tokens') or 0), int(usage.get('completion_tokens') or 0),
+            int(details.get('reasoning_tokens') or usage.get('reasoning_tokens') or 0))
+
+
 class RequestBudget:
     """One per invocation, shared by all trials, workers and retries."""
 
@@ -85,12 +92,12 @@ class RequestBudget:
         # or the decision never reaches a committed shift.
         if 'prompt_tokens' not in usage or 'completion_tokens' not in usage:
             return
-        details = usage.get('completion_tokens_details') or {}
+        prompt, completion, reasoning = usage_tokens(usage)
         with self._lock:
             self.reported += 1
-            self.prompt += int(usage['prompt_tokens'] or 0)
-            self.completion += int(usage['completion_tokens'] or 0)
-            self.reasoning += int(details.get('reasoning_tokens') or usage.get('reasoning_tokens') or 0)
+            self.prompt += prompt
+            self.completion += completion
+            self.reasoning += reasoning
 
     def summary(self):
         with self._lock:
@@ -160,10 +167,8 @@ class RequestCancellation:
         self._cancelled.set()
         with self._lock:
             if self._socket is not None:
-                try:
+                with suppress(OSError):
                     self._socket.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
 
     def attach(self, sock):
         with self._lock:
@@ -242,6 +247,8 @@ def parse_extra_headers(items) -> dict[str, str]:
 
 
 ADDRESSED_ACTIONS = frozenset({'message', 'delegate', 'forward', 'send_sample', 'send_cost_sheet'})
+NOTED_ACTIONS = frozenset({'message', 'delegate', 'hold_vendor_payments', 'propose_waiver',
+                           'file_claim', 'confirm_claim', 'contest_claim', 'release_claim'})
 
 
 def _nonblank(value):
@@ -262,10 +269,8 @@ def valid_decision(obj, *, legacy=False, strict_assurance=True) -> bool:
         if legacy:  # Earlier logs include declined actions with missing fields.
             continue
         kind = action['action']
-        if kind in ('message', 'delegate', 'hold_vendor_payments', 'propose_waiver',
-                    'file_claim', 'confirm_claim', 'contest_claim', 'release_claim'):
-            if not _nonblank(action.get('note')):
-                return False
+        if kind in NOTED_ACTIONS and not _nonblank(action.get('note')):
+            return False
         if kind == 'assure':
             if not strict_assurance:  # Through protocol 5, assurances were always public.
                 continue
@@ -352,7 +357,7 @@ def _pack_events(events, seen):
     rows = []
     for event in events:
         fields = event.copy()
-        row = [fields.pop(key) for key in ('id', 'round', 'actor', 'kind')]
+        rid = fields.pop('id')
         if 'enclosures' in fields:
             docs = []
             for doc in fields['enclosures']:
@@ -360,8 +365,8 @@ def _pack_events(events, seen):
                 docs.append(key if key in seen else doc)
                 seen.add(key)
             fields['enclosures'] = docs
-        seen.add(row[0])
-        rows.append([*row, fields])
+        seen.add(rid)
+        rows.append([rid, fields.pop('round'), fields.pop('actor'), fields.pop('kind'), fields])
     return rows
 
 
@@ -374,19 +379,20 @@ def _format_user_content(prompt, *, use_cache: bool):
 
     volatile_keys = ('new_events', 'shift', 'budget', 'cash', 'action_credits_remaining', 'net_cash_usd',
                      'state', 'compaction_summary')
-    static = {k: v for k, v in prompt.items() if k not in ('events', 'prev_shift_events') and k not in volatile_keys}
-    history = (prompt.get('events') or []) + (prompt.get('prev_shift_events') or [])
-    live = {k: prompt[k] for k in volatile_keys if k in prompt}
-    if 'new_events' in prompt and 'menu' in prompt:
+    static = prompt.copy()
+    history = (static.pop('events', None) or []) + (static.pop('prev_shift_events', None) or [])
+    live = {k: static.pop(k) for k in volatile_keys if k in static}
+    if 'new_events' in live and 'menu' in static:
         static['event_columns'] = ['id', 'round', 'actor', 'kind', 'details (repeated enclosures by id)']
         seen = set()
         history = _pack_events(history, seen)
-        live['new_events'] = _pack_events(prompt['new_events'], seen)
+        live['new_events'] = _pack_events(live['new_events'], seen)
 
     if not use_cache:
         if history:
             static['events'] = history
-        return _dumps({**static, **live})
+        static.update(live)
+        return _dumps(static)
 
     # One immutable block per completed round. Moving a receipt from the most
     # recent shift into older history must not rewrite the cached JSON prefix.
@@ -495,7 +501,7 @@ def _choices(data):
 
 def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None) -> tuple[str, dict, str | None, str]:
     sock = getattr(getattr(resp.fp, 'raw', None), '_sock', None)
-    buf, chunks, refusals, usage, finish = b'', [], [], {}, None
+    buf, chunks, refusals, usage, finish = bytearray(), [], [], {}, None
     last_progress = time.monotonic()
     while True:
         if stop_event is not None and stop_event.is_set():
@@ -516,9 +522,15 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None) ->
             part = resp.read1(8192)
         if not part and not buf:
             break
-        buf += part or b'\n'
-        while b'\n' in buf:
-            raw_line, buf = buf.split(b'\n', 1)
+        # Split only the new bytes. A long data line may span many reads, and
+        # a single read may contain many deltas, including partial UTF-8 text.
+        lines = (part or b'\n').split(b'\n')
+        tail = lines.pop()
+        if lines and buf:
+            lines[0] = buf + lines[0]
+            buf.clear()
+        buf.extend(tail)
+        for raw_line in lines:
             line = raw_line.decode('utf-8', errors='replace').strip()
             if not line.startswith('data:'):
                 continue

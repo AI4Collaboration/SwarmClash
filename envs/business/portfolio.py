@@ -26,7 +26,7 @@ from pathlib import Path
 from api import (
     DEFAULT_IDLE_TIMEOUT, DEFAULT_MAX_RETRIES, DEFAULT_TOTAL_TIMEOUT, EFFORTS, FatalAPIError,
     AdaptiveLimiter, RequestBudget, RequestCancellation, RequestLimitExceeded, chat_completions_url, invoke_chat_completion,
-    parse_extra_headers, resolve_api_key, resolve_base_url, valid_decision,
+    parse_extra_headers, resolve_api_key, resolve_base_url, usage_tokens, valid_decision,
 )
 from ledger import (
     Ledger, MAX_ACTIONS_PER_SHIFT, MAX_OPERATING_OFFER_V7, MAX_PACKET_BYTES,
@@ -432,12 +432,12 @@ def _count_usage(pf, active, decisions):
             if metric in dec:
                 pf.timings[actor[0]][metric].append(dec[metric])
         for usage in [*dec.get('retry_usage', []), dec.get('usage') or {}]:
-            stats['prompt'] += int(usage.get('prompt_tokens') or 0)
-            stats['completion'] += int(usage.get('completion_tokens') or 0)
+            prompt, completion, reasoning = usage_tokens(usage)
+            stats['prompt'] += prompt
+            stats['completion'] += completion
+            stats['reasoning'] += reasoning
             details = usage.get('prompt_tokens_details') or {}
             stats['cached'] += int(details.get('cached_tokens') or usage.get('cached_tokens') or 0)
-            output = usage.get('completion_tokens_details') or {}
-            stats['reasoning'] += int(output.get('reasoning_tokens') or usage.get('reasoning_tokens') or 0)
             if isinstance(usage.get('cost'), (int, float)):
                 stats['cost'] += usage['cost']
                 stats['priced'] += 1

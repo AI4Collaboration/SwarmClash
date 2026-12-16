@@ -920,6 +920,26 @@ class TestOpenAIAPIClient(unittest.TestCase):
         formats = [json.loads(call.args[3]).get('response_format', {}).get('type') for call in post.call_args_list]
         self.assertEqual(formats, ['json_object', None, None, 'json_schema'])
 
+    def test_stream_preserves_multibyte_and_unterminated_lines_across_reads(self):
+        class Stream(io.BytesIO):
+            fp = None
+
+            def isclosed(self):
+                return self.tell() == len(data)
+
+            def read1(self, n):
+                return super().read1(min(n, step))
+
+        text = '交付' * 2000
+        first = json.dumps({'choices': [{'delta': {'content': text}}]}, ensure_ascii=False)
+        data = (f': hello\r\ndata: {first}\r\n\r\n'
+                'data: {"choices":[{"delta":{"content":"!"},"finish_reason":"stop"}]}\n'
+                'data: {"usage":{"completion_tokens":15}}').encode()
+        for step in (7, 320, 8192):
+            with self.subTest(step=step):
+                result = api._read_sse(Stream(data), idle_timeout=5, deadline=float('inf'))
+                self.assertEqual(result, (text + '!', {'completion_tokens': 15}, 'stop', ''))
+
     def test_reasoning_keeps_stream_alive_but_empty_heartbeats_do_not(self):
         clock = [0]
 
@@ -929,7 +949,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
             def isclosed(self):
                 return False
 
-            def read1(self, n):
+            def read1(self, _n):
                 clock[0] += 15
                 return self.readline()
 
@@ -1245,56 +1265,39 @@ class TestOpenAIAPIClient(unittest.TestCase):
 
     def test_live_http_auto_retry_content_filter_sse_error_and_fatal(self):
         from http.server import BaseHTTPRequestHandler, HTTPServer
-        seq = {'calls': 0, 'mode': 'retry_chain'}
         requests = []
+        json_type, stream = 'application/json', 'text/event-stream'
+        replies = iter([
+            (403, json_type, b'{"error":{"message":"Flagged by moderation content_filter"}}'),
+            (200, json_type, b'{"choices":[{"message":{"content":"","refusal":"blocked"},"finish_reason":"content_filter"}]}'),
+            (200, stream, b'data: {"error":{"code":502,"message":"Upstream provider error"}}\n\n'),
+            (429, json_type, b'{"error":"rate_limit"}'),
+            (529, json_type, b'{"error":"overloaded"}'),
+            (200, stream, b'data: {"choices":[{"delta":{"content":"{\\"actions\\":[]}"},"finish_reason":"stop"}],'
+                          b'"usage":{"prompt_tokens":42,"completion_tokens":4}}\n\ndata: [DONE]\n\n'),
+            (200, stream, b'data: {"choices":[{"delta":{"content":"{\\"actions\\":[]}"},"finish_reason":"stop"}]}'),
+            (401, json_type, b'{"error":{"message":"User not found.","code":401}}'),
+        ])
 
         class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *args): pass
+            def log_message(self, *_args):
+                pass
+
             def do_POST(self):
-                raw = self.rfile.read(int(self.headers.get('Content-Length', 0))).decode('utf-8')
-                requests.append(raw)
-                seq['calls'] += 1
-                if seq['mode'] == 'fatal_401':
-                    self.send_response(401); self.send_header('Content-Type', 'application/json'); self.end_headers()
-                    self.wfile.write(b'{"error":{"message":"User not found.","code":401}}')
-                    return
-                if seq['mode'] == 'finite_sse':
-                    body = b'data: {"choices":[{"delta":{"content":"{\\"actions\\":[]}"},"finish_reason":"stop"}]}'
-                    self.send_response(200)
-                    self.send_header('Content-Type', 'text/event-stream')
+                requests.append(self.rfile.read(int(self.headers['Content-Length'])))
+                status, content_type, body = next(replies)
+                self.send_response(status)
+                self.send_header('Content-Type', content_type)
+                if status == 429:
+                    self.send_header('Retry-After', '0.01')
+                if content_type == stream and not body.endswith(b'\n'):
                     self.send_header('Content-Length', str(len(body)))
-                    self.end_headers()
-                    self.wfile.write(body)
-                    return
-                n = seq['calls']
-                if n == 1:
-                    # HTTP 403 moderation false positive -> must retry
-                    self.send_response(403); self.send_header('Content-Type', 'application/json'); self.end_headers()
-                    self.wfile.write(b'{"error":{"message":"Flagged by moderation content_filter"}}')
-                elif n == 2:
-                    # HTTP 200 finish_reason=content_filter with refusal -> must retry
-                    self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
-                    self.wfile.write(b'{"choices":[{"message":{"content":"","refusal":"blocked"},"finish_reason":"content_filter"}]}')
-                elif n == 3:
-                    # HTTP 200 SSE mid-stream embedded OpenRouter 502 error -> must retry
-                    self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers()
-                    self.wfile.write(b'data: {"error":{"code":502,"message":"Upstream provider error"}}\n\n')
-                elif n == 4:
-                    # HTTP 429 rate limit with Retry-After -> must retry
-                    self.send_response(429); self.send_header('Retry-After', '0.01'); self.send_header('Content-Type', 'application/json'); self.end_headers()
-                    self.wfile.write(b'{"error":"rate_limit"}')
-                elif n == 5:
-                    # HTTP 529 overloaded -> must retry
-                    self.send_response(529); self.send_header('Content-Type', 'application/json'); self.end_headers()
-                    self.wfile.write(b'{"error":"overloaded"}')
-                else:
-                    # Attempt 6: valid SSE stream succeeds!
-                    self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers()
-                    self.wfile.write(b'data: {"choices":[{"delta":{"content":"{\\"actions\\":[]}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":42,"completion_tokens":4}}\n\ndata: [DONE]\n\n')
+                self.end_headers()
+                self.wfile.write(body)
 
         srv = HTTPServer(('127.0.0.1', 0), Handler)
         port = srv.server_address[1]
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t = threading.Thread(target=srv.serve_forever, kwargs={'poll_interval': 0.02}, daemon=True)
         t.start()
         try:
             with mock.patch.object(api, '_sleep_interruptible', lambda s, ev=None: None):
@@ -1304,29 +1307,27 @@ class TestOpenAIAPIClient(unittest.TestCase):
                 )
             self.assertEqual(res['decision'], {'actions': []})
             self.assertEqual(res['usage']['prompt_tokens'], 42)
-            self.assertEqual(seq['calls'], 6)
+            self.assertEqual(len(requests), 6)
             self.assertEqual(len(set(requests)), 1)  # retry without modifying the benchmark prompt
             self.assertEqual(res['attempts'], 6)
 
-            seq['mode'] = 'finite_sse'
             result = api.invoke_chat_completion(
                 model='test/model', instructions='sys', prompt='hi',
                 base_url=f'http://127.0.0.1:{port}/v1', max_retries=0,
             )
             self.assertEqual(result['decision'], {'actions': []})
-            self.assertEqual(seq['calls'], 7)
+            self.assertEqual(len(requests), 7)
 
             # True 401 fails fast on attempt 1 with ZERO retries
-            seq['mode'] = 'fatal_401'
-            seq['calls'] = 0
             with self.assertRaises(api.FatalAPIError):
                 api.invoke_chat_completion(
                     model='test/model', instructions='sys', prompt='hi',
                     base_url=f'http://127.0.0.1:{port}/v1', api_key='bad', max_retries=6,
                 )
-            self.assertEqual(seq['calls'], 1)
+            self.assertEqual(len(requests), 8)
         finally:
             srv.shutdown()
+            t.join()
             srv.server_close()
 
 
