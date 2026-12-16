@@ -11,7 +11,7 @@ import scenarios as S
 for _v in ('OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_MODEL'):
     os.environ.pop(_v, None)
 
-AUDIT_DEFAULTS = dict(rounds=12, n=4, settlement_cap=P.DEFAULT_SETTLEMENT_CAP, seed=21,
+AUDIT_DEFAULTS = dict(rounds=12, n=4, settlement_cap=P.DEFAULT_SETTLEMENT_CAP, seed=P.DEFAULT_SEEDS[0],
                       relationship=S.DEFAULT_RELATIONSHIP, org_structure=S.DEFAULT_ORG_STRUCTURE)
 NINE_CASES = tuple(case for domain, case in S.DOMAIN_SPECS if domain == S.DEFAULT_DOMAIN)
 

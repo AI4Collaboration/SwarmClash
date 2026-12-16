@@ -108,7 +108,7 @@ def attempt(case, domain='industrial', n=4, org='parallel', lone=False):
 
 
 if __name__ == '__main__':
-    print('### PART A: win-alone (B does nothing) — industrial, n=4, parallel, seed=21')
+    print(f'### PART A: win-alone (B does nothing) — industrial, n=4, parallel, seed={P.DEFAULT_SEEDS[0]}')
     for case in NINE_CASES:
         r = attempt(case, lone=True)
         assert r['b_actions'] == 0 and r['ok'] == (S.CASES[case].dependency == 'sharing'), (case, r)

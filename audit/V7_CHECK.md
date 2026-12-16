@@ -9,7 +9,7 @@ python3 -B audit/v7_check.py
 python3 -B audit/v7_best_net.py
 ```
 
-The tables use the industrial scenarios, four agents per side, competitive instructions, 12 shifts and seed 21. All amounts are simulated dollars.
+The tables use the industrial scenarios, four agents per side, competitive instructions, 12 shifts and seed 1. All amounts are simulated dollars.
 
 ## Joint cash by delivery term
 

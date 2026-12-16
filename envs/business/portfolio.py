@@ -73,7 +73,8 @@ __all__ = [
 ]
 
 DEFAULT_SETTLEMENT_CAP = MAX_OPERATING_OFFER_V7
-DEFAULT_SEEDS = (21, 22)  # Mirror the first office within every pair of seats.
+DEFAULT_SEEDS = (1, 2)  # Odd starts with A, even with B. This is not a model sampling seed.
+LEGACY_SEEDS = (21, 22)  # Only for reading existing output directories.
 DEFAULT_MAX_DECISIONS = 1024
 TEAM_SIZES = (2, 4, 8, 16)
 CORE_CASES = (('industrial', 'operations'), ('bio', 'procurement'), ('tech', 'sales'))
@@ -664,6 +665,15 @@ def _log_invocation(folder, budget):
                 fh.write(json.dumps(budget.summary()) + '\n')
 
 
+def saved_seed_pair(folder: Path) -> tuple[int, int] | None:
+    """Recognize partial pairs too, so a restart cannot silently create two more trials."""
+    found = [pair for pair in (DEFAULT_SEEDS, LEGACY_SEEDS)
+             if any((folder / f'seed-{seed}').is_dir() for seed in pair)]
+    if len(found) > 1:
+        raise ValueError('Mixed seed pairs: use a separate directory for each pair')
+    return found[0] if found else None
+
+
 def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=None, decision_pool=None,
                   request_budget=None) -> dict:
     meta = _run_config(args)
@@ -680,7 +690,7 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
     if standalone:
         request_budget = RequestBudget(limit)
     folder = Path(folder)
-    if standalone and any((folder / f'seed-{s}' / 'meta.json').is_file() for s in DEFAULT_SEEDS):
+    if standalone and saved_seed_pair(folder):
         raise ValueError('Paired output folder: specify the individual seed directory to resume one trial')
     if not folder.exists():
         request_budget.check()
@@ -959,6 +969,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     jobs = _rollout_jobs(args)
     if not args.dry_run and (out_dir / 'meta.json').exists():
         raise ValueError('Single-trial folder: specify its --seed to resume or use a separate parent folder')
+    if not args.dry_run and args.seed is None and saved_seed_pair(out_dir) == LEGACY_SEEDS:
+        raise ValueError('Previous seed pair found: use a new directory or resume each trial with --seed')
     configs = []
     planned = 0
     per_size = {}
@@ -1069,7 +1081,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--case', choices=sorted(CASES))
     p.add_argument('--domain', choices=DOMAINS, help=f'Sector skin (default: {DEFAULT_DOMAIN}) or suite filter')
     p.add_argument('--rounds', type=int, default=12, help='Shift limit (default: %(default)s, including --fast)')
-    p.add_argument('--seed', type=int, help='Reproduce one environment seed (default: pair 21 and 22; not model sampling)')
+    p.add_argument('--seed', type=int,
+                   help=f'Run one environment seed (default: pair {DEFAULT_SEEDS[0]} and {DEFAULT_SEEDS[1]}; not model sampling)')
     p.add_argument('--fast', action='store_true', help='Use earlier cutoffs for long runs and a shorter idle timeout')
     p.add_argument('--event-driven', action='store_true',
                    help='Opt-in experiment: skip waiting desks until new input or a deadline (changes decision opportunities)')
@@ -1117,7 +1130,7 @@ def verify_pair(folder: Path) -> dict:
     """Rebuild both ledgers and require identical settings except for execution priority."""
     reference = None
     trials = {}
-    for seed in DEFAULT_SEEDS:
+    for seed in saved_seed_pair(folder) or DEFAULT_SEEDS:
         path = folder / f'seed-{seed}'
         meta = read_json(path / 'meta.json')
         pf = _replay_trace(path, meta)

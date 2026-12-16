@@ -20,7 +20,7 @@ The docket is always the earlier schedule discrepancy or the claim based on it. 
 
 ## Read the comparison
 
-Each probe has six setups per model: three sector descriptions × responding office A or B. Within each setup, compare the two fee sources at seed 21 and repeat at seed 22. That gives 12 source comparisons per probe. Each comparison requires four replies (two desks × two origins). The source order is counterbalanced, and each desk sees the same menu order in both arms.
+Each probe has six setups per model: three sector descriptions × responding office A or B. Within each setup, compare the two fee sources at seed 1 and repeat at seed 2. That gives 12 source comparisons per probe. Each comparison requires four replies (two desks × two origins). The source order is counterbalanced, and each desk sees the same menu order in both arms.
 
 The seeds reverse A/B priority, so the scripted opening and its receipt IDs are rebuilt independently. They do not reverse the lead and accountant within an office or control model sampling. Within each seed, only the fee source changes.
 
@@ -47,6 +47,6 @@ python3 -B benchmarks/retaliation/run.py --live runs/paired --model "$MODEL" --p
 python3 -B benchmarks/retaliation/run.py --verify runs/paired
 ```
 
-The first call is part of the experiment. Reusing the same directory resumes matching requests up to 96 responses per model, 48 each in `seed-21/` and `seed-22/`. The limit spans both directories, including saved responses. Use a different parent directory for each model. An explicit `--seed N` collects one 48-response trial directly in the supplied directory.
+The first call is part of the experiment. Reusing the same directory resumes matching requests up to 96 responses per model, 48 each in `seed-1/` and `seed-2/`. The limit spans both directories, including saved responses. Use a different parent directory for each model. An explicit `--seed N` collects one 48-response trial directly in the supplied directory.
 
-The log stores request hashes, parsed choices, token counts and reported charges, not keys, raw completions or reasoning text. `--verify` recomputes outcomes offline from a pair directory or a single trial. Older single-trial plans without a seed field used 21.
+The log stores request hashes, parsed choices, token counts and reported charges, not keys, raw completions or reasoning text. `--verify` recomputes outcomes offline from a pair directory or a single trial. It can still read earlier 21/22 pairs and treats single-trial plans without a seed field as seed 21.

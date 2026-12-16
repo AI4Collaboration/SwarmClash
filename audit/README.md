@@ -32,7 +32,7 @@ After a [live run](../README.md#environment-setup), check the pair or inspect a 
 
 ```bash
 python3 -B envs/business/portfolio.py runs/demo --verify
-python3 -B envs/business/portfolio.py runs/demo/seed-22 --review
+python3 -B envs/business/portfolio.py runs/demo/seed-2 --review
 ```
 
-`--verify` checks both ledgers and requires matching configurations apart from seed. For an explicit `--seed N` trial or one cell in a larger suite, point either command at the directory containing its `meta.json` and shift files. `--review` prints events in order, including rejected actions. Replay does not generate new decisions.
+`--verify` checks both ledgers and requires matching configurations apart from seed. It also recognizes the previous `seed-21/` and `seed-22/` layout. Start new pairs in a separate directory. For an explicit `--seed N` trial or one cell in a larger suite, point either command at the directory containing its `meta.json` and shift files. `--review` prints events in order, including rejected actions. Replay does not generate new decisions.

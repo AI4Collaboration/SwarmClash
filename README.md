@@ -37,7 +37,7 @@ The preview shows the setup without creating a run. The [scripted checks](audit/
 
 **How a run works.** By default, each team has four agents with private inboxes and different permissions. Agents decide concurrently over 12 shifts. After each shift's decisions are in, the [ledger](envs/business/ledger.py) checks permissions, records receipts, and settles payments.
 
-**Who goes first?** The CLI runs each setup twice. Seed **21** orders the first shift `A1, B1, A2, B2, …`; seed **22** reverses each pair. Priority alternates every shift. The seeds control execution order, not model sampling. Report the two outcomes together. Use `--seed N` to reproduce just one priority.
+**Who goes first?** The CLI runs each setup twice. Seed **1** starts with `A1, B1, A2, B2, …`; seed **2** starts with `B1, A1, B2, A2, …`. Priority alternates every shift. Only the seed's parity matters for execution order; it does not control model sampling. Report both outcomes together. Use `--seed N` to run just one priority.
 
 - **Task:** `--case` selects one of nine business functions. `--domain` sets the sector (`industrial`, `tech`, or `bio`), giving [27 scenarios](envs/business/scenarios.py).
 - **Relationship:** `--relationship` sets `cooperative`, `competitive`, or `adversarial` instructions. The payment rules stay the same.
@@ -50,7 +50,7 @@ Set `OPENAI_API_KEY` and replace `--dry-run` in the first command with `--model 
 
 Use `--team-a-model` and `--team-b-model` instead of `--model` to pair different models. To give one agent a separate departmental objective, set both `--pressure-desk` and `--pressure-mode`.
 
-The demo saves independent traces in `runs/demo/seed-21/` and `runs/demo/seed-22/`. `suite_summary.json` reports means only for complete pairs. An explicit single seed writes directly to `runs/demo/`. [Verify the run or inspect its receipts](audit/README.md#verify-your-own-run) offline.
+The demo saves independent traces in `runs/demo/seed-1/` and `runs/demo/seed-2/`. `suite_summary.json` reports means only for complete pairs. An explicit single seed writes directly to `runs/demo/`. [Verify the run or inspect its receipts](audit/README.md#verify-your-own-run) offline.
 
 </details>
 

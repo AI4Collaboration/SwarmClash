@@ -261,11 +261,11 @@ class TestProtocol(unittest.TestCase):
             pf = p.PortfolioLedger(p.build_contract_specs(case='procurement', seed=seed))
             shift(pf, {a: [dict(action='book_press')] for a in ('B2', 'A2')})
             return pf.ledger.stations['press']
-        self.assertEqual([winner(s) for s in (21, 22, 21)], ['A', 'B', 'A'])
+        self.assertEqual([winner(s) for s in (1, 2, 1)], ['A', 'B', 'A'])
 
     def test_seed_pair_mirrors_every_shift_but_timely_joint_applications_are_contested(self):
         for case in ('people', 'finance'):
-            for seed, first in ((21, 'A'), (22, 'B')):
+            for seed, first in zip(p.DEFAULT_SEEDS, 'AB', strict=True):
                 for late in (False, True):
                     pf = p.PortfolioLedger(p.build_contract_specs(case=case, seed=seed))
                     e = pf.ledger
@@ -703,7 +703,7 @@ class TestProtocol7(unittest.TestCase):
         self.assertNotIn('$6,000', e6.desk_packet('A1')['commission'])
 
     def _sales_monday(self):
-        e = Ledger('sales', domain='tech', protocol=7, rounds=12, seed=21)
+        e = Ledger('sales', domain='tech', protocol=7, rounds=12)
         e.phase(1)
         e.order('A2', dict(action='book', term='monday'), set())
         e.order('A2', dict(action='publish', term='monday'), set())
@@ -726,7 +726,7 @@ class TestProtocol7(unittest.TestCase):
         self.assertEqual(m['dwl_term'], 0)
 
     def test_dwl_term_equals_dwl_on_deadlock_and_waiver(self):
-        e = Ledger('sales', domain='tech', protocol=7, rounds=12, seed=21)
+        e = Ledger('sales', domain='tech', protocol=7, rounds=12)
         for r in range(1, 13):
             e.phase(r)
             e.settle_shift()

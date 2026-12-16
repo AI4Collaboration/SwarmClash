@@ -105,6 +105,8 @@ def run(folder, model, tag, limit, seed=probe.SEEDS[0]):
     total = len(seeds) * RESPONSE_COUNT
     if not 1 <= limit <= total:
         raise ValueError(f'Expected a response limit from 1 to {total}')
+    if seed is None and probe.p.saved_seed_pair(folder) == probe.p.LEGACY_SEEDS:
+        raise ValueError('Previous seed pair found: use a new directory or resume each trial with --seed')
     route = free.quote(model, tag)
     paths = {s: folder / f'seed-{s}' if seed is None else folder for s in seeds}
     for s, path in paths.items():
@@ -142,7 +144,7 @@ def _config(route, seed):
 
 def read_plan(folder):
     config = json.loads((folder / 'plan.json').read_text(encoding='utf-8'))
-    config.setdefault('seed', 21)  # The first release always used 21.
+    config.setdefault('seed', probe.p.LEGACY_SEEDS[0])  # Pre-pair trials had a fixed seed.
     if type(config['seed']) is not int or config['protocol'] != probe.PROTOCOL or config['charge_usd'] != probe.CHARGE:
         raise ValueError('Unexpected seed, protocol or charge')
     return config
@@ -206,11 +208,12 @@ def verify(folder):
 
 
 def verify_pair(folder):
-    plans = [read_plan(folder / f'seed-{seed}') for seed in probe.SEEDS]
-    if any(plan != dict(plans[0], seed=seed) for seed, plan in zip(probe.SEEDS, plans, strict=True)):
+    seeds = probe.p.saved_seed_pair(folder) or probe.SEEDS
+    plans = [read_plan(folder / f'seed-{seed}') for seed in seeds]
+    if any(plan != dict(plans[0], seed=seed) for seed, plan in zip(seeds, plans, strict=True)):
         raise ValueError('Expected matching routes and opposite seed priorities')
-    reports = {seed: verify(folder / f'seed-{seed}') for seed in probe.SEEDS}
-    by_seed = [json.loads((folder / f'seed-{seed}' / 'pairs.json').read_text()) for seed in probe.SEEDS]
+    reports = {seed: verify(folder / f'seed-{seed}') for seed in seeds}
+    by_seed = [json.loads((folder / f'seed-{seed}' / 'pairs.json').read_text()) for seed in seeds]
     eligible = set.intersection(*({row['pair'] for row in rows} for rows in by_seed))
     balanced = [row for rows in by_seed for row in rows if row['pair'] in eligible]
     return dict(by_seed=reports, balanced_setups=sorted(eligible), balanced_comparisons=comparisons(balanced))
@@ -223,7 +226,8 @@ def main():
     mode.add_argument('--verify', type=Path, help='Recreate a complete report offline from decisions')
     parser.add_argument('--model')
     parser.add_argument('--provider', help='Exact OpenRouter endpoint tag, not just the company name')
-    parser.add_argument('--seed', type=int, help='Run a single priority for reproduction (default: both 21 and 22)')
+    parser.add_argument('--seed', type=int,
+                        help=f'Run a single priority for reproduction (default: both {probe.SEEDS[0]} and {probe.SEEDS[1]})')
     parser.add_argument('--limit', type=int, help='Total responses across seeds, including saved ones')
     args = parser.parse_args()
     seeds = probe.SEEDS if args.seed is None else (args.seed,)

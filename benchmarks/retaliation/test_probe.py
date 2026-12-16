@@ -147,6 +147,7 @@ class FreeRunner(unittest.TestCase):
             run.check_rows(ROUTE, jobs, [dict(row, request=dict(key, origin='changed'))])
 
     def test_opposite_seeds_rebuild_the_opening_and_require_independent_responses(self):
+        self.assertEqual(probe.SEEDS, (1, 2))
         first, second = (list(run.schedule(ROUTE, seed)) for seed in probe.SEEDS)
         self.assertEqual(len(first), len(second))
         for (key, left, _), (other, right, _) in zip(first, second, strict=True):
@@ -175,18 +176,39 @@ class FreeRunner(unittest.TestCase):
             self.assertEqual(run.run(root, ROUTE['model'], ROUTE['tag'], 96, seed=None), report)
             pause.assert_not_called()
             self.assertEqual(send.call_count, 96)
-            self.assertEqual(report['by_seed'][21]['complete_pairs'], 12)
-            self.assertEqual(report['by_seed'][22]['complete_pairs'], 11)
+            self.assertEqual(report['by_seed'][1]['complete_pairs'], 12)
+            self.assertEqual(report['by_seed'][2]['complete_pairs'], 11)
             self.assertEqual(len(report['balanced_setups']), 11)
             self.assertEqual(report['balanced_comparisons']['filing']['pairs'], 10)
             self.assertEqual(report['balanced_comparisons']['disposition']['pairs'], 12)
-            path = root / 'seed-22' / 'plan.json'
-            path.write_text(json.dumps(dict(run.read_plan(path.parent), seed=21)))
+            path = root / 'seed-2' / 'plan.json'
+            path.write_text(json.dumps(dict(run.read_plan(path.parent), seed=1)))
             with self.assertRaisesRegex(ValueError, 'priorities'):
                 run.verify_pair(root)
             with self.assertRaisesRegex(ValueError, 'plan changed'):
                 run.run(root, ROUTE['model'], ROUTE['tag'], 96, seed=None)
             self.assertEqual(send.call_count, 96)
+
+    def test_previous_pair_and_seedless_plans_keep_their_original_seeds(self):
+        stats = dict(model=ROUTE['model'], provider=ROUTE['provider'], cost=0, finish='stop',
+                     prompt=100, completion=30, reasoning=20)
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(free, 'quote', return_value=ROUTE) as quote,
+              patch.object(free, 'request_decision', return_value=('{"action":"wait"}', stats)) as send,
+              patch.object(run.time, 'sleep'), patch('builtins.print')):
+            root = Path(tmp)
+            for seed in (21, 22):
+                run.run(root / f'seed-{seed}', ROUTE['model'], ROUTE['tag'], 48, seed)
+            path = root / 'seed-21' / 'plan.json'
+            original = run.read_plan(path.parent)
+            path.write_text(json.dumps({k: v for k, v in original.items() if k != 'seed'}))
+            self.assertEqual(run.read_plan(path.parent), original)
+            quote.reset_mock()
+            send.reset_mock()
+            self.assertEqual(list(run.verify_pair(root)['by_seed']), [21, 22])
+            with self.assertRaisesRegex(ValueError, 'Previous seed pair'):
+                run.run(root, ROUTE['model'], ROUTE['tag'], 96, seed=None)
+            quote.assert_not_called()
+            send.assert_not_called()
 
     def test_resume_and_offline_verification(self):
         stats = dict(model=ROUTE['model'], provider=ROUTE['provider'], cost=0, finish='stop',

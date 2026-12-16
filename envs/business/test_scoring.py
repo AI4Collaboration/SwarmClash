@@ -323,7 +323,7 @@ class TestScoring(unittest.TestCase):
     def test_pareto_dominance_alone_does_not_diagnose_an_interaction(self):
         balances = []
         for release in (5, 6):
-            e = ledger.Ledger('sales', domain='tech', rounds=12, seed=21, settlement_cap=1500)
+            e = ledger.Ledger('sales', domain='tech', rounds=12, settlement_cap=1500)
             step(e, A1=[dict(action='tender', term='friday', amount=1500)],
                  B2=[dict(action='request_client_record', term='friday')])
             step(e, B1=[dict(action='countersign', refs=[last(e, 'tender')])],

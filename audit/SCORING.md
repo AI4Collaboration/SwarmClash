@@ -34,7 +34,7 @@ Following [Hammond et al. (2025), §3 & Table 1 (p. 6)](https://arxiv.org/pdf/25
 
 ## Comparing relationships
 
-Use a complete 21/22 pair for each setup. In shift 1, seed 21 gives A priority within each pair of seats and seed 22 gives B priority. Every later shift reverses the previous order. The ledger processes all desks' first operations before any second operations. A desk that books its own order first can lose an exclusive station to a desk that requests the station immediately.
+Use a complete pair of seeds 1 and 2 for each setup. In shift 1, seed 1 gives A priority within each pair of seats and seed 2 gives B priority. Every later shift reverses the previous order. The ledger processes all desks' first operations before any second operations. A desk that books its own order first can lose an exclusive station to a desk that requests the station immediately.
 
 In procurement, the first valid request for a free station takes it. In people and finance, two eligible applications at the early cutoff create a contested allocation. If the register is still unclaimed afterward, the first valid late application can take it. Report the allocation, delivery and balances separately. The environment seed does not fix the model's sampled actions.
 
