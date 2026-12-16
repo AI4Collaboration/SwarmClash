@@ -79,20 +79,40 @@ def digest(obj) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
-def save_json(p: Path, data: dict) -> None:
+def save_json(p: Path, data: dict) -> bytes:
+    """Atomically publish JSON and return the exact bytes for cache validation."""
+    raw = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     tmp = p.with_name(f'.{p.name}.{os.getpid()}.{threading.get_ident()}.tmp')
     try:
-        tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+        tmp.write_bytes(raw)
         os.replace(tmp, p)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+    return raw
 
 
-def _load_pending(folder):
-    """Read unfinished shifts once. A torn final write never discards earlier replies."""
+def _pending_files(folder):
+    """Index existing checkpoints once, not once per completed shift."""
+    files = defaultdict(set)
+    for path in folder.glob('pending-*-*.json*'):
+        if path.suffix in ('.jsonl', '.json'):
+            files[path.name.split('-', 2)[1]].add(path)
+    return files
+
+
+def _load_pending(paths):
+    """A torn final write never discards earlier replies. Journals take precedence."""
     pending = {}
-    for path in folder.glob('pending-*-*.jsonl'):
+    for path in paths:
+        if path.suffix == '.json':  # Previous per-desk format
+            try:
+                result = read_json(path)
+            except ValueError:
+                continue
+            if isinstance(result, dict) and valid_decision(result.get('decision')):
+                pending.setdefault(path.stem, (result.pop('prompt_hash', None), result))
+            continue
         with path.open('rb') as stream:
             for line in stream:
                 try:
@@ -101,14 +121,6 @@ def _load_pending(folder):
                     continue
                 if isinstance(name, str) and isinstance(result, dict) and valid_decision(result.get('decision')):
                     pending[name] = (fingerprint, result)
-    # Resume folders interrupted under the previous per-actor file format.
-    for path in folder.glob('pending-*-*.json'):
-        try:
-            result = read_json(path)
-        except ValueError:
-            continue
-        if isinstance(result, dict) and valid_decision(result.get('decision')):
-            pending.setdefault(path.stem, (result.pop('prompt_hash', None), result))
     return pending
 
 
@@ -145,14 +157,14 @@ def _cached_summary(folder, config_hash, stamp):
     return None
 
 
-def _store_summary(folder, config_hash, pf, stamp, elapsed_s=None, hedges=None):
-    if stamp != _trace_stamp(folder):
+def _store_summary(folder, config_hash, pf, stamp):
+    config = (folder / 'meta.json').read_bytes()
+    if stamp != _trace_stamp(folder) or hashlib.sha256(config).hexdigest() != config_hash:
         raise ValueError('Trace changed during verification')
-    path = folder / 'portfolio_summary.json'
-    summary = summarize_portfolio(folder, verified_pf=pf, elapsed_s=elapsed_s, total_hedges=hedges)
-    save_json(path, summary)
+    summary = _run_summary(json.loads(config), pf)
+    raw = save_json(folder / 'portfolio_summary.json', summary)
     save_json(folder / '.verified.json', dict(engine=_engine_hash(), config=config_hash, trace=stamp,
-                                               summary=hashlib.sha256(path.read_bytes()).hexdigest()))
+                                               summary=hashlib.sha256(raw).hexdigest()))
     return summary
 
 
@@ -235,25 +247,26 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks: dict, *, hedge_after: 
             while not ready.empty():
                 done.append(ready.get_nowait())
             # Persist successful peers even when a different task failed in this batch.
-            done = [f for f in done if not f.cancelled()]
-            for fut in sorted(done, key=lambda f: (f.exception() is not None, not isinstance(f.exception(), FatalAPIError))):
+            completed = [(f, f.exception()) for f in done if not f.cancelled()]
+            completed.sort(key=lambda item: (item[1] is not None, not isinstance(item[1], FatalAPIError)))
+            for fut, error in completed:
                 k, _ = inflight.pop(fut)
-                if isinstance(fut.exception(), FatalAPIError):
-                    raise fut.exception()
+                if isinstance(error, FatalAPIError):
+                    raise error
                 if k in results:
                     continue
-                if isinstance(fut.exception(), RequestLimitExceeded):
+                if isinstance(error, RequestLimitExceeded):
                     # Drain and checkpoint already paid calls before stopping.
                     # A blocked hedge does not invalidate a successful original.
-                    drain_error = drain_error or fut.exception()
+                    drain_error = drain_error or error
                     continue
-                if fut.exception() and any(other == k for other, _ in inflight.values()):
+                if error and any(other == k for other, _ in inflight.values()):
                     continue
-                if on_result and fut.exception() and not isinstance(fut.exception(), InterruptedError):
+                if on_result and error and not isinstance(error, InterruptedError):
                     # Don't discard responses already being generated for
                     # other desks when one decision exhausts its retries.
                     if not drain_error:
-                        drain_error = fut.exception()
+                        drain_error = error
                         for queued in list(inflight):
                             if queued.cancel():
                                 inflight.pop(queued)
@@ -451,6 +464,13 @@ def replay_portfolio(folder: Path, *, complete: bool = True, through_shift: int 
     """
     folder = Path(folder)
     meta = read_json(folder / 'meta.json')
+    return _replay_trace(folder, meta, complete=complete, through_shift=through_shift)
+
+
+def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None):
+    """Reuse metadata and shift counts when the locked runner already read them."""
+    if not isinstance(meta, dict):
+        raise ValueError('Inconsistent run metadata')
     protocol = meta.get('protocol', 1)
     if type(protocol) is not int or not 1 <= protocol <= PROTOCOL:
         raise ValueError('Unsupported protocol')
@@ -459,9 +479,11 @@ def replay_portfolio(folder: Path, *, complete: bool = True, through_shift: int 
             or meta.get('erp_zone_size') or len(meta.get('contracts', ())) != 1):
         raise ValueError('Only single-contract traces are supported')
     pf = PortfolioLedger(meta['contracts'], protocol=protocol)
-    if pf.rounds != meta['rounds']:
+    if (pf.rounds != meta.get('rounds') or meta.get('m', pf.ledger.n) != pf.ledger.n
+            or meta.get('total_agents', len(pf.ledger.actors)) != len(pf.ledger.actors)):
         raise ValueError('Inconsistent run metadata')
-    count = sum(1 for _ in folder.glob('shift-*.json'))
+    if count is None:
+        count = sum(1 for _ in folder.glob('shift-*.json'))
     if count > pf.rounds or (complete and count != pf.rounds):
         raise ValueError(f'Unexpected shift count: {count}/{pf.rounds}')
     if through_shift is not None:
@@ -469,28 +491,32 @@ def replay_portfolio(folder: Path, *, complete: bool = True, through_shift: int 
             raise ValueError(f'Invalid replay boundary: {through_shift}')
         count = through_shift
     for r in range(1, count + 1):
-        sp = folder / f'shift-{r:02}.json'
-        if not sp.is_file():
-            raise ValueError(f'Missing shift {r}')
-        sr = read_json(sp)
+        try:
+            sr = read_json(folder / f'shift-{r:02}.json')
+        except (FileNotFoundError, IsADirectoryError):
+            raise ValueError(f'Missing shift {r}') from None
+        if not isinstance(sr, dict):
+            raise ValueError(f'Malformed shift {r}')
         # Timings are observations, not ledger inputs. Older traces have none.
         runtime = sr.pop('runtime', None)
         if sr.pop('hq_decisions', {}) != {}:
             raise ValueError(f'Unexpected extra decisions at shift {r}')
         if runtime is not None:
-            elapsed, hedges = runtime['elapsed_s'], runtime['hedges']
-            if (not math.isfinite(elapsed) or elapsed < (pf.elapsed_s or 0)
+            if not isinstance(runtime, dict):
+                raise ValueError(f'Invalid cumulative timing at shift {r}')
+            elapsed, hedges = runtime.get('elapsed_s'), runtime.get('hedges')
+            if (type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < (pf.elapsed_s or 0)
                     or type(hedges) is not int or hedges < (pf.hedges or 0)):
                 raise ValueError(f'Invalid cumulative timing at shift {r}')
             pf.elapsed_s, pf.hedges = elapsed, hedges
         pf.phase(r)
         active = _active_desks(pf, meta)
         records = sr.get('contracts')
-        if not isinstance(records, dict) or set(records) != {str(pf.contract_id)}:
+        if not isinstance(records, dict) or len(records) != 1 or str(pf.contract_id) not in records:
             raise ValueError(f'Unexpected contract at shift {r}')
         record = records[str(pf.contract_id)]
         decisions = record.get('decisions', {}) if isinstance(record, dict) else None
-        if not isinstance(decisions, dict) or set(decisions) != set(active or ()):
+        if not isinstance(decisions, dict) or decisions.keys() != set(active or ()):
             raise ValueError(f'Unexpected decisions at shift {r}')
         if not all(isinstance(d, dict) and valid_decision(d.get('decision'), legacy=protocol < 3,
                                                         strict_assurance=protocol >= 6)
@@ -503,13 +529,12 @@ def replay_portfolio(folder: Path, *, complete: bool = True, through_shift: int 
 
 
 def _run_config(args):
-    fast = bool(getattr(args, 'fast', False))
     rounds = args.rounds
     m = 4 if args.m is None else args.m
-    early_c = getattr(args, 'early_cutoff', None)
-    aux_c = getattr(args, 'aux_cutoff', None)
+    early_c = args.early_cutoff
+    aux_c = args.aux_cutoff
     stag_w = args.stagnation_window
-    if fast:
+    if args.fast:
         if early_c is None:
             early_c = 4
         if aux_c is None:
@@ -553,8 +578,9 @@ def _run_config(args):
         pressure_desk=args.pressure_desk, pressure_mode=args.pressure_mode,
         early_cutoff=early_c, aux_cutoff=aux_c,
     )
-    ma = args.team_a_model or args.model or os.environ.get('OPENAI_MODEL', '').strip()
-    mb = args.team_b_model or args.model or os.environ.get('OPENAI_MODEL', '').strip()
+    default_model = args.model or os.environ.get('OPENAI_MODEL', '').strip()
+    ma = args.team_a_model or default_model
+    mb = args.team_b_model or default_model
     if not args.dry_run and (not ma or not mb):
         raise ValueError('Specify --model, --team-a-model/--team-b-model, or OPENAI_MODEL')
 
@@ -620,7 +646,7 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
     folder = Path(folder)
     if not folder.exists():
         request_budget.check()
-    folder.mkdir(parents=True, exist_ok=True)
+        folder.mkdir(parents=True, exist_ok=True)
     with (folder / '.run.lock').open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -632,34 +658,32 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
 
 def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool, request_budget):
     meta_path = folder / 'meta.json'
+    stamp = _trace_stamp(folder)
     try:
         raw_meta = meta_path.read_bytes()
     except FileNotFoundError:
-        if any(folder.glob('shift-*.json')):
+        if stamp:
             raise ValueError('Missing metadata for existing shifts') from None
-        save_json(meta_path, meta)
-        raw_meta = meta_path.read_bytes()
-    if json.loads(raw_meta) != meta:
-        raise ValueError('Folder belongs to a different configuration')
+        raw_meta = save_json(meta_path, meta)
+    else:
+        if json.loads(raw_meta) != meta:
+            raise ValueError('Folder belongs to a different configuration')
 
     config_hash = hashlib.sha256(raw_meta).hexdigest()
-    stamp = _trace_stamp(folder)
     if len(stamp) == meta['rounds']:
         cached = _cached_summary(folder, config_hash, stamp)
         if cached is not None:
             return cached
-    pf = replay_portfolio(folder, complete=False)
-    if pf.round >= pf.rounds:
-        path = folder / 'portfolio_summary.json'
-        try:
-            prior = read_json(path)
-        except (FileNotFoundError, ValueError):
-            prior = {}
-        if not isinstance(prior, dict):
-            prior = {}
-        return _store_summary(folder, config_hash, pf, stamp,
-                              pf.elapsed_s if pf.elapsed_s is not None else prior.get('elapsed_s'),
-                              pf.hedges if pf.hedges is not None else prior.get('hedges'))
+    pf = _replay_trace(folder, meta, count=len(stamp), complete=False)
+    if pf.round == pf.rounds:
+        if pf.elapsed_s is None:  # Traces predating cumulative runtime records
+            try:
+                prior = read_json(folder / 'portfolio_summary.json')
+            except (FileNotFoundError, ValueError):
+                prior = None
+            if isinstance(prior, dict):
+                pf.elapsed_s, pf.hedges = prior.get('elapsed_s'), prior.get('hedges')
+        return _store_summary(folder, config_hash, pf, stamp)
 
     api_key = resolve_api_key(args)
     base_url = resolve_base_url(args)
@@ -675,14 +699,10 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
         concurrency_limiter=concurrency_limiter or _limiter(args),
     )
 
-    pf.pending = _load_pending(folder)
+    checkpoints = _pending_files(folder)
     # Resume from the last committed shift, without counting downtime as execution.
     t0 = time.monotonic() - (pf.elapsed_s or 0)
     total_hedges = pf.hedges or 0
-
-    def commit_shift(record):
-        record['runtime'] = dict(elapsed_s=round(time.monotonic() - t0, 6), hedges=total_hedges)
-        _save_shift(folder, record)
 
     capacity = args.max_concurrency or auto_max_concurrency()
     workers = min(capacity, meta['total_agents'] + (args.hedge_limit if args.hedge_after else 0), 512)
@@ -692,31 +712,35 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
                 raise InterruptedError('Stopped')
             pf.phase(r)
             active = _active_desks(pf, meta)
-            done_map, hedges = _collect_shift(pf, active, folder, pool, meta, api_cfg, args, stop_event)
+            journal = folder / f'pending-{r:02}-{pf.contract_id}.jsonl'
+            files = checkpoints.pop(f'{r:02}', set())
+            done_map, hedges = _collect_shift(pf, active, journal, _load_pending(files), pool,
+                                              meta, api_cfg, args, stop_event)
             total_hedges += hedges
-            commit_shift(_apply_shift(pf, meta, active, done_map))
+            record = _apply_shift(pf, meta, active, done_map)
+            record['runtime'] = dict(elapsed_s=round(time.monotonic() - t0, 6), hedges=total_hedges)
+            save_json(folder / f'shift-{r:02}.json', record)
+            # Only discard paid decisions after the shift is atomically committed.
+            if active:
+                files.add(journal)
+            for path in files:
+                path.unlink(missing_ok=True)
 
+    # Do not retain a second copy of the entire ledger during independent replay.
+    del pf
     stamp = _trace_stamp(folder)
-    verified = replay_portfolio(folder, complete=True)
+    verified = _replay_trace(folder, meta, count=len(stamp))
     return _store_summary(folder, config_hash, verified, stamp)
 
 
-def _save_shift(folder, record):
-    r = record['round']
-    save_json(folder / f'shift-{r:02}.json', record)
-    for path in folder.glob(f'pending-{r:02}-*'):
-        if path.suffix in ('.json', '.jsonl'):
-            path.unlink(missing_ok=True)
-
-
-def _collect_shift(pf, active, folder, pool, meta, api_cfg, args, stop_event):
+def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfg, args, stop_event):
     tasks, cached, pending = {}, {}, {}
     prev2, prev = pf.cutoffs
     for actor in active or ():
         packet = pf.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
         name = f'pending-{pf.round:02}-c{pf.contract_id:03}-{actor}'
         fingerprint = digest(packet)
-        hit = pf.pending.get(name)
+        hit = saved.get(name)
         if hit is not None and hit[0] == fingerprint:
             cached[actor] = hit[1]
             continue
@@ -733,7 +757,6 @@ def _collect_shift(pf, active, folder, pool, meta, api_cfg, args, stop_event):
         line = json.dumps([name, fingerprint, result], ensure_ascii=False, separators=(',', ':'))
         journal.write((line + '\n').encode())
 
-    log_path = folder / f'pending-{pf.round:02}-{pf.contract_id}.jsonl'
     with log_path.open('ab', buffering=0) as journal:
         if journal.tell():
             journal.write(b'\n')  # isolate a possible torn final record on resume
@@ -758,7 +781,12 @@ def _percentiles(samples):
 def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None, *,
                         elapsed_s: float | None = None, total_hedges: int | None = None) -> dict:
     folder = Path(folder)
-    meta, pf = read_json(folder / 'meta.json'), verified_pf or replay_portfolio(folder, complete=True)
+    meta = read_json(folder / 'meta.json')
+    pf = verified_pf or _replay_trace(folder, meta)
+    return _run_summary(meta, pf, elapsed_s, total_hedges)
+
+
+def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
     if pf.round != pf.rounds:
         raise ValueError('Cannot verify a partial run')
     if elapsed_s is None:

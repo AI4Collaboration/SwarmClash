@@ -475,6 +475,41 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unexpected contract'):
             portfolio.replay_portfolio(self.path, through_shift=1)
 
+    def test_replay_rejects_malformed_runtime_and_inconsistent_agent_counts(self):
+        self.run_mock(lambda **kw: self.reply)
+        shift = self.path / 'shift-02.json'
+        record = portfolio.read_json(shift)
+        for runtime in ([], {}, {'elapsed_s': False, 'hedges': 0}, {'elapsed_s': 1, 'hedges': -1}):
+            portfolio.save_json(shift, dict(record, runtime=runtime))
+            with self.subTest(runtime=runtime), self.assertRaisesRegex(ValueError, 'timing'):
+                portfolio.replay_portfolio(self.path)
+        portfolio.save_json(shift, record)
+        path = self.path / 'meta.json'
+        meta = portfolio.read_json(path)
+        for key in ('m', 'total_agents'):
+            portfolio.save_json(path, {**meta, key: 100})
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'metadata'):
+                portfolio.replay_portfolio(self.path)
+
+    def test_resume_reuses_both_checkpoint_formats_and_removes_only_committed_files(self):
+        self.path.mkdir()
+        e = portfolio.PortfolioLedger(portfolio._run_config(self.args)['contracts']).ledger
+        e.phase(1)
+        for actor in ('A1', 'B1'):
+            fingerprint = portfolio.digest(e.desk_packet(actor))
+            name = f'pending-01-c001-{actor}'
+            portfolio.save_json(self.path / f'{name}.json', dict(self.reply, prompt_hash=fingerprint))
+        # A newer journal entry supersedes the earlier B1 file.
+        result = dict(decision=dict(actions=[dict(action='file_receipt', note='paid')]))
+        (self.path / 'pending-01-1.jsonl').write_text(json.dumps([name, fingerprint, result]) + '\n')
+        calls = []
+        self.run_mock(lambda prompt, **kw: calls.append(prompt['actor']) or self.reply)
+        self.assertEqual(len(calls), 30)
+        self.assertFalse(portfolio._pending_files(self.path))
+        decisions = portfolio.read_json(self.path / 'shift-01.json')['contracts']['1']['decisions']
+        self.assertEqual(decisions['A1'], self.reply)
+        self.assertEqual(decisions['B1'], result)
+
     def test_resume_uses_only_matching_checkpoints_and_preserves_totals(self):
         calls = []
         def decide(prompt, **kw):
@@ -512,7 +547,10 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
 
     def test_completed_resume_checks_trace_and_summary_but_verify_always_replays(self):
         result = self.run_mock(lambda **kw: self.reply)
-        fail = lambda **kw: self.fail('no API calls expected')
+
+        def fail(**kw):
+            self.fail('no API calls expected')
+
         with mock.patch.object(portfolio, '_apply_shift', wraps=portfolio._apply_shift) as apply:
             self.assertEqual(self.run_mock(fail), result)
             self.assertEqual(apply.call_count, 0)
@@ -731,7 +769,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             with self.assertRaises(api.RequestLimitExceeded):
                 portfolio.run_portfolio(self.args, self.path)
             self.assertEqual(post.call_count, 5)
-            self.assertEqual(len(portfolio._load_pending(self.path)), 5)
+            self.assertEqual(len(portfolio._load_pending(self.path.glob('pending-*.jsonl'))), 5)
             self.args.max_requests = 27
             summary = portfolio.run_portfolio(self.args, self.path)
             self.assertEqual(post.call_count, 32)
@@ -749,8 +787,8 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             results = portfolio.run_suite(self.args, self.path)
         self.assertEqual(post.call_count, 41)
         self.assertTrue(any(not r['verified'] for r in results))
-        self.assertEqual(sum(r.get('decisions', 0) for r in results) +
-                         sum(len(portfolio._load_pending(self.path / r['name'])) for r in results), 41)
+        pending = sum(len(portfolio._load_pending((self.path / r['name']).glob('pending-*.jsonl'))) for r in results)
+        self.assertEqual(sum(r.get('decisions', 0) for r in results) + pending, 41)
 
     def test_fatal_stops_queued_suite_and_filtered_results_do_not_restart_jobs(self):
         args = [str(self.path), '--suite', 'core', '--models', 'm', '--parallel-jobs', '1']
