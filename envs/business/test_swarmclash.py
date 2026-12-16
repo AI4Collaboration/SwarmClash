@@ -542,6 +542,28 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertFalse((self.path / '.verified.json').exists())
         self.assertFalse((self.path / 'portfolio_summary.json').exists())
 
+    def test_partial_shift_resume_counts_work_once_and_excludes_downtime(self):
+        self.args.rounds = 2
+        now = 0
+
+        def send(*_):
+            nonlocal now
+            now += 5
+            return '{"actions":[]}', {}, 'stop', None
+
+        with mock.patch.object(portfolio, 'time') as clock, mock.patch.object(api, '_post', new=send):
+            clock.monotonic.side_effect = lambda: now
+            for limit in (3, 7, 1):
+                self.args.max_requests = limit
+                with self.assertRaises(api.RequestLimitExceeded):
+                    portfolio.run_portfolio(self.args, self.path)
+                now += 500
+            self.args.max_requests = 5
+            summary = portfolio.run_portfolio(self.args, self.path)
+        self.assertEqual((summary['attempts'], summary['elapsed_s']), (16, 80))
+        self.assertEqual(portfolio.read_json(self.path / 'shift-01.json')['runtime']['elapsed_s'], 40)
+        self.assertEqual(portfolio.summarize_portfolio(self.path), summary)
+
     def test_resume_uses_only_matching_checkpoints_and_preserves_totals(self):
         calls = []
         def decide(prompt, **kw):

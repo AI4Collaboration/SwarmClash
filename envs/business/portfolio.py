@@ -756,8 +756,8 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
     )
 
     checkpoints = _pending_files(folder)
-    # Resume from the last committed shift, without counting downtime as execution.
-    t0 = time.monotonic() - (pf.elapsed_s or 0)
+    started = time.monotonic()
+    carried = pf.elapsed_s or 0
     total_hedges = pf.hedges or 0
 
     capacity = args.max_concurrency or auto_max_concurrency()
@@ -770,11 +770,12 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
             active = _active_desks(pf, meta)
             journal = folder / f'pending-{r:02}-{pf.contract_id}.jsonl'
             files = checkpoints.pop(f'{r:02}', set())
-            done_map, hedges = _collect_shift(pf, active, journal, _load_pending(files), pool,
-                                              meta, api_cfg, args, stop_event, workers)
+            done_map, hedges, resumed = _collect_shift(pf, active, journal, _load_pending(files), pool,
+                                                       meta, api_cfg, args, stop_event, workers)
+            carried += resumed
             total_hedges += hedges
             record = _apply_shift(pf, meta, active, done_map)
-            record['runtime'] = dict(elapsed_s=round(time.monotonic() - t0, 6), hedges=total_hedges)
+            record['runtime'] = dict(elapsed_s=round(carried + (time.monotonic() - started), 6), hedges=total_hedges)
             save_json(folder / f'shift-{r:02}.json', record)
             del record, done_map
             # Only discard paid decisions after the shift is atomically committed.
@@ -792,26 +793,40 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
 
 def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfg, args, stop_event, workers):
     if not active:
-        return {}, 0
+        return {}, 0, 0
+    started = time.monotonic()
+    resumed = 0
     cached = {}
     prefix = f'pending-{pf.round:02}-c{pf.contract_id:03}-'
     prev2, prev = pf.cutoffs
 
+    def packet(actor):
+        return pf.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
+
+    # Recover the latest matching wall-clock offset, not the sum of overlapping calls.
+    if saved:
+        for actor in active:
+            hit = saved.get(prefix + actor)
+            if hit and matches_prompt(packet(actor), hit[0]):
+                cached[actor] = _trace_decision(hit[1])
+                offset = cached[actor].pop('shift_elapsed_s', 0)
+                if type(offset) in (int, float) and resumed < offset < math.inf:
+                    resumed = offset
+        if len(cached) == len(active):
+            return cached, 0, resumed
+
     def tasks():
         # Only the collector reads the frozen ledger, even with concurrent calls.
         for actor in active:
-            packet = pf.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
-            hit = saved.get(prefix + actor)
-            if hit is not None and matches_prompt(packet, hit[0]):
-                cached[actor] = _trace_decision(hit[1])
-                continue
-            model = meta['team_a_model' if actor[0] == 'A' else 'team_b_model']
-            yield actor, partial(_request_decision, model, packet, api_cfg)
+            if actor not in cached:
+                model = meta['team_a_model' if actor[0] == 'A' else 'team_b_model']
+                yield actor, partial(_request_decision, model, packet(actor), api_cfg)
 
     def checkpoint(actor, result):
         # Only the collector writes the winning reply. A cancelled hedge
         # cannot replace it or recreate a deleted checkpoint.
-        line = _dumps([prefix + actor, result.pop('prompt_hash'), result])
+        offset = round(resumed + (time.monotonic() - started), 6)
+        line = _dumps([prefix + actor, result.pop('prompt_hash'), dict(result, shift_elapsed_s=offset)])
         journal.write((line + '\n').encode())
 
     with log_path.open('ab', buffering=0) as journal:
@@ -820,7 +835,7 @@ def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfg, args, stop_
         results, hedges = collect_hedged_tasks(pool, tasks(), max_pending=workers, hedge_after=args.hedge_after,
                                                hedge_limit=args.hedge_limit, stop_event=stop_event, on_result=checkpoint)
     results.update(cached)
-    return results, hedges
+    return results, hedges, resumed
 
 
 def _trace_decision(reply):
