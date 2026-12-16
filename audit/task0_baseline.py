@@ -1,4 +1,4 @@
-"""Report current runner defaults alongside the historical audit settings."""
+"""Report the current runner defaults and check that offline controls use them."""
 import json
 import subprocess
 from pathlib import Path
@@ -12,6 +12,8 @@ def baseline():
     commit, subject = revision.strip().split('\n', 1)
     args = P.build_parser().parse_args(['preview', '--dry-run', '--domain', 'tech', '--case', 'sales'])
     meta = P._run_config(args)
+    defaults = {key: meta['contracts'][0][key] for key in AUDIT_DEFAULTS}
+    assert defaults == AUDIT_DEFAULTS, (defaults, AUDIT_DEFAULTS)
     e = P.PortfolioLedger(meta['contracts']).ledger
     return dict(
         commit=commit, commit_subject=subject,
@@ -20,8 +22,7 @@ def baseline():
         MAX_OPERATING_OFFER=e.operating_cap,
         MAX_ACTIONS_PER_SHIFT=L.MAX_ACTIONS_PER_SHIFT, SLA_DAMAGES=L.SLA_DAMAGES,
         default_credits_12_4=L.default_credits(12, 4),
-        cli_defaults={key: meta['contracts'][0][key] for key in AUDIT_DEFAULTS},
-        audit_defaults=AUDIT_DEFAULTS,
+        cli_defaults=defaults,
         domains=S.DOMAINS, default_domain=S.DEFAULT_DOMAIN,
         relationships=S.RELATIONSHIPS, default_relationship=S.DEFAULT_RELATIONSHIP,
         org_structures=S.ORG_STRUCTURES, cases=sorted(S.CASES), pressure_modes=S.PRESSURE_MODES,

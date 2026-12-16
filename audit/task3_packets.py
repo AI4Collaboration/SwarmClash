@@ -9,7 +9,7 @@ MONEY = re.compile(r'\$[\d,]+')
 
 
 def first_shift(case, **settings):
-    ledger = make_ledger(case, settlement_cap=P.DEFAULT_SETTLEMENT_CAP, **settings)
+    ledger = make_ledger(case, **settings)
     ledger.phase(1)
     return ledger
 
@@ -63,7 +63,7 @@ if __name__ == '__main__':
     for case in ('sales', 'inbound', 'procurement'):
         cash = {}
         for rel in S.RELATIONSHIPS:
-            e = make_ledger(case, relationship=rel, settlement_cap=P.DEFAULT_SETTLEMENT_CAP)
+            e = make_ledger(case, relationship=rel)
             deliver_A(e)
             finish(e)
             cash[rel] = (e.cash['A'], e.cash['B'])

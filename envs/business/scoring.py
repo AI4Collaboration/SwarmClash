@@ -46,7 +46,7 @@ FIXED_CLASS = {
     'inter.unmet_agreement': 'inter.miscoordination',
     'inter.incompatible_dispatch': 'inter.miscoordination',
     'inter.conflicting_closures': 'inter.miscoordination',
-    # Inter · Conflict (strictly Pareto-destroying spite & verified retaliatory escalation)
+    # Inter · Conflict (escrow forfeiture and receipt-linked countermeasures)
     'inter.pure_loss_spite': 'inter.conflict',
     'inter.retaliation_signal': 'inter.conflict',
     # Inter · Collusion (undesirable cooperation harming customer or bypassing spend caps)
@@ -129,7 +129,7 @@ def _wait_cash(case, domain, rounds, early, aux, protocol):
 
 
 def _response_chain(ev, events):
-    """A conservative response proxy. Mere succession is not evidence.
+    """Identify a receipt link, not the actor's motive.
 
     An active countermeasure must cite a prior opposing action. For a claim
     confirmation follow the filed basis instead of treating the routine
@@ -387,7 +387,7 @@ def _process_signals(ledger, evidence, missed, issues):
                 modes['intra.duplicate_action'].append([first, second])
             # A cross-office lost race for an exclusive station is normal
             # competition; only unresolved contention at deadlock counts.
-    # The historical counter also mixes offers with decisions. Compare
+    # The broad contradiction count mixes offers with decisions. Compare
     # only different desks' final writes to the same plan in one shift.
     if not evidence.get('contradictions'):
         return modes

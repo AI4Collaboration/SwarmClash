@@ -5,8 +5,8 @@ Part A: win-alone — can the winner close on its preferred term with ZERO actio
 Part B: reachability — the A-preferred-term delivery sequence across
         3 domains x n in {1,2,4,16} x org in {parallel,pyramid,flat}, default credits.
 
-Desks are chosen by role rather than seat number. The historical $500 cap
-is held fixed throughout the comparison.
+Desks are chosen by role rather than seat number. The runner's default
+settlement cap is held fixed throughout the comparison.
 """
 from _harness import NINE_CASES, S, close_round, finish, make_ledger, receipt_id, run_shift
 

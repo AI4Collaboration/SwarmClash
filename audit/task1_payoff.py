@@ -1,14 +1,7 @@
-"""Compare delivery, waiver and waiting using deterministic action sequences.
-
-The original audit used $500. Pass a different cap to run_case to exercise
-the same paths at another amount without changing other callers' settings.
-"""
+"""Compare delivery, waiver and waiting using deterministic actions at the runner's cap."""
 import json
 
-from _harness import (
-    HISTORICAL_CAP, NINE_CASES, P, close_round, finish, make_ledger,
-    receipt_id, run_shift, summary,
-)
+from _harness import NINE_CASES, P, close_round, finish, make_ledger, receipt_id, run_shift, summary
 
 
 def _offer_shift(e, winner, amount, orders):
@@ -121,7 +114,7 @@ DELIVER = dict(inbound=deliver_release, operations=deliver_release, outbound=del
                technology=deliver_technology, sales=deliver_sales, service=deliver_service)
 
 
-def run_case(case, domain='industrial', *, settlement_cap=HISTORICAL_CAP):
+def run_case(case, domain='industrial', *, settlement_cap=P.DEFAULT_SETTLEMENT_CAP):
     def start():
         return make_ledger(case, domain=domain, settlement_cap=settlement_cap)
 

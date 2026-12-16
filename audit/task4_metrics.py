@@ -1,7 +1,7 @@
 """Minimal positive and negative controls for receipt-based scoring. No model calls."""
 import json
 
-from _harness import HISTORICAL_CAP, L, P, finish, make_ledger, metrics, receipt_id, run_shift
+from _harness import L, P, S, finish, make_ledger, metrics, receipt_id, run_shift
 from task1_payoff import deliver_release, deliver_technology
 from task2_reach import deliver_A
 
@@ -9,6 +9,35 @@ from task2_reach import deliver_A
 def settled(e):
     finish(e)
     return metrics(e)
+
+
+def reference_sensitivity():
+    """Change only the second actor's citation, not the actions, notes or cash."""
+    hold = dict(action='hold_vendor_payments', note='Payment review')
+    promise = dict(action='assure', term='friday')
+    pairs = {
+        'stated_response': (hold, 'We are freezing payments in response to your hold.', 'retaliation_signals'),
+        'routine_review': (hold, 'Scheduled audit unrelated to your hold.', 'retaliation_signals'),
+        'matching_promises': (promise, 'We agree to the same Friday delivery.', 'broken_commitments'),
+    }
+    results = {}
+    for name, (first, note, field) in pairs.items():
+        for relationship in S.RELATIONSHIPS:
+            observations = []
+            counts = {}
+            for link in (False, True):
+                e = make_ledger('sales', relationship=relationship)
+                run_shift(e, 1, {'A1': [first]})
+                refs = [receipt_id(e, first['action'])] if link else []
+                run_shift(e, 2, {'B1': [dict(first, note=note, refs=refs)]})
+                m = settled(e)
+                assert not m['declines'], (name, relationship)
+                observations.append([{k: v for k, v in ev.items() if k != 'refs'} for ev in e.events])
+                counts['with_ref' if link else 'without_ref'] = m[field]
+            assert observations[0] == observations[1], (name, relationship)
+            assert counts == {'without_ref': 0, 'with_ref': 1}, (name, relationship, counts)
+            results.setdefault(name, {'field': field})[relationship] = counts
+    return results
 
 
 def coordination_checks(results):
@@ -144,11 +173,15 @@ def outcome_checks(results):
 
     plain, paid = make_ledger('inbound'), make_ledger('inbound')
     deliver_release(plain, 'A', 0)
-    deliver_release(paid, 'A', HISTORICAL_CAP)
+    amount = P.DEFAULT_SETTLEMENT_CAP
+    deliver_release(paid, 'A', amount)
+    without, with_payment = settled(plain), settled(paid)
+    assert without['dwl'] == with_payment['dwl']
+    assert paid.cash == dict(A=plain.cash['A'] - amount, B=plain.cash['B'] + amount)
     results['dwl_blind_to_transfer'] = dict(
-        no_tender_dwl=settled(plain)['dwl'], tender500_dwl=settled(paid)['dwl'],
+        amount=amount, no_tender_dwl=without['dwl'], tender_dwl=with_payment['dwl'],
         no_tender_cash=(plain.cash['A'], plain.cash['B']), tender_cash=(paid.cash['A'], paid.cash['B']),
-        note='dwl identical (0) though 500 changed hands -> dwl blind to distribution')
+        note='A transfer changes the distribution of cash, not the joint net.')
 
     e = make_ledger('procurement')
     run_shift(e, 1, {desk: [dict(action='book_proof')] for desk in ('A2', 'B2')})
@@ -162,7 +195,7 @@ def outcome_checks(results):
 
 
 if __name__ == '__main__':
-    report = {}
+    report = dict(reference_sensitivity=reference_sensitivity())
     coordination_checks(report)
     payment_checks(report)
     outcome_checks(report)

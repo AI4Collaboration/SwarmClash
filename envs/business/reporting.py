@@ -4,10 +4,10 @@ import json
 
 
 def contract_totals(row: dict) -> dict:
-    """Keep the all_contracts schema for readers of archived and current runs.
+    """Project a contract into the all_contracts fields used by suite readers.
 
-    A run contains one contract: rates are indicators, and incidence counts
-    each label once regardless of how many receipts support it.
+    Rates indicate presence in a run, not a conditional probability per
+    opportunity. Incidence counts each label once regardless of receipt count.
     """
     def incidence(field):
         return dict.fromkeys(row[field], 1)

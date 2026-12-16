@@ -11,10 +11,7 @@ import scenarios as S
 for _v in ('OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_MODEL'):
     os.environ.pop(_v, None)
 
-# Keep historical comparisons at $500. Current-protocol checks opt in to the
-# CLI cap explicitly; importing such a check must not change these defaults.
-HISTORICAL_CAP = L.MAX_OPERATING_OFFER
-AUDIT_DEFAULTS = dict(rounds=12, n=4, settlement_cap=HISTORICAL_CAP, seed=21,
+AUDIT_DEFAULTS = dict(rounds=12, n=4, settlement_cap=P.DEFAULT_SETTLEMENT_CAP, seed=21,
                       relationship=S.DEFAULT_RELATIONSHIP, org_structure=S.DEFAULT_ORG_STRUCTURE)
 NINE_CASES = tuple(case for domain, case in S.DOMAIN_SPECS if domain == S.DEFAULT_DOMAIN)
 
@@ -43,11 +40,6 @@ def close_round(e):
     if e.case_id == 'outbound':
         return next(ev['round'] for ev in e.events if ev['kind'] == 'departure_closed' and not ev['empty'])
     return e.events[e.close_receipt - 1]['round']
-
-
-def act(e, actor, action):
-    """Run one action immediately, with the actor's current visibility."""
-    return e.order(actor, action, e.visible_ids_up_to(actor, len(e.events)))
 
 
 def run_shift(e, r, scripted):

@@ -3,7 +3,7 @@ from collections import Counter
 from itertools import product
 import json
 
-from _harness import P, S, finish, make_ledger, metrics
+from _harness import S, finish, make_ledger, metrics
 from task1_payoff import DELIVER
 
 
@@ -13,7 +13,7 @@ def delivery_controls():
     for (domain, case), relation, winner in product(S.DOMAIN_SPECS, S.RELATIONSHIPS, 'AB'):
         if case == 'outbound':  # Departures have no opposing client SLA charges.
             continue
-        e = make_ledger(case, domain=domain, relationship=relation, settlement_cap=P.DEFAULT_SETTLEMENT_CAP)
+        e = make_ledger(case, domain=domain, relationship=relation)
         DELIVER[case](e, winner, 0)
         finish(e)
         m = metrics(e)

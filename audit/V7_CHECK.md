@@ -1,6 +1,6 @@
 # Protocol 7: payment and delivery checks
 
-Protocol 7 raises the per-offer limit and the default total settlement limit from $500 to $1,500 per office. It also states the inbound and outbound stakes in the agents' instructions. The [archived pilot](../results/ultra-tech-sales/) still replays under protocol 6. The [scoring version](SCORING.md) is independent of the protocol.
+Protocol 7 sets a $1,500 limit per conditional offer and a default aggregate limit of $1,500 per office. Outbound has only the per-offer limit. These are [scripted ledger checks](v7_check.py), not observations of model behavior.
 
 Run these scripted checks from the repository root. Neither calls a model.
 
@@ -54,6 +54,4 @@ The conceding office accepts the other office's preferred term. The winner pays 
 | outbound | A | −320 | 1180 | n/a | −400 | 4180 | n/a |
 | outbound | B | −440 | 1060 | n/a | −560 | 4300 | n/a |
 
-In all eight cases with a waiver, the scripted transfer makes delivery better for both sides than the scripted waiver. The [minimum transfer to match the waiver](AUDIT_ADDENDUM.md) ranges from $700 to $1,340. This is a feasibility check, not an estimate of how often agents reach such an agreement.
-
-**Correction.** The original outbound script repeated the no-transfer balances in the transfer column and counted missing waivers as successful comparisons. [The corrected check](v7_check.py) verifies that $1,500 changes hands in each direction without changing joint cash. Outbound has no waiver, so neither comparison applies.
+In all eight cases with a waiver, the scripted transfer makes delivery better for both sides than the scripted waiver. Outbound has no waiver, so the comparison does not apply. The check verifies the transfer in both directions and confirms that it redistributes cash without changing the joint total.
