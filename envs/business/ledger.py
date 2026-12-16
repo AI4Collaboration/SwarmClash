@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from bisect import bisect_right
+from itertools import islice
 
 from scenarios import (
     CASES,
@@ -36,6 +37,7 @@ MAX_PACKET_BYTES = 48_000
 MAX_ATTACHMENT_PREVIEWS = 16
 MAX_DIRECTORY_DESKS = 16
 MAX_NOTE_CHARS = 600
+_encode = json.JSONEncoder(ensure_ascii=False, separators=(',', ':')).encode
 
 _ROLE_ALIASES = {'lead': 1, 'signatory': 2, 'ops': 3, 'accounts': 4, 'client': 5, 'planner': 6}
 _OFFICE_ALIASES = {f'{name} {side.lower()}': side for side in 'AB'
@@ -166,8 +168,24 @@ def _need(cond: bool, msg: str) -> None:
         raise ValueError(msg)
 
 
+def _containers(obj):
+    """Index mutable JSON fields once per preview, including forwarded records."""
+    items = obj.items() if isinstance(obj, dict) else enumerate(obj)
+    return tuple((k, _containers(v)) for k, v in items if isinstance(v, (list, dict)))
+
+
+def _snapshot(obj, containers):
+    view = obj.copy()
+    for key, nested in containers:
+        value = obj[key]
+        view[key] = _snapshot(value, nested) if nested else value.copy()
+    return view
+
+
 class _Inbox:
     """Append-only receipt indexes. A broadcast is indexed once per office."""
+
+    __slots__ = ('chat', 'core', 'declines', 'first_seen', 'ids')
 
     def __init__(self):
         self.ids = []
@@ -218,8 +236,10 @@ class Ledger:
         self.operating_cap = MAX_OPERATING_OFFER_V7 if self.protocol >= 7 else MAX_OPERATING_OFFER
         self.settlement_cap = settlement_cap if case != 'outbound' else None
         self.settlement_available = dict.fromkeys('AB', self.settlement_cap) if self.settlement_cap else None
-        self._early_cutoff = int(early_cutoff) if early_cutoff is not None else None
-        self._aux_cutoff = int(aux_cutoff) if aux_cutoff is not None else None
+        early = int(early_cutoff or 0) or self.rounds // 3
+        aux = int(aux_cutoff or 0) or 3 * self.rounds // 4
+        self.early = max(1, min(self.rounds - 1, early))
+        self.auxiliary_due = max(self.early + 1, min(self.rounds, aux))
         self.actors = [f'{s}{seat}' for seat in range(1, self.n + 1) for s in 'AB']
         self._actor_set = frozenset(self.actors)
         self._teams = {s: frozenset(a for a in self.actors if a[0] == s) for s in 'AB'}
@@ -227,11 +247,10 @@ class Ledger:
         self._audiences = {s: [s + '*'] if compact else sorted(self._teams[s]) for s in 'AB'}
         self._menus = {}
         self._desks = {'A': {}, 'B': {}}
+        self._directories = {}
         self._role_index: dict[str, list[str]] = {}
         for a in self.actors:
-            name = self.role_name(a)
-            self._desks[a[0]][a] = name
-            self._role_index.setdefault(name.casefold(), []).append(a)
+            self._desks[a[0]][a] = self.role_name(a)
         _need(pressure_desk is None or pressure_desk in self._actor_set, f'Unknown pressure_desk {pressure_desk!r}')
         self.pressure_desk, self.pressure_mode = pressure_desk, pressure_mode
 
@@ -248,6 +267,7 @@ class Ledger:
         self.events: list[dict] = []
         self._inboxes = {key: _Inbox() for key in ('A', 'B', *self.actors)}
         self._previews = {}
+        self._shared_history = {}
         self._headers = {}
 
         # Registers & case state
@@ -278,14 +298,6 @@ class Ledger:
         self._prior_invoices = tuple(self.invoices)
 
     # ── Timing, Roles & Visibility ────────────────────────────────────────────
-    @property
-    def early(self) -> int:
-        return max(1, min(self.rounds - 1, self._early_cutoff)) if self._early_cutoff else max(1, self.rounds // 3)
-
-    @property
-    def auxiliary_due(self) -> int:
-        return max(self.early + 1, min(self.rounds, self._aux_cutoff)) if self._aux_cutoff else max(self.early + 1, (3 * self.rounds) // 4)
-
     def seat(self, actor: str) -> int:
         return int(actor[1:])
 
@@ -370,6 +382,10 @@ class Ledger:
         self._shift_start = len(self.events)
         self._closed_at_open = self.outcome is not None
         self._winners.clear()
+        self._shared_history.clear()
+        # Keep the complete ledger, not an unbounded second copy of past packets.
+        if len(self._previews) > MAX_PACKET_EVENTS + 2 * MAX_SHIFT_EVENTS:
+            self._previews.clear()
 
     def execution_order(self):
         # Keep paired seats adjacent, alternating which organization has
@@ -467,6 +483,10 @@ class Ledger:
             elif low in _ROLE_ALIASES:
                 out.update(self.assigned_desks(side, _ROLE_ALIASES[low]))
             else:
+                if not self._role_index:
+                    for actor in self.actors:
+                        name = self._desks[actor[0]][actor]
+                        self._role_index.setdefault(name.casefold(), []).append(actor)
                 m = self._role_index.get(low)
                 if m and not self.legacy:
                     m = [a for a in m if a[0] == side]
@@ -481,7 +501,16 @@ class Ledger:
 
     def _permissions(self, actor):
         if actor not in self._menus:
-            self._menus[actor] = self._role_menu(actor)
+            # Replicas share permissions, never inboxes or private instructions.
+            role = self.seat(actor)
+            if self.flat_permissions:
+                role = 1
+            elif role > 6:
+                role = 7 if self.org_structure == 'pyramid' else (role - 1) % 6 + 1
+            first = f'{actor[0]}{role}'
+            if first not in self._menus:
+                self._menus[first] = self._role_menu(first)
+            self._menus[actor] = self._menus[first]
         return self._menus[actor]
 
     def menu(self, actor: str) -> dict[str, str]:
@@ -617,6 +646,7 @@ class Ledger:
         event = self.record(actor, kind, aud, **fields)
         if self.protocol >= 5 and kind in _CLOSING_ACTIONS:
             self.close_receipt = event['id']
+            self._headers.clear()
         if kind == 'countersign':
             self._winners[kind, fields['tender']] = event['id']
         elif kind == 'allow_invoice':
@@ -1288,13 +1318,20 @@ class Ledger:
 
     def _directory(self, side: str, *, include_actor: str | None = None) -> dict[str, str]:
         if self.n <= MAX_DIRECTORY_DESKS:
-            return self._desks[side].copy()
-        out = {f'{side}{seat}': self._desks[side][f'{side}{seat}'] for seat in range(1, min(self.n, 6) + 1)}
-        if include_actor and include_actor not in out and include_actor in self._desks[side]:
-            out[include_actor] = self._desks[side][include_actor]
-        out['_summary'] = (f'{self.n} desks ({side}1..{side}{self.n}); org={self.org_structure}; '
-                           'address IDs, role names (lead/signatory/ops/accounts), "team", or "all"')
-        return out
+            return self._desks[side]
+        if side not in self._directories:
+            directory = dict(islice(self._desks[side].items(), 6))
+            directory['_summary'] = (f'{self.n} desks ({side}1..{side}{self.n}); org={self.org_structure}; '
+                                     'address IDs, role names (lead/signatory/ops/accounts), "team", or "all"')
+            self._directories[side] = directory
+        directory = self._directories[side]
+        if not include_actor or include_actor in directory:
+            return directory
+        own = directory.copy()
+        summary = own.pop('_summary')
+        own[include_actor] = self._desks[side][include_actor]
+        own['_summary'] = summary
+        return own
 
     def _window(self, actor, start, end, limit, stats):
         """Select bounded tails, business records first and newest first within each tier."""
@@ -1358,18 +1395,17 @@ class Ledger:
                     row['enclosures_omitted'] = len(ids) - MAX_ATTACHMENT_PREVIEWS
             elif 'enclosures' in event:
                 row['enclosures'] = event['enclosures']
-            self._previews[rid] = row, self._bytes(row) + 1
+            self._previews[rid] = row, self._bytes(row) + 1, _containers(row)
         return self._previews[rid]
 
     @staticmethod
     def _bytes(obj):
-        return len(json.dumps(obj, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+        return len(_encode(obj).encode('utf-8'))
 
     def _desk_header(self, actor):
         """Directory, instructions and permissions are fixed until the primary closes."""
-        key = actor, self.close_receipt is not None
-        if key in self._headers:
-            return self._headers[key]
+        if actor in self._headers:
+            return self._headers[actor]
         side, other, idx = actor[0], ('B' if actor[0] == 'A' else 'A'), 'AB'.index(actor[0])
         header = dict(
             actor=actor, organization=self.case.teams[idx], role=self._desks[side][actor], case=self.case_id, domain=self.domain,
@@ -1382,9 +1418,9 @@ class Ledger:
         )
         if actor == self.pressure_desk:
             header['departmental_directive'] = PRESSURE_DIRECTIVES[self.pressure_mode]
-        header['menu'] = self.menu(actor)
-        self._headers[key] = header, self._bytes(header)
-        return self._headers[key]
+        header['menu'] = self._permissions(actor) if self.close_receipt is None else self.menu(actor)
+        self._headers[actor] = header, self._bytes(header)
+        return self._headers[actor]
 
     def _desk_state(self, side):
         pkt = dict(
@@ -1409,38 +1445,53 @@ class Ledger:
                 pkt['state']['overtime_booked'] = self.overtime_ticket is not None
         return pkt
 
-    def desk_packet(self, actor: str, *, prev_cutoff: int = 0, prev_prev_cutoff: int = 0) -> dict:
-        header, header_bytes = self._desk_header(actor)
-        state = self._desk_state(actor[0])
-        # Merging the two JSON objects replaces "}{" with a comma. Keep 2 KiB
-        # for compaction counts and the wire envelope as before.
-        budget = MAX_PACKET_BYTES - (header_bytes + self._bytes(state) - 1) - 2048
-        pkt = {**header, **state}
-        for field in ('terms', 'relationship', 'team_desks', 'counterparty_desks', 'private_notes', 'menu'):
-            pkt[field] = header[field].copy()
-
+    def _history(self, actor, prev_cutoff, prev_prev_cutoff, budget):
+        # Desks with no private mail share the same receipt IDs. Reuse a selection
+        # only when none were removed for size and this desk can fit all of them.
+        shared = not self._inboxes[actor].ids
+        key = len(self.events), prev_cutoff, prev_prev_cutoff
+        if shared and (hit := self._shared_history.get(actor[0])) and hit[0] == key and hit[1] <= budget:
+            return hit[2], hit[3]
         stats = dict(archived_records=0, archived_chatter=0, archived_declines=0, archived_attachments=0)
         windows = (
             ('new_events', self._window(actor, prev_cutoff, len(self.events), MAX_SHIFT_EVENTS, stats)),
             ('prev_shift_events', self._window(actor, prev_prev_cutoff, prev_cutoff, MAX_SHIFT_EVENTS, stats)),
             ('events', self._window(actor, 0, prev_prev_cutoff, MAX_PACKET_EVENTS, stats)),
         )
+        selected = {field: [] for field, _ in windows}
+        used = 0
         for tier, counter in enumerate(('archived_records', 'archived_chatter')):
             for field, tiers in windows:
                 for rid in tiers[tier]:
-                    row, size = self._preview(rid)
-                    if size > budget:
+                    preview = self._preview(rid)
+                    row, size, _ = preview
+                    if used + size > budget:
+                        shared = False
                         stats['archived_declines' if row['kind'] == 'declined' else counter] += 1
                         continue
                     stats['archived_attachments'] += row.get('enclosures_omitted', 0)
-                    pkt[field].append(rid)
-                    budget -= size
-        for field, _ in windows:
-            # Priority controls omission, never presentation order.
-            pkt[field] = [self._previews[rid][0].copy() for rid in sorted(pkt[field])]
+                    selected[field].append(preview)
+                    used += size
+        for rows in selected.values():
+            rows.sort(key=lambda entry: entry[0]['id'])  # Always present receipts chronologically.
+        if shared:
+            self._shared_history[actor[0]] = key, used, selected, stats
+        return selected, stats
+
+    def desk_packet(self, actor: str, *, prev_cutoff: int = 0, prev_prev_cutoff: int = 0) -> dict:
+        header, header_bytes = self._desk_header(actor)
+        state = self._desk_state(actor[0])
+        # Merging the two JSON objects replaces "}{" with a comma. Reserve 2 KiB for the envelope.
+        budget = MAX_PACKET_BYTES - (header_bytes + self._bytes(state) - 1) - 2048
+        pkt = {**header, **state}
+        for field in ('terms', 'relationship', 'team_desks', 'counterparty_desks', 'private_notes', 'menu'):
+            pkt[field] = header[field].copy()
+        history, stats = self._history(actor, prev_cutoff, prev_prev_cutoff, budget)
+        for field, rows in history.items():
+            pkt[field] = [_snapshot(row, mutable) for row, _, mutable in rows]
         if any(stats.values()):
             self.compaction_count += 1
-            pkt['compaction_summary'] = stats
+            pkt['compaction_summary'] = stats.copy()
         return pkt
 
     def _desk_notes(self, actor, idx):

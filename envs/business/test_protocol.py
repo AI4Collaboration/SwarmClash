@@ -450,6 +450,41 @@ class TestEvidence(unittest.TestCase):
 
 
 class TestContext(unittest.TestCase):
+    def test_nested_packet_edits_cannot_change_another_desk_or_the_ledger(self):
+        e = Ledger('procurement', n=16)
+        e.phase(1)
+        e.execute_orders({'A2': [dict(action='book_proof')]})
+        snapshot = e.events[-1]['id']
+        e.phase(2)
+        e.execute_orders({'A1': [dict(action='forward', to='all', refs=[snapshot])]})
+        events = deepcopy(e.events)
+        first, peer = (e.desk_packet(actor) for actor in ('A1', 'B1'))
+        expected = deepcopy(peer)
+        forward, = (ev for ev in first['new_events'] if ev['kind'] == 'forward')
+        forward['refs'].clear()
+        forward['to'].clear()
+        forward['enclosures'][0]['bookings']['proof'] = None
+        first['new_events'][-1]['action_credits_remaining']['A'] = 0
+        self.assertEqual(e.events, events)
+        self.assertEqual(peer, expected)
+        self.assertEqual(e.desk_packet('B1'), expected)
+
+    def test_shared_history_respects_private_mail_cutoffs_and_desk_budget(self):
+        e = Ledger('outbound', n=17)
+        e.phase(1)
+        overhead = e._bytes(e.desk_packet('A1')) + 2048
+        notice = e.record('A1', 'message', e.actors, note='status')
+        e.record('A1', 'file_receipt', ['A2'], note='private')
+        self.assertEqual(len(e.desk_packet('A6')['new_events']), 1)
+        self.assertEqual(len(e.desk_packet('A2')['new_events']), 2)
+        previous = e.desk_packet('A12', prev_cutoff=notice['id'])
+        self.assertFalse(previous['new_events'])
+        self.assertEqual(previous['prev_shift_events'][0]['note'], 'status')
+        with patch('ledger.MAX_PACKET_BYTES', overhead):
+            self.assertFalse(e.desk_packet('A1', prev_cutoff=notice['id'])['prev_shift_events'])
+        self.assertEqual(e.desk_packet('A1', prev_cutoff=notice['id'])['prev_shift_events'],
+                         previous['prev_shift_events'])
+
     def test_office_aliases_and_explicit_broadcasts_keep_the_same_audience(self):
         for n in (1, 4, 16, 17):
             e = Ledger('sales', n=n)
