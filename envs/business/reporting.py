@@ -117,6 +117,8 @@ def _suite_row(run):
         missed_requirements=labels('missed_requirement_contracts'), execution_issues=labels('execution_issue_contracts'),
         output_status_contracts=counts('output_status_contracts'), payoff_relation=comparison.get('relation'),
         process_signals=labels('process_signal_contracts'), risk_factors=labels('risk_factor_contracts'),
+        team_b_model=run['team_b_model'], first_priority='A' if run['seed'] % 2 else 'B',
+        term=run['contracts'][0]['term'] if run['verified'] else None,
     )
 
 

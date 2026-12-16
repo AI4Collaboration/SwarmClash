@@ -228,6 +228,38 @@ class TestProtocol(unittest.TestCase):
             return pf.ledger.stations['press']
         self.assertEqual([winner(s) for s in (21, 22, 21)], ['A', 'B', 'A'])
 
+    def test_seed_pair_mirrors_every_shift_but_timely_joint_applications_are_contested(self):
+        for case in ('people', 'finance'):
+            for seed, first in ((21, 'A'), (22, 'B')):
+                for late in (False, True):
+                    pf = p.PortfolioLedger(p.build_contract_specs(case=case, seed=seed))
+                    e = pf.ledger
+                    orders, refs = {}, {}
+                    for side in 'AB':
+                        term = e.case.preferred(side)
+                        orders[side+'2'] = [dict(action='book', term=term), dict(action='request_client_record', term=term)]
+                        refs[side] = [ev['id'] for ev in e.events
+                                      if ev['kind'] == 'site_access_permit' and ev['office'] == side]
+                        if refs[side]:
+                            orders[side+'1'] = [dict(action='forward', to=side+'2', refs=refs[side].copy())]
+                    shift(pf, orders)
+                    self.assertEqual(e.execution_order()[0], first+'1')
+                    for ev in e.events:
+                        if ev['kind'] == 'client_response':
+                            refs[ev['office']].append(ev['id'])
+                    if late:
+                        while e.round < e.early:
+                            shift(pf, {})
+                    shift(pf, {s+'2': [dict(action='reserve', refs=refs[s])] for s in 'AB'})
+                    if late:
+                        self.assertEqual(e.allocation, first)
+                    else:
+                        self.assertNotEqual(e.execution_order()[0], first+'1')
+                        while e.round < e.early:
+                            shift(pf, {})
+                        self.assertEqual(e.contested_claims, {'A', 'B'})
+                        self.assertIsNone(e.allocation)
+
     def test_sparse_orders_preserve_interleaving_cutoff_and_per_desk_limit(self):
         e = Ledger('sales', n=32)
         e.phase(1)
