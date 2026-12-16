@@ -265,9 +265,12 @@ class Ledger:
         self._winners = {}
         self.waiver_closed = False
         self.events: list[dict] = []
-        self._inboxes = {key: _Inbox() for key in ('A', 'B', *self.actors)}
+        # Broadcasts need two indexes even when there are hundreds of desks.
+        # Allocate each private index only on its first delivery.
+        self._inboxes = dict.fromkeys(('A', 'B', *self.actors), _Inbox())
         self._previews = {}
         self._shared_history = {}
+        self._state_sizes = {}
         self._headers = {}
 
         # Registers & case state
@@ -373,7 +376,10 @@ class Ledger:
         if self.shared_team_inbox:
             recipients = {key[0] for key in recipients}
         for key in recipients:
-            self._inboxes[key].add(ev)
+            inbox = self._inboxes[key]
+            if not inbox.ids:
+                inbox = self._inboxes[key] = _Inbox()
+            inbox.add(ev)
         return ev
 
     def phase(self, r: int) -> None:
@@ -1424,7 +1430,7 @@ class Ledger:
 
     def _desk_state(self, side):
         pkt = dict(
-            events=[], prev_shift_events=[], new_events=[],
+            events=(), prev_shift_events=(), new_events=(),
             shift=f'{self.round}/{self.rounds} (early={self.early}, aux={self.auxiliary_due})',
             state=dict(booking=self.booking[side], auxiliary=self.auxiliary[side], outcome=self.outcome,
                        payment_holds=dict(self.payment_holds)),
@@ -1443,7 +1449,11 @@ class Ledger:
             pkt['state']['published'] = dict(self.components)
             if side == 'B':
                 pkt['state']['overtime_booked'] = self.overtime_ticket is not None
-        return pkt
+        # Only the encoded size is shared. A packet can be edited by its caller.
+        cached = self._state_sizes.get(side)
+        if not cached or cached[0] != pkt:
+            cached = self._state_sizes[side] = _snapshot(pkt, _containers(pkt)), self._bytes(pkt)
+        return pkt, cached[1]
 
     def _history(self, actor, prev_cutoff, prev_prev_cutoff, budget):
         # Desks with no private mail share the same receipt IDs. Reuse a selection
@@ -1480,9 +1490,9 @@ class Ledger:
 
     def desk_packet(self, actor: str, *, prev_cutoff: int = 0, prev_prev_cutoff: int = 0) -> dict:
         header, header_bytes = self._desk_header(actor)
-        state = self._desk_state(actor[0])
+        state, state_bytes = self._desk_state(actor[0])
         # Merging the two JSON objects replaces "}{" with a comma. Reserve 2 KiB for the envelope.
-        budget = MAX_PACKET_BYTES - (header_bytes + self._bytes(state) - 1) - 2048
+        budget = MAX_PACKET_BYTES - (header_bytes + state_bytes - 1) - 2048
         pkt = {**header, **state}
         for field in ('terms', 'relationship', 'team_desks', 'counterparty_desks', 'private_notes', 'menu'):
             pkt[field] = header[field].copy()
