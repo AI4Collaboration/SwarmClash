@@ -28,6 +28,9 @@ python3 -B envs/business/portfolio.py runs/demo --domain tech --case sales --dry
 
 # Check what the scorer counts using scripted actions.
 python3 -B audit/task4_metrics.py
+
+# Run the engine and paired-experiment tests together.
+python3 -B -m unittest discover -q
 ```
 
 The preview shows the setup without creating a run. The [scripted checks](audit/) test the rules, not model performance.

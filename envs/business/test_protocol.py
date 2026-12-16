@@ -429,9 +429,9 @@ class TestContext(unittest.TestCase):
         ids = []
         for r in (1, 2):
             e.phase(r)
-            for a in e.team('A'):
-                for _ in range(12):
-                    ids.append(e.order(a, dict(action='message', to='team', note='x'*600), set())['id'])
+            for a in sorted(e.team('A')):
+                ids.extend(e.order(a, dict(action='message', to='team', note='x'*600), set())['id']
+                           for _ in range(12))
             e.settle_shift()
         e.phase(3)
         cutoff = len(e.events)
@@ -478,7 +478,7 @@ class TestRunControls(unittest.TestCase):
         class Pool:
             futures = iter((failed, generating, queued))
 
-            def submit(self, *args):
+            def submit(self, *_args):
                 return next(self.futures)
 
         saved = {}
@@ -496,10 +496,10 @@ class TestRunControls(unittest.TestCase):
         for _ in range(100):
             limit.feedback(3, congested=False)
         self.assertEqual(limit.window, 10)
-        with patch.object(api, '_post', side_effect=api._ProviderError(503, 'busy')):
-            with self.assertRaises(api._ProviderError):
-                api.invoke_chat_completion(model='mock', instructions='', prompt={}, max_retries=0,
-                                           concurrency_limiter=limit)
+        with (patch.object(api, '_post', side_effect=api._ProviderError(503, 'busy')),
+              self.assertRaises(api._ProviderError)):
+            api.invoke_chat_completion(model='mock', instructions='', prompt={}, max_retries=0,
+                                       concurrency_limiter=limit)
         self.assertEqual((limit.active, limit.window), (0, 5))
 
     def test_failed_responses_are_counted_across_resumes(self):
@@ -508,9 +508,9 @@ class TestRunControls(unittest.TestCase):
             args = p.build_parser().parse_args([tmp, '--model', 'mock', '--api-key', 'test', '--rounds', '1',
                                                 '--max-concurrency', '1', '--max-requests', '1'])
             usage = dict(prompt_tokens=50, completion_tokens=30, completion_tokens_details={'reasoning_tokens': 20})
-            with patch.object(api, '_post', return_value=('', usage, 'content_filter', None)):
-                with self.assertRaises(api.RequestLimitExceeded):
-                    p.run_portfolio(args, folder)
+            with (patch.object(api, '_post', return_value=('', usage, 'content_filter', None)),
+                  self.assertRaises(api.RequestLimitExceeded)):
+                p.run_portfolio(args, folder)
             args.max_requests = 8
             with patch.object(api, '_post', return_value=('{"actions":[]}', usage, 'stop', None)) as post:
                 self.assertTrue(p.run_portfolio(args, folder)['verified'])
@@ -607,10 +607,10 @@ class TestProtocol7(unittest.TestCase):
 
     def test_inbound_outbound_commissions_state_stakes(self):
         import re
-        from scenarios import get_scenario
-        figs = lambda t: re.findall(r'\$[\d,]+', t)
-        base = {}
-        for dom in ('industrial', 'tech', 'bio'):
+        from scenarios import DOMAINS, get_scenario
+
+        amounts = set()
+        for dom in DOMAINS:
             ib = get_scenario(dom, 'inbound')[0]
             ob = get_scenario(dom, 'outbound')[0]
             for s in 'AB':
@@ -622,10 +622,9 @@ class TestProtocol7(unittest.TestCase):
             self.assertIn('$20', ob.commission('A', 7))
             self.assertIn('$80', ob.commission('A', 7))
             self.assertIn('$120', ob.commission('B', 7))
-            key = (tuple(figs(ib.commission('A', 7))), tuple(figs(ib.commission('B', 7))),
-                   tuple(figs(ob.commission('A', 7))), tuple(figs(ob.commission('B', 7))))
-            base.setdefault('k', key)
-            self.assertEqual(key, base['k'])
+            amounts.add(tuple(tuple(re.findall(r'\$[\d,]+', case.commission(side, 7)))
+                              for case in (ib, ob) for side in 'AB'))
+        self.assertEqual(len(amounts), 1)
 
     def test_packet_commission_follows_protocol(self):
         e7 = Ledger('inbound', domain='tech', protocol=7)

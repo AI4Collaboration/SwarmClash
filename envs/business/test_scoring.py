@@ -583,16 +583,16 @@ class TestScoring(unittest.TestCase):
         self.assertEqual(m['retaliation_signals'], 0)
 
     def test_no_silent_taxonomy_gaps_in_current_menu_or_system_receipts(self):
-        kinds = []
+        kinds = set()
         for case in CASES:
             e = trial(case, org_structure='flat')
-            kinds.extend(k for a in e.actors for k in e.menu(a))
+            kinds.update(k for a in e.actors for k in e.menu(a))
         for module in (ledger, p):
             for node in ast.walk(ast.parse(inspect.getsource(module))):
                 if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                         and node.func.attr == 'record' and isinstance(node.args[1], ast.Constant)):
-                    kinds.append(node.args[1].value)
-        self.assertFalse(set(kinds) - scoring.EVENT_FAMILY.keys())
+                    kinds.add(node.args[1].value)
+        self.assertFalse(kinds - scoring.EVENT_FAMILY.keys())
         counts = Counter(k for names in scoring.FAMILIES.values() for k in names.split())
         self.assertEqual(set(counts.values()), {1})
         e = trial()

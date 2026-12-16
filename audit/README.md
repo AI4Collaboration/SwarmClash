@@ -4,7 +4,7 @@ Run these commands from the repository root. They exercise the current protocol 
 
 | Check | Command |
 |---|---|
-| Runner, ledger and scoring regression tests | `python3 -B -m unittest discover -s envs/business -q` |
+| All regression tests, including [paired decisions](../benchmarks/retaliation/) | `python3 -B -m unittest discover -q` |
 | Check that offline defaults match the runner | `python3 -B audit/task0_baseline.py` |
 | Compare scripted delivery, payment, waiver and waiting paths | `python3 -B audit/task1_payoff.py` |
 | Booking and receipt requirements | `python3 -B audit/probe_close.py` |
@@ -17,6 +17,14 @@ Run these commands from the repository root. They exercise the current protocol 
 | [Protocol 7 payouts](V7_CHECK.md) and conditional transfers | `python3 -B audit/v7_check.py` |
 | Best joint cash for each delivery term | `python3 -B audit/v7_best_net.py` |
 | Setting and taxonomy figures (requires Pillow and CairoSVG) | `python3 -B audit/task8_figures.py` |
+
+## Measure local performance
+
+```bash
+python3 -B benchmarks/runner.py --stress --repeat 5
+```
+
+The benchmark simulates HTTP replies and times the runner, checkpoint reuse, inbox lookups, large-team packet construction and missed-handoff scoring. It does not measure provider latency. To compare another checkout on the same machine, add `--source /path/to/checkout` and check that the request, event and score hashes match before comparing timings.
 
 ## Verify your own run
 

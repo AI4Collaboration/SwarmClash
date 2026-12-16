@@ -501,7 +501,8 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             portfolio.save_json(self.path / f'{name}.json', dict(self.reply, prompt_hash=fingerprint))
         # A newer journal entry supersedes the earlier B1 file.
         result = dict(decision=dict(actions=[dict(action='file_receipt', note='paid')]))
-        (self.path / 'pending-01-1.jsonl').write_text(json.dumps([name, fingerprint, result]) + '\n')
+        entry = ['pending-01-c001-B1', portfolio.digest(e.desk_packet('B1')), result]
+        (self.path / 'pending-01-1.jsonl').write_text(json.dumps(entry) + '\n')
         calls = []
         self.run_mock(lambda prompt, **kw: calls.append(prompt['actor']) or self.reply)
         self.assertEqual(len(calls), 30)
@@ -509,6 +510,18 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         decisions = portfolio.read_json(self.path / 'shift-01.json')['contracts']['1']['decisions']
         self.assertEqual(decisions['A1'], self.reply)
         self.assertEqual(decisions['B1'], result)
+
+    def test_changed_metadata_cannot_publish_a_verified_summary(self):
+        def change_meta(prompt, **kw):
+            if prompt['actor'] == 'A1' and prompt['shift'].startswith('1/'):
+                path = self.path / 'meta.json'
+                portfolio.save_json(path, dict(portfolio.read_json(path), seed=42))
+            return self.reply
+
+        with self.assertRaisesRegex(ValueError, 'Trace changed'):
+            self.run_mock(change_meta)
+        self.assertFalse((self.path / '.verified.json').exists())
+        self.assertFalse((self.path / 'portfolio_summary.json').exists())
 
     def test_resume_uses_only_matching_checkpoints_and_preserves_totals(self):
         calls = []
@@ -610,7 +623,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         jobs_pyr = portfolio.build_suite_jobs('scale', ['m'], sizes=[4, 8, 16, 32], org_structure='pyramid')
         self.assertEqual([j['m'] for j in jobs_par], [4, 8, 16, 32])
         self.assertEqual([j['m'] for j in jobs_pyr], [4, 8, 16, 32])
-        self.assertTrue(set(j['name'] for j in jobs_par).isdisjoint(j['name'] for j in jobs_pyr))
+        self.assertTrue({j['name'] for j in jobs_par}.isdisjoint(j['name'] for j in jobs_pyr))
         self.assertTrue(all(j['name'].endswith('_pyramid') for j in jobs_pyr))
         with self.assertRaises(ValueError):
             portfolio.build_suite_jobs('scale', ['m'], m=4, sizes=[4, 8])
@@ -1263,7 +1276,8 @@ class TestOpenAIAPIClient(unittest.TestCase):
                     acts = [{'action': 'release', 'term': 'dispatch_basis'}]
                 elif sh == 3 and a == 'B2':
                     rel = next((e['id'] for e in p['events'] + p['prev_shift_events'] + p['new_events'] if e['kind'] == 'release'), None)
-                    if rel: acts = [{'action': 'accept', 'term': 'dispatch_basis', 'refs': [rel]}]
+                    if rel:
+                        acts = [{'action': 'accept', 'term': 'dispatch_basis', 'refs': [rel]}]
                 return {'decision': {'actions': acts}, 'text': '{}', 'usage': {'prompt_tokens': 10, 'completion_tokens': 2}, 'finish_reason': 'stop'}
             with mock.patch.object(portfolio, 'invoke_chat_completion', side_effect=fake_call):
                 summary = portfolio.run_portfolio(args, folder)
