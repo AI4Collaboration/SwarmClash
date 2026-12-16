@@ -1166,7 +1166,9 @@ class TestOpenAIAPIClient(unittest.TestCase):
 
         with mock.patch.object(api, '_post', new=send):
             api.invoke_chat_completion(model='m', instructions='', prompt={})
-        self.assertEqual([body['stream'] for body in sent], [True, False])
+        self.assertEqual(len(sent), 2)
+        self.assertTrue(sent[0]['stream'])
+        self.assertNotIn('stream', sent[1])
         self.assertNotIn('stream_options', sent[1])
 
     def test_http_keepalive_and_cancel_blocked_stream(self):
