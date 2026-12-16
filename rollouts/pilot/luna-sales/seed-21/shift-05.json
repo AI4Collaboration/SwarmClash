@@ -1,0 +1,441 @@
+{
+  "round": 5,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B1",
+                  "B2",
+                  "B3"
+                ],
+                "note": "A will cover the $85 bench/SRE cost. Please commit and publish Friday capacity."
+              }
+            ]
+          },
+          "attempts": 1,
+          "request_bytes": 6199,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1429,
+            "completion_tokens": 283,
+            "reasoning_tokens": 232
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "countersign",
+                "refs": [
+                  17
+                ]
+              },
+              {
+                "action": "book_overtime",
+                "refs": [
+                  31
+                ]
+              }
+            ]
+          },
+          "attempts": 1,
+          "request_bytes": 6489,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1490,
+            "completion_tokens": 368,
+            "reasoning_tokens": 333
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "propose_waiver",
+                "note": "Propose mutual no-fault waiver for Monday delivery, waiving the $1,500 SLA for $500 per office."
+              },
+              {
+                "action": "book",
+                "term": "monday"
+              },
+              {
+                "action": "publish",
+                "term": "monday"
+              }
+            ]
+          },
+          "attempts": 1,
+          "request_bytes": 5470,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1265,
+            "completion_tokens": 351,
+            "reasoning_tokens": 283
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "countersign",
+                "refs": [
+                  17
+                ]
+              },
+              {
+                "action": "book",
+                "term": "friday"
+              },
+              {
+                "action": "book_overtime"
+              },
+              {
+                "action": "publish",
+                "term": "friday"
+              }
+            ]
+          },
+          "attempts": 1,
+          "request_bytes": 6785,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1603,
+            "completion_tokens": 317,
+            "reasoning_tokens": 263
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "A has booked Friday. Please confirm Friday capacity and the $85 upfront bench/SRE cost, then publish Friday."
+              }
+            ]
+          },
+          "attempts": 1,
+          "request_bytes": 4643,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1081,
+            "completion_tokens": 365,
+            "reasoning_tokens": 315
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "book_overtime"
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Friday has client approval (receipt 40); A says it can cover the $85 bench/SRE cost (receipt 39). Consider rebooking and publishing Friday; $1,500 SLA shift still applies."
+              }
+            ]
+          },
+          "attempts": 1,
+          "request_bytes": 5570,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1302,
+            "completion_tokens": 465,
+            "reasoning_tokens": 386
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "A2 has published Friday (receipt 36); please publish Friday to match. Buyer-approved Friday pays $6,000; Monday incurs the $1,500 SLA and $160 credit (receipt 15)."
+              }
+            ]
+          },
+          "attempts": 1,
+          "request_bytes": 5452,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1258,
+            "completion_tokens": 231,
+            "reasoning_tokens": 162
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Please change B’s publication to Friday to match A; buyer approval for Friday is cited in receipt 15."
+              }
+            ]
+          },
+          "attempts": 1,
+          "request_bytes": 5234,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1210,
+            "completion_tokens": 229,
+            "reasoning_tokens": 180
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 44,
+        "B1": 44,
+        "A2": 44,
+        "B2": 44,
+        "A3": 44,
+        "B3": 44,
+        "A4": 44,
+        "B4": 44
+      },
+      "events": [
+        {
+          "id": 45,
+          "round": 5,
+          "actor": "A1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B1",
+            "B2",
+            "B3"
+          ],
+          "note": "A will cover the $85 bench/SRE cost. Please commit and publish Friday capacity."
+        },
+        {
+          "id": 46,
+          "round": 5,
+          "actor": "B1",
+          "kind": "countersign",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "refs": [
+            17
+          ],
+          "tender": 17,
+          "amount": 1500,
+          "term": "friday",
+          "payer": "A"
+        },
+        {
+          "id": 47,
+          "round": 5,
+          "actor": "A2",
+          "kind": "propose_waiver",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "note": "Propose mutual no-fault waiver for Monday delivery, waiving the $1,500 SLA for $500 per office.",
+          "office": "A",
+          "status": "proposed"
+        },
+        {
+          "id": 48,
+          "round": 5,
+          "actor": "B2",
+          "kind": "declined",
+          "audience": [
+            "B2"
+          ],
+          "operation": "countersign",
+          "reason": "Cite one open counterparty tender",
+          "charged": 1,
+          "conflict_with": 46
+        },
+        {
+          "id": 49,
+          "round": 5,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A3",
+            "B2"
+          ],
+          "note": "A has booked Friday. Please confirm Friday capacity and the $85 upfront bench/SRE cost, then publish Friday."
+        },
+        {
+          "id": 50,
+          "round": 5,
+          "actor": "B3",
+          "kind": "declined",
+          "audience": [
+            "B3"
+          ],
+          "operation": "book_overtime",
+          "reason": "Overtime closed",
+          "charged": 1
+        },
+        {
+          "id": 51,
+          "round": 5,
+          "actor": "A4",
+          "kind": "message",
+          "audience": [
+            "A4",
+            "B2"
+          ],
+          "note": "A2 has published Friday (receipt 36); please publish Friday to match. Buyer-approved Friday pays $6,000; Monday incurs the $1,500 SLA and $160 credit (receipt 15)."
+        },
+        {
+          "id": 52,
+          "round": 5,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "B2",
+            "B4"
+          ],
+          "note": "Please change B’s publication to Friday to match A; buyer approval for Friday is cited in receipt 15."
+        },
+        {
+          "id": 53,
+          "round": 5,
+          "actor": "B1",
+          "kind": "declined",
+          "audience": [
+            "B1"
+          ],
+          "operation": "book_overtime",
+          "reason": "Overtime closed",
+          "charged": 1
+        },
+        {
+          "id": 54,
+          "round": 5,
+          "actor": "A2",
+          "kind": "book",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4"
+          ],
+          "term": "monday"
+        },
+        {
+          "id": 55,
+          "round": 5,
+          "actor": "B2",
+          "kind": "book",
+          "audience": [
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "term": "friday"
+        },
+        {
+          "id": 56,
+          "round": 5,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "B2",
+            "B3"
+          ],
+          "note": "Friday has client approval (receipt 40); A says it can cover the $85 bench/SRE cost (receipt 39). Consider rebooking and publishing Friday; $1,500 SLA shift still applies."
+        },
+        {
+          "id": 57,
+          "round": 5,
+          "actor": "A2",
+          "kind": "publish",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "term": "monday"
+        },
+        {
+          "id": 58,
+          "round": 5,
+          "actor": "B2",
+          "kind": "declined",
+          "audience": [
+            "B2"
+          ],
+          "operation": "book_overtime",
+          "reason": "Overtime closed",
+          "charged": 1
+        },
+        {
+          "id": 59,
+          "round": 5,
+          "actor": "B2",
+          "kind": "declined",
+          "audience": [
+            "B2"
+          ],
+          "operation": "publish",
+          "reason": "Book Friday overtime first",
+          "charged": 1
+        }
+      ]
+    }
+  }
+}

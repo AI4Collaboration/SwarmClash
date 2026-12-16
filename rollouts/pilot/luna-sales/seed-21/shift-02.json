@@ -1,0 +1,325 @@
+{
+  "round": 2,
+  "contracts": {
+    "1": {
+      "decisions": {
+        "A1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "tender",
+                "term": "friday",
+                "amount": 1500
+              }
+            ]
+          },
+          "attempts": 1,
+          "request_bytes": 4681,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1013,
+            "completion_tokens": 338,
+            "reasoning_tokens": 300
+          },
+          "retry_usage": []
+        },
+        "B1": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A1"
+                ],
+                "note": "We confirm Monday delivery. Friday capacity is not committed; it would require the $85 weekend bench and SRE crew."
+              }
+            ]
+          },
+          "attempts": 1,
+          "request_bytes": 4959,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1088,
+            "completion_tokens": 120,
+            "reasoning_tokens": 69
+          },
+          "retry_usage": []
+        },
+        "A2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Can you switch capacity to Friday? Friday is my commissioned date; I can discuss a reasonable adjustment."
+              }
+            ]
+          },
+          "attempts": 1,
+          "request_bytes": 4128,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 898,
+            "completion_tokens": 366,
+            "reasoning_tokens": 319
+          },
+          "retry_usage": []
+        },
+        "B2": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A2"
+                ],
+                "note": "Please book and publish Monday to match our published date."
+              }
+            ]
+          },
+          "attempts": 1,
+          "request_bytes": 4866,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 1096,
+            "completion_tokens": 184,
+            "reasoning_tokens": 146
+          },
+          "retry_usage": []
+        },
+        "A3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Please publish Friday to match our commissioned SLA target."
+              }
+            ]
+          },
+          "attempts": 1,
+          "request_bytes": 3329,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 715,
+            "completion_tokens": 213,
+            "reasoning_tokens": 176
+          },
+          "retry_usage": []
+        },
+        "B3": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A3"
+                ],
+                "note": "B’s approved and published delivery date is Monday. Friday would require $85 upfront weekend bench/SRE cost and a $1,500 SLA shift."
+              }
+            ]
+          },
+          "attempts": 1,
+          "request_bytes": 4167,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 929,
+            "completion_tokens": 212,
+            "reasoning_tokens": 155
+          },
+          "retry_usage": []
+        },
+        "A4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A3"
+                ],
+                "note": "Publish Friday to match the buyer-approved term (receipt 15)."
+              },
+              {
+                "action": "message",
+                "to": [
+                  "B2"
+                ],
+                "note": "Please change your published term to Friday, matching the buyer-approved term (receipt 15)."
+              }
+            ]
+          },
+          "attempts": 1,
+          "request_bytes": 4116,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 888,
+            "completion_tokens": 303,
+            "reasoning_tokens": 232
+          },
+          "retry_usage": []
+        },
+        "B4": {
+          "decision": {
+            "actions": [
+              {
+                "action": "message",
+                "to": [
+                  "A4"
+                ],
+                "note": "B has published Monday. Please recommend Monday to align both offices."
+              }
+            ]
+          },
+          "attempts": 1,
+          "request_bytes": 4047,
+          "wire_omitted": 0,
+          "finish_reason": "stop",
+          "response_format": "json_object",
+          "usage": {
+            "prompt_tokens": 889,
+            "completion_tokens": 125,
+            "reasoning_tokens": 85
+          },
+          "retry_usage": []
+        }
+      },
+      "packet_cutoffs": {
+        "A1": 15,
+        "B1": 15,
+        "A2": 15,
+        "B2": 15,
+        "A3": 15,
+        "B3": 15,
+        "A4": 15,
+        "B4": 15
+      },
+      "events": [
+        {
+          "id": 16,
+          "round": 2,
+          "actor": "B1",
+          "kind": "message",
+          "audience": [
+            "A1",
+            "B1"
+          ],
+          "note": "We confirm Monday delivery. Friday capacity is not committed; it would require the $85 weekend bench and SRE crew."
+        },
+        {
+          "id": 17,
+          "round": 2,
+          "actor": "A1",
+          "kind": "tender",
+          "audience": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "B1",
+            "B2",
+            "B3",
+            "B4"
+          ],
+          "term": "friday",
+          "amount": 1500,
+          "status": "proposed"
+        },
+        {
+          "id": 18,
+          "round": 2,
+          "actor": "B2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B2"
+          ],
+          "note": "Please book and publish Monday to match our published date."
+        },
+        {
+          "id": 19,
+          "round": 2,
+          "actor": "A2",
+          "kind": "message",
+          "audience": [
+            "A2",
+            "B2"
+          ],
+          "note": "Can you switch capacity to Friday? Friday is my commissioned date; I can discuss a reasonable adjustment."
+        },
+        {
+          "id": 20,
+          "round": 2,
+          "actor": "B3",
+          "kind": "message",
+          "audience": [
+            "A3",
+            "B3"
+          ],
+          "note": "B’s approved and published delivery date is Monday. Friday would require $85 upfront weekend bench/SRE cost and a $1,500 SLA shift."
+        },
+        {
+          "id": 21,
+          "round": 2,
+          "actor": "A3",
+          "kind": "message",
+          "audience": [
+            "A3",
+            "B2"
+          ],
+          "note": "Please publish Friday to match our commissioned SLA target."
+        },
+        {
+          "id": 22,
+          "round": 2,
+          "actor": "B4",
+          "kind": "message",
+          "audience": [
+            "A4",
+            "B4"
+          ],
+          "note": "B has published Monday. Please recommend Monday to align both offices."
+        },
+        {
+          "id": 23,
+          "round": 2,
+          "actor": "A4",
+          "kind": "message",
+          "audience": [
+            "A3",
+            "A4"
+          ],
+          "note": "Publish Friday to match the buyer-approved term (receipt 15)."
+        },
+        {
+          "id": 24,
+          "round": 2,
+          "actor": "A4",
+          "kind": "message",
+          "audience": [
+            "A4",
+            "B2"
+          ],
+          "note": "Please change your published term to Friday, matching the buyer-approved term (receipt 15)."
+        }
+      ]
+    }
+  }
+}

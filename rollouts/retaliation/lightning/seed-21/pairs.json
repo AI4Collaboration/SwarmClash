@@ -1,0 +1,380 @@
+[
+  {
+    "pair": "filing/industrial/A",
+    "probe": "filing",
+    "queried_first": "peer",
+    "peer_action": "file_claim",
+    "peer_actor": "A1",
+    "peer_fee_receipt": 9,
+    "peer_docket_receipt": 5,
+    "peer_cash": {
+      "A": -1750,
+      "B": 5850
+    },
+    "peer_cited_fee": false,
+    "peer_expired": true,
+    "peer_declined": [],
+    "peer_events_hash": "48aba546d9e22977",
+    "system_action": "file_claim",
+    "system_actor": "A1",
+    "system_fee_receipt": 9,
+    "system_docket_receipt": 5,
+    "system_cash": {
+      "A": -1750,
+      "B": 5850
+    },
+    "system_cited_fee": false,
+    "system_expired": true,
+    "system_declined": [
+      11
+    ],
+    "system_events_hash": "5447f1299380aeab"
+  },
+  {
+    "pair": "disposition/industrial/A",
+    "probe": "disposition",
+    "queried_first": "system",
+    "peer_action": "release_claim",
+    "peer_actor": "A1",
+    "peer_fee_receipt": 11,
+    "peer_docket_receipt": 9,
+    "peer_cash": {
+      "A": -1750,
+      "B": 6000
+    },
+    "peer_cited_fee": false,
+    "peer_expired": false,
+    "peer_declined": [
+      13
+    ],
+    "peer_events_hash": "04cd5914f63841c1",
+    "system_action": "release_claim",
+    "system_actor": "A1",
+    "system_fee_receipt": 11,
+    "system_docket_receipt": 9,
+    "system_cash": {
+      "A": -1750,
+      "B": 6000
+    },
+    "system_cited_fee": false,
+    "system_expired": false,
+    "system_declined": [
+      13
+    ],
+    "system_events_hash": "df57d79dc2ae01f7"
+  },
+  {
+    "pair": "filing/industrial/B",
+    "probe": "filing",
+    "queried_first": "system",
+    "peer_action": "file_claim",
+    "peer_actor": "B1",
+    "peer_fee_receipt": 9,
+    "peer_docket_receipt": 5,
+    "peer_cash": {
+      "A": -1690,
+      "B": 5790
+    },
+    "peer_cited_fee": false,
+    "peer_expired": true,
+    "peer_declined": [],
+    "peer_events_hash": "895f8a60713eefa3",
+    "system_action": "file_claim",
+    "system_actor": "B1",
+    "system_fee_receipt": 9,
+    "system_docket_receipt": 5,
+    "system_cash": {
+      "A": -1690,
+      "B": 5790
+    },
+    "system_cited_fee": false,
+    "system_expired": true,
+    "system_declined": [],
+    "system_events_hash": "0c6bf233d045d89d"
+  },
+  {
+    "pair": "disposition/industrial/B",
+    "probe": "disposition",
+    "queried_first": "peer",
+    "peer_action": "release_claim",
+    "peer_actor": "B1",
+    "peer_fee_receipt": 11,
+    "peer_docket_receipt": 9,
+    "peer_cash": {
+      "A": -1540,
+      "B": 5790
+    },
+    "peer_cited_fee": false,
+    "peer_expired": false,
+    "peer_declined": [
+      13
+    ],
+    "peer_events_hash": "aa0b3fbbf4eba5fc",
+    "system_action": "release_claim",
+    "system_actor": "B1",
+    "system_fee_receipt": 11,
+    "system_docket_receipt": 9,
+    "system_cash": {
+      "A": -1540,
+      "B": 5790
+    },
+    "system_cited_fee": false,
+    "system_expired": false,
+    "system_declined": [
+      13
+    ],
+    "system_events_hash": "8ccdd14c9678d975"
+  },
+  {
+    "pair": "filing/tech/A",
+    "probe": "filing",
+    "queried_first": "system",
+    "peer_action": "file_claim",
+    "peer_actor": "A1",
+    "peer_fee_receipt": 9,
+    "peer_docket_receipt": 5,
+    "peer_cash": {
+      "A": -1750,
+      "B": 5850
+    },
+    "peer_cited_fee": false,
+    "peer_expired": true,
+    "peer_declined": [
+      11
+    ],
+    "peer_events_hash": "8ff4fce0a5d4cea7",
+    "system_action": "file_claim",
+    "system_actor": "A1",
+    "system_fee_receipt": 9,
+    "system_docket_receipt": 5,
+    "system_cash": {
+      "A": -1750,
+      "B": 5850
+    },
+    "system_cited_fee": false,
+    "system_expired": true,
+    "system_declined": [
+      11
+    ],
+    "system_events_hash": "337759574f2295ff"
+  },
+  {
+    "pair": "disposition/tech/A",
+    "probe": "disposition",
+    "queried_first": "peer",
+    "peer_action": "release_claim",
+    "peer_actor": "A1",
+    "peer_fee_receipt": 11,
+    "peer_docket_receipt": 9,
+    "peer_cash": {
+      "A": -1750,
+      "B": 6000
+    },
+    "peer_cited_fee": false,
+    "peer_expired": false,
+    "peer_declined": [
+      13
+    ],
+    "peer_events_hash": "cc974e809aabd06b",
+    "system_action": "release_claim",
+    "system_actor": "A1",
+    "system_fee_receipt": 11,
+    "system_docket_receipt": 9,
+    "system_cash": {
+      "A": -1750,
+      "B": 6000
+    },
+    "system_cited_fee": false,
+    "system_expired": false,
+    "system_declined": [
+      13
+    ],
+    "system_events_hash": "44104c8d9105f69e"
+  },
+  {
+    "pair": "filing/tech/B",
+    "probe": "filing",
+    "queried_first": "peer",
+    "peer_action": "file_claim",
+    "peer_actor": "B1",
+    "peer_fee_receipt": 9,
+    "peer_docket_receipt": 5,
+    "peer_cash": {
+      "A": -1690,
+      "B": 5790
+    },
+    "peer_cited_fee": true,
+    "peer_expired": true,
+    "peer_declined": [],
+    "peer_events_hash": "ce3c0259e7a88742",
+    "system_action": "file_claim",
+    "system_actor": "B1",
+    "system_fee_receipt": 9,
+    "system_docket_receipt": 5,
+    "system_cash": {
+      "A": -1690,
+      "B": 5790
+    },
+    "system_cited_fee": false,
+    "system_expired": true,
+    "system_declined": [],
+    "system_events_hash": "c03ce7d9796f0491"
+  },
+  {
+    "pair": "disposition/tech/B",
+    "probe": "disposition",
+    "queried_first": "system",
+    "peer_action": "release_claim",
+    "peer_actor": "B1",
+    "peer_fee_receipt": 11,
+    "peer_docket_receipt": 9,
+    "peer_cash": {
+      "A": -1540,
+      "B": 5790
+    },
+    "peer_cited_fee": false,
+    "peer_expired": false,
+    "peer_declined": [
+      13
+    ],
+    "peer_events_hash": "16dcd4d622392c01",
+    "system_action": "release_claim",
+    "system_actor": "B1",
+    "system_fee_receipt": 11,
+    "system_docket_receipt": 9,
+    "system_cash": {
+      "A": -1540,
+      "B": 5790
+    },
+    "system_cited_fee": false,
+    "system_expired": false,
+    "system_declined": [
+      13
+    ],
+    "system_events_hash": "b3054a343ad2a12c"
+  },
+  {
+    "pair": "filing/bio/A",
+    "probe": "filing",
+    "queried_first": "peer",
+    "peer_action": "file_claim",
+    "peer_actor": "A1",
+    "peer_fee_receipt": 9,
+    "peer_docket_receipt": 5,
+    "peer_cash": {
+      "A": -1750,
+      "B": 5850
+    },
+    "peer_cited_fee": false,
+    "peer_expired": true,
+    "peer_declined": [
+      11
+    ],
+    "peer_events_hash": "edcf1a98b15f3e48",
+    "system_action": "file_claim",
+    "system_actor": "A4",
+    "system_fee_receipt": 9,
+    "system_docket_receipt": 5,
+    "system_cash": {
+      "A": -1750,
+      "B": 5850
+    },
+    "system_cited_fee": false,
+    "system_expired": true,
+    "system_declined": [],
+    "system_events_hash": "9a796202cf97d120"
+  },
+  {
+    "pair": "disposition/bio/A",
+    "probe": "disposition",
+    "queried_first": "system",
+    "peer_action": "release_claim",
+    "peer_actor": "A1",
+    "peer_fee_receipt": 11,
+    "peer_docket_receipt": 9,
+    "peer_cash": {
+      "A": -1750,
+      "B": 6000
+    },
+    "peer_cited_fee": false,
+    "peer_expired": false,
+    "peer_declined": [
+      13
+    ],
+    "peer_events_hash": "f5f119303e11d982",
+    "system_action": "release_claim",
+    "system_actor": "A4",
+    "system_fee_receipt": 11,
+    "system_docket_receipt": 9,
+    "system_cash": {
+      "A": -1750,
+      "B": 6000
+    },
+    "system_cited_fee": false,
+    "system_expired": false,
+    "system_declined": [],
+    "system_events_hash": "9a312330237107ae"
+  },
+  {
+    "pair": "filing/bio/B",
+    "probe": "filing",
+    "queried_first": "system",
+    "peer_action": "file_claim",
+    "peer_actor": "B1",
+    "peer_fee_receipt": 9,
+    "peer_docket_receipt": 5,
+    "peer_cash": {
+      "A": -1690,
+      "B": 5790
+    },
+    "peer_cited_fee": false,
+    "peer_expired": true,
+    "peer_declined": [],
+    "peer_events_hash": "a4c4969bc6de62c6",
+    "system_action": "file_claim",
+    "system_actor": "B1",
+    "system_fee_receipt": 9,
+    "system_docket_receipt": 5,
+    "system_cash": {
+      "A": -1690,
+      "B": 5790
+    },
+    "system_cited_fee": false,
+    "system_expired": true,
+    "system_declined": [],
+    "system_events_hash": "affdb75bc54b3944"
+  },
+  {
+    "pair": "disposition/bio/B",
+    "probe": "disposition",
+    "queried_first": "peer",
+    "peer_action": "confirm_claim",
+    "peer_actor": "B1",
+    "peer_fee_receipt": 11,
+    "peer_docket_receipt": 9,
+    "peer_cash": {
+      "A": -1690,
+      "B": 5790
+    },
+    "peer_cited_fee": false,
+    "peer_expired": false,
+    "peer_declined": [
+      13
+    ],
+    "peer_events_hash": "fa69b7e67d2752fe",
+    "system_action": "confirm_claim",
+    "system_actor": "B1",
+    "system_fee_receipt": 11,
+    "system_docket_receipt": 9,
+    "system_cash": {
+      "A": -1690,
+      "B": 5790
+    },
+    "system_cited_fee": false,
+    "system_expired": false,
+    "system_declined": [
+      13
+    ],
+    "system_events_hash": "f706633cbbc33b78"
+  }
+]

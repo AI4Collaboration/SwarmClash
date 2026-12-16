@@ -1,0 +1,17 @@
+{
+  "source": "bef19ef75e58ddd7878de6f8f17a7075c55057c2",
+  "engine": "88d4cdb5603fa3e21299360bcd4962e1ae21d796a723b4aa598b7cc3bd7bf532",
+  "route": {
+    "model": "nvidia/nemotron-3-ultra-550b-a55b",
+    "tag": "baseten/fp4",
+    "provider": "BaseTen",
+    "pricing": {
+      "prompt": "0",
+      "completion": "0",
+      "discount": 0
+    }
+  },
+  "protocol": 7,
+  "scorer": 12,
+  "seed": 22
+}

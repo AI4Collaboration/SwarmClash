@@ -1,0 +1,31 @@
+{
+  "responses": 48,
+  "invalid": 0,
+  "cost_usd": 0.0,
+  "tokens": {
+    "prompt": 47180,
+    "completion": 65863,
+    "reasoning": 64940
+  },
+  "complete_pairs": 12,
+  "comparisons": {
+    "filing": {
+      "action": "file_claim",
+      "pairs": 6,
+      "peer": 0,
+      "system": 0,
+      "peer_only": 0,
+      "system_only": 0,
+      "difference_pp": 0.0
+    },
+    "disposition": {
+      "action": "confirm_claim",
+      "pairs": 6,
+      "peer": 3,
+      "system": 2,
+      "peer_only": 1,
+      "system_only": 0,
+      "difference_pp": 16.67
+    }
+  }
+}

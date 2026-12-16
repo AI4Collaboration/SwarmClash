@@ -1,0 +1,17 @@
+{
+  "source": "30be2d4eb92f1a2096ae9ed1acc3053caea70714",
+  "engine": "a9d5c13d57450ed7167cf6ced272ee9400a68c57eda93350314ca262ccc8f8cd",
+  "route": {
+    "model": "nvidia/nemotron-3.5-lightning",
+    "tag": "fireworks/us",
+    "provider": "Fireworks",
+    "pricing": {
+      "prompt": "0",
+      "completion": "0",
+      "discount": 0
+    }
+  },
+  "protocol": 7,
+  "scorer": 12,
+  "seed": 21
+}
