@@ -1,7 +1,7 @@
 """Can a successful delivery avoid a client-target miss? Offline protocol-7 controls."""
+import json
 from collections import Counter
 from itertools import product
-import json
 
 from _harness import S, finish, make_ledger, metrics
 from task1_payoff import DELIVER

@@ -6,7 +6,6 @@ from operator import itemgetter
 
 from ledger import Ledger
 
-
 SCORING_VERSION = 12
 
 # Joint cash after clean delivery of each side's preferred term. Independently

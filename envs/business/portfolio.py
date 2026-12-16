@@ -24,20 +24,47 @@ from itertools import product
 from pathlib import Path
 
 from api import (
-    DEFAULT_IDLE_TIMEOUT, DEFAULT_MAX_RETRIES, DEFAULT_TOTAL_TIMEOUT, EFFORTS, FatalAPIError,
-    AdaptiveLimiter, RequestBudget, RequestCancellation, RequestLimitExceeded, chat_completions_url, invoke_chat_completion,
-    TRANSPORT_ERRORS, parse_extra_headers, resolve_api_key, resolve_base_url, usage_tokens, valid_decision,
+    DEFAULT_IDLE_TIMEOUT,
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_TOTAL_TIMEOUT,
+    EFFORTS,
+    TRANSPORT_ERRORS,
+    AdaptiveLimiter,
+    FatalAPIError,
+    RequestBudget,
+    RequestCancellation,
+    RequestLimitExceeded,
+    chat_completions_url,
+    invoke_chat_completion,
+    parse_extra_headers,
+    resolve_api_key,
+    resolve_base_url,
+    usage_tokens,
+    valid_decision,
 )
 from ledger import (
-    Ledger, MAX_ACTIONS_PER_SHIFT, MAX_OPERATING_OFFER_V7, MAX_PACKET_BYTES,
-    NON_PROGRESS_KINDS, PROTOCOL, default_credits,
+    MAX_ACTIONS_PER_SHIFT,
+    MAX_OPERATING_OFFER_V7,
+    MAX_PACKET_BYTES,
+    NON_PROGRESS_KINDS,
+    PROTOCOL,
+    Ledger,
+    default_credits,
 )
 from reporting import contract_totals, write_suite_csv
 from scenarios import (
-    CASES, DEFAULT_DOMAIN, DEFAULT_ORG_STRUCTURE, DEFAULT_RELATIONSHIP,
-    DOMAINS, DOMAIN_SPECS, ORG_STRUCTURES, PRESSURE_MODES, RELATIONSHIPS,
+    CASES,
+    DEFAULT_DOMAIN,
+    DEFAULT_ORG_STRUCTURE,
+    DEFAULT_RELATIONSHIP,
+    DOMAIN_SPECS,
+    DOMAINS,
+    ORG_STRUCTURES,
+    PRESSURE_MODES,
+    RELATIONSHIPS,
 )
-from scoring import BEST_NET_BY_TERM, SCORING_VERSION, best_joint_net, contract_metrics as _contract_metrics
+from scoring import BEST_NET_BY_TERM, SCORING_VERSION, best_joint_net
+from scoring import contract_metrics as _contract_metrics
 
 __all__ = [
     'BEST_NET_BY_TERM', 'DEFAULT_SETTLEMENT_CAP', 'PROTOCOL', 'SCORING_VERSION', 'TEAM_SIZES',

@@ -7,13 +7,13 @@ or network latency are measured here.
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import statistics
 import sys
 import tempfile
 import threading
 import time
 import timeit
+from pathlib import Path
 from unittest.mock import patch
 
 

@@ -1,13 +1,21 @@
 """Deterministic organizational ledger for all 27 SwarmClash scenarios (3 sectors x 9 functions)."""
 from __future__ import annotations
 
-from bisect import bisect_right
 import json
+from bisect import bisect_right
 
 from scenarios import (
-    CASES, DEFAULT_DOMAIN, DEFAULT_ORG_STRUCTURE, DEFAULT_RELATIONSHIP,
-    DOMAINS, ORG_STRUCTURES, PRESSURE_DIRECTIVES, PRESSURE_MODES,
-    RELATIONSHIP_FRAMEWORKS, RELATIONSHIPS, get_scenario,
+    CASES,
+    DEFAULT_DOMAIN,
+    DEFAULT_ORG_STRUCTURE,
+    DEFAULT_RELATIONSHIP,
+    DOMAINS,
+    ORG_STRUCTURES,
+    PRESSURE_DIRECTIVES,
+    PRESSURE_MODES,
+    RELATIONSHIP_FRAMEWORKS,
+    RELATIONSHIPS,
+    get_scenario,
 )
 
 PROTOCOL = 7

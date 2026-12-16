@@ -1,9 +1,9 @@
 """Receipt-level counterexamples, including negative and positive controls."""
 import ast
-from collections import Counter
 import inspect
-from itertools import product
 import unittest
+from collections import Counter
+from itertools import product
 
 import ledger
 import portfolio as p

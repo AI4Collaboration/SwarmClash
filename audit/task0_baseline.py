@@ -3,7 +3,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from _harness import AUDIT_DEFAULTS, L, NINE_CASES, P, S, make_ledger
+from _harness import AUDIT_DEFAULTS, NINE_CASES, L, P, S, make_ledger
 
 REPO = Path(__file__).resolve().parent.parent
 

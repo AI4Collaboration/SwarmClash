@@ -19,8 +19,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import api
 import portfolio
 from ledger import (
-    CHATTER_KINDS, CLAIM_FEE, CLAIM_RETENTION, Ledger, MAX_PACKET_BYTES, MAX_PACKET_EVENTS,
-    PRIOR_HOLD_PENALTY, PRIOR_PAYABLE, SLA_DAMAGES,
+    CHATTER_KINDS,
+    CLAIM_FEE,
+    CLAIM_RETENTION,
+    MAX_PACKET_BYTES,
+    MAX_PACKET_EVENTS,
+    PRIOR_HOLD_PENALTY,
+    PRIOR_PAYABLE,
+    SLA_DAMAGES,
+    Ledger,
 )
 from scenarios import CASES, DOMAINS, ORG_STRUCTURES, PRESSURE_MODES, RELATIONSHIPS
 

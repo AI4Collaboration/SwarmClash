@@ -2,15 +2,15 @@
 from __future__ import annotations
 
 import json
-from concurrent.futures import Future
-from pathlib import Path
 import tempfile
 import unittest
+from concurrent.futures import Future
+from pathlib import Path
 from unittest.mock import patch
 
 import api
 import portfolio as p
-from ledger import Ledger, MAX_PACKET_BYTES, PROTOCOL
+from ledger import MAX_PACKET_BYTES, PROTOCOL, Ledger
 
 
 def shift(pf, actions):
@@ -607,6 +607,7 @@ class TestProtocol7(unittest.TestCase):
 
     def test_inbound_outbound_commissions_state_stakes(self):
         import re
+
         from scenarios import DOMAINS, get_scenario
 
         amounts = set()

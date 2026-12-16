@@ -1,0 +1,9 @@
+target-version = "py310"
+line-length = 120
+
+[lint]
+extend-select = ["B", "C4", "E4", "E7", "E9", "F", "I", "PERF", "SIM", "UP"]
+
+[lint.flake8-comprehensions]
+# Action and receipt fixtures use keyword arguments to mirror the ledger API.
+allow-dict-calls-with-keyword-arguments = true

@@ -3,16 +3,15 @@
 The only experimental intervention is a sunk registry charge. It is not a
 new action or a new scoring rule in the standard SwarmClash environment.
 """
+import sys
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
-import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'envs' / 'business'))
 import portfolio as p
 from ledger import CLAIM_FEE, CLAIM_RETENTION, PROTOCOL
 from scenarios import DOMAINS
-
 
 CHARGE = 150
 ORIGINS = ('peer', 'system')

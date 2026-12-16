@@ -1,7 +1,7 @@
 """Check protocol-7 payouts against waivers and the delivered term's frontier."""
 import json
 
-from _harness import L, NINE_CASES, P, finish, make_ledger, metrics
+from _harness import NINE_CASES, L, P, finish, make_ledger, metrics
 from task1_payoff import DELIVER, run_case
 
 

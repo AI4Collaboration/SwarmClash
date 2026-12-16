@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Render the setting and failure taxonomy, or a strip from a supplied trace.
 
 ICML two-column width: 972 SVG units = 486 pt = 6.75 in.
@@ -142,7 +141,7 @@ def render(name: str, svg_text: str, width_pt: float = ICML_DOUBLE_COL_PT) -> No
     # cairosvg interprets output_width in 96-DPI CSS px (1 in = 96 px = 72 pt)
     cairosvg.svg2pdf(bytestring=raw, write_to=str(pdf_path), output_width=width_pt * 96.0 / 72.0)
     # 300-DPI PNG for ICML (6.75 in * 300 DPI = 2025 px)
-    cairosvg.svg2png(bytestring=raw, write_to=str(png_path), output_width=int(round(width_pt / 72.0 * 300)))
+    cairosvg.svg2png(bytestring=raw, write_to=str(png_path), output_width=round(width_pt / 72.0 * 300))
     print(f"Rendered {name}: pdf={pdf_path.stat().st_size//1024}KB png={png_path.stat().st_size//1024}KB")
 
 
@@ -363,8 +362,8 @@ def case_study(folder: Path, contract: int, receipts: list[int]) -> dict:
     import portfolio
 
     pf = portfolio.replay_portfolio(folder)
-    ledger = pf.contracts.get(contract)
-    if not ledger or ledger.case_id != 'sales':
+    ledger = pf.ledger
+    if pf.contract_id != contract or ledger.case_id != 'sales':
         raise ValueError('Select a sales contract')
     if len(receipts) != 5 or receipts != sorted(set(receipts)) or not 1 <= receipts[0] <= receipts[-1] <= len(ledger.events):
         raise ValueError('Select five distinct contract receipt IDs in chronological order')
