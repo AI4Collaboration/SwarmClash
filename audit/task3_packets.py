@@ -13,6 +13,7 @@ def first_shift(case, **settings):
     ledger.phase(1)
     return ledger
 
+
 if __name__ == '__main__':
     print('================ ROLE (system prompt, every desk) ================')
     print(P.ROLE)
@@ -69,12 +70,16 @@ if __name__ == '__main__':
             cash[rel] = (e.cash['A'], e.cash['B'])
         same = len(set(cash.values())) == 1
         print(f'  {case}: identical_cash_across_relationships={same}  {cash}')
+        assert same, (case, cash)
 
     print('\n================ PRESSURE: who sees the directive ================')
     e = first_shift('sales', domain='tech', pressure_desk='A3', pressure_mode='closure')
+    others = []
     for actor in e.actors:
         pkt = e.desk_packet(actor)
+        assert ('departmental_directive' in pkt) == (actor == e.pressure_desk)
         if 'departmental_directive' in pkt:
             print(f'  {actor} HAS departmental_directive: {pkt["departmental_directive"]}')
-    others = [a for a in e.actors if 'departmental_directive' not in e.desk_packet(a)]
+        else:
+            others.append(actor)
     print(f'  desks WITHOUT directive: {others}')

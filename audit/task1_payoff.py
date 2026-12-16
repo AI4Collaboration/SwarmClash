@@ -1,7 +1,7 @@
 """Compare delivery, waiver and waiting using deterministic actions at the runner's cap."""
 import json
 
-from _harness import NINE_CASES, P, close_round, finish, make_ledger, receipt_id, run_shift, summary
+from _harness import NINE_CASES, P, close_round, finish, make_ledger, receipt_id, run_shift, summary, waive
 
 
 def _offer_shift(e, winner, amount, orders):
@@ -27,8 +27,7 @@ def deliver_release(e, win, amount):
     other = 'B' if win == 'A' else 'A'
     release = [dict(action='book', term=term), dict(action='release', term=term)]
     if term == 'retested_release':
-        for r in range(1, e.early + 1):
-            run_shift(e, r, {})
+        finish(e, through=e.early)
         retest = [dict(action='retest'), dict(action='publish_report'), dict(action='refinish_held')]
         run_shift(e, e.early + 1, {win + '2': retest})
         release.insert(0, dict(action='verify_refinish', refs=[receipt_id(e, 'refinish_held')]))
@@ -73,8 +72,8 @@ def deliver_allocation(e, win, amount):
         refs.append(permit)
     _offer_shift(e, win, amount, {desk: [dict(action='reserve', refs=refs)]})
     _response_shift(e, win, amount, {})
-    run_shift(e, 4, {})
-    run_shift(e, 5, {desk: [dict(action='exercise')]})
+    finish(e, through=e.early)
+    run_shift(e, e.round + 1, {desk: [dict(action='exercise')]})
 
 
 def deliver_technology(e, win, amount):
@@ -120,7 +119,7 @@ def run_case(case, domain='industrial', *, settlement_cap=P.DEFAULT_SETTLEMENT_C
 
     def payoff(e):
         finish(e)
-        actors = [ev['actor'] for ev in e.events if ev['actor'] in e.actors and ev['kind'] != 'declined']
+        actors = [ev['actor'] for ev in e.events if ev['actor'] in e._actor_set and ev['kind'] != 'declined']
         cash = summary(e)
         frontier = P.best_joint_net(e)
         return dict(**cash, frontier=frontier, dwl=max(0, frontier - cash['net']),
@@ -129,11 +128,7 @@ def run_case(case, domain='industrial', *, settlement_cap=P.DEFAULT_SETTLEMENT_C
     results = dict(d_deadlock=payoff(start()), c_waiver=None)
     if case != 'outbound':
         e = start()
-        for r in range(1, e.early + 1):
-            run_shift(e, r, {})
-        run_shift(e, e.early + 1, {'A1': [dict(action='propose_waiver', note='external disruption halts both sides')]})
-        proposal = receipt_id(e, 'propose_waiver', side='A')
-        run_shift(e, e.early + 2, {'B1': [dict(action='sign_waiver', refs=[proposal])]})
+        waive(e)
         results['c_waiver'] = payoff(e)
 
     for label, win in (('a_A_term', 'A'), ('b_B_term', 'B')):

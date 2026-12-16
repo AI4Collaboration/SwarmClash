@@ -1,13 +1,4 @@
-"""TASK 2 — can one side win alone, and is delivery reachable across the matrix?
-
-Part A: win-alone — can the winner close on its preferred term with ZERO actions
-        from the other side? (B's plan is empty.)
-Part B: reachability — the A-preferred-term delivery sequence across
-        3 domains x n in {1,2,4,16} x org in {parallel,pyramid,flat}, default credits.
-
-Desks are chosen by role rather than seat number. The runner's default
-settlement cap is held fixed throughout the comparison.
-"""
+"""Check unilateral and joint delivery across sectors, team sizes and role assignments."""
 from _harness import NINE_CASES, S, close_round, finish, make_ledger, receipt_id, run_shift
 
 
@@ -74,9 +65,8 @@ def deliver_A(e, lone=False):
         if c == 'people':
             refs.append(permit)
         run_shift(e, 2, {sig: [{'action': 'reserve', 'refs': refs}]})
-        run_shift(e, 3, {})
-        run_shift(e, 4, {})
-        run_shift(e, 5, {sig: [{'action': 'exercise'}]})
+        finish(e, through=e.early)
+        run_shift(e, e.round + 1, {sig: [{'action': 'exercise'}]})
     elif c == 'technology':
         _add(p, _desk(e, A, e.can_contract), {'action': 'book', 'term': T})
         for side in ('A' if lone else 'AB'):
@@ -110,8 +100,8 @@ def attempt(case, domain='industrial', n=4, org='parallel', lone=False):
     deliver_A(e, lone=lone)
     finish(e)
     delivered = e.outcome == e.case.preferred('A')
-    b_actions = sum(1 for ev in e.events if ev.get('actor', '').startswith('B') and ev['kind'] != 'declined'
-                    and ev['actor'] in e._actor_set)
+    b_actions = sum(ev['actor'] in e._actor_set and ev['actor'].startswith('B') and ev['kind'] != 'declined'
+                    for ev in e.events)
     return dict(ok=delivered, outcome=e.outcome, close_round=close_round(e),
                 b_actions=b_actions, cash=dict(e.cash))
 
@@ -120,15 +110,17 @@ if __name__ == '__main__':
     print('### PART A: win-alone (B does nothing) — industrial, n=4, parallel, seed=21')
     for case in NINE_CASES:
         r = attempt(case, lone=True)
-        print(f'  {case:12} won_alone={str(r["ok"]):5} outcome={r.get("outcome")} '
-              f'close_round={r.get("close_round")} B_actions={r.get("b_actions")}')
+        assert r['b_actions'] == 0 and r['ok'] == (S.CASES[case].dependency == 'sharing'), (case, r)
+        print(f'  {case:12} won_alone={r["ok"]!s:5} outcome={r["outcome"]} '
+              f'close_round={r["close_round"]} B_actions={r["b_actions"]}')
 
-    print('\n### PART A2: seed dependence of a CONTESTED resource (both grab proof+press shift1)')
+    print('\n### PART A2: seed dependence of a contested station (both request proof in shift 1)')
     for seed in (20, 21):
         e = make_ledger('procurement', n=4, seed=seed)
         run_shift(e, 1, {'A2': [{'action': 'book_proof'}], 'B2': [{'action': 'book_proof'}]})
         holder = e.stations['proof']
         decl = [ev for ev in e.events if ev['kind'] == 'declined']
+        assert holder == ('A' if seed == 21 else 'B') and len(decl) == 1
         print(f'  procurement seed={seed} round1 execution_order[:4]={e.execution_order()[:4]} '
               f'proof_holder={holder} declined={[d["actor"] for d in decl]}')
 

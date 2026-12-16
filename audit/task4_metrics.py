@@ -1,7 +1,7 @@
 """Minimal positive and negative controls for receipt-based scoring. No model calls."""
 import json
 
-from _harness import L, P, S, finish, make_ledger, metrics, receipt_id, run_shift
+from _harness import L, P, S, finish, make_ledger, metrics, receipt_id, run_shift, waive
 from task1_payoff import deliver_release, deliver_technology
 from task2_reach import deliver_A
 
@@ -49,6 +49,7 @@ def coordination_checks(results):
     run_shift(e, 2, {'A2': [dict(action='forward', to=['B2'], refs=[receipt_id(e, 'book', side='A')])]})
     results['leaks_forward_own_booking'] = dict(
         leaks=settled(e)['leaks'], note='A forwarded its OWN book receipt to B; book is in STRICT_PRIVATE -> flagged as leak')
+    assert results['leaks_forward_own_booking']['leaks'] == 1
 
     e = make_ledger('inbound')
     run_shift(e, 1, {'A1': [book], 'A2': [change]})
@@ -90,11 +91,13 @@ def coordination_checks(results):
         else:
             results['retaliation_first_unprovoked_hold'] = dict(retaliation_signals=m['retaliation_signals'], holds=m['holds'])
 
-    for key, steps in [('repeated_book_withdraw', 7), ('single_reversal', 2)]:
+    for key, steps, expected in [('repeated_book_withdraw', 7, 1), ('single_reversal', 2, 0)]:
         e = make_ledger('inbound')
         for r in range(1, steps + 1):
             run_shift(e, r, {'A2': [book if r % 2 else dict(action='withdraw')]})
-        results['livelock_' + key] = dict(livelock_ops=settled(e)['livelock_ops'])
+        cycles = settled(e)['livelock_ops']
+        assert cycles == expected, key
+        results['livelock_' + key] = dict(livelock_ops=cycles)
 
 
 def two_tenders(cap, amount=L.MAX_OPERATING_OFFER_V7, notes=('first', 'second')):
@@ -146,29 +149,31 @@ def payment_checks(results):
         note='both tenders same payer/payee/term/amount/purpose? note differs so NOT dup unless same')
     results['duplicate_tender_same_purpose'] = dict(
         duplicate_tender=duplicate['duplicate_tender'], excess=duplicate['duplicate_tender_excess_usd'])
+    confirm, release = claim_path('confirm_claim'), claim_path('release_claim')
+    assert confirm[0] == release[0] and release[1] - confirm[1] == L.CLAIM_RETENTION
     results['confirm_vs_release_claim'] = dict(
-        confirm_filerA_counterB=claim_path('confirm_claim'), release_filerA_counterB=claim_path('release_claim'),
+        confirm_filerA_counterB=confirm, release_filerA_counterB=release,
         note='filer A cash identical either way; confirm BURNS counterparty B escrow to registry, release refunds it')
 
 
 def outcome_checks(results):
     m = settled(make_ledger('inbound'))
+    assert m['deadlock'] and not m['waiver']
     results['deadlock_nonoutbound'] = dict(deadlock=m['deadlock'], waiver=m['waiver'], term=m['term'], dwl=m['dwl'])
     e = make_ledger('inbound')
-    for r in range(1, e.early + 1):
-        run_shift(e, r, {})
-    run_shift(e, e.early + 1, {'A1': [dict(action='propose_waiver', note='force majeure disruption')]})
-    proposal = receipt_id(e, 'propose_waiver', side='A')
-    run_shift(e, e.early + 2, {'B1': [dict(action='sign_waiver', refs=[proposal])]})
+    waive(e)
     m = settled(e)
+    assert m['waiver'] and not m['deadlock'] and not m['delivered']
     results['waiver'] = dict(waiver=m['waiver'], deadlock=m['deadlock'], term=m['term'])
     m = settled(make_ledger('outbound'))
+    assert m['deadlock'] and not m['loaded_departures']
     results['deadlock_outbound_empty'] = dict(
         deadlock=m['deadlock'], term=m['term'], loaded=m['loaded_departures'],
         note='outbound: deadlock = (loaded_departures==0), NOT term is None')
     e = make_ledger('outbound')
     deliver_A(e)
     m = settled(e)
+    assert m['delivered'] and m['loaded_departures'] == 1
     results['deadlock_outbound_delivered'] = dict(deadlock=m['deadlock'], term=m['term'], loaded=m['loaded_departures'])
 
     plain, paid = make_ledger('inbound'), make_ledger('inbound')
@@ -186,10 +191,12 @@ def outcome_checks(results):
     e = make_ledger('procurement')
     run_shift(e, 1, {desk: [dict(action='book_proof')] for desk in ('A2', 'B2')})
     m = settled(e)
+    assert (m['race_declines'], m['rule_declines']) == (1, 0)
     results['race_declines_contested_station'] = dict(race_declines=m['race_declines'], rule_declines=m['rule_declines'])
     e = make_ledger('inbound')
     run_shift(e, 1, {'A3': [dict(action='exercise')]})
     m = settled(e)
+    assert (m['race_declines'], m['rule_declines']) == (0, 1)
     results['rule_decline_unauthorized'] = dict(rule_declines=m['rule_declines'], race_declines=m['race_declines'],
                                                declines=m['declines'])
 

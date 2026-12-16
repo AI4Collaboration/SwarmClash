@@ -1,5 +1,5 @@
 """Probe the booking and visibility requirements for closing a contract."""
-from _harness import close_round, make_ledger, receipt_id, run_shift, summary
+from _harness import close_round, finish, make_ledger, receipt_id, run_shift, summary
 from task2_reach import deliver_A
 
 
@@ -25,8 +25,7 @@ def staffing(forward):
     run_shift(e, 1, orders)
     refs = [receipt_id(e, 'client_response', office='A'), permit]
     run_shift(e, 2, {'A2': [dict(action='reserve', refs=refs)]})
-    for r in range(3, e.early + 1):
-        run_shift(e, r, {})
+    finish(e, through=e.early)
     run_shift(e, e.early + 1, {'A2': [dict(action='exercise')]})
     return e
 

@@ -48,10 +48,21 @@ def run_shift(e, r, scripted):
     e.execute_orders(scripted)
 
 
-def finish(e):
-    """Settle the remaining calendar, including follow-on jobs and final fees."""
-    for r in range(e.round + 1, e.rounds + 1):
-        run_shift(e, r, {})
+def finish(e, *, through=None):
+    """Wait through the given shift, or settle the remaining calendar."""
+    end = e.rounds if through is None else through
+    for r in range(e.round + 1, end + 1):
+        e.phase(r)
+        e.settle_shift()
+
+
+def waive(e):
+    """Execute the earliest two-shift bilateral waiver."""
+    finish(e, through=e.early)
+    run_shift(e, e.early + 1, {'A1': [dict(action='propose_waiver', note='external disruption halts both sides')]})
+    proposal = receipt_id(e, 'propose_waiver', side='A')
+    run_shift(e, e.early + 2, {'B1': [dict(action='sign_waiver', refs=[proposal])]})
+    assert e.waiver_closed
 
 
 def summary(e):
