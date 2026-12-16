@@ -785,11 +785,17 @@ def invoke_chat_completion(
                 # Negotiate only if the next wire request actually changes.
                 # Merge flags learned by other workers without regressing them.
                 negotiated = caps.copy()
-                if _negotiate_400(negotiated, exc.body, requested_format=default_format) and request(negotiated)[:2] != (headers, body):
-                    with _LOCK:
-                        shared = _CAPS.setdefault(cap_key, {})
-                        shared.update({k: v for k, v in negotiated.items() if caps.get(k) != v and shared.get(k) == caps.get(k)})
-                    continue
+                if _negotiate_400(negotiated, exc.body, requested_format=default_format):
+                    candidate = request(negotiated)
+                    if candidate[:2] != (headers, body):
+                        with _LOCK:
+                            shared = _CAPS.setdefault(cap_key, {})
+                            shared.update({k: v for k, v in negotiated.items()
+                                           if caps.get(k) != v and shared.get(k) == caps.get(k)})
+                        # Reuse this encoding unless a peer changed the shared capabilities.
+                        headers, body, omitted = candidate
+                        last_caps = negotiated
+                        continue
             if exc.status not in RETRYABLE_STATUS and not filtered:
                 raise FatalAPIError(str(exc)) from exc
             delay = _retry_delay(exc.retry_after, retries)

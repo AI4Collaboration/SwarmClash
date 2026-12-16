@@ -1141,14 +1141,33 @@ class TestOpenAIAPIClient(unittest.TestCase):
 
     def test_negotiate_only_when_request_changes(self):
         bad = api._ProviderError(400, 'unsupported parameter: stream_options')
-        with mock.patch.object(api, '_post', side_effect=[bad, ('{"actions":[]}', {}, 'stop', None)]) as post:
-            api.invoke_chat_completion(model='m', instructions='', prompt={})
+        with (mock.patch.object(api, '_post', side_effect=[bad, ('{"actions":[]}', {}, 'stop', None)]) as post,
+              mock.patch.object(api, '_encode_request', wraps=api._encode_request) as encode):
+            result = api.invoke_chat_completion(model='m', instructions='', prompt={})
+        self.assertEqual((post.call_count, encode.call_count), (2, 2))
+        self.assertEqual(result['request_bytes'], len(post.call_args.args[3]))
         payload = json.loads(post.call_args.args[3])
         self.assertNotIn('stream_options', payload)
         self.assertTrue(payload['stream'])
         with mock.patch.object(api, '_post', side_effect=bad) as post, self.assertRaises(api.FatalAPIError):
             api.invoke_chat_completion(model='m', instructions='', prompt={})
         self.assertEqual(post.call_count, 1)
+
+    def test_negotiated_request_respects_concurrent_capability_updates(self):
+        sent = []
+
+        def send(_endpoint, _path, _headers, body, *_args):
+            sent.append(json.loads(body))
+            if len(sent) == 1:
+                # Another desk learned that the endpoint requires non-streaming.
+                api._CAPS[api.chat_completions_url(None), 'm'] = {'no_stream': True}
+                raise api._ProviderError(400, 'unsupported parameter: stream_options')
+            return '{"actions":[]}', {}, 'stop', None
+
+        with mock.patch.object(api, '_post', new=send):
+            api.invoke_chat_completion(model='m', instructions='', prompt={})
+        self.assertEqual([body['stream'] for body in sent], [True, False])
+        self.assertNotIn('stream_options', sent[1])
 
     def test_http_keepalive_and_cancel_blocked_stream(self):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
