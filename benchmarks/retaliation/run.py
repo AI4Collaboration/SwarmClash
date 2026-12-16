@@ -43,17 +43,30 @@ def schedule(route, seed=probe.SEEDS[0]):
                 yield key, packet, request
 
 
-def check_rows(route, jobs, rows):
-    missing = {key['sha256']: (key, packet) for key, packet, _ in jobs}
-    for row in rows:
-        key, packet = missing.pop(row['request']['sha256'], (None, None))
-        if row['request'] != key:
-            raise ValueError('Duplicate response or request mismatch')
-        stats, choice = row['response'], row['choice']
-        free.check_response(route, stats['model'], stats['provider'], stats['cost'])
-        if choice is not None and (stats['finish'] != 'stop' or _choice(choice, packet) != choice):
-            raise ValueError('Malformed saved decision')
-    return missing
+def check_rows(route, jobs, rows, limit=RESPONSE_COUNT):
+    """Validate every saved reply before sending anything. Only retain missing requests."""
+    saved = {row['request']['sha256']: row for row in rows}
+    if len(saved) != len(rows):
+        raise ValueError('Duplicate response')
+    batches = {}
+    for i, (key, packet, request) in enumerate(jobs):
+        row = saved.pop(key['sha256'], None)
+        if row is not None:
+            if row['request'] != key:
+                raise ValueError('Request mismatch')
+            stats, choice = row['response'], row['choice']
+            free.check_response(route, stats['model'], stats['provider'], stats['cost'])
+            if choice is not None and (stats['finish'] != 'stop' or _choice(choice, packet) != choice):
+                raise ValueError('Malformed saved decision')
+        elif i < limit:
+            # Check the first response alone. Never merge two matched blocks on resume.
+            batch = -1 if i == 0 else i // 4
+            batches.setdefault(batch, []).append((key, {'menu': packet['menu']}, request))
+        if i + 1 >= limit and not saved:
+            break
+    if saved:
+        raise ValueError('Request mismatch')
+    return batches.values()
 
 
 def comparisons(pairs):
@@ -107,11 +120,16 @@ def run(folder, model, tag, limit, seed=probe.SEEDS[0]):
         raise ValueError(f'Expected a response limit from 1 to {total}')
     if seed is None and probe.p.saved_seed_pair(folder) == probe.p.LEGACY_SEEDS:
         raise ValueError('Previous seed pair found: use a new directory or resume each trial with --seed')
-    route = free.quote(model, tag)
     paths = {s: folder / f'seed-{s}' if seed is None else folder for s in seeds}
-    for s, path in paths.items():
-        if path.exists() and read_plan(path) != _config(route, s):
-            raise ValueError('Route or plan changed; use a separate directory')
+    plans = {s: read_plan(path) for s, path in paths.items() if path.exists()}
+    complete = limit == total and len(plans) == len(paths) and all(
+        (path / 'summary.json').is_file() and (path / 'pairs.json').is_file() for path in paths.values())
+    route = plans[seeds[0]]['route'] if complete else free.quote(model, tag)
+    if (route['model'] != model or route['tag'] != tag
+            or any(plan != _config(route, s) for s, plan in plans.items())):
+        raise ValueError('Route or plan changed; use a separate directory')
+    if complete:
+        return _verify_trial(folder, plans[seed])[0] if seed is not None else _verify_pair(paths, plans)
 
     last_start = None
 
@@ -151,21 +169,15 @@ def read_plan(folder):
 
 
 def _run_trial(folder, route, limit, seed, pace):
-    jobs = list(schedule(route, seed))
     meta, log = folder / 'plan.json', folder / 'decisions.jsonl'
     if not folder.exists():
         folder.mkdir(parents=True)
         meta.write_text(json.dumps(_config(route, seed), indent=2) + '\n')
     rows = read_rows(log) if log.exists() else []
-    missing = check_rows(route, jobs, rows)
+    batches = check_rows(route, schedule(route, seed), rows, limit)
     print('Verified zero-price route:', route['model'], route['tag'], route['pricing'], flush=True)
     with log.open('a', encoding='utf-8') as stream, ThreadPoolExecutor(max_workers=4) as pool:
-        # Check the first real response alone. Then submit one matched block
-        # at a time, limiting each process to at most eight starts per minute.
-        for lo, hi in [(0, 1), (1, 4), *((i, i + 4) for i in range(4, len(jobs), 4))]:
-            batch = [j for j in jobs[lo:min(hi, limit)] if j[0]['sha256'] in missing]
-            if not batch:
-                continue
+        for batch in batches:
             pace()
             futures = {pool.submit(free.request_decision, route, req): (key, packet) for key, packet, req in batch}
             errors = []
@@ -186,34 +198,43 @@ def _run_trial(folder, route, limit, seed, pace):
             if errors:
                 raise errors[0]
     report, pairs = summarize(rows, seed)
-    if len(rows) == len(jobs):
+    if len(rows) == RESPONSE_COUNT:
         (folder / 'summary.json').write_text(json.dumps(report, indent=2) + '\n')
         (folder / 'pairs.json').write_text(json.dumps(pairs, indent=2) + '\n')
     return report
 
 
-def verify(folder):
-    meta = read_plan(folder)
+def _verify_trial(folder, meta):
     route, seed = meta['route'], meta['seed']
-    jobs = list(schedule(route, seed))
     rows = read_rows(folder / 'decisions.jsonl')
-    if len(rows) != len(jobs):
+    if len(rows) != RESPONSE_COUNT:
         raise ValueError('Incomplete experiment')
-    check_rows(route, jobs, rows)
+    check_rows(route, schedule(route, seed), rows)
     report, pairs = summarize(rows, seed)
     if (report != json.loads((folder / 'summary.json').read_text())
             or pairs != json.loads((folder / 'pairs.json').read_text())):
         raise ValueError('Ledger replay differs from saved results')
-    return report
+    return report, pairs
+
+
+def verify(folder):
+    return _verify_trial(folder, read_plan(folder))[0]
 
 
 def verify_pair(folder):
     seeds = probe.p.saved_seed_pair(folder) or probe.SEEDS
-    plans = [read_plan(folder / f'seed-{seed}') for seed in seeds]
-    if any(plan != dict(plans[0], seed=seed) for seed, plan in zip(seeds, plans, strict=True)):
+    paths = {s: folder / f'seed-{s}' for s in seeds}
+    return _verify_pair(paths, {s: read_plan(path) for s, path in paths.items()})
+
+
+def _verify_pair(paths, plans):
+    reference = next(iter(plans.values()))
+    if any(plan != dict(reference, seed=s) for s, plan in plans.items()):
         raise ValueError('Expected matching routes and opposite seed priorities')
-    reports = {seed: verify(folder / f'seed-{seed}') for seed in seeds}
-    by_seed = [json.loads((folder / f'seed-{seed}' / 'pairs.json').read_text()) for seed in seeds]
+    reports, by_seed = {}, []
+    for seed, path in paths.items():
+        reports[seed], pairs = _verify_trial(path, plans[seed])
+        by_seed.append(pairs)
     eligible = set.intersection(*({row['pair'] for row in rows} for rows in by_seed))
     balanced = [row for rows in by_seed for row in rows if row['pair'] in eligible]
     return dict(by_seed=reports, balanced_setups=sorted(eligible), balanced_comparisons=comparisons(balanced))

@@ -47,6 +47,8 @@ python3 -B benchmarks/retaliation/run.py --live runs/paired --model "$MODEL" --p
 python3 -B benchmarks/retaliation/run.py --verify runs/paired
 ```
 
-The first call is part of the experiment. Reusing the same directory resumes matching requests up to 96 responses per model, 48 each in `seed-1/` and `seed-2/`. The limit spans both directories, including saved responses. Use a different parent directory for each model. An explicit `--seed N` collects one 48-response trial directly in the supplied directory.
+The first call is part of the experiment. Reusing the same directory resumes matching requests up to 96 responses per model, 48 each in `seed-1/` and `seed-2/`. The limit spans both directories, including saved responses. An explicit `--seed N` collects one 48-response trial directly in the supplied directory.
+
+Use a different parent directory for each model. Repeating the full command on a completed run checks the saved route, decisions and results offline without rewriting them. An incomplete run still requires a fresh zero-price quote.
 
 The log stores request hashes, parsed choices, token counts and reported charges, not keys, raw completions or reasoning text. `--verify` recomputes outcomes offline from a pair directory or a single trial. It can still read earlier 21/22 pairs and treats single-trial plans without a seed field as seed 21.

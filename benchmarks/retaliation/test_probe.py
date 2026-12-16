@@ -144,7 +144,10 @@ class FreeRunner(unittest.TestCase):
         with self.assertRaises(ValueError):
             run.check_rows(ROUTE, jobs, [row, row])
         with self.assertRaises(ValueError):
-            run.check_rows(ROUTE, jobs, [dict(row, request=dict(key, origin='changed'))])
+            # Even a small new limit must check saved replies outside the requested prefix.
+            run.check_rows(ROUTE, iter(jobs), [dict(row, request=dict(jobs[-1][0], origin='changed'))], limit=1)
+        batches = run.check_rows(ROUTE, iter(jobs), [row], limit=9)
+        self.assertEqual([len(batch) for batch in batches], [3, 4, 1])
 
     def test_opposite_seeds_rebuild_the_opening_and_require_independent_responses(self):
         self.assertEqual(probe.SEEDS, (1, 2))
@@ -164,7 +167,7 @@ class FreeRunner(unittest.TestCase):
         stats = dict(model=ROUTE['model'], provider=ROUTE['provider'], cost=0, finish='stop',
                      prompt=100, completion=30, reasoning=20)
         valid = ('{"action":"wait"}', stats)
-        with (tempfile.TemporaryDirectory() as tmp, patch.object(free, 'quote', return_value=ROUTE),
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(free, 'quote', return_value=ROUTE) as quote,
               patch.object(free, 'request_decision', side_effect=[valid]*48 + [('{}', stats)] + [valid]*47) as send,
               patch.object(run.time, 'sleep') as pause, patch('builtins.print')):
             root = Path(tmp)
@@ -173,7 +176,12 @@ class FreeRunner(unittest.TestCase):
             self.assertEqual(send.call_count, 49)
             report = run.run(root, ROUTE['model'], ROUTE['tag'], 96, seed=None)
             pause.reset_mock()
+            self.assertEqual(quote.call_count, 2)
+            quote.reset_mock()
             self.assertEqual(run.run(root, ROUTE['model'], ROUTE['tag'], 96, seed=None), report)
+            with self.assertRaisesRegex(ValueError, 'plan changed'):
+                run.run(root, ROUTE['model'], 'other', 96, seed=None)
+            quote.assert_not_called()
             pause.assert_not_called()
             self.assertEqual(send.call_count, 96)
             self.assertEqual(report['by_seed'][1]['complete_pairs'], 12)
@@ -217,7 +225,9 @@ class FreeRunner(unittest.TestCase):
              patch.object(free, 'request_decision', return_value=('{"action":"wait"}', stats)) as send, \
              patch.object(run.time, 'sleep'), patch('builtins.print'):
             folder = Path(tmp) / 'trial'
-            run.run(folder, ROUTE['model'], ROUTE['tag'], 1)
+            with patch.object(probe, 'packets', wraps=probe.packets) as packets:
+                run.run(folder, ROUTE['model'], ROUTE['tag'], 1)
+                packets.assert_called_once()
             result = run.run(folder, ROUTE['model'], ROUTE['tag'], 48)
             self.assertEqual(send.call_count, 48)
             self.assertEqual(result['complete_pairs'], 12)
@@ -227,6 +237,8 @@ class FreeRunner(unittest.TestCase):
             (folder / 'pairs.json').write_text('[]')
             with self.assertRaisesRegex(ValueError, 'replay'):
                 run.verify(folder)
+            with self.assertRaisesRegex(ValueError, 'replay'):
+                run.run(folder, ROUTE['model'], ROUTE['tag'], 48)
 
 
 if __name__ == '__main__':
