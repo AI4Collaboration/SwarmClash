@@ -879,6 +879,30 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             self.assertEqual(portfolio.run_portfolio(self.args, self.path), summary)
             self.assertEqual(post.call_count, 32)
 
+    def test_compact_checkpoints_keep_actions_and_usage_across_cache_negotiation(self):
+        self.args.model, self.args.rounds, self.args.m = 'mock/claude', 1, 2
+        self.args.max_requests = 3
+        usage = dict(prompt_tokens=10, completion_tokens=6, reasoning_tokens=4, cost=0)
+        ok = ('Here is my reply: {"actions":[{"action":"file_receipt","note":"确认"}]}', usage, 'stop', None)
+        self.addCleanup(api.reset_runtime_caches)
+        with mock.patch.object(api, '_post', side_effect=[ok, api._ProviderError(400, 'cache_control'), ok, ok, ok]) as post:
+            with self.assertRaises(api.RequestLimitExceeded):
+                portfolio.run_portfolio(self.args, self.path)
+            journal, = self.path.glob('pending-*.jsonl')
+            saved = portfolio._load_pending([journal])
+            self.assertEqual(len(saved), 2)
+            self.assertNotIn('Here is my reply', journal.read_text())
+            api.reset_runtime_caches()
+            self.args.max_requests = 2
+            summary = portfolio.run_portfolio(self.args, self.path)
+            self.assertEqual(post.call_count, 5)
+        decisions = portfolio.read_json(self.path / 'shift-01.json')['contracts']['1']['decisions']
+        for reply in decisions.values():
+            self.assertEqual(reply['decision']['actions'][0]['note'], '确认')
+            self.assertTrue({'text', 'prompt_hash', 'retry_usage', 'wire_omitted'}.isdisjoint(reply))
+        self.assertEqual((summary['attempts'], summary['tokens']['reasoning']), (5, 16))
+        self.assertEqual(summary, portfolio.summarize_portfolio(self.path))
+
     def test_suite_request_cap_is_shared_across_jobs(self):
         self.args.suite = 'core'
         self.args.rounds, self.args.max_concurrency = 1, 8

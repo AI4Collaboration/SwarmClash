@@ -529,6 +529,11 @@ class TestContext(unittest.TestCase):
                 self.assertGreater(reply['wire_omitted'], 0)
                 self.assertIn('messages', json.loads(body))
                 self.assertEqual(api._dumps(pkt), before)
+                # Checkpoints cover the entire input, even a receipt omitted on the wire.
+                self.assertTrue(api.matches_prompt(pkt, reply['prompt_hash']))
+                changed = deepcopy(pkt)
+                next(e for e in changed['new_events'] if e['kind'] == 'message')['note'] = 'changed'
+                self.assertFalse(api.matches_prompt(changed, reply['prompt_hash']))
             with self.assertRaisesRegex(ValueError, 'byte limit'):
                 api.invoke_chat_completion(model='mock', prompt=pkt, instructions=p.ROLE, max_request_bytes=128)
             self.assertEqual(post.call_count, 2)

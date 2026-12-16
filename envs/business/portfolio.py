@@ -34,8 +34,11 @@ from api import (
     RequestBudget,
     RequestCancellation,
     RequestLimitExceeded,
+    _dumps,
     chat_completions_url,
+    digest,
     invoke_chat_completion,
+    matches_prompt,
     parse_extra_headers,
     resolve_api_key,
     resolve_base_url,
@@ -107,14 +110,9 @@ def read_json(p: Path) -> dict:
     return json.loads(Path(p).read_text(encoding='utf-8'))
 
 
-def digest(obj) -> str:
-    text = obj if isinstance(obj, str) else json.dumps(obj, sort_keys=True)
-    return hashlib.sha256(text.encode()).hexdigest()[:16]
-
-
 def save_json(p: Path, data: dict) -> bytes:
     """Atomically publish JSON and return the exact bytes for cache validation."""
-    raw = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    raw = _dumps(data).encode('utf-8')
     tmp = p.with_name(f'.{p.name}.{os.getpid()}.{threading.get_ident()}.tmp')
     try:
         tmp.write_bytes(raw)
@@ -795,28 +793,25 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
 def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfg, args, stop_event, workers):
     if not active:
         return {}, 0
-    cached, pending = {}, {}
+    cached = {}
+    prefix = f'pending-{pf.round:02}-c{pf.contract_id:03}-'
     prev2, prev = pf.cutoffs
 
     def tasks():
         # Only the collector reads the frozen ledger, even with concurrent calls.
         for actor in active:
             packet = pf.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
-            name = f'pending-{pf.round:02}-c{pf.contract_id:03}-{actor}'
-            fingerprint = digest(packet)
-            hit = saved.get(name)
-            if hit is not None and hit[0] == fingerprint:
-                cached[actor] = hit[1]
+            hit = saved.get(prefix + actor)
+            if hit is not None and matches_prompt(packet, hit[0]):
+                cached[actor] = _trace_decision(hit[1])
                 continue
-            pending[actor] = (name, fingerprint)
             model = meta['team_a_model' if actor[0] == 'A' else 'team_b_model']
             yield actor, partial(_request_decision, model, packet, api_cfg)
 
     def checkpoint(actor, result):
         # Only the collector writes the winning reply. A cancelled hedge
         # cannot replace it or recreate a deleted checkpoint.
-        name, fingerprint = pending.pop(actor)
-        line = json.dumps([name, fingerprint, result], ensure_ascii=False, separators=(',', ':'))
+        line = _dumps([prefix + actor, result.pop('prompt_hash'), result])
         journal.write((line + '\n').encode())
 
     with log_path.open('ab', buffering=0) as journal:
@@ -828,10 +823,27 @@ def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfg, args, stop_
     return results, hedges
 
 
+def _trace_decision(reply):
+    """Keep parsed actions and observations, not a second raw copy or replay defaults."""
+    result = reply.copy()
+    result.pop('text', None)
+    if result.get('attempts') == 1:
+        del result['attempts']
+    for key in ('usage', 'retry_usage', 'wire_omitted'):
+        if not result.get(key):
+            result.pop(key, None)
+    return result
+
+
 def _request_decision(model, packet, config, cancel):
-    result = invoke_chat_completion(model=model, instructions=ROLE, prompt=packet, schema=SCHEMA,
-                                    stop_event=cancel, **config)
-    return {**result, 'compacted': True} if packet.get('compaction_summary') else result
+    reply = invoke_chat_completion(model=model, instructions=ROLE, prompt=packet, schema=SCHEMA,
+                                   stop_event=cancel, **config)
+    result = _trace_decision(reply)
+    if 'prompt_hash' not in result:  # Scripted adapters without a wire message.
+        result['prompt_hash'] = digest(packet)
+    if packet.get('compaction_summary'):
+        result['compacted'] = True
+    return result
 
 
 def _percentiles(samples):

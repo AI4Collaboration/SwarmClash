@@ -1,6 +1,7 @@
 """OpenAI-compatible Chat Completions with bounded retries and pooled HTTP connections."""
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import math
@@ -200,8 +201,13 @@ def reset_runtime_caches() -> None:
         _POOL.clear()
 
 
-def _dumps(obj) -> str:
-    return json.dumps(obj, ensure_ascii=False, separators=(',', ':'))
+_dumps = json.JSONEncoder(ensure_ascii=False, separators=(',', ':')).encode
+
+
+def digest(obj) -> str:
+    """Stable short IDs for configurations and legacy packet checkpoints."""
+    text = obj if isinstance(obj, str) else json.dumps(obj, sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 def _sleep_interruptible(seconds: float, stop_event=None) -> None:
@@ -409,6 +415,23 @@ def _format_user_content(prompt, *, use_cache: bool):
     if live:
         blocks.append({'type': 'text', 'text': _dumps(live)})
     return blocks
+
+
+def _message_hash(content):
+    """Reuse the untrimmed user message instead of serializing the whole packet twice."""
+    if isinstance(content, str):
+        return 'text:' + digest(content)
+    return 'blocks:' + digest(_dumps(content))
+
+
+def matches_prompt(prompt, fingerprint):
+    """Resume using the original message layout, independent of current provider capabilities."""
+    if not isinstance(fingerprint, str):
+        return False
+    if ':' not in fingerprint:
+        return digest(prompt) == fingerprint
+    content = _format_user_content(prompt, use_cache=fingerprint.startswith('blocks:'))
+    return _message_hash(content) == fingerprint
 
 
 def _encode_request(payload, prompt, use_cache, limit):
@@ -714,7 +737,7 @@ def invoke_chat_completion(
             headers['Authorization'] = f'Bearer {api_key}'
 
         body, omitted = _encode_request(payload, prompt, use_cache, max_request_bytes)
-        return headers, body, omitted
+        return headers, body, omitted, _message_hash(user_msg)
 
     attempts, retries = 0, 0
     retry_usage = []
@@ -734,7 +757,7 @@ def invoke_chat_completion(
                 delay = _COOLDOWN.get(cap_key, 0) - time.monotonic()
             if delay <= 0:
                 if caps != last_caps:
-                    headers, body, omitted = request(caps)
+                    headers, body, omitted, prompt_hash = request(caps)
                     last_caps = caps
                 _remaining(deadline, stop_event)
                 if request_budget is not None:
@@ -767,7 +790,7 @@ def invoke_chat_completion(
                     if usage:
                         retry_usage.append(usage)
                     raise
-                result = dict(decision=decision, text=text, usage=usage, finish_reason=finish,
+                result = dict(decision=decision, text=text, prompt_hash=prompt_hash, usage=usage, finish_reason=finish,
                               request_bytes=len(body), wire_omitted=omitted,
                               response_format=caps.get('rf', default_format) if response_format == 'auto' else response_format,
                               attempts=attempts, retry_usage=retry_usage,
@@ -793,7 +816,7 @@ def invoke_chat_completion(
                             shared.update({k: v for k, v in negotiated.items()
                                            if caps.get(k) != v and shared.get(k) == caps.get(k)})
                         # Reuse this encoding unless a peer changed the shared capabilities.
-                        headers, body, omitted = candidate
+                        headers, body, omitted, prompt_hash = candidate
                         last_caps = negotiated
                         continue
             if exc.status not in RETRYABLE_STATUS and not filtered:
