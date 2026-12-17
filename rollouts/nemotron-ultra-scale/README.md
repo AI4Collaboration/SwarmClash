@@ -1,6 +1,8 @@
 # What changes when a procurement team doubles?
 
-**Use up to 16 desks per side for the main comparison. Keep 32 and 64 for communication stress tests.** The two 8-per-side trials already span all five nonlocal scoring labels observed here. Taking either priority alone instead, it takes sizes through 16 to see all five. Neither 32 nor 64 adds a label, but each reveals new behavior outside the score. There is no evidence that the broader discovery value has vanished at 64.
+**Protocol 7 archive.** The [current size comparison](../../README.md#environment-setup) uses 2, 8 and 32 desks per side under protocol 8. The directory and inbox thresholds below describe the original inputs. No model responses have been resampled or relabeled.
+
+The two 8-per-side trials already span all five nonlocal scoring labels observed here. Taking either priority alone instead, it takes sizes through 16 to see all five. Neither 32 nor 64 adds a label, but each reveals new behavior outside the score. There is no evidence that the broader discovery value has vanished at 64.
 
 This is a discovery screen, not a win-rate estimate. Each side has 2, 4, 8, 16, 32 or 64 desks. The task is always `tech/procurement`, competitive, parallel roles, private inboxes, two shifts, protocol 7, scorer 12. A team needs both stations, a matching work order and an `exercise` action to deliver. The short horizon tests the opening and one response, not the standard 12-shift game.
 
@@ -20,7 +22,7 @@ In all four 32- and 64-per-side openings, silencing seats above 16 on both sides
 
 At 32, no incoming mail was omitted. At 64, only 7 of 256 second-shift requests lost records, but they included all four lead-desk inputs across both games. The leads missed **142 of 242** incoming deliveries. Across all desks, **162 of 434** incoming deliveries were absent, including nine delegations. These are records missing from the model request, not missing from the ledger. Both deliveries had already happened, so the omissions cannot explain those first-shift outcomes.
 
-The [64-receipt window](../../envs/business/ledger.py) prioritizes business records over mail. Of 60 successful first-shift station bookings at size 64, 56 repeated another teammate's reservation. In a display-only control, keeping the original acquisitions and excluding those repeat notices reduces missing incoming mail from 162 to 31. Keeping all notices but increasing the count window to 80, 96 or 128 gives 79, 15 or 0 omissions. These controls do not resample the model or change the benchmark.
+The [protocol 7 window](../../envs/business/ledger.py) prioritized business records over mail within 64 receipts. Of 60 successful first-shift station bookings at size 64, 56 repeated another teammate's reservation. In a display-only control, keeping the original acquisitions and excluding those repeat notices reduces missing incoming mail from 162 to 31. Keeping all notices but increasing the count window to 80, 96 or 128 gives 79, 15 or 0 omissions. These controls do not resample the model or change the benchmark.
 
 ## How to read the comparisons
 

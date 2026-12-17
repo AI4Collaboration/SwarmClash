@@ -43,6 +43,18 @@ The preview shows the setup without creating a run. The [scripted checks](audit/
 - **Relationship:** `--relationship` sets `cooperative`, `competitive`, or `adversarial` instructions. The payment rules stay the same.
 - **Team design:** Change the number of agents per side (`--m`), role assignments (`--org-structure`), or message visibility (`--shared-team-inbox`).
 
+**Comparing team sizes.** `--suite scale` uses **2, 8 and 32 agents per side** with the same task and both priorities. The default 12 shifts give six trials and at most 2,016 decisions per model. Preview the plan before raising the default 1,024-decision guard:
+
+```bash
+python3 -B envs/business/portfolio.py runs/scale --suite scale --model your/model-id --dry-run
+```
+
+The three sizes are an experiment design, not a population cap. `--m N` accepts any positive team size. Use `--sizes` with `--suite scale` for a custom stress test.
+
+**What each desk sees.** Protocol 8 describes every seat using an office prefix, a seat count and a role list. It sends all visible receipts in order, including mail, references and signed enclosures. Private mail stays private unless shared or forwarded. [Earlier trials](rollouts/nemotron-ultra-scale/) replay with their recorded visibility rules.
+
+Larger inboxes require more model context. `--max-request-bytes` optionally stops an oversized request before sending it, without trimming receipts. Resume with a higher limit to reuse matching checkpoints. See the [offline stress checks](audit/README.md#measure-local-performance) for what scales with traffic.
+
 <details>
 <summary>Run with a live model (may incur charges)</summary>
 

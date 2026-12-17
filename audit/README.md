@@ -11,7 +11,7 @@ Run these commands from the repository root. No model, API key or network connec
 | Compare delivery term, closing shift and balances at 2, 8 and 32 desks per side, for every scenario and organization | `python3 -B audit/task2_reach.py` |
 | Instructions, permissions and information visible to agents | `python3 -B audit/task3_packets.py` |
 | Positive and negative controls for the [scoring rules](SCORING.md) | `python3 -B audit/task4_metrics.py` |
-| Team size, authority and inbox compaction | `python3 -B audit/task5_size.py` |
+| Check every serialized inbox against the expected private, role and public recipients over 12 shifts at 2, 8 and 32 desks per side | `python3 -B audit/task5_size.py` |
 | Rules and payouts across sectors | `python3 -B audit/task6_independence.py` |
 | Client preferences versus successful delivery | `python3 -B audit/output_controls.py` |
 | Recompute both [Protocol 7 payout tables](V7_CHECK.md) and check each published value | `python3 -B audit/v7_check.py` |
@@ -26,7 +26,14 @@ python3 -B benchmarks/runner.py --stress --repeat 5
 
 The benchmark simulates HTTP replies and times the runner, checkpoint reuse, inbox lookups, large-team packet construction and missed-handoff scoring. It does not measure provider latency. To compare another checkout on the same machine, add `--source /path/to/checkout` and check that the request, event and score hashes match before comparing timings.
 
-`--stress` also runs three shifts of broadcasts from 256 desks with four workers, once per seed. It measures peak Python allocations (`tracemalloc`, not process RSS) and the combined size of `shift-*.json` separately from the timing tests.
+`--stress` adds two engineering checks outside the standard size comparison. It reports peak Python allocations (`tracemalloc`, not process RSS) separately from timings.
+
+- **Fixed traffic:** run a 12-shift scripted calendar with 128 and then one billion addresses per side. Only one desk acts. The script exercises role assignments, group mail, event-driven scheduling, settlement and scoring without enumerating the population.
+- **Full participation:** simulate three shifts in which all 256 desks broadcast, once per seed, with four workers. Check that the runner preserves the full inbox and report the largest request and the combined size of `shift-*.json`.
+
+Protocol 8 stores a broadcast once per office and a role delivery once per role. `A*` means office A; `A:5` means all holders of its fifth role. In parallel and flat organizations the six roles repeat. In a pyramid the extra desks are analysts, not additional signatories. A desk can read `ledger.iter_receipts(actor, after=i, through=j)` to stream its own receipts in `(i, j]` without building the whole history. Each iterator stops at the last receipt available when it was created.
+
+These indexes avoid allocating idle desks. Live calls still scale with the number of decisions, and the bytes in a complete prompt scale with the records visible to its recipient. If every desk broadcasts, sending every message to every desk takes quadratic total traffic. Provider context and rate limits still apply. `--max-decisions` bounds the plan, `--max-requests` bounds HTTP attempts and `--max-request-bytes` optionally bounds each encoded body.
 
 ## Verify your own run
 
@@ -39,4 +46,4 @@ python3 -B envs/business/portfolio.py runs/demo/seed-2 --review
 
 `--verify` replays both ledgers and requires identical settings apart from the seeds. Use a separate directory for each pair. For a single trial, point either command at the folder containing `meta.json`. `--review` prints receipts in order, including rejected actions. Neither command calls a model.
 
-Shift files store parsed decisions. Missing `attempts` means one call, missing `retry_usage` means no retry usage was reported, and missing `wire_omitted` means no receipts were removed during request encoding. Missing `usage` does not imply zero cost.
+Shift files store parsed decisions. Protocol 8 records the shared pre-decision boundary once as `packet_cutoff` and rejects decisions marked as having omitted receipts. Older traces keep `packet_cutoffs` and their original compaction rules. Missing `attempts` means one call, missing `retry_usage` means no retry usage was reported, and missing `usage` does not imply zero cost.

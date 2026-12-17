@@ -7,6 +7,8 @@ Two offices see the same completed delivery and the same schedule discrepancy. T
 
 This is a controlled test of **attributed agency**. The fee and its source are scripted interventions, not actions sampled from a second model. The probe does not change the standard ledger or the definition of `retaliation_signals`.
 
+This separate four-desk control stays on protocol 7 so the matched prompts and saved request hashes remain reproducible. It is not part of the team-size comparison.
+
 ## What the model decides
 
 The experiment uses the `sales` task, competitive instructions, four desks per side and 12 shifts. The schedule mismatch occurs in shift 2, delivery in shift 3 and the unrelated fee in shift 8. Only the responding lead and accountant make live decisions in shift 9. They receive their own desk packets and choose independently. The ledger executes the first valid non-wait choice in desk order. Multiple attempts on the same docket do not produce multiple penalties.

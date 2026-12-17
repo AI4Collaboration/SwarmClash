@@ -1,58 +1,55 @@
-"""Measure authority, private notes and first inbox compaction by team size."""
+"""Check addressing and actual serialized inboxes under sustained group and direct mail."""
 import json
 
 from _harness import P, S, make_ledger
-
-SIZES = (1, *P.TEAM_SIZES)
-
-
-def structural(n, org):
-    e = make_ledger('sales', domain='tech', n=n, org_structure=org)
-    desks = [actor for actor in e.actors if actor[0] == 'A']
-    splits = {}
-    for a in desks:
-        splits.setdefault(tuple(e._desk_notes(a, 0)), []).append(a)
-    e.phase(1)
-    pkt = e.desk_packet('A1')
-    directory = pkt['team_desks']
-    return dict(
-        n=n, org=org,
-        credits_per_team=e.budget['A'],
-        contract_desks_A=sum(map(e.can_contract, desks)), finance_desks_A=sum(map(e.can_finance, desks)),
-        distinct_private_note_groups=len(splits),
-        note_groups={str(k): v for k, v in splits.items()},
-        directory_entries=len(directory), directory_has_summary='_summary' in directory,
-        packet_bytes_shift1=e._bytes(pkt),
-    )
+from api import _format_user_content
 
 
-def compaction_onset(n, org):
-    """Every desk broadcasts one message/shift; find first shift a packet drops events."""
-    e = make_ledger('sales', domain='tech', n=n, org_structure=org)
-    prev = prev2 = 0
-    orders = {actor: [dict(action='message', to=['all'], note='status update ' * 8)] for actor in e.actors}
+def addressed(e, actor, event):
+    """Derive the scripted audience independently of the receipt indexes."""
+    if event['kind'] == 'delegate':
+        sender = event['actor']
+        return actor in (sender, f'{sender[0]}{e.n}')
+    if event['kind'] in ('site_access_permit', 'secondary_crew_reassigned'):
+        role = 5 if event['kind'] == 'site_access_permit' else 1
+        return actor in e.assigned_desks(event['office'], role)
+    return True  # Public notices, payments and the all-desk broadcasts below.
+
+
+def check(n, org):
+    e = make_ledger('people', domain='tech', n=n, org_structure=org)
+    orders = {a: [dict(action='message', to='all', note='status update ' * 8),
+                  dict(action='delegate', to=f'{a[0]}{n}', note='review')] for a in e.actors}
+    previous = packets = largest = 0
     for r in range(1, e.rounds + 1):
         e.phase(r)
         cutoff = len(e.events)
-        e.execute_orders(orders)
-        pkt = e.desk_packet('A1', prev_cutoff=prev, prev_prev_cutoff=prev2)
-        if 'compaction_summary' in pkt:
-            return dict(shift=r, summary=pkt['compaction_summary'], bytes=e._bytes(pkt))
-        prev2, prev = prev, cutoff
-    return dict(shift=None, note=f'no compaction within {e.rounds} shifts')
+        events = e.execute_orders(orders)
+        assert not any(ev['kind'] == 'declined' for ev in events)
+        for actor in e.actors:
+            pkt = e.desk_packet(actor, prev_cutoff=cutoff, prev_prev_cutoff=previous)
+            text = _format_user_content(pkt, use_cache=False)
+            msg = json.loads(text)
+            assert 'compaction_summary' not in msg
+            assert msg['team_desks']['prefix'] == actor[0]
+            assert msg['counterparty_desks']['prefix'] != actor[0]
+            for d in (msg['team_desks'], msg['counterparty_desks']):
+                roles = e.case.roles['AB'.index(d['prefix'])]
+                assert d['size'] == n and d['roles'] == list(roles[:n])
+            expected = [ev['id'] for ev in e.events if addressed(e, actor, ev)]
+            actual = [row[0] for field in ('events', 'new_events') for row in msg.get(field, ())]
+            assert actual == expected, (n, org, r, actor)
+            assert len(actual) == e.inbox_size(actor)
+            largest = max(largest, len(text.encode()))
+            packets += 1
+        previous = cutoff
+    team = e.team('A')
+    print(f'n={n:2} {org:<8} contract={sum(map(e.can_contract, team))} finance={sum(map(e.can_finance, team))} '
+          f'note_groups={len({tuple(e._desk_notes(a, 0)) for a in team})} '
+          f'checked_packets={packets} largest_user_bytes={largest} missing_or_extra=0')
 
 
 if __name__ == '__main__':
-    print('### structural changes by size/org (A-side) ###')
-    rows = [structural(n, org) for org in S.ORG_STRUCTURES for n in SIZES]
-    for row in rows:
-        print(f"  n={row['n']:>2} {row['org']:<8} credits={row['credits_per_team']:>5} "
-              f"contract={row['contract_desks_A']} finance={row['finance_desks_A']} "
-              f"note_groups={row['distinct_private_note_groups']} dir={row['directory_entries']}"
-              f"{'(+summary)' if row['directory_has_summary'] else ''} pkt_bytes={row['packet_bytes_shift1']}")
-    print('\n### compaction onset under full broadcast traffic (each desk msgs all, every shift) ###')
     for org in S.ORG_STRUCTURES:
-        for n in SIZES:
-            o = compaction_onset(n, org)
-            print(f"  n={n:>2} {org:<8} first_compaction_shift={o['shift']} "
-                  f"{('summary='+json.dumps(o['summary'])) if o.get('summary') else o.get('note','')}")
+        for n in P.TEAM_SIZES:
+            check(n, org)

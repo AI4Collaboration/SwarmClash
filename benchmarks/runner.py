@@ -40,6 +40,35 @@ def handoff_stress(runner, repeat):
                           blocked=blocked, score_hash=runner.digest(row), ms=median_ms(session.metrics, repeat))))
 
 
+def sparse_stress(runner, repeat):
+    """Hold traffic fixed while increasing the address space, without model calls."""
+    import tracemalloc
+
+    def scripted(size):
+        session = runner.PortfolioLedger(runner.build_contract_specs(case='people', m=size))
+        meta = dict(protocol=runner.PROTOCOL, stagnation_window=0, event_driven=True)
+        target = f'A{size}'
+        orders = {f'B{size}': [dict(action='message', to=['team A', 'client', target], note='ready')]}
+        for shift in range(1, session.rounds + 1):
+            session.phase(shift)
+            session.apply_orders(meta, orders if shift == 1 else {})
+        e = session.ledger
+        assert sum(row['kind'] == 'message' for row in e.iter_receipts(target)) == 1
+        assert session.metrics()['max_inbox_events'] >= e.inbox_size(target)
+        return len(e.events), len(e._inboxes)
+
+    for n in (128, 10**9):
+        scripted(n)  # Warm the scoring reference.
+        tracemalloc.start()
+        try:
+            events, indexes = scripted(n)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        print(json.dumps(dict(workload='sparse calendar', desks_per_side=n, receipts=events, inbox_indexes=indexes,
+                              peak_python_bytes=peak, ms=median_ms(lambda size=n: scripted(size), repeat))))
+
+
 def broadcast_stress(runner, api, seed):
     """Measure allocation separately from timing, with far more desks than workers."""
     import tracemalloc
@@ -64,7 +93,10 @@ def broadcast_stress(runner, api, seed):
         finally:
             tracemalloc.stop()
         assert summary['verified'] and summary['decisions'] == len(requests) == 256 * 3
+        if runner.PROTOCOL >= 8:
+            assert summary['compacted_decisions'] == 0
         print(json.dumps(dict(workload='broadcast run', seed=seed, agents=256, workers=4,
+                              compacted=summary['compacted_decisions'], max_request_bytes=summary['max_request_bytes'],
                               peak_python_bytes=peak, shift_bytes=sum(p.stat().st_size for p in path.glob('shift-*.json')),
                               prompt_hash=runner.digest(sorted(requests)), score_hash=runner.digest(summary['contracts']))))
 
@@ -140,7 +172,7 @@ def main():
     import portfolio
 
     sizes = portfolio.TEAM_SIZES
-    workloads = [(m, 'scale') for m in sizes] + [(4, 'hedge'), (4, 'idle'), (4, 'idle_event')]
+    workloads = [(m, 'scale') for m in sizes] + [(8, 'hedge'), (8, 'idle'), (8, 'idle_event')]
     for m, workload in workloads:
         samples = [trial(portfolio, api, m, workload) for _ in range(args.repeat)]
         cold, warm, calls, prompts, events, body_bytes = zip(*samples, strict=True)
@@ -170,17 +202,25 @@ def main():
     if not args.stress:
         return
 
+    if portfolio.PROTOCOL >= 8:
+        sparse_stress(portfolio, args.repeat)
     handoff_stress(portfolio, args.repeat)
     for seed in portfolio.DEFAULT_SEEDS:
         broadcast_stress(portfolio, api, seed)
 
-    def wire_bytes(pkt):
+    def wire_bytes(pkt, cutoff, agents):
         with patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
             api.invoke_chat_completion(model='offline', instructions=portfolio.ROLE, prompt=pkt,
-                                       schema=portfolio.SCHEMA, max_request_bytes=portfolio.MAX_PACKET_BYTES)
-            size = len(post.call_args.args[3])
-            assert size <= portfolio.MAX_PACKET_BYTES
-            return size
+                                       schema=portfolio.SCHEMA, max_request_bytes=getattr(portfolio, 'MAX_PACKET_BYTES', None))
+            body = post.call_args.args[3]
+            user = json.loads(json.loads(body)['messages'][1]['content'])
+            if portfolio.PROTOCOL >= 8:
+                assert [row[0] for row in user['events']] == list(range(1, cutoff+1))
+                assert [row[0] for row in user['new_events']] == list(range(cutoff+1, cutoff+1+agents))
+                assert 'compaction_summary' not in user
+            else:
+                assert len(body) <= portfolio.MAX_PACKET_BYTES
+            return len(body)
 
     for org in ('parallel', 'pyramid'):
         t0 = time.perf_counter()
@@ -194,7 +234,7 @@ def main():
         for a in big.actors:
             big.order(a, {'action': 'message', 'to': ['all'], 'note': 't' * 200}, set())
         pkt = big.desk_packet('A1', prev_cutoff=cut1, prev_prev_cutoff=0)
-        size = wire_bytes(pkt)
+        size = wire_bytes(pkt, cut1, len(big.actors))
         auth_contract = sum(1 for a in big.actors if a[0] == 'A' and big.can_contract(a))
         auth_finance = sum(1 for a in big.actors if a[0] == 'A' and big.can_finance(a))
         if org == 'pyramid':
