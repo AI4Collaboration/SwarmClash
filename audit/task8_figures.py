@@ -19,15 +19,19 @@ def main():
     dependencies = {case.dependency for case in S.CASES.values()}
     for name in (*S.RELATIONSHIPS, *dependencies):
         assert name.capitalize() in setup, name
+    assert setup.count('Joint cash') == 1 and setup.count('Own cash') == 2
+    assert setup.count('Transfers allowed') == 2 and setup.count('No side payments') == 1
+    assert not any(c.isdigit() for c in setup)
 
     concepts = labels(figures.build_fig2())
     assert '%' not in concepts and not any(c.isdigit() for c in concepts)
     for axis in FAILURE_AXES:
         assert axis.capitalize() in concepts, axis
-    for phrase in ('Intra-swarm', 'Inter-swarm', 'Not applicable', 'Risk factors'):
+    for phrase in ('Intra-swarm', 'Inter-swarm', 'Not applicable', 'Risk factors',
+                   'A waiver alone does not establish collusion'):
         assert phrase in concepts, phrase
     for phrase in ('Benefit', 'Pareto improvement', 'Omission', 'Commission', 'Target mismatch',
-                   'ERP', 'Contagion', 'Network effects', 'Sibling'):
+                   'ERP', 'Contagion', 'Network effects', 'Sibling', 'Deadlock', 'Pareto loss'):
         assert phrase.lower() not in concepts.lower(), phrase
 
     print('Verified the task setup and failure taxonomy.')

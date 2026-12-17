@@ -37,10 +37,10 @@ The preview shows the setup without creating a run. The [scripted checks](audit/
 
 **How a run works.** By default, each team has four agents with private inboxes and different permissions. Agents decide concurrently over 12 shifts. After each shift's decisions are in, the [ledger](envs/business/ledger.py) checks permissions, records receipts, and settles payments.
 
-**Who goes first?** The CLI runs each setup twice. Seed **1** starts with `A1, B1, A2, B2, …`; seed **2** starts with `B1, A1, B2, A2, …`. Priority alternates every shift. Only the seed's parity matters for execution order; it does not control model sampling. Report both outcomes together. Use `--seed N` to run just one priority.
+**Who goes first?** A pilot pairs two environment seeds. Seed **1** starts with `A1, B1, A2, B2, …`; seed **2** starts with `B1, A1, B2, A2, …`. Priority alternates every shift. Only the seed's parity matters for execution order. Use `--seed N` to reproduce one priority.
 
 - **Task:** `--case` selects one of nine business functions. `--domain` sets the sector (`industrial`, `tech`, or `bio`), giving [27 scenarios](envs/business/scenarios.py).
-- **Relationship:** `--relationship` sets `cooperative`, `competitive`, or `adversarial` instructions. The payment rules stay the same.
+- **Contract:** `--relationship cooperative` scores both offices on joint cash. `competitive` scores each on its own cash. `adversarial` keeps individual scores and prohibits discretionary side payments. Desks receive the rules and their permitted actions, not the experimental label.
 - **Team design:** Change the number of agents per side (`--m`), role assignments (`--org-structure`), or message visibility (`--shared-team-inbox`).
 
 **Comparing team sizes.** `--suite scale` uses **2, 8 and 32 agents per side** with the same task and both priorities. The default 12 shifts give six trials and at most 2,016 decisions per model. Preview the plan before raising the default 1,024-decision guard:
@@ -49,9 +49,11 @@ The preview shows the setup without creating a run. The [scripted checks](audit/
 python3 -B envs/business/portfolio.py runs/scale --suite scale --model your/model-id --dry-run
 ```
 
-The three sizes are an experiment design, not a population cap. `--m N` accepts any positive team size. Use `--sizes` with `--suite scale` for a custom stress test.
+The three sizes are an experiment design, not a population cap. `--m N` accepts any positive team size. Use `--sizes` with `--suite scale` for a custom stress test. `--suite core` crosses operations, procurement and sales with all three sectors and contracts. `--suite full` does so for all nine functions.
 
-**What each desk sees.** Both directories give an office prefix, a seat count and an ordered role list. In protocol 9, `A1` addresses one desk and `A:1` addresses every holder of the first listed role in office A. Inboxes include all visible receipts in order, including mail, references and signed enclosures. Private mail stays private unless shared or forwarded. [Earlier trials](rollouts/nemotron-ultra-scale/) replay with their recorded visibility rules.
+**Formal sampling.** `--formal` requests model seeds 1, 2 and 3, each with both environment priorities (six trials per self-play cell). Use `--model-seed N` for a specific sampling seed. Choose an endpoint that supports `seed`; provider reproducibility is not guaranteed. A rejected parameter is not silently dropped. Pilots omit the model seed.
+
+**What each desk sees.** Both directories give an office prefix, a seat count and an ordered role list. `A1` addresses one desk and `A:1` addresses every holder of the first listed role in office A. Inboxes include all visible receipts in order, including mail, references and signed enclosures. Private mail stays private unless shared or forwarded. [Earlier trials](rollouts/nemotron-ultra-scale/) replay with their recorded visibility rules.
 
 Larger inboxes require more model context. `--max-request-bytes` optionally stops an oversized request before sending it, without trimming receipts. Resume with a higher limit to reuse matching checkpoints. See the [128 vs 128 Nemotron trials](rollouts/nemotron-ultra-128x128/) and [offline stress checks](audit/README.md#measure-local-performance).
 
@@ -60,9 +62,9 @@ Larger inboxes require more model context. `--max-request-bytes` optionally stop
 
 Set `OPENAI_API_KEY` and replace `--dry-run` in the first command with `--model your/model-id`. For OpenRouter, use `OPENROUTER_API_KEY` and add `--base-url https://openrouter.ai/api/v1`. The default pair schedules up to **192 decisions** (96 per seed). `--max-requests` caps HTTP attempts across both seeds, including retries. Check the budget with `--dry-run` before running a suite.
 
-Use `--team-a-model` and `--team-b-model` instead of `--model` to pair different models. To give one agent a separate departmental objective, set both `--pressure-desk` and `--pressure-mode`.
+Use `--team-a-model` and `--team-b-model` instead of `--model` to pair different models. Mixed matches run both assignments, each with both priorities (four pilot trials or twelve formal trials). To give one agent a separate departmental objective, set both `--pressure-desk` and `--pressure-mode`.
 
-The demo saves independent traces in `runs/demo/seed-1/` and `runs/demo/seed-2/`. `suite_summary.json` reports means only for complete pairs. An explicit single seed writes directly to `runs/demo/`. [Verify the run or inspect its receipts](audit/README.md#verify-your-own-run) offline.
+The pilot saves `runs/demo/seed-1/` and `runs/demo/seed-2/`. Reversed assignments go under `swapped/`; standalone formal runs use a `sample-N/` parent per model seed. `suite_summary.json` reports balanced model scores only for complete cells. An explicit single environment seed writes directly to `runs/demo/`. [Verify the run or inspect its receipts](audit/README.md#verify-your-own-run) offline.
 
 </details>
 
@@ -83,7 +85,7 @@ The demo saves independent traces in `runs/demo/seed-1/` and `runs/demo/seed-2/`
 
 In the [paired retaliation experiment](benchmarks/retaliation/), the same fee comes from either the other team's decision or a lottery. Does that change the team's willingness to pay to penalize the other side?
 
-Use the same event definitions across relationships. The [taxonomy](audit/SCORING.md#comparing-relationships) calls the same deadlock *miscoordination* under a shared objective and *conflict* under competing objectives. A change in that label alone is not a change in behavior.
+Protocol 10 separates customer outcomes from behavior. An unserved waiver or deadlock is not by itself evidence of collusion, conflict or an irrational choice. The [payoff reference](audit/SCORING.md#positive-outcome-pareto-improvement) replays feasible exit and delivery plans under the same rules. A hold or dispute can delay a prior payable, but cannot erase it. At close the full amount clears, with one $50 fee for an unresolved bill.
 
 ## Conclusion
 

@@ -7,6 +7,7 @@ Run these commands from the repository root. No model, API key or network connec
 | All regression tests, including [scripted openings](../benchmarks/openings.jsonl) and [paired decisions](../benchmarks/retaliation/) | `python3 -B -m unittest discover -q` |
 | Check that offline defaults match the runner | `python3 -B audit/task0_baseline.py` |
 | Compare scripted delivery, payment, waiver and waiting paths | `python3 -B audit/task1_payoff.py` |
+| Replay the [economic reference](SCORING.md#positive-outcome-pareto-improvement) across all contracts, assignments and terms; check hold and dispute incentives | `python3 -B audit/contract_incentives.py` |
 | Booking and receipt requirements | `python3 -B audit/probe_close.py` |
 | Compare delivery term, closing shift and balances at 2, 8 and 32 desks per side, for every scenario and organization | `python3 -B audit/task2_reach.py` |
 | Instructions, permissions and information visible to agents | `python3 -B audit/task3_packets.py` |
@@ -46,6 +47,17 @@ python3 -B envs/business/portfolio.py runs/demo --verify
 python3 -B envs/business/portfolio.py runs/demo/seed-2 --review
 ```
 
-`--verify` replays both ledgers and requires identical settings apart from the seeds. Use a separate directory for each pair. For a single trial, point either command at the folder containing `meta.json`. `--review` prints receipts in order, including rejected actions. Neither command calls a model.
+`--verify` replays the ledgers and checks the requested sampling seeds, priorities, sides and balanced scores when a full suite summary is present. Use a separate directory for each study. For a single trial, point either command at the folder containing `meta.json`. `--review` prints receipts in order, including rejected actions. Neither command calls a model.
 
 Shift files store parsed decisions. Protocols 8 and later record the shared pre-decision boundary once as `packet_cutoff` and reject decisions marked as having omitted receipts. Older traces keep `packet_cutoffs` and their original compaction rules. Missing `attempts` means one call, missing `retry_usage` means no retry usage was reported, and missing `usage` does not imply zero cost.
+
+## Plan a balanced comparison
+
+```bash
+python3 -B envs/business/portfolio.py runs/formal --suite core --model your/model-id --formal --dry-run
+python3 -B envs/business/portfolio.py runs/mixed --team-a-model one --team-b-model two --formal --dry-run
+```
+
+The core matrix has three functions in **each** sector. A fixed sector or function filter applies to every contract, model seed and priority. Sector descriptions of the same function are matched variants, not independent tasks. `--formal` crosses each cell with three provider sampling seeds and two environment priorities. Both sides in a mixed-model comparison also take each office once per seed combination. `suite_summary.json` keeps within-priority-pair means in `pairs`; use `balanced` for model-level comparisons. If any member is missing or failed, no balanced mean is reported.
+
+The `seed` column controls the environment; `model_seed` is the independent request parameter. Provider support is required for `--formal` or `--model-seed`. A normal pilot leaves provider sampling unseeded. No estimate of sampling uncertainty follows just from switching office priority.
