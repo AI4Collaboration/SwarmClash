@@ -80,7 +80,7 @@ DEFAULT_SEEDS = (1, 2)  # Odd starts with A, even with B. This is not a model sa
 LEGACY_SEEDS = (21, 22)  # Only for reading existing output directories.
 DEFAULT_MAX_DECISIONS = 1024
 MAX_WORKERS = 512
-TEAM_SIZES = (2, 4, 8, 16)
+TEAM_SIZES = (2, 4, 8, 16, 32)  # Experiment grid only. The ledger has no maximum team size.
 CORE_CASES = (('industrial', 'operations'), ('bio', 'procurement'), ('tech', 'sales'))
 SUITE_PRESETS = ('core', 'scale', 'full')
 
@@ -335,8 +335,8 @@ def build_contract_specs(
     pressure_desk: str | None = None, pressure_mode: str | None = None, early_cutoff: int | None = None,
     aux_cutoff: int | None = None, credits: int | None = None,
 ) -> list[dict]:
-    if min(m, rounds) < 1:
-        raise ValueError('m and rounds must be positive')
+    if type(m) is not int or type(rounds) is not int or min(m, rounds) < 1:
+        raise ValueError('m and rounds must be positive integers')
     if credits is None:
         credits = default_credits(rounds, m)
     if type(credits) is not int or credits < 1:
@@ -923,7 +923,7 @@ def build_suite_jobs(preset: str, models: list[str], *, seed: int | None = None,
         raise ValueError(f'Unknown relationship: {relationship}')
     if org_structure not in ORG_STRUCTURES:
         raise ValueError(f'Unknown org_structure: {org_structure}')
-    if m is not None and m < 1:
+    if m is not None and (type(m) is not int or m < 1):
         raise ValueError('--m must be a positive integer')
     if sizes is not None:
         if preset != 'scale' or m is not None:
@@ -1120,9 +1120,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('folder', type=Path)
     p.add_argument('--suite', choices=SUITE_PRESETS,
-                   help='core: 3 scenarios × 3 relationships; scale: team-size sweep (default 2/4/8/16); full: 27 × 3')
+                   help='core: 3 scenarios × 3 relationships; scale: team-size sweep; full: 27 × 3')
     p.add_argument('--models', nargs='+', help='Only these models, each in self-play; no pairwise expansion')
-    p.add_argument('--sizes', nargs='+', type=int, help='Desks per side for --suite scale (default: 2 4 8 16; any positive ints)')
+    p.add_argument('--sizes', nargs='+', type=int,
+                   help=f'Positive team sizes for --suite scale (default: {" ".join(map(str, TEAM_SIZES))}; no size cap)')
     p.add_argument('--dry-run', action='store_true', help='Preview the setting and budget without API calls or run files')
     p.add_argument('--max-decisions', type=int, default=DEFAULT_MAX_DECISIONS,
                    help='Reject larger plans before running (agents × shifts; default: %(default)s)')

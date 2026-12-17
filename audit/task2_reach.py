@@ -127,7 +127,7 @@ if __name__ == '__main__':
 
     print('\n### PART B: reachability matrix (A-term delivery)')
     fails = []
-    sizes = (1, 2, 4, 16)
+    sizes = (1, *P.TEAM_SIZES)
     for domain, case in S.DOMAIN_SPECS:
         # Different desks can execute the same plan. Compare economic outcomes
         # with the fixed-desk script, not receipt IDs or the acting desks.

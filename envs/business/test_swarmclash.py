@@ -268,7 +268,8 @@ class TestContractGovernanceAndReplay(unittest.TestCase):
         self.assertEqual({(CASES[j['case']].dependency, j['relationship']) for j in core},
                          {(dep, rel) for dep in ('flow', 'sharing', 'fit') for rel in RELATIONSHIPS})
         self.assertEqual({j['domain'] for j in core}, set(DOMAINS))
-        self.assertEqual([j['m'] for j in scale], [2, 2, 4, 4, 8, 8, 16, 16])
+        self.assertEqual(portfolio.TEAM_SIZES, (2, 4, 8, 16, 32))
+        self.assertEqual([j['m'] for j in scale], [m for m in portfolio.TEAM_SIZES for _ in portfolio.DEFAULT_SEEDS])
         self.assertEqual({(j['domain'], j['case'], j['relationship']) for j in scale},
                          {('tech', 'sales', 'competitive')})
         self.assertIn(scale[2], core)
@@ -279,7 +280,7 @@ class TestContractGovernanceAndReplay(unittest.TestCase):
             self.assertEqual(j['team_a_model'], j['team_b_model'])
 
     def test_all_presets_balance_every_setup_with_adjacent_seeds(self):
-        for preset, setups in (('full', 81), ('scale', 4), ('core', 9)):
+        for preset, setups in (('full', 81), ('scale', len(portfolio.TEAM_SIZES)), ('core', 9)):
             jobs = portfolio.build_suite_jobs(preset, ['m1', 'm2'])
             self.assertEqual(len(jobs), 2 * 2 * setups)
             self.assertEqual(len({job['name'] for job in jobs}), len(jobs))
@@ -638,7 +639,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertFalse(self.path.exists())
 
     def test_suite_preview_and_limits_precede_all_work(self):
-        for preset, count in [('core', 1728), ('scale', 1440), ('full', 15552)]:
+        for preset, count in [('core', 1728), ('scale', 2976), ('full', 15552)]:
             argv = [str(self.path), '--suite', preset, '--model', 'm']
             with mock.patch('sys.stdout', new=io.StringIO()) as out:
                 self.assertEqual(portfolio.main([*argv, '--dry-run']), 0)
@@ -695,6 +696,17 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertIn('Org structure: pyramid', out.getvalue())
         self.assertIn('32 vs 32: 1 shifts, 64 decisions per trial', out.getvalue())
         self.assertIn('8 trials, 240 planned decisions', out.getvalue())
+
+    def test_scale_grid_is_not_a_population_limit(self):
+        for m in (17, 33, 1_000_003):
+            explicit = portfolio.build_suite_jobs('scale', ['test'], m=m)
+            self.assertEqual(explicit, portfolio.build_suite_jobs('scale', ['test'], sizes=[m]))
+            self.assertEqual([(j['m'], j['seed']) for j in explicit], [(m, 1), (m, 2)])
+        for m in (True, 1.5, 0, -1):
+            with self.assertRaises(ValueError):
+                portfolio.build_suite_jobs('scale', ['test'], m=m)
+            with self.assertRaises(ValueError):
+                portfolio.build_contract_specs(m=m)
 
     def test_restored_scaling_and_failure_metrics_with_action_normalization(self):
         args = portfolio.build_parser().parse_args([

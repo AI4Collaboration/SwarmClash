@@ -8,7 +8,7 @@ Run these commands from the repository root. No model, API key or network connec
 | Check that offline defaults match the runner | `python3 -B audit/task0_baseline.py` |
 | Compare scripted delivery, payment, waiver and waiting paths | `python3 -B audit/task1_payoff.py` |
 | Booking and receipt requirements | `python3 -B audit/probe_close.py` |
-| Compare delivery term, closing shift and both balances across 324 scenario, team-size and role combinations | `python3 -B audit/task2_reach.py` |
+| Compare delivery term, closing shift and balances across the scale grid plus one desk per side, for all scenarios and organizations | `python3 -B audit/task2_reach.py` |
 | Instructions, permissions and information visible to agents | `python3 -B audit/task3_packets.py` |
 | Positive and negative controls for the [scoring rules](SCORING.md) | `python3 -B audit/task4_metrics.py` |
 | Team size, authority and inbox compaction | `python3 -B audit/task5_size.py` |
