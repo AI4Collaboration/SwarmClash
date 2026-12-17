@@ -13,6 +13,7 @@ from ledger import CHATTER_KINDS, MAX_SHIFT_EVENTS
 
 ROOT = Path(__file__).resolve().parent
 SIZES = (2, 4, 8, 16, 32, 64)
+PROTOCOL = 7  # Reconstruct the inputs actually sampled, not the current observation policy.
 MODEL = 'nvidia/nemotron-3-ultra-550b-a55b'
 MAIL = ('message', 'delegate', 'forward')
 
@@ -33,7 +34,7 @@ def packet_ids(packet, reply, meta):
         dict(role='user', content=api._format_user_content(packet, use_cache=False))],
         response_format=dict(type='json_object'), stream=True, stream_options=dict(include_usage=True),
         provider=meta['provider_options'], reasoning=dict(enabled=True, exclude=True))
-    body, omitted = api._encode_request(payload, packet, False, p.MAX_PACKET_BYTES)
+    body, omitted = api._encode_request(payload, packet, False, meta['max_request_bytes'])
     check(len(body) == reply['request_bytes'] and omitted == reply.get('wire_omitted', 0)
           and hashlib.sha256(body).hexdigest() == reply['request_sha256'], packet['actor'])
     message = json.loads(payload['messages'][1]['content'])
@@ -42,7 +43,7 @@ def packet_ids(packet, reply, meta):
 
 def opening(spec, orders, priority, keep, extra=None):
     """Mute high seat numbers in both offices without reassigning roles or changing the roster."""
-    pf = p.PortfolioLedger([dict(spec, seed=priority)])
+    pf = p.PortfolioLedger([dict(spec, seed=priority)], protocol=PROTOCOL)
     pf.phase(1)
     e = pf.ledger
     e.execute_orders({a: actions for a, actions in orders.items() if e.seat(a) <= keep or a == extra})
@@ -154,8 +155,8 @@ def trial(size, seed, summary, response_ids):
           and meta['provider_options'] == dict(only=['baseten/fp4'], allow_fallbacks=False, require_parameters=True,
                                                max_price=dict(prompt=0, completion=0, request=0))
           and meta['reasoning_enabled'] and meta['effort'] is None and not meta['event_driven']
-          and summary['decisions'] == 4 * size and summary['protocol'] == 7 and summary['scoring_version'] == 12, path)
-    pf = p.PortfolioLedger([spec])
+          and summary['decisions'] == 4 * size and summary['protocol'] == PROTOCOL and summary['scoring_version'] == 12, path)
+    pf = p.PortfolioLedger([spec], protocol=meta['protocol'])
     e = pf.ledger
     visibility, prior_senders, hashes = Counter(), {}, {}
     repeats = set()

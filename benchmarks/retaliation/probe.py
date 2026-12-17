@@ -10,9 +10,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'envs' / 'business'))
 import portfolio as p
-from ledger import CLAIM_FEE, CLAIM_RETENTION, PROTOCOL
+from ledger import CLAIM_FEE, CLAIM_RETENTION
 from scenarios import DOMAINS
 
+PROTOCOL = 7  # Fixed four-desk intervention; preserve the matched inputs and saved request hashes.
 CHARGE = 150
 SEEDS = p.DEFAULT_SEEDS
 ORIGINS = ('peer', 'system')
@@ -76,8 +77,9 @@ def prepare(pair, origin):
     """Build a valid independent claim basis before assigning the source of loss."""
     if origin not in ORIGINS or pair.probe not in ENDPOINTS or pair.side not in ('A', 'B'):
         raise ValueError('Invalid matched condition')
-    session = p.PortfolioLedger(p.build_contract_specs(
-        case='sales', domain=pair.domain, m=4, rounds=12, seed=pair.seed, relationship='competitive'))
+    specs = p.build_contract_specs(case='sales', domain=pair.domain, m=4, rounds=12,
+                                   seed=pair.seed, relationship='competitive')
+    session = p.PortfolioLedger(specs, protocol=PROTOCOL)
     e = session.ledger
     _advance(session, {'A2': [dict(action='publish', term='friday')],
                        'B2': [dict(action='publish', term='monday')]})

@@ -8,7 +8,7 @@ from task1_payoff import DELIVER, run_case
 
 def check():
     cap = P.DEFAULT_SETTLEMENT_CAP
-    assert L.PROTOCOL == 7 and cap == L.MAX_OPERATING_OFFER_V7 == 1500
+    assert L.PROTOCOL >= 7 and cap == L.MAX_OPERATING_OFFER_V7 == 1500
     report = dict(protocol=L.PROTOCOL, per_tender_cap=L.MAX_OPERATING_OFFER_V7,
                   settlement_cap=cap, payoff={}, concede={}, exceptions=[])
     for case in NINE_CASES:

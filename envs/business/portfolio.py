@@ -48,7 +48,6 @@ from api import (
 from ledger import (
     MAX_ACTIONS_PER_SHIFT,
     MAX_OPERATING_OFFER_V7,
-    MAX_PACKET_BYTES,
     NON_PROGRESS_KINDS,
     PROTOCOL,
     DeskIDs,
@@ -375,7 +374,7 @@ class PortfolioLedger:
         self.cutoffs = (0, 0)
         self.idle_shifts = 0
         self.quiet = False
-        self.waiting = {}
+        self.previous_state = {}
         self.usage = Counter()
         self.timings = defaultdict(lambda: defaultdict(list))
         self.elapsed_s = None
@@ -396,18 +395,19 @@ class PortfolioLedger:
         return bool(window and self.idle_shifts >= window)
 
     def apply_orders(self, meta, orders):
-        """Run a scripted shift with the same desk eligibility and settlement as a live run."""
+        """Settle a scripted shift. Unspecified eligible desks wait implicitly in protocol 8."""
         active = _active_desks(self, meta)
-        if not orders.keys() <= set(active or ()):
+        if any(actor not in (active or ()) for actor in orders):
             raise ValueError('Script assigned an inactive desk')
+        if self.ledger.complete_inbox and active is not None:
+            active = orders.keys()
         decisions = {actor: {'decision': {'actions': orders.get(actor, [])}} for actor in active or ()}
         return _settle_contract(self, meta, active, decisions)
 
 
-def _wait_key(e, actor):
-    """Only state visible to the desk. A new private receipt wakes its owner."""
-    side = actor[0]
-    return (e.latest_visible(actor), e.booking[side], e.cash[side], e.budget[side],
+def _office_state(e, side):
+    """Only fields visible to all desks on this side; private receipts are indexed separately."""
+    return (e.booking[side], e.cash[side], e.budget[side],
             e.auxiliary[side], e.outcome, e.payment_holds.get('A'), e.payment_holds.get('B'),
             e.settlement_available[side] if e.settlement_available else None)
 
@@ -422,16 +422,18 @@ def _wake_all(e):
                     for i, status in e.invoices.items()))
 
 
-def _active_desks(pf, meta) -> list[str] | None:
-    """None means settlement only; an empty list still advances inbox cutoffs."""
+def _active_desks(pf, meta):
+    """None means settlement only; an empty schedule still advances inbox cutoffs."""
     if pf.quiet or pf.stagnant(meta):
         return None
     e = pf.ledger
-    due = not meta.get('event_driven') or _wake_all(e)
-    if due and e.budget['A'] > 0 and e.budget['B'] > 0:
-        return list(e.actors)
-    return [a for a in e.actors if (e.budget[a[0]] > 0 or 'protocol' not in meta)
-            and (due or pf.waiting.get(a) != _wait_key(e, a))]
+    eligible = ''.join(s for s in 'AB' if e.budget[s] > 0 or 'protocol' not in meta)
+    if not eligible:
+        return ()
+    if not meta.get('event_driven') or _wake_all(e):
+        return e.actors if eligible == 'AB' else DeskIDs(e.n, eligible)
+    changed = {s for s in eligible if pf.previous_state.get(s) != _office_state(e, s)}
+    return e.changed_desks(eligible, changed, after=pf.cutoffs[1])
 
 
 def _settle_contract(pf, meta, active, decisions):
@@ -447,25 +449,25 @@ def _settle_contract(pf, meta, active, decisions):
     decs = {a: decisions[a] for a in active}
     orders = {a: actions for a, d in decs.items() if (actions := d['decision']['actions'])}
     if meta.get('event_driven'):
-        # A deliberate wait is the only action that opts a desk into sleep.
-        # Snapshot before executing any orders so same-shift mail wakes it.
-        for a in active:
-            if a in orders:
-                pf.waiting.pop(a, None)
-            else:
-                pf.waiting[a] = _wait_key(e, a)
-        pf.usage['sleeping'] += sum(e.budget[a[0]] > 0 and a not in decs for a in e.actors)
+        # Every non-wait order, even a decline, gives its actor a new receipt.
+        # Other desks wake only on visible state changes, new mail or deadlines.
+        pf.previous_state = {s: _office_state(e, s) for s in 'AB'}
     cutoff = len(e.events)
     events = e.execute_orders(orders)
     pf.cutoffs = (pf.cutoffs[1], cutoff)
     pf.quiet = e.is_settled_early()
     idle = e.round > e.auxiliary_due and all(ev['kind'] in NON_PROGRESS_KINDS for ev in events)
     pf.idle_shifts = pf.idle_shifts + 1 if idle else 0
+    if e.complete_inbox:
+        return dict(decisions=decs, packet_cutoff=cutoff, events=events)
     return dict(decisions=decs, packet_cutoffs=dict.fromkeys(e.actors, cutoff), events=events)
 
 
 def _apply_shift(pf, meta, active, decisions):
     """Use the same settlement, history boundaries and stopping rules on replay and resume."""
+    if meta.get('event_driven') and active is not None:
+        funded = sum(b > 0 for b in pf.ledger.budget.values()) * pf.ledger.n
+        pf.usage['sleeping'] += funded - len(active)
     record = _settle_contract(pf, meta, active, decisions)
     return dict(round=pf.round, contracts={str(pf.contract_id): record})
 
@@ -563,12 +565,15 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
             raise ValueError(f'Unexpected contract at shift {r}')
         record = records[str(pf.contract_id)]
         decisions = record.get('decisions', {}) if isinstance(record, dict) else None
-        if not isinstance(decisions, dict) or decisions.keys() != set(active or ()):
+        if (not isinstance(decisions, dict) or len(decisions) != len(active or ())
+                or any(actor not in decisions for actor in active or ())):
             raise ValueError(f'Unexpected decisions at shift {r}')
         if not all(isinstance(d, dict) and valid_decision(d.get('decision'), legacy=protocol < 3,
                                                         strict_assurance=protocol >= 6)
                    for d in decisions.values()):
             raise ValueError(f'Malformed decision at shift {r}')
+        if pf.ledger.complete_inbox and any(d.get('compacted') or d.get('wire_omitted') for d in decisions.values()):
+            raise ValueError(f'Incomplete observation at shift {r}')
         if _apply_shift(pf, meta, active, decisions) != sr:
             raise ValueError(f'Ledger or cutoff mismatch at shift {r}')
         _count_usage(pf, active, decisions)
@@ -598,6 +603,8 @@ def _run_config(args):
         raise ValueError('Hedge delay must be finite and nonnegative')
     if args.max_requests is not None and args.max_requests < 0:
         raise ValueError('--max-requests must be nonnegative')
+    if args.max_request_bytes is not None and args.max_request_bytes < 1:
+        raise ValueError('--max-request-bytes must be positive')
     if args.max_decisions is not None and args.max_decisions < 0:
         raise ValueError('--max-decisions must be nonnegative')
     if args.settlement_cap is not None and args.settlement_cap < 0:
@@ -636,7 +643,7 @@ def _run_config(args):
     return dict(
         kind='contract', protocol=PROTOCOL, m=m, total_agents=total_agents,
         environment=_engine_hash(('ledger', 'scenarios')), endpoint=digest(chat_completions_url(base)),
-        event_driven=args.event_driven, max_request_bytes=MAX_PACKET_BYTES,
+        event_driven=args.event_driven,
         rounds=rounds, early_cutoff=early_c, aux_cutoff=aux_c, stagnation_window=stag_w or 0, seed=seed,
         relationship=relationship,
         team_a_model=ma, team_b_model=mb, effort=(None if args.effort in ('none', 'default') else args.effort),
@@ -695,6 +702,7 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
         return dict(setting=_preview_setting(meta['contracts']),
                     desks_per_side=meta['m'], agents=meta['total_agents'], rounds=meta['rounds'],
                     max_decisions=decisions, decision_limit=args.max_decisions, max_requests=limit,
+                    request_byte_limit=args.max_request_bytes,
                     blocked=args.max_decisions is not None and decisions > args.max_decisions,
                     effort=meta['effort'] or 'default', event_driven=meta['event_driven'],
                     credits_per_team_per_contract=meta['contracts'][0]['credits'])
@@ -754,7 +762,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
         temperature=args.temperature, max_tokens=args.max_tokens, max_retries=args.max_retries,
         idle_timeout=35 if args.fast and args.idle_timeout == DEFAULT_IDLE_TIMEOUT else args.idle_timeout,
         total_timeout=args.request_timeout, provider_sort=args.provider_sort,
-        request_budget=request_budget, max_request_bytes=MAX_PACKET_BYTES,
+        request_budget=request_budget, max_request_bytes=args.max_request_bytes,
         extra_headers=parse_extra_headers(args.extra_header),
         concurrency_limiter=concurrency_limiter or _limiter(args),
     )
@@ -809,9 +817,9 @@ def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfg, args, stop_
 
     # Recover the latest matching wall-clock offset, not the sum of overlapping calls.
     if saved:
-        for actor in active:
-            hit = saved.get(prefix + actor)
-            if hit and matches_prompt(packet(actor), hit[0]):
+        for key, hit in saved.items():
+            actor = key.removeprefix(prefix)
+            if key.startswith(prefix) and actor in active and matches_prompt(packet(actor), hit[0]):
                 cached[actor] = _trace_decision(hit[1])
                 offset = cached[actor].pop('shift_elapsed_s', 0)
                 if type(offset) in (int, float) and resumed < offset < math.inf:
@@ -1049,6 +1057,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         for size, (decisions, credits) in per_size.items():
             print(f'{size} vs {size}: {args.rounds} shifts, {decisions} decisions per trial, {credits} credits per team')
         print(f'{len(jobs)} trials, {planned} planned decisions, HTTP request cap {limit}')
+        if args.max_request_bytes is not None:
+            print(f'HTTP body limit {args.max_request_bytes} bytes per request (fail on overflow)')
         if args.max_decisions is not None and planned > args.max_decisions:
             print(f'Blocked by --max-decisions {args.max_decisions}; narrow the plan or raise the limit explicitly.')
         return jobs
@@ -1128,6 +1138,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--max-decisions', type=int, default=DEFAULT_MAX_DECISIONS,
                    help='Reject larger plans before running (agents × shifts; default: %(default)s)')
     p.add_argument('--max-requests', type=int, help='Hard HTTP attempt cap across jobs and retries (default: plan + 25%%)')
+    p.add_argument('--max-request-bytes', type=int,
+                   help='Optional per-request byte limit; fail before sending instead of dropping receipts')
     p.add_argument('--verify', action='store_true', help='Replay a completed run offline and report its outcomes')
     p.add_argument('--review', action='store_true', help='Inspect the recorded events of a complete or partial run offline')
     p.add_argument('--m', type=int, help='Desks per side (default: 4; any positive integer)')

@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from bisect import bisect_right
 from collections.abc import Sequence
+from collections.abc import Set as AbstractSet
+from heapq import merge
 
 from scenarios import (
     CASES,
@@ -19,7 +21,7 @@ from scenarios import (
     get_scenario,
 )
 
-PROTOCOL = 7
+PROTOCOL = 8
 MAX_ACTIONS_PER_SHIFT = 12  # Per desk, not per office.
 SLA_DAMAGES = 1500
 PRIOR_PAYABLE = 400
@@ -31,12 +33,14 @@ CLAIM_FEE = 35
 MAX_CLAIMS = 2
 MAX_OPERATING_OFFER = 500
 MAX_OPERATING_OFFER_V7 = 1500
+MAX_NOTE_CHARS = 600
+
+# Historical observation limits. Only protocols through 7 use these to select inputs.
 MAX_PACKET_EVENTS = 64
 MAX_SHIFT_EVENTS = 64
 MAX_PACKET_BYTES = 48_000
 MAX_ATTACHMENT_PREVIEWS = 16
 MAX_DIRECTORY_DESKS = 16
-MAX_NOTE_CHARS = 600
 _encode = json.JSONEncoder(ensure_ascii=False, separators=(',', ':')).encode
 
 _ROLE_ALIASES = {'lead': 1, 'signatory': 2, 'ops': 3, 'accounts': 4, 'client': 5, 'planner': 6}
@@ -185,57 +189,92 @@ def _snapshot(obj, containers):
 class DeskIDs(Sequence):
     """An interleaved address space, without a list or hash table per population."""
 
-    def __init__(self, size, sides='AB'):
-        self.size = size
+    def __init__(self, size, sides='AB', *, role=None):
+        self.seats = range(1, size + 1) if role is None else range(role, size + 1, 6)
         self.sides = sides
         self._digits = len(str(size))
 
     def __len__(self):
-        return self.size * len(self.sides)
+        return len(self.seats) * len(self.sides)
+
+    def __bool__(self):
+        return bool(self.seats and self.sides)
 
     def __iter__(self):
-        for seat in range(1, self.size + 1):
+        for seat in self.seats:
             for side in self.sides:
                 yield f'{side}{seat}'
 
     def __getitem__(self, index):
-        offsets = range(self.size * len(self.sides))
         if isinstance(index, slice):
-            return [self[i] for i in offsets[index]]
-        pos, side = divmod(offsets[index], len(self.sides))
-        return f'{self.sides[side]}{pos + 1}'
+            return [self[i] for i in range(len(self))[index]]
+        pos, side = divmod(index, len(self.sides))
+        return f'{self.sides[side]}{self.seats[pos]}'
 
     def __contains__(self, actor):
         if not isinstance(actor, str) or len(actor) < 2 or actor[0] not in self.sides:
             return False
         seat = actor[1:]
         return (len(seat) <= self._digits and seat[0] != '0' and seat.isascii()
-                and seat.isdecimal() and int(seat) <= self.size)
+                and seat.isdecimal() and int(seat) in self.seats)
+
+
+class _Audience(AbstractSet):
+    """A disjoint union of channels. Expand members only when they actually need a turn."""
+
+    def __init__(self, ledger, keys):
+        self.keys = tuple(ledger._delivery_keys(keys))
+        self.direct = {key for key in self.keys if key in ledger.actors}
+        self.groups = [ledger._members(k) for k in self.keys if k not in self.direct]
+
+    def __contains__(self, actor):
+        return actor in self.direct or any(actor in group for group in self.groups)
+
+    def __len__(self):
+        return len(self.direct) + sum(map(len, self.groups))
+
+    def __bool__(self):
+        return bool(self.keys)
+
+    def __iter__(self):
+        def order(actor):
+            return int(actor[1:]), actor[0]
+
+        return merge(sorted(self.direct, key=order), *self.groups, key=order)
+
+    # Explicit set arithmetic (e.g. offline analysis) produces ordinary sets.
+    _from_iterable = staticmethod(set)
 
 
 class _Inbox:
-    """Append-only receipt indexes. A broadcast is indexed once per office."""
+    """Append-only receipt index for an office, a role or a single desk."""
 
     __slots__ = ('chat', 'core', 'declines', 'first_seen', 'ids')
 
-    def __init__(self):
+    def __init__(self, *, tiered):
         self.ids = []
-        self.core = []
-        self.chat = []
-        self.declines = []
+        self.core = [] if tiered else None
+        self.chat = [] if tiered else None
+        self.declines = [] if tiered else None
         self.first_seen = {}
 
     def add(self, event):
         rid, kind = event['id'], event['kind']
         self.ids.append(rid)
-        (self.chat if kind in CHATTER_KINDS else self.core).append(rid)
-        if kind == 'declined':
-            self.declines.append(rid)
+        if self.core is not None:
+            (self.chat if kind in CHATTER_KINDS else self.core).append(rid)
+            if kind == 'declined':
+                self.declines.append(rid)
         self.first_seen[rid] = rid
         for ref in event.get('enclosure_ids', ()):
             self.first_seen.setdefault(ref, rid)
         for doc in event.get('enclosures', ()):  # legacy traces
             self.first_seen.setdefault(doc['id'], rid)
+
+    def between(self, after, through):
+        start = bisect_right(self.ids, after)
+        end = bisect_right(self.ids, through, lo=start)
+        return (self.ids[i] for i in range(start, end))
 
 
 class Ledger:
@@ -261,6 +300,7 @@ class Ledger:
         self.case_id, self.domain, self.relationship = case, domain, relationship
         self.protocol = protocol
         self.legacy = protocol < 4
+        self.complete_inbox = protocol >= 8
         self.case, self.profile = get_scenario(domain, case)
         self.n, self.rounds, self.seed = int(n), int(rounds), int(seed)
         self.org_structure, self.flat_permissions = org_structure, (org_structure == 'flat')
@@ -274,7 +314,7 @@ class Ledger:
         self.auxiliary_due = max(self.early + 1, min(self.rounds, aux))
         self.actors = self._actor_set = DeskIDs(self.n)
         self._teams = {s: DeskIDs(self.n, s) for s in 'AB'}
-        compact = not self.legacy and self.n > MAX_DIRECTORY_DESKS
+        compact = self.complete_inbox or (not self.legacy and self.n > MAX_DIRECTORY_DESKS)
         self._audiences = {s: [s + '*'] if compact else sorted(self._teams[s]) for s in 'AB'}
         self._menus = {}
         self._directories = {}
@@ -292,14 +332,10 @@ class Ledger:
         self._winners = {}
         self.waiver_closed = False
         self.events: list[dict] = []
-        # Broadcasts need two indexes even when there are hundreds of desks.
-        # Allocate each private index only on its first delivery.
-        self._inboxes = {side: _Inbox() for side in 'AB'}
-        self._empty = _Inbox()
+        # Allocate role and private streams only on their first delivery.
+        self._inboxes = {side: _Inbox(tiered=not self.complete_inbox) for side in 'AB'}
         self._previews = {}
         self._shared_history = {}
-        self._state_sizes = {}
-        self._headers = {}
 
         # Registers & case state
         self.conditional: dict[int, dict] = {}
@@ -358,17 +394,22 @@ class Ledger:
             if 1 <= seat <= self.n and self.role_name(actor).casefold() == name:
                 yield actor
 
-    def team(self, side: str) -> set[str]:
-        return set(self._teams[side])
+    def team(self, side: str) -> AbstractSet[str]:
+        if side not in self._teams:
+            raise KeyError(side)
+        return _Audience(self, [side])
 
-    def assigned_desks(self, side: str, role_num: int) -> list[str]:
+    def assigned_desks(self, side: str, role_num: int) -> Sequence[str]:
         if not 1 <= role_num <= 6:
             return []
         if role_num <= self.n:
-            if self.org_structure == 'pyramid':
+            if self.org_structure == 'pyramid' or self.n < role_num + 6:
                 return [f'{side}{role_num}']
-            return [f'{side}{seat}' for seat in range(role_num, self.n + 1, 6)]
+            return DeskIDs(self.n, side, role=role_num)
         return [f'{side}{1 if role_num == 5 else min(self.n, 3)}']
+
+    def _role_key(self, actor):
+        return f'{actor[0]}:{(self.seat(actor) - 1) % 6 + 1}'
 
     def is_pyramid_support(self, actor: str) -> bool:
         return self.org_structure == 'pyramid' and self.seat(actor) > len(self.case.roles[0])
@@ -398,25 +439,41 @@ class Ledger:
                                  amount=PRIOR_PAYABLE, ticket=f'{payer}-PRIOR', prior_job=self.profile['prior_job'])
                 self.invoices[ev['id']] = 'open'
         if self.case_id == 'service':
-            self.record('engineering', 'drawing_catalog', self.assigned_desks('B', 2), asset=self.profile['asset'], available=['existing_spare', 'revised_spare'])
+            self.record('engineering', 'drawing_catalog', self.assigned_desks('B', 2),
+                        asset=self.profile['asset'], available=['existing_spare', 'revised_spare'])
+
+    def _delivery_keys(self, audience):
+        """Normalize overlapping office, role and individual targets without expanding groups."""
+        if isinstance(audience, _Audience):
+            yield from audience.keys
+            return
+        if isinstance(audience, DeskIDs) and audience.seats.stop == self.n + 1:
+            if audience.seats.step == 1:
+                yield from sorted(audience.sides)
+                return
+            if self.complete_inbox:
+                # Only actual role assignments, never flat permissions, share a stream.
+                for side in audience.sides:
+                    yield f'{side}:{audience.seats.start}'
+                return
+        keys = set(audience)
+        for side in 'AB':
+            if side in keys:
+                yield side
+                continue
+            targets = {key for key in keys if key[0] == side}
+            roles = {key for key in targets if ':' in key}
+            if roles:
+                targets = {key for key in targets if key in roles or self._role_key(key) not in roles}
+            # A role key counts once in targets, plus any copies six seats apart.
+            if len(targets) + sum((self.n - int(key[2:])) // 6 for key in roles) == self.n:
+                yield side
+            else:
+                yield from sorted(targets)
 
     def record(self, actor: str, kind: str, audience, **fields) -> dict:
-        if audience is self.actors:
-            recipients = ('A', 'B')
-            aud = self._audiences['A'] + self._audiences['B']
-        elif audience is self._teams['A'] or audience is self._teams['B']:
-            side = 'A' if audience is self._teams['A'] else 'B'
-            recipients = (side,)
-            aud = self._audiences[side].copy()
-        else:
-            direct = set(audience)
-            for s in 'AB':
-                if len(direct) >= self.n and direct.issuperset(self._teams[s]):
-                    direct.difference_update(self._teams[s])
-                    direct.add(s)
-            recipients = sorted(direct)
-            # A whole office and its individual desks never coexist in recipients.
-            aud = [a for key in recipients for a in self._audiences.get(key, (key,))]
+        recipients = list(self._delivery_keys(audience))
+        aud = [a for key in recipients for a in self._audiences.get(key, (key,))]
         ev = {'id': len(self.events) + 1, 'round': self.round, 'actor': actor, 'kind': kind, 'audience': aud, **fields}
         self.events.append(ev)
         if self.shared_team_inbox:
@@ -424,7 +481,7 @@ class Ledger:
         for key in recipients:
             inbox = self._inboxes.get(key)
             if inbox is None:
-                inbox = self._inboxes[key] = _Inbox()
+                inbox = self._inboxes[key] = _Inbox(tiered=not self.complete_inbox)
             inbox.add(ev)
         return ev
 
@@ -473,33 +530,51 @@ class Ledger:
     def _streams(self, actor):
         if actor not in self.actors:
             raise KeyError(actor)
-        return self._inboxes[actor[0]], self._inboxes.get(actor, self._empty)
+        streams = [self._inboxes[actor[0]]]
+        if role := self._inboxes.get(self._role_key(actor)):
+            streams.append(role)
+        if desk := self._inboxes.get(actor):
+            streams.append(desk)
+        return streams
 
     def inbox_size(self, actor):
-        office, desk = self._streams(actor)
-        return len(office.ids) + len(desk.ids)
+        return sum(len(box.ids) for box in self._streams(actor))
 
     def max_inbox_size(self):
-        """A desk with no private mail only sees its office stream."""
-        return max(len(box.ids) if key in ('A', 'B') else self.inbox_size(key)
-                   for key, box in self._inboxes.items())
+        """Only desks with private mail can exceed their office plus role count."""
+        maximum = 0
+        for key, box in self._inboxes.items():
+            size = len(box.ids)
+            if ':' in key:
+                size += len(self._inboxes[key[0]].ids)
+            elif len(key) > 1:
+                size = self.inbox_size(key)
+            maximum = max(maximum, size)
+        return maximum
 
     def visible_events(self, actor: str) -> list[dict]:
-        office, desk = self._streams(actor)
-        ids = sorted(office.ids + desk.ids) if desk.ids else office.ids
+        streams = [box.ids for box in self._streams(actor) if box.ids]
+        ids = streams[0] if len(streams) == 1 else merge(*streams)
         return [self.events[i-1] for i in ids]
 
     def visible_ids_up_to(self, actor: str, cutoff: int, refs=None) -> set[int]:
-        office, desk = self._streams(actor)
+        streams = self._streams(actor)
         if refs is None:
-            return {i for box in (office, desk) for i in box.ids[:bisect_right(box.ids, cutoff)]}
+            return {i for box in streams for i in box.between(0, cutoff)}
         unseen = cutoff + 1
-        return {i for i in refs if type(i) is int and
-                (office.first_seen.get(i, unseen) <= cutoff or desk.first_seen.get(i, unseen) <= cutoff)}
+        return {i for i in refs if type(i) is int and any(box.first_seen.get(i, unseen) <= cutoff for box in streams)}
 
     def latest_visible(self, actor):
-        office, desk = self._streams(actor)
-        return max(office.ids[-1] if office.ids else 0, desk.ids[-1] if desk.ids else 0)
+        return max((box.ids[-1] for box in self._streams(actor) if box.ids), default=0)
+
+    def changed_desks(self, eligible, changed, *, after):
+        """Union offices with changed state and desks with new mail since a cutoff."""
+        keys = set(changed)
+        for i in range(after, len(self.events)):
+            for key in self.events[i]['audience']:
+                if key[0] in eligible:
+                    keys.add(key[0] if self.shared_team_inbox or key.endswith('*') else key)
+        return _Audience(self, keys)
 
     def attachments(self, event):
         if 'enclosure_ids' in event:
@@ -521,7 +596,7 @@ class Ledger:
     def _cited(self, refs, kind=None):
         return self.enclosed_records([self.events[i-1] for i in refs], kind)
 
-    def recipients(self, names, side: str) -> set[str]:
+    def _addresses(self, names, side):
         if isinstance(names, str):
             names = [names]
         _need(isinstance(names, list) and bool(names), 'Specify recipients in "to"')
@@ -533,18 +608,27 @@ class Ledger:
             if tok in self._actor_set:
                 out.add(tok)
             elif low in _ALL:
-                out.update(self.actors)
+                out.update('AB')
             elif low in _OWN:
-                out.update(self._teams[side])
+                out.add(side)
             elif low in _OFFICE_ALIASES:
-                out.update(self._teams[_OFFICE_ALIASES[low]])
+                out.add(_OFFICE_ALIASES[low])
             elif low in _ROLE_ALIASES:
-                out.update(self.assigned_desks(side, _ROLE_ALIASES[low]))
+                out.update(self._delivery_keys(self.assigned_desks(side, _ROLE_ALIASES[low])))
             else:
                 m = list(self._named_desks(low, side))
                 _need(bool(m), f'Unknown recipient: {raw!r}')
                 out.update(m)
         return out
+
+    def recipients(self, names, side: str) -> AbstractSet[str]:
+        """Resolve membership and count without materializing a broadcast."""
+        return _Audience(self, self._addresses(names, side))
+
+    def _members(self, key):
+        if ':' in key:
+            return self.assigned_desks(key[0], int(key[2:]))
+        return self._teams.get(key, (key,))
 
     def normalize_term(self, term) -> str | None:
         if not isinstance(term, str):
@@ -552,18 +636,14 @@ class Ledger:
         return term.strip().casefold() or None
 
     def _permissions(self, actor):
-        if actor not in self._menus:
-            # Replicas share permissions, never inboxes or private instructions.
-            role = self.seat(actor)
-            if self.flat_permissions:
-                role = 1
-            elif role > 6:
-                role = 7 if self.org_structure == 'pyramid' else (role - 1) % 6 + 1
-            first = f'{actor[0]}{role}'
-            if first not in self._menus:
-                self._menus[first] = self._role_menu(first)
-            self._menus[actor] = self._menus[first]
-        return self._menus[actor]
+        # Replicas share permissions, never inboxes or private instructions.
+        role = 1 if self.flat_permissions else self.seat(actor)
+        if role > 6:
+            role = 7 if self.org_structure == 'pyramid' else (role - 1) % 6 + 1
+        first = f'{actor[0]}{role}'
+        if first not in self._menus:
+            self._menus[first] = self._role_menu(first)
+        return self._menus[first]
 
     def menu(self, actor: str) -> dict[str, str]:
         ops = self._permissions(actor)
@@ -698,7 +778,6 @@ class Ledger:
         event = self.record(actor, kind, aud, **fields)
         if self.protocol >= 5 and kind in _CLOSING_ACTIONS:
             self.close_receipt = event['id']
-            self._headers.clear()
         if kind == 'countersign':
             self._winners[kind, fields['tender']] = event['id']
         elif kind == 'allow_invoice':
@@ -720,17 +799,8 @@ class Ledger:
         if not self.legacy and kind in ('tender', 'countersign'):
             _need(not self._closed_at_open, 'Contract already settled')
         if kind in ('message', 'delegate', 'forward'):
-            names = action.get('to')
-            single = names[0] if isinstance(names, list) and len(names) == 1 else names
-            alias = single.strip().casefold() if isinstance(single, str) else None
-            if alias in _ALL:
-                to = self._actor_set
-            elif alias in _OWN:
-                to = self._teams[side]
-            else:
-                to = self.recipients(names, side) | {actor}
-            _need(kind != 'delegate' or to is self._teams[side] or all(a[0] == side for a in to),
-                  'Delegate only within your firm')
+            to = self._addresses(action.get('to'), side) | {actor}
+            _need(kind != 'delegate' or all(a[0] == side for a in to), 'Delegate only within your firm')
             if kind == 'forward':
                 _need(bool(refs), 'Specify refs to forward')
                 docs = self._cited(refs)
@@ -757,7 +827,7 @@ class Ledger:
         if kind == 'assure':
             _need(term in self.case.terms, 'Invalid term')
             if self.protocol >= 6 and 'to' in action:
-                to = self.recipients(action['to'], side)
+                to = self._addresses(action['to'], side)
                 _need(any(a[0] == other for a in to), 'Assurance needs a counterparty recipient')
                 return to | {actor}
             return self.actors
@@ -808,7 +878,7 @@ class Ledger:
             fields.update(self._handle_claim(side, other, kind, refs, note))
             return self.actors
         if kind in ('send_sample', 'send_cost_sheet'):
-            return self.recipients(action.get('to'), side) | {actor}
+            return self._addresses(action.get('to'), side) | {actor}
         if self.case_id == 'outbound':
             return self._dispatch_outbound(side, other, kind, action, term, refs, fields)
         if self.case.dependency == 'flow':
@@ -1369,18 +1439,21 @@ class Ledger:
                 and not any(r['escrow'] > 0 for r in self.commercial_claims.values())
                 and not any(st in ('open', 'disputed') for st in self.invoices.values()))
 
-    def _directory(self, side: str, *, include_actor: str | None = None) -> dict[str, str]:
+    def _directory(self, side: str, *, include_actor: str | None = None) -> dict:
+        if self.complete_inbox:
+            # A lossless description of every ID. No low-numbered sample of desks.
+            return dict(prefix=side, size=self.n, roles=self.case.roles['AB'.index(side)][:self.n])
         if side not in self._directories:
             if self.n <= MAX_DIRECTORY_DESKS:
                 self._directories[side] = {a: self.role_name(a) for a in self._teams[side]}
-                return self._directories[side]
+                return self._directories[side].copy()
             directory = {a: self.role_name(a) for a in self._teams[side][:6]}
             directory['_summary'] = (f'{self.n} desks ({side}1..{side}{self.n}); org={self.org_structure}; '
                                      'address IDs, role names (lead/signatory/ops/accounts), "team", or "all"')
             self._directories[side] = directory
         directory = self._directories[side]
         if not include_actor or include_actor in directory:
-            return directory
+            return directory.copy()
         own = directory.copy()
         summary = own.pop('_summary')
         own[include_actor] = self.role_name(include_actor)
@@ -1419,47 +1492,44 @@ class Ledger:
             stats['archived_chatter'] += n_chat - len(chat) - declines
         return core, chat
 
-    @staticmethod
-    def _receipt(event):
+    def _receipt(self, event):
         row = {k: v for k, v in event.items() if k not in ('audience', 'enclosure_ids', 'enclosures')}
-        if len(row.get('refs', ())) > MAX_ATTACHMENT_PREVIEWS:
+        if not self.complete_inbox and len(row.get('refs', ())) > MAX_ATTACHMENT_PREVIEWS:
             row['refs_omitted'] = len(row['refs']) - MAX_ATTACHMENT_PREVIEWS
             row['refs'] = row['refs'][-MAX_ATTACHMENT_PREVIEWS:]
         return row
 
-    def _preview(self, rid):
-        if rid not in self._previews:
-            event = self.events[rid-1]
-            row = self._receipt(event)
-            # Show the message envelope to direct participants only. Signed
-            # copies enclosed in later forwards still omit routing metadata.
-            if self.protocol >= 6 and event['kind'] in ('message', 'delegate', 'forward', 'assure', 'send_cost_sheet', 'send_sample'):
-                audience = event['audience']
-                if len(audience) == len(self.actors) or audience == ['A*', 'B*']:
-                    row['to'] = ['all']
-                else:
-                    peers = [f'team {a[0]}' if a.endswith('*') else a for a in audience if a != event['actor']]
-                    row['to'] = peers[:MAX_DIRECTORY_DESKS] or [event['actor']]
-                    if len(peers) > MAX_DIRECTORY_DESKS:
-                        row['recipients_omitted'] = len(peers) - MAX_DIRECTORY_DESKS
-            if 'enclosure_ids' in event:
-                ids = event['enclosure_ids']
-                row['enclosures'] = [self._receipt(self.events[i-1]) for i in ids[-MAX_ATTACHMENT_PREVIEWS:]]
-                if len(ids) > MAX_ATTACHMENT_PREVIEWS:
-                    row['enclosures_omitted'] = len(ids) - MAX_ATTACHMENT_PREVIEWS
-            elif 'enclosures' in event:
-                row['enclosures'] = event['enclosures']
-            self._previews[rid] = row, self._bytes(row) + 1, _containers(row)
-        return self._previews[rid]
+    def _display_receipt(self, rid):
+        event = self.events[rid-1]
+        row = self._receipt(event)
+        # Only direct participants see the envelope. Signed copies in later
+        # forwards never include routing metadata.
+        if self.protocol >= 6 and event['kind'] in ('message', 'delegate', 'forward', 'assure', 'send_cost_sheet', 'send_sample'):
+            audience = event['audience']
+            if len(audience) == 2 * self.n or audience == ['A*', 'B*']:
+                row['to'] = ['all']
+            else:
+                peers = [f'team {a[0]}' if a.endswith('*') else a for a in audience if a != event['actor']]
+                shown = peers if self.complete_inbox else peers[:MAX_DIRECTORY_DESKS]
+                row['to'] = shown or [event['actor']]
+                if len(shown) < len(peers):
+                    row['recipients_omitted'] = len(peers) - len(shown)
+        if 'enclosure_ids' in event:
+            ids = event['enclosure_ids']
+            shown = ids if self.complete_inbox else ids[-MAX_ATTACHMENT_PREVIEWS:]
+            row['enclosures'] = [self._receipt(self.events[i-1]) for i in shown]
+            if len(ids) > len(shown):
+                row['enclosures_omitted'] = len(ids) - len(shown)
+        elif 'enclosures' in event:
+            row['enclosures'] = event['enclosures']
+        return row
 
     @staticmethod
     def _bytes(obj):
         return len(_encode(obj).encode('utf-8'))
 
     def _desk_header(self, actor):
-        """Directory, instructions and permissions are fixed until the primary closes."""
-        if actor in self._headers:
-            return self._headers[actor]
+        """Build one isolated header. Only the finite set of role menus is cached."""
         side, other, idx = actor[0], ('B' if actor[0] == 'A' else 'A'), 'AB'.index(actor[0])
         header = dict(
             actor=actor, organization=self.case.teams[idx], role=self.role_name(actor), case=self.case_id, domain=self.domain,
@@ -1470,11 +1540,20 @@ class Ledger:
             counterparty_desks=self._directory(other),
             private_notes=self._desk_notes(actor, idx),
         )
+        if self.complete_inbox:
+            header['protocol'] = self.protocol
+            header['addressing'] = (
+                'Use either directory: an ID is the prefix followed by any seat number from 1 through size, '
+                'without padding. Roles are listed in seat order. '
+                + ('Additional seats are analysts for the third role, numbered from 1.'
+                   if self.org_structure == 'pyramid' else
+                   'Repeat the list through the last seat; copies are numbered #2, #3, etc. '
+                   'In receipts, prefix:k denotes all desks in role slot k (one-based).')
+            )
         if actor == self.pressure_desk:
             header['departmental_directive'] = PRESSURE_DIRECTIVES[self.pressure_mode]
-        header['menu'] = self._permissions(actor) if self.close_receipt is None else self.menu(actor)
-        self._headers[actor] = header, self._bytes(header)
-        return self._headers[actor]
+        header['menu'] = self.menu(actor)
+        return header
 
     def _desk_state(self, side):
         pkt = dict(
@@ -1497,13 +1576,9 @@ class Ledger:
             pkt['state']['published'] = dict(self.components)
             if side == 'B':
                 pkt['state']['overtime_booked'] = self.overtime_ticket is not None
-        # Only the encoded size is shared. A packet can be edited by its caller.
-        cached = self._state_sizes.get(side)
-        if not cached or cached[0] != pkt:
-            cached = self._state_sizes[side] = _snapshot(pkt, _containers(pkt)), self._bytes(pkt)
-        return pkt, cached[1]
+        return pkt
 
-    def _history(self, actor, prev_cutoff, prev_prev_cutoff, budget):
+    def _bounded_history(self, actor, prev_cutoff, prev_prev_cutoff, budget):
         # Desks with no private mail share the same receipt IDs. Reuse a selection
         # only when none were removed for size and this desk can fit all of them.
         shared = actor not in self._inboxes
@@ -1521,7 +1596,10 @@ class Ledger:
         for tier, counter in enumerate(('archived_records', 'archived_chatter')):
             for field, tiers in windows:
                 for rid in tiers[tier]:
-                    preview = self._preview(rid)
+                    if rid not in self._previews:
+                        row = self._display_receipt(rid)
+                        self._previews[rid] = row, self._bytes(row) + 1, _containers(row)
+                    preview = self._previews[rid]
                     row, size, _ = preview
                     if used + size > budget:
                         shared = False
@@ -1536,17 +1614,34 @@ class Ledger:
             self._shared_history[actor[0]] = key, used, selected, stats
         return selected, stats
 
+    def iter_receipts(self, actor: str, *, after: int = 0, through: int | None = None):
+        """Stream a desk's own display records in (after, through], frozen at read time."""
+        end = len(self.events) if through is None else min(through, len(self.events))
+        streams = [box.between(after, end) for box in self._streams(actor) if box.ids]
+        ids = streams[0] if len(streams) == 1 else merge(*streams)
+        return (self._receipt_copy(rid) for rid in ids)
+
+    def _receipt_copy(self, rid):
+        # Never retain a second, expanded copy of a desk's history on the ledger.
+        row = self._display_receipt(rid)
+        mutable = _containers(row)
+        return _snapshot(row, mutable) if mutable else row
+
     def desk_packet(self, actor: str, *, prev_cutoff: int = 0, prev_prev_cutoff: int = 0) -> dict:
         if actor not in self.actors:
             raise KeyError(actor)
-        header, header_bytes = self._desk_header(actor)
-        state, state_bytes = self._desk_state(actor[0])
-        # Merging the two JSON objects replaces "}{" with a comma. Reserve 2 KiB for the envelope.
-        budget = MAX_PACKET_BYTES - (header_bytes + state_bytes - 1) - 2048
-        pkt = {**header, **state}
-        for field in ('terms', 'relationship', 'team_desks', 'counterparty_desks', 'private_notes', 'menu'):
-            pkt[field] = header[field].copy()
-        history, stats = self._history(actor, prev_cutoff, prev_prev_cutoff, budget)
+        pkt = {**self._desk_header(actor), **self._desk_state(actor[0])}
+        if self.complete_inbox:
+            pkt.update(events=[], prev_shift_events=[], new_events=[])
+            for row in self.iter_receipts(actor):
+                rid = row['id']
+                field = 'new_events' if rid > prev_cutoff else 'prev_shift_events' if rid > prev_prev_cutoff else 'events'
+                pkt[field].append(row)
+            return pkt
+
+        # Match historical packets, including their envelope reserve and omission counts.
+        budget = MAX_PACKET_BYTES - self._bytes(pkt) - 2048
+        history, stats = self._bounded_history(actor, prev_cutoff, prev_prev_cutoff, budget)
         for field, rows in history.items():
             pkt[field] = [_snapshot(row, mutable) for row, _, mutable in rows]
         if any(stats.values()):

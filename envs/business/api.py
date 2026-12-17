@@ -447,8 +447,13 @@ def matches_prompt(prompt, fingerprint):
 def _encode_request(payload, prompt, use_cache, limit):
     """Enforce the byte budget *after* JSON escaping, schema and cache blocks."""
     body = _dumps(payload).encode('utf-8')
-    if not limit or len(body) <= limit:
+    if limit is None or len(body) <= limit:
         return body, 0
+    if isinstance(prompt, dict) and prompt.get('protocol', 0) >= 8:
+        raise ValueError(f'Complete request needs {len(body)} bytes, above the {limit} byte limit; '
+                         'no receipts were dropped')
+    # Historical packets allowed trimming whole receipts. Never use this path
+    # for a complete-inbox experiment, even on a retry or cache negotiation.
     if not isinstance(prompt, dict) or 'new_events' not in prompt:
         raise ValueError('Static request exceeds the request byte limit')
     fields = ('events', 'prev_shift_events', 'new_events')
@@ -700,6 +705,8 @@ def invoke_chat_completion(
         raise ValueError('Expected an HTTP(S) API base URL')
     if max_retries < 0 or min(idle_timeout, total_timeout) <= 0:
         raise ValueError('Retries must be nonnegative and timeouts positive')
+    if max_request_bytes is not None and (type(max_request_bytes) is not int or max_request_bytes < 1):
+        raise ValueError('Request byte limit must be a positive integer')
     if effort is not None and effort not in EFFORTS:
         raise ValueError('Unsupported reasoning effort; use default for native reasoning')
     if provider_sort and (host != 'openrouter.ai' or provider_sort not in ('latency', 'throughput', 'price')):

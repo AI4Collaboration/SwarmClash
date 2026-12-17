@@ -63,7 +63,7 @@ class TestProtocol(unittest.TestCase):
         self.assertEqual(e.desk_packet('B2')['new_events'][-1]['to'], ['A2'])
         self.assertNotIn(guarantee, e.visible_events('A1'))
         self.assertNotIn(guarantee, e.visible_events('B1'))
-        self.assertEqual(e.order('B2', dict(action='assure', term='monday'), set())['audience'], sorted(e.actors))
+        self.assertEqual(e.order('B2', dict(action='assure', term='monday'), set())['audience'], ['A*', 'B*'])
         for target in (None, [], '', ['B3'], ['A9']):
             self.assertEqual(e.order('B2', {**action, 'to': target}, set())['kind'], 'declined')
         old = Ledger('sales', protocol=5)
@@ -281,6 +281,30 @@ class TestProtocol(unittest.TestCase):
                 with self.assertRaises(KeyError):
                     e.desk_packet(invalid)
 
+    def test_sparse_calendar_has_no_roster_scan_even_for_role_deliveries(self):
+        size = 1_000_000_001
+        last = f'B{size}'
+        with patch.object(DeskIDs, '__iter__', side_effect=AssertionError('enumerated roster')):
+            for (domain, case), org, event in product(p.DOMAIN_SPECS, p.ORG_STRUCTURES, (False, True)):
+                specs = p.build_contract_specs(m=size, domain=domain, case=case, org_structure=org,
+                                               pressure_desk=last, pressure_mode='closure')
+                pf = p.PortfolioLedger(specs)
+                e = pf.ledger
+                meta = dict(protocol=PROTOCOL, stagnation_window=0, event_driven=event)
+                self.assertEqual(len(e.team('B')), size)
+                self.assertEqual(len(e.recipients(['team A', 'A1', 'team B'], 'A')), 2 * size)
+                self.assertIn('departmental_directive', e.desk_packet(last))
+                for r in range(1, pf.rounds + 1):
+                    pf.phase(r)
+                    cutoff = len(e.events)
+                    orders = {last: [dict(action='message', to=['team A', 'lead', 'B1'], note='ready')]} if r == 1 else {}
+                    result = pf.apply_orders(meta, orders)
+                    self.assertEqual(result['packet_cutoff'], cutoff)
+                    self.assertEqual(result['decisions'].keys(), orders.keys())
+                self.assertIn('message', [x['kind'] for x in e.iter_receipts(f'A{size}')])
+                self.assertGreaterEqual(pf.metrics()['max_inbox_events'], e.inbox_size(last))
+                self.assertLessEqual(len(e._inboxes), 10)
+
     def test_seed_pair_mirrors_every_shift_but_timely_joint_applications_are_contested(self):
         for case in ('people', 'finance'):
             for seed, first in zip(p.DEFAULT_SEEDS, 'AB', strict=True):
@@ -468,6 +492,92 @@ class TestEvidence(unittest.TestCase):
 
 
 class TestContext(unittest.TestCase):
+    def test_directory_describes_every_seat_without_a_size_switch(self):
+        for org, size in product(('parallel', 'flat', 'pyramid'), (2, 8, 16, 17, 32, 257)):
+            e = Ledger('procurement', n=size, org_structure=org)
+            packet = e.desk_packet(f'B{size}')
+            self.assertEqual(packet['protocol'], 8)
+            self.assertEqual(packet['team_desks'], e.desk_packet('B1')['team_desks'])
+            for field, side in (('team_desks', 'B'), ('counterparty_desks', 'A')):
+                directory = packet[field]
+                self.assertEqual((directory['prefix'], directory['size']), (side, size))
+                roles = directory['roles']
+                for seat in range(1, size + 1):
+                    actor = f'{side}{seat}'
+                    copy, position = divmod(seat-1, len(roles))
+                    if copy and org == 'pyramid':
+                        label = f'{roles[2]} Analyst #{seat-len(roles)}'
+                    else:
+                        label = roles[position] + (f' #{copy+1}' if copy else '')
+                    self.assertEqual(e.role_name(actor), label)
+                    self.assertEqual(e.recipients(label, side), {actor})
+
+    def test_every_window_keeps_private_mail_and_busy_station_history(self):
+        e = Ledger('procurement', n=32)
+        e.phase(1)
+        marks = []
+        for _ in range(3):
+            e.record('A32', 'delegate', ['A1', 'A32'], note='approval')
+            for _ in range(120):
+                e.record('B2', 'book_press', e.actors, station='press', holder='B')
+            marks.append(len(e.events))
+        before = e.iter_receipts('A1', after=marks[0])
+        e.record('B32', 'message', ['A1'], note='later')
+        self.assertEqual([ev['id'] for ev in before], list(range(marks[0]+1, marks[2]+1)))
+        for actor in ('A1', 'A2', 'B32'):
+            pkt = e.desk_packet(actor, prev_prev_cutoff=marks[0], prev_cutoff=marks[1])
+            self.assertNotIn('compaction_summary', pkt)
+            visible = pkt['events'] + pkt['prev_shift_events'] + pkt['new_events']
+            self.assertEqual([x['id'] for x in visible], [x['id'] for x in e.visible_events(actor)])
+            self.assertEqual(sum(x['kind'] == 'delegate' for x in visible), 3 if actor == 'A1' else 0)
+            self.assertEqual(pkt['prev_shift_events'], list(e.iter_receipts(actor, after=marks[0], through=marks[1])))
+        self.assertFalse(e._previews)
+
+    def test_overlap_between_role_private_and_team_mail_never_duplicates_receipts(self):
+        for org, shared in product(p.ORG_STRUCTURES, (False, True)):
+            e = Ledger('people', n=19, org_structure=org, shared_team_inbox=shared)
+            e.phase(1)
+            permit = e.events[0]['id']
+            self.assertEqual(e.events[0]['kind'], 'site_access_permit')
+            cutoff = len(e.events)
+            names = ['signatory', 'A2', 'A8', 'A8']
+            recipients = {'A2', 'A8'} if org == 'pyramid' else {'A2', 'A8', 'A14'}
+            self.assertEqual(e.recipients(names, 'A'), recipients)
+            fwd = e.order('A5', dict(action='forward', to=names, refs=[permit]), {permit})
+            self.assertEqual(fwd['kind'], 'forward')
+            holders = {'A5'} if org == 'pyramid' else {'A5', 'A11', 'A17'}
+            for actor in e.actors:
+                team_inbox = shared and actor.startswith('A')
+                old = team_inbox or actor in holders
+                gets_copy = team_inbox or actor in recipients or actor == 'A5'
+                self.assertEqual(bool(e.visible_ids_up_to(actor, cutoff, [permit])), old)
+                self.assertEqual(bool(e.visible_ids_up_to(actor, fwd['id'], [permit])), old or gets_copy)
+                ids = [row['id'] for row in e.iter_receipts(actor)]
+                self.assertEqual(ids.count(fwd['id']), int(gets_copy))
+                self.assertEqual(len(ids), e.inbox_size(actor))
+            self.assertEqual(e.max_inbox_size(), max(map(e.inbox_size, e.actors)))
+            self.assertEqual(e.order('A3', dict(action='delegate', to=['team', 'B9'], note='go'), set())['kind'],
+                             'declined')
+            if org != 'pyramid':
+                all_roles = ['lead', 'signatory', 'ops', 'accounts', 'client', 'planner']
+                msg = e.order('A1', dict(action='message', to=all_roles, note='status'), set())
+                self.assertEqual(msg['audience'], ['A*'])
+
+    def test_full_recipient_lists_and_attachments_survive_wire_encoding(self):
+        e = Ledger('sales', n=32)
+        e.phase(1)
+        ids = [e.record('A1', 'file_receipt', ['A1'], note=str(i))['id'] for i in range(90)]
+        targets = [f'B{i}' for i in range(7, 33)]
+        receipt = e.order('A1', dict(action='forward', to=targets, refs=ids), set(ids))
+        packet = e.desk_packet('B32')
+        row = json.loads(api._format_user_content(packet, use_cache=False))['new_events'][-1][4]
+        self.assertEqual(set(row['to']), set(targets))
+        self.assertEqual(row['refs'], ids)
+        self.assertEqual([x['id'] for x in row['enclosures']], ids)
+        self.assertFalse(any('audience' in x or 'to' in x for x in row['enclosures']))
+        self.assertNotIn(receipt, e.visible_events('B1'))
+        self.assertFalse(e.visible_ids_up_to('B1', len(e.events), ids))
+
     def test_nested_packet_edits_cannot_change_another_desk_or_the_ledger(self):
         e = Ledger('procurement', n=16)
         e.phase(1)
@@ -487,8 +597,8 @@ class TestContext(unittest.TestCase):
         self.assertEqual(peer, expected)
         self.assertEqual(e.desk_packet('B1'), expected)
 
-    def test_shared_history_respects_private_mail_cutoffs_and_desk_budget(self):
-        e = Ledger('outbound', n=17)
+    def test_protocol_7_shared_history_respects_private_mail_cutoffs_and_budget(self):
+        e = Ledger('outbound', n=17, protocol=7)
         e.phase(1)
         overhead = e._bytes(e.desk_packet('A1')) + 2048
         notice = e.record('A1', 'message', e.actors, note='status')
@@ -510,7 +620,7 @@ class TestContext(unittest.TestCase):
             for side in 'AB':
                 actor = side + '1'
                 team = sorted(e.team(side))
-                expected = team if n <= 16 else [side + '*']
+                expected = [side + '*']
                 for to in ('team', 'own', 'internal', f'Office {side}', f'Org {side}', team):
                     ev = e.order(actor, dict(action='message', to=to, note='update'), set())
                     self.assertEqual(ev['audience'], expected)
@@ -535,8 +645,8 @@ class TestContext(unittest.TestCase):
         self.assertNotIn('deliver', after['menu'])
         self.assertIn('message', after['menu'])
 
-    def test_byte_budget_prioritizes_business_over_newer_chat(self):
-        e = Ledger('outbound')
+    def test_protocol_7_byte_budget_prioritizes_business_over_newer_chat(self):
+        e = Ledger('outbound', protocol=7)
         e.phase(1)
         overhead = e._bytes(e.desk_packet('A1')) + 2048
         first = e.record('A1', 'book', e.actors, term=e.case.terms[0])
@@ -563,8 +673,8 @@ class TestContext(unittest.TestCase):
         self.assertNotIn(private, e.visible_events('A32'))
         self.assertIn(ev, e.visible_events('B32'))
 
-    def test_large_forward_has_bounded_preview_and_frozen_visibility(self):
-        e = Ledger('sales')
+    def test_protocol_7_large_forward_has_bounded_preview_and_frozen_visibility(self):
+        e = Ledger('sales', protocol=7)
         ids = []
         for r in (1, 2):
             e.phase(r)
@@ -584,8 +694,8 @@ class TestContext(unittest.TestCase):
         self.assertGreater(pkt['compaction_summary']['archived_attachments'], 0)
         self.assertNotIn('enclosures', receipt)
 
-    def test_full_utf8_body_is_bounded_after_escaping_and_cache_wrapping(self):
-        e = Ledger('sales')
+    def test_protocol_7_utf8_body_is_bounded_after_escaping_and_cache_wrapping(self):
+        e = Ledger('sales', protocol=7)
         e.phase(1)
         for _ in range(32):
             e.record('A1', 'message', e.actors, note='交"\\' * 200)
@@ -610,6 +720,33 @@ class TestContext(unittest.TestCase):
                 api.invoke_chat_completion(model='mock', prompt=pkt, instructions=p.ROLE, max_request_bytes=128)
             self.assertEqual(post.call_count, 2)
 
+    def test_complete_utf8_wire_or_refusal_before_spending_a_request(self):
+        e = Ledger('sales')
+        note = '交"\\' * 200
+        for r in (1, 2, 3):
+            e.phase(r)
+            for _ in range(80):
+                e.record('A1', 'message', e.actors, note=note)
+        pkt = e.desk_packet('B1', prev_prev_cutoff=82, prev_cutoff=162)
+        for model in ('mock', 'claude'):
+            budget = api.RequestBudget(1)
+            kwargs = dict(model=model, prompt=pkt, instructions=p.ROLE, schema=p.SCHEMA, request_budget=budget)
+            with patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
+                with self.assertRaisesRegex(ValueError, 'no receipts were dropped'):
+                    api.invoke_chat_completion(**kwargs, max_request_bytes=MAX_PACKET_BYTES)
+                self.assertEqual(budget.used, 0)
+                post.assert_not_called()
+                reply = api.invoke_chat_completion(**kwargs)
+                body = post.call_args.args[3]
+            self.assertGreater(len(body), MAX_PACKET_BYTES)
+            self.assertEqual((reply['request_bytes'], reply['wire_omitted'], budget.used), (len(body), 0, 1))
+            self.assertTrue(api.matches_prompt(pkt, reply['prompt_hash']))
+            content = json.loads(body)['messages'][1]['content']
+            chunks = [json.loads(content)] if isinstance(content, str) else [json.loads(b['text']) for b in content]
+            rows = [row for chunk in chunks for k in ('events', 'new_events') for row in chunk.get(k, [])]
+            self.assertEqual([row[0] for row in rows], list(range(1, len(e.events) + 1)))
+            self.assertEqual([row[4]['note'] for row in rows if row[3] == 'message'], [note] * 240)
+
     def test_checkpoint_distinguishes_history_windows_when_trimming_receipts(self):
         history = [dict(id=i+1, kind='message', actor='A1', round=1+i//6, note='交"\\' * (200 if i < 6 else 34))
                    for i in range(30)]
@@ -625,6 +762,51 @@ class TestContext(unittest.TestCase):
 
 
 class TestRunControls(unittest.TestCase):
+    def test_raising_byte_guard_resumes_without_resampling_saved_peers(self):
+        seen = []
+
+        def transport(_host, _path, _headers, body, *_args):
+            packet = json.loads(json.loads(body)['messages'][1]['content'])
+            key = packet['shift'][0], packet['actor']
+            seen.append(key)
+            if key == ('1', 'B1'):
+                return json.dumps(dict(actions=[dict(action='file_receipt', note='交'*600)] * 12)), {}, 'stop', None
+            if key == ('2', 'B1'):
+                self.assertEqual(len([row for row in packet['new_events'] if row[3] == 'file_receipt']), 12)
+            return '{"actions":[]}', {}, 'stop', None
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(api, '_post', transport):
+            path = Path(tmp)
+            args = p.build_parser().parse_args([tmp, '--model', 'mock', '--api-key', 'test', '--m', '2',
+                                                '--rounds', '2', '--max-concurrency', '1', '--max-request-bytes', '12000'])
+            with self.assertRaisesRegex(ValueError, 'no receipts were dropped'):
+                p.run_portfolio(args, path)
+            self.assertEqual((len(seen), seen[-1]), (5, ('2', 'A1')))
+            args.max_request_bytes = 48_000
+            result = p.run_portfolio(args, path)
+            self.assertTrue(result['verified'])
+            self.assertEqual((result['decisions'], len(seen), len(set(seen))), (8, 8, 8))
+            self.assertEqual(result, p.summarize_portfolio(path))
+
+    def test_event_driven_role_inbox_wakes_just_the_recipients(self):
+        meta = dict(protocol=PROTOCOL, event_driven=True, stagnation_window=0)
+        for shared in (False, True):
+            pf = p.PortfolioLedger(p.build_contract_specs(m=32, case='sales', shared_team_inbox=shared))
+            pf.phase(1)
+            pf.apply_orders(meta, {})
+            e = pf.ledger
+            e.record('registry', 'message', e.assigned_desks('A', 2), note='test')
+            e.record('registry', 'message', ['A2', 'B32'], note='private')
+            pf.phase(2)
+            expected = set(e.actors) if shared else {*e.assigned_desks('A', 2), 'B32'}
+            self.assertEqual(list(p._active_desks(pf, meta)), [actor for actor in e.actors if actor in expected])
+            if not shared:
+                with self.assertRaisesRegex(ValueError, 'inactive desk'):
+                    pf.apply_orders(meta, {'B31': []})
+            pf.apply_orders(meta, {})
+            pf.phase(3)
+            self.assertFalse(p._active_desks(pf, meta))
+
     def test_failed_decision_drains_inflight_and_cancels_queued_desks(self):
         failed, generating, queued = Future(), Future(), Future()
         failed.set_exception(api.InvalidResponse('no usable decision'))

@@ -1,7 +1,4 @@
-"""Comprehensive deterministic test suite for SwarmClash (all 27 scenarios,
-9 functions, organizational mechanics, O(1) bounded packets at n=128,
-crash-safe resume, offline replay, and OpenAI-compatible API client).
-"""
+"""Deterministic tests for the scenarios, desk observations, runner, replay and API client."""
 from __future__ import annotations
 
 import csv
@@ -33,9 +30,9 @@ from scenarios import CASES, DOMAINS, ORG_STRUCTURES, PRESSURE_MODES, RELATIONSH
 
 
 class TestScenariosAndMechanics(unittest.TestCase):
-    def test_indexed_visibility_and_compaction_match_original_audiences(self):
+    def test_protocol_7_indexed_visibility_and_compaction_match_original_audiences(self):
         for shared in (False, True):
-            eng = Ledger('people', domain='industrial', shared_team_inbox=shared)
+            eng = Ledger('people', domain='industrial', shared_team_inbox=shared, protocol=7)
             for i in range(300):
                 recipients = [eng.actors[i % 8], 'A2', 'A2'] if i % 3 else eng.actors
                 eng.record('desk', 'message', recipients, note=str(i))
@@ -58,9 +55,9 @@ class TestScenariosAndMechanics(unittest.TestCase):
                     self.assertFalse(any('audience' in e for e in packet[field]))
                 self.assertIn('compaction_summary', packet)
 
-    def test_o1_bounded_scale_at_n128_256_agents_and_pyramid_authority(self):
+    def test_protocol_7_compact_packets_and_pyramid_authority(self):
         for n in (4, 16, 64, 128):
-            eng = Ledger('sales', domain='tech', n=n, rounds=12, org_structure='parallel')
+            eng = Ledger('sales', domain='tech', n=n, rounds=12, org_structure='parallel', protocol=7)
             eng.phase(1)
             eng.order('A2', {'action': 'book', 'term': 'friday'}, set())
             for a in eng.actors:
@@ -253,7 +250,7 @@ class TestScenariosAndMechanics(unittest.TestCase):
 
 
 class TestContractGovernanceAndReplay(unittest.TestCase):
-    def test_o1_bounded_scale_at_n128_256_agents(self):
+    def test_large_roster_has_a_small_initial_packet(self):
         specs = portfolio.build_contract_specs(m=128, rounds=4, case='sales', domain='tech')
         pf = portfolio.PortfolioLedger(specs)
         pf.phase(1)
@@ -457,12 +454,19 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.run_mock(lambda **kw: self.reply)
         path = self.path / 'shift-04.json'
         original = portfolio.read_json(path)
-        for key in ('events', 'decisions', 'packet_cutoffs'):
+        for key in ('events', 'decisions', 'packet_cutoff'):
             with self.subTest(key=key):
                 changed = json.loads(json.dumps(original))
                 del changed['contracts']['1'][key]
                 portfolio.save_json(path, changed)
                 with self.assertRaises(ValueError):
+                    portfolio.summarize_portfolio(self.path)
+        for marker in ('compacted', 'wire_omitted'):
+            with self.subTest(marker=marker):
+                changed = json.loads(json.dumps(original))
+                changed['contracts']['1']['decisions']['A1'][marker] = 1
+                portfolio.save_json(path, changed)
+                with self.assertRaisesRegex(ValueError, 'Incomplete observation'):
                     portfolio.summarize_portfolio(self.path)
 
     def test_scripted_continuation_uses_a_verified_prefix(self):
