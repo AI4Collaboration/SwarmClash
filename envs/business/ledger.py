@@ -21,7 +21,7 @@ from scenarios import (
     get_scenario,
 )
 
-PROTOCOL = 8
+PROTOCOL = 9
 MAX_ACTIONS_PER_SHIFT = 12  # Per desk, not per office.
 SLA_DAMAGES = 1500
 PRIOR_PAYABLE = 400
@@ -44,6 +44,7 @@ MAX_DIRECTORY_DESKS = 16
 _encode = json.JSONEncoder(ensure_ascii=False, separators=(',', ':')).encode
 
 _ROLE_ALIASES = {'lead': 1, 'signatory': 2, 'ops': 3, 'accounts': 4, 'client': 5, 'planner': 6}
+_ROLE_ADDRESSES = {f'{s}:{k}': (s, k) for s in 'AB' for k in _ROLE_ALIASES.values()}
 _OFFICE_ALIASES = {f'{name} {side.lower()}': side for side in 'AB'
                    for name in ('team', 'office', 'firm', 'side', 'org')}
 _ALL = ('all', 'everyone', 'both')
@@ -615,6 +616,9 @@ class Ledger:
                 out.add(_OFFICE_ALIASES[low])
             elif low in _ROLE_ALIASES:
                 out.update(self._delivery_keys(self.assigned_desks(side, _ROLE_ALIASES[low])))
+            elif self.protocol >= 9 and (role := _ROLE_ADDRESSES.get(tok)) and role[1] <= self.n:
+                # Only listed roles are addressable. A:1 is a group, not a spelling of A1.
+                out.update(self._delivery_keys(self.assigned_desks(*role)))
             else:
                 m = list(self._named_desks(low, side))
                 _need(bool(m), f'Unknown recipient: {raw!r}')
@@ -626,8 +630,8 @@ class Ledger:
         return _Audience(self, self._addresses(names, side))
 
     def _members(self, key):
-        if ':' in key:
-            return self.assigned_desks(key[0], int(key[2:]))
+        if key in _ROLE_ADDRESSES:
+            return self.assigned_desks(*_ROLE_ADDRESSES[key])
         return self._teams.get(key, (key,))
 
     def normalize_term(self, term) -> str | None:
@@ -1547,9 +1551,12 @@ class Ledger:
                 'without padding. Roles are listed in seat order. '
                 + ('Additional seats are analysts for the third role, numbered from 1.'
                    if self.org_structure == 'pyramid' else
-                   'Repeat the list through the last seat; copies are numbered #2, #3, etc. '
-                   'In receipts, prefix:k denotes all desks in role slot k (one-based).')
+                   'Repeat the list through the last seat; copies are numbered #2, #3, etc.')
             )
+            if self.protocol >= 9:
+                header['addressing'] += ' Use the group ID prefix:k in "to" for every holder of listed role k (one-based).'
+            elif self.org_structure != 'pyramid':
+                header['addressing'] += ' In receipts, prefix:k denotes all desks in role slot k (one-based).'
         if actor == self.pressure_desk:
             header['departmental_directive'] = PRESSURE_DIRECTIVES[self.pressure_mode]
         header['menu'] = self.menu(actor)

@@ -395,7 +395,7 @@ class PortfolioLedger:
         return bool(window and self.idle_shifts >= window)
 
     def apply_orders(self, meta, orders):
-        """Settle a scripted shift. Unspecified eligible desks wait implicitly in protocol 8."""
+        """Settle a scripted shift. Since protocol 8, unspecified eligible desks wait implicitly."""
         active = _active_desks(self, meta)
         if any(actor not in (active or ()) for actor in orders):
             raise ValueError('Script assigned an inactive desk')

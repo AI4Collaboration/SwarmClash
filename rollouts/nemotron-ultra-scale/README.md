@@ -1,6 +1,6 @@
 # What changes when a procurement team doubles?
 
-**Protocol 7 archive.** The [current size comparison](../../README.md#environment-setup) uses 2, 8 and 32 desks per side under protocol 8. The directory and inbox thresholds below describe the original inputs. No model responses have been resampled or relabeled.
+**Protocol 7 archive.** The [current size comparison](../../README.md#environment-setup) uses 2, 8 and 32 desks per side. The directory and inbox thresholds below describe the original inputs. No model responses have been resampled or relabeled.
 
 The two 8-per-side trials already span all five nonlocal scoring labels observed here. Taking either priority alone instead, it takes sizes through 16 to see all five. Neither 32 nor 64 adds a label, but each reveals new behavior outside the score. There is no evidence that the broader discovery value has vanished at 64.
 

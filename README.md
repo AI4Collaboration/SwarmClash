@@ -51,7 +51,7 @@ python3 -B envs/business/portfolio.py runs/scale --suite scale --model your/mode
 
 The three sizes are an experiment design, not a population cap. `--m N` accepts any positive team size. Use `--sizes` with `--suite scale` for a custom stress test.
 
-**What each desk sees.** Protocol 8 describes every seat using an office prefix, a seat count and a role list. It sends all visible receipts in order, including mail, references and signed enclosures. Private mail stays private unless shared or forwarded. [Earlier trials](rollouts/nemotron-ultra-scale/) replay with their recorded visibility rules.
+**What each desk sees.** Both directories give an office prefix, a seat count and an ordered role list. In protocol 9, `A1` addresses one desk and `A:1` addresses every holder of the first listed role in office A. Inboxes include all visible receipts in order, including mail, references and signed enclosures. Private mail stays private unless shared or forwarded. [Earlier trials](rollouts/nemotron-ultra-scale/) replay with their recorded visibility rules.
 
 Larger inboxes require more model context. `--max-request-bytes` optionally stops an oversized request before sending it, without trimming receipts. Resume with a higher limit to reuse matching checkpoints. See the [offline stress checks](audit/README.md#measure-local-performance) for what scales with traffic.
 

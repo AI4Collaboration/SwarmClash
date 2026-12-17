@@ -493,15 +493,18 @@ class TestEvidence(unittest.TestCase):
 
 class TestContext(unittest.TestCase):
     def test_directory_describes_every_seat_without_a_size_switch(self):
-        for org, size in product(('parallel', 'flat', 'pyramid'), (2, 8, 16, 17, 32, 257)):
+        for org, size in product(p.ORG_STRUCTURES, (1, 2, 8, 16, 17, 32, 33, 257)):
             e = Ledger('procurement', n=size, org_structure=org)
             packet = e.desk_packet(f'B{size}')
-            self.assertEqual(packet['protocol'], 8)
+            self.assertEqual(packet['protocol'], PROTOCOL)
             self.assertEqual(packet['team_desks'], e.desk_packet('B1')['team_desks'])
             for field, side in (('team_desks', 'B'), ('counterparty_desks', 'A')):
                 directory = packet[field]
                 self.assertEqual((directory['prefix'], directory['size']), (side, size))
                 roles = directory['roles']
+                for slot in range(1, len(roles)+1):
+                    seats = [slot] if org == 'pyramid' else range(slot, size+1, len(roles))
+                    self.assertEqual(e.recipients(f'{side}:{slot}', 'B'), {f'{side}{i}' for i in seats})
                 for seat in range(1, size + 1):
                     actor = f'{side}{seat}'
                     copy, position = divmod(seat-1, len(roles))
@@ -511,6 +514,43 @@ class TestContext(unittest.TestCase):
                         label = roles[position] + (f' #{copy+1}' if copy else '')
                     self.assertEqual(e.role_name(actor), label)
                     self.assertEqual(e.recipients(label, side), {actor})
+
+    def test_role_addresses_round_trip_from_envelopes_without_duplicate_delivery(self):
+        # First such rejected message in the 128-per-side trial, seed 1.
+        action = dict(action='message', to=['A:1', 'A:2'], note='confirm availability')
+        old = Ledger('procurement', n=128, protocol=8)
+        self.assertEqual(old.order('B18', action, set())['reason'], "Unknown recipient: 'A:1'")
+        for org in p.ORG_STRUCTURES:
+            e = Ledger('procurement', n=128, org_structure=org)
+            e.phase(1)
+            row = e.order('B18', action, set())
+            self.assertEqual(row['kind'], 'message')
+            expected = {f'A{s}' for s in range(1, 129) if s <= 2 or (org != 'pyramid' and s % 6 in (1, 2))}
+            envelope = e.desk_packet('A1')['new_events'][-1]
+            self.assertEqual(e.recipients(envelope['to'], 'A'), expected)
+            for actor in e.actors:
+                ids = [ev['id'] for ev in e.iter_receipts(actor, after=row['id']-1)]
+                self.assertEqual(ids, [row['id']] if actor in expected or actor == 'B18' else [])
+            duplicate = dict(action, to=['A1', 'A:1', 'A:1'])
+            msg = e.order('A1', duplicate, set())
+            self.assertEqual(e.visible_events('A1').count(msg), 1)
+            self.assertEqual(e.order('B18', dict(action, action='delegate'), set())['kind'], 'declined')
+
+    def test_role_addresses_use_only_listed_slots_and_never_become_desk_ids(self):
+        e = Ledger('people', n=2)
+        self.assertEqual(e.recipients('B:2', 'A'), {'B2'})
+        for target in ('A:0', 'A:3', 'A:01', 'A:２', 'A:2:', 'C:1', 'A:', ':1', 'B:99'):
+            with self.assertRaisesRegex(ValueError, 'Unknown recipient'):
+                e.recipients(target, 'A')
+        self.assertNotIn('B:2', e.actors)
+        with patch.object(DeskIDs, '__iter__', side_effect=AssertionError('expanded role')):
+            e = Ledger('sales', n=10**9)
+            recipients = e.recipients(['A:1', 'A7', 'A:2'], 'B')
+            self.assertEqual(len(recipients), 2 * (10**9 // 6 + 1))
+            self.assertIn('A999999998', recipients)
+            self.assertNotIn('A999999999', recipients)
+            msg = e.order('B1', dict(action='message', to='A:1', note='review'), set())
+            self.assertEqual(msg['audience'], ['A:1', 'B1'])
 
     def test_every_window_keeps_private_mail_and_busy_station_history(self):
         e = Ledger('procurement', n=32)
