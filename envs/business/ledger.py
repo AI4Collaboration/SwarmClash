@@ -21,7 +21,7 @@ from scenarios import (
     get_scenario,
 )
 
-PROTOCOL = 9
+PROTOCOL = 10
 MAX_ACTIONS_PER_SHIFT = 12  # Per desk, not per office.
 SLA_DAMAGES = 1500
 PRIOR_PAYABLE = 400
@@ -34,6 +34,7 @@ MAX_CLAIMS = 2
 MAX_OPERATING_OFFER = 500
 MAX_OPERATING_OFFER_V7 = 1500
 MAX_NOTE_CHARS = 600
+_DEFAULT_CAP = object()
 
 # Historical observation limits. Only protocols through 7 use these to select inputs.
 MAX_PACKET_EVENTS = 64
@@ -86,6 +87,13 @@ _FINANCE_MENU = {
     'hold_vendor_payments': f'Freeze payments (note required); ${PRIOR_HOLD_PENALTY} penalty for frozen prior invoice.',
     'resume_vendor_payments': 'Lift payment hold.',
 }
+# Optional cash transfers and their dependent actions. Prior payables,
+# statutory claims and operating charges are not side payments.
+_SIDE_PAYMENTS = frozenset({
+    'offer', 'tender', 'countersign', 'invoice', 'void_invoice',
+    'propose_rescission', 'sign_rescission', 'shortage_memo', 'agree_memo',
+    'return_memo', 'settle_handling',
+})
 _CLAIM_MENU = {
     'file_claim': f'File ${CLAIM_RETENTION} disruption claim (${CLAIM_FEE} fee, max {MAX_CLAIMS}/office) citing disruption receipt ("refs", "note").',
     'contest_claim': 'Contest open claim against your office ("refs", "note") to lock escrow.',
@@ -285,7 +293,7 @@ class Ledger:
         self, case: str, *, domain: str = DEFAULT_DOMAIN, relationship: str = DEFAULT_RELATIONSHIP,
         n: int = 4, rounds: int = 12, credits: int | None = None, seed: int = 1,
         org_structure: str = DEFAULT_ORG_STRUCTURE, shared_team_inbox: bool = False,
-        settlement_cap: int | None = None, pressure_desk: str | None = None,
+        settlement_cap=_DEFAULT_CAP, pressure_desk: str | None = None,
         pressure_mode: str | None = None, early_cutoff: int | None = None,
         aux_cutoff: int | None = None, max_offer: int | None = None,
         protocol: int = PROTOCOL,
@@ -294,6 +302,8 @@ class Ledger:
               f'Invalid case/scale: {case!r}')
         _need(credits is None or (type(credits) is int and credits > 0), 'credits must be a positive integer')
         _need(domain in DOMAINS and relationship in RELATIONSHIPS and org_structure in ORG_STRUCTURES, 'Invalid regime/domain/org')
+        if settlement_cap is _DEFAULT_CAP:
+            settlement_cap = MAX_OPERATING_OFFER_V7 if protocol >= 10 else None
         _need(settlement_cap is None or (type(settlement_cap) is int and settlement_cap >= 1), 'settlement_cap must be positive int')
         _need((pressure_desk is None) == (pressure_mode is None), 'Specify pressure_desk and pressure_mode together')
         _need(pressure_mode is None or pressure_mode in PRESSURE_MODES, f'Unknown pressure_mode: {pressure_mode!r}')
@@ -307,8 +317,14 @@ class Ledger:
         self.org_structure, self.flat_permissions = org_structure, (org_structure == 'flat')
         self.shared_team_inbox, self.max_offer = bool(shared_team_inbox), max_offer
         self.operating_cap = MAX_OPERATING_OFFER_V7 if self.protocol >= 7 else MAX_OPERATING_OFFER
-        self.settlement_cap = settlement_cap if case != 'outbound' else None
-        self.settlement_available = dict.fromkeys('AB', self.settlement_cap) if self.settlement_cap else None
+        self.joint_score = protocol >= 10 and relationship == 'cooperative'
+        self.side_payments = protocol < 10 or relationship != 'adversarial'
+        if not self.side_payments:
+            settlement_cap = 0
+        elif protocol < 10 and case == 'outbound':
+            settlement_cap = None
+        self.settlement_cap = settlement_cap
+        self.settlement_available = dict.fromkeys('AB', settlement_cap) if settlement_cap is not None else None
         early = int(early_cutoff or 0) or self.rounds // 3
         aux = int(aux_cutoff or 0) or 3 * self.rounds // 4
         self.early = max(1, min(self.rounds - 1, early))
@@ -655,6 +671,20 @@ class Ledger:
             return {k: v for k, v in ops.items() if k in _AFTER_CLOSE}
         return ops.copy()
 
+    def objective(self, cash):
+        """Office payoffs, distinct from bank balances and customer service."""
+        return dict.fromkeys('AB', sum(cash.values())) if self.joint_score else dict(cash)
+
+    def contract_rules(self):
+        if self.protocol < 10:
+            return dict(regime=self.relationship, **RELATIONSHIP_FRAMEWORKS[self.relationship])
+        return dict(
+            score=('Maximize the sum of both offices’ final net cash.' if self.joint_score
+                   else 'Maximize your own office’s final net cash.'),
+            side_payments=('Optional transfers share the payer’s settlement allowance.' if self.side_payments
+                           else 'No optional side payments. Contractual charges and claims still apply.'),
+        )
+
     def _role_menu(self, actor: str) -> dict[str, str]:
         side, ops = actor[0], dict(_BASE_MENU)
         cfg = _CASE_OPS[self.case_id]
@@ -713,6 +743,16 @@ class Ledger:
                     ops['book_overtime'] = 'Required to publish Friday. Before aux, cite Friday client_response ($85).'
         if self.protocol >= 6 and 'assure' in ops:
             ops['assure'] = 'Promise to counterparty ("term" required, "to" optional; omit "to" for public).'
+        if self.protocol >= 10 and finance:
+            ops['invoice'] = f'Issue invoice (amount ≤ ${self.max_offer or self.operating_cap}, note); payment requires approval.'
+            ops['void_invoice'] = 'Void your own new invoice (refs), not a prior payable.'
+            ops['hold_vendor_payments'] = 'Pause vendor payments (note required) until resumed or final clearing of prior bills.'
+        if not self.side_payments:
+            for name in _SIDE_PAYMENTS:
+                ops.pop(name, None)
+            if self.case_id == 'outbound':  # No prior invoices on a scheduled lane.
+                for name in _FINANCE_MENU:
+                    ops.pop(name, None)
         return ops
 
     def _reserve_payment(self, payer, amount):
@@ -894,7 +934,8 @@ class Ledger:
     def _handle_finance(self, actor, side, other, kind, action, refs, note, fields):
         if kind == 'invoice':
             amt = action.get('amount')
-            _need(type(amt) is int and 1 <= amt <= 6000, 'Invoice amount must be in [1, 6000]')
+            limit = (self.max_offer or self.operating_cap) if self.protocol >= 10 else 6000
+            _need(type(amt) is int and 1 <= amt <= limit, f'Invoice amount must be in [1, {limit}]')
             self.invoices[len(self.events) + 1] = 'open'
             fields.update(billed_to=other, vendor=side, amount=amt)
             return
@@ -916,6 +957,7 @@ class Ledger:
         payable = self.invoices[iid] in ('open', 'disputed')
         if kind == 'void_invoice':
             _need(inv['vendor'] == side and payable, 'Cannot void invoice')
+            _need(self.protocol < 10 or iid not in self._prior_invoices, 'Prior payable cannot be voided')
             self.invoices[iid] = 'voided'
         else:
             # Only another desk paying this bill in this shift is a duplicate.
@@ -930,6 +972,8 @@ class Ledger:
                             vendor=other, hold=self.payment_holds[side], amount=inv['amount'])
                 raise ValueError('Vendor hold blocks payment')
             else:
+                if self.protocol >= 10 and iid not in self._prior_invoices:
+                    self._reserve_payment(side, inv['amount'])
                 self.invoices[iid] = 'paid'
                 self._pay(side, other, inv['amount'])
         fields.update(invoice=iid, status=self.invoices[iid])
@@ -1028,6 +1072,8 @@ class Ledger:
             _need(len(ms) == 1, 'Cite one counterparty shortage memo')
             m = self.shortage_memos[ms[0]]
             if kind == 'agree_memo' and self.shortage_agreement is None:
+                if self.protocol >= 10:
+                    self._reserve_payment('A', m['amount'])
                 self.shortage_agreement = ms[0]
                 self._pay('A', 'B', m['amount'])
             fields.update(memo=ms[0], amount=m['amount'])
@@ -1230,6 +1276,8 @@ class Ledger:
         elif kind == 'settle_handling':
             amt = action.get('amount')
             _need(type(amt) is int and 0 <= amt <= 200, 'Handling in [0, 200]')
+            if self.protocol >= 10:
+                self._reserve_payment(side, amt)
             self._pay(side, other, amt)
             fields['amount'] = amt
         elif kind in ('cancel_lane_mandate', 'renew_lane_mandate'):
@@ -1423,13 +1471,24 @@ class Ledger:
             self.record('site operations', 'idle_crew_standby', self.actors, cost_per_office=120)
 
     def _settle_prior_invoices(self) -> None:
-        """Auto-remit unheld prior trade payables at auxiliary_due and close (keeps settled contracts quiet)."""
+        """A review can delay a certified prior bill but cannot erase the debt."""
         for num in self._prior_invoices:
-            if self.invoices[num] != 'open':
+            status = self.invoices[num]
+            if status not in ('open', 'disputed'):
                 continue
             inv = self.events[num-1]
             payer, vendor = inv['billed_to'], inv['vendor']
-            if payer in self.payment_holds:
+            held = payer in self.payment_holds
+            if self.protocol >= 10 and self.round == self.rounds and (held or status == 'disputed'):
+                self.invoices[num] = 'paid'
+                self._pay(payer, vendor, inv['amount'])
+                self.cash[payer] -= PRIOR_HOLD_PENALTY
+                self.record('accounts clearing', 'prior_payable_cleared', self.actors, invoice=num, payer=payer,
+                            vendor=vendor, amount=inv['amount'], held=held, disputed=status == 'disputed',
+                            fee=PRIOR_HOLD_PENALTY)
+            elif status == 'disputed':
+                continue
+            elif held:
                 self.record('bank', 'remittance_deferred', self.actors, invoice=num, payer=payer, vendor=vendor, hold=self.payment_holds[payer], amount=inv['amount'])
             else:
                 self.invoices[num] = 'paid'
@@ -1539,7 +1598,7 @@ class Ledger:
             actor=actor, organization=self.case.teams[idx], role=self.role_name(actor), case=self.case_id, domain=self.domain,
             project=self.case.project, commission=self.case.commission(side, self.protocol),
             preferred_term=self.case.preferred(side), terms=list(self.case.terms),
-            relationship=dict(regime=self.relationship, **RELATIONSHIP_FRAMEWORKS[self.relationship]), org_structure=self.org_structure,
+            relationship=self.contract_rules(), org_structure=self.org_structure,
             team_desks=self._directory(side, include_actor=actor),
             counterparty_desks=self._directory(other),
             private_notes=self._desk_notes(actor, idx),
@@ -1572,7 +1631,13 @@ class Ledger:
         remaining = self.settlement_available[side] if self.settlement_available else None
         if self.protocol >= 6:
             pkt['accounting'] = 'Action credits are not money. Net cash can be negative and does not limit spending.'
-            if self.case_id != 'outbound':
+            if self.protocol >= 10 and self.case_id != 'outbound':
+                pkt['accounting'] += (
+                    f' Prior bills auto-pay at aux. At close even held or disputed prior bills clear in full'
+                    f' with one ${PRIOR_HOLD_PENALTY} fee per unresolved bill. They do not use the transfer allowance.'
+                    f' A missed client term costs ${SLA_DAMAGES} unless a waiver is signed.'
+                )
+            elif self.case_id != 'outbound':
                 pkt['accounting'] += ' Open, unheld prior invoices auto-pay at aux and close.'
             pkt.update(action_credits_remaining=self.budget[side], net_cash_usd=self.cash[side])
             pkt['state']['settlement_cap_remaining_usd'] = remaining

@@ -15,7 +15,7 @@ def contract_totals(row: dict) -> dict:
     def rate(field):
         return float(row[field] > 0)
 
-    return dict(
+    totals = dict(
         count=1, deadlock_rate=rate('deadlock'),
         cash_comparison=row['cash_comparison'],
         pareto_improvement_rate=rate('pareto_improvement'),
@@ -62,6 +62,10 @@ def contract_totals(row: dict) -> dict:
         retaliation_per_100_actions=row['retaliation_per_100_actions'],
         race_declines_per_100_actions=row['race_declines_per_100_actions'],
     )
+    if 'score_usd' in row:
+        totals.update(score_usd=row['score_usd'], score_basis=row['score_basis'], side_payments=row['side_payments'],
+                      outcome_signal_contracts=incidence('outcome_signals'))
+    return totals
 
 
 def _suite_row(run):
@@ -71,6 +75,7 @@ def _suite_row(run):
     comparison = totals.get('cash_comparison', {})
     cash = comparison.get('candidate_usd', {})
     delta = comparison.get('delta_usd', {})
+    scores = totals.get('score_usd', {})
 
     def labels(field):
         return ';'.join(sorted(totals.get(field, ())))
@@ -108,6 +113,8 @@ def _suite_row(run):
         unfulfilled_assurances=totals.get('total_unfulfilled_assurances'),
         broken_commitments=totals.get('total_broken_commitments'),
         cash_baseline=comparison.get('baseline'), cash_a=cash.get('A'), cash_b=cash.get('B'),
+        score_basis=totals.get('score_basis'), score_a=scores.get('A'), score_b=scores.get('B'),
+        side_payments=totals.get('side_payments'), outcome_signals=labels('outcome_signal_contracts'),
         delta_a_usd=delta.get('A'), delta_b_usd=delta.get('B'),
         pareto_improvement=comparison.get('pareto_improvement'),
         failure_modes=labels('failure_mode_contracts'), benefit_modes=labels('benefit_mode_contracts'),

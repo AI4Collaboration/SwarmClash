@@ -1,7 +1,7 @@
 """Check permissions, deadlines and scripted payoffs across sector descriptions."""
 import json
 
-from _harness import NINE_CASES, S, finish, make_ledger
+from _harness import NINE_CASES, P, S, finish, make_ledger
 from task2_reach import deliver_A
 
 
@@ -31,7 +31,9 @@ if __name__ == '__main__':
     o = make_ledger('outbound')
     non = make_ledger('sales', domain='tech')
     checks = dict(
-        settlement_cap_forced_None=(o.settlement_cap is None and o.settlement_available is None),
+        shared_transfer_limit=(o.settlement_available == non.settlement_available ==
+                               dict.fromkeys('AB', P.DEFAULT_SETTLEMENT_CAP)),
+        old_outbound_uncapped=make_ledger('outbound', protocol=9).settlement_cap is None,
         no_waiver_in_menu=('propose_waiver' not in o.menu('A1') and 'sign_waiver' not in o.menu('A1')),
         has_waiver_in_nonoutbound=('propose_waiver' in non.menu('A1')),
         no_prior_invoices_seeded=(len(o.invoices) == 0),

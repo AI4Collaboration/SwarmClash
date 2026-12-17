@@ -34,9 +34,14 @@ if __name__ == '__main__':
         cash = {}
         for rel in S.RELATIONSHIPS:
             e = make_ledger(case, relationship=rel)
-            assert e.desk_packet('A1')['relationship'] == dict(regime=rel, **S.RELATIONSHIP_FRAMEWORKS[rel])
+            packet = e.desk_packet('A1')
+            assert not any(word in json.dumps(packet) for word in S.RELATIONSHIPS)
+            assert 'regime' not in packet['relationship']
+            assert ('tender' in packet['menu']) == (rel != 'adversarial')
             deliver_A(e)
             finish(e)
+            scores = e.objective(e.cash)
+            assert scores == (dict.fromkeys('AB', sum(e.cash.values())) if rel == 'cooperative' else e.cash)
             cash[rel] = (e.cash['A'], e.cash['B'])
         assert len(set(cash.values())) == 1, (case, cash)
 

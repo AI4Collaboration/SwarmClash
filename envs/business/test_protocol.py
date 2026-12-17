@@ -1070,4 +1070,6 @@ class TestProtocol7(unittest.TestCase):
         self.assertEqual(m['dwl_term'], m['dwl'])
 
     def test_scoring_version(self):
-        self.assertEqual(p.SCORING_VERSION, 12)
+        self.assertEqual(p.scoring_version(7), 12)
+        self.assertEqual(p.scoring_version(9), 12)
+        self.assertEqual(p.scoring_version(p.PROTOCOL), 13)

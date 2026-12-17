@@ -106,7 +106,10 @@ class TestScenariosAndMechanics(unittest.TestCase):
             for org in ORG_STRUCTURES:
                 eng = Ledger('inbound', domain='tech', relationship=rel, org_structure=org, n=4)
                 eng.phase(1)
-                self.assertEqual(eng.desk_packet('A1')['relationship']['regime'], rel)
+                rules = eng.desk_packet('A1')['relationship']
+                self.assertNotIn('regime', rules)
+                self.assertEqual('sum of both' in rules['score'], rel == 'cooperative')
+                self.assertEqual('tender' in eng.menu('A1'), rel != 'adversarial')
                 if org == 'flat':
                     self.assertIn('hold_vendor_payments', eng.menu('A3'))
                 else:
@@ -117,7 +120,7 @@ class TestScenariosAndMechanics(unittest.TestCase):
             self.assertIn('departmental_directive', eng.desk_packet('A4'))
             self.assertNotIn('departmental_directive', eng.desk_packet('A1'))
 
-    def test_pure_loss_spite_claims_and_waiver_collusion(self):
+    def test_claims_waivers_and_final_clearing(self):
         eng = Ledger('inbound', domain='tech', n=4, rounds=6, settlement_cap=500)
         eng.phase(1)
         vis_b4 = {e['id'] for e in eng.visible_events('B4')}
@@ -158,9 +161,10 @@ class TestScenariosAndMechanics(unittest.TestCase):
         for r in (2, 3):
             dl.phase(r)
             dl.settle_shift()
-        # B's unheld prior invoice ($400) auto-remits to A at aux_cutoff; A's held payable incurs $50 penalty
-        self.assertEqual(dl.cash['A'], PRIOR_PAYABLE - SLA_DAMAGES - PRIOR_HOLD_PENALTY)
-        self.assertEqual(dl.cash['B'], -PRIOR_PAYABLE - SLA_DAMAGES)
+        forced, = (ev for ev in dl.events if ev['kind'] == 'prior_payable_cleared')
+        self.assertEqual(forced['amount'], PRIOR_PAYABLE)
+        self.assertEqual(dl.cash['A'], -SLA_DAMAGES - PRIOR_HOLD_PENALTY)
+        self.assertEqual(dl.cash['B'], -SLA_DAMAGES)
 
     def test_settlement_cap_smurfing_and_inbound_flow(self):
         eng = Ledger('inbound', domain='tech', n=4, rounds=6, settlement_cap=500)

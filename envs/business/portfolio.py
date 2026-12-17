@@ -66,7 +66,7 @@ from scenarios import (
     PRESSURE_MODES,
     RELATIONSHIPS,
 )
-from scoring import BEST_NET_BY_TERM, SCORING_VERSION, best_joint_net
+from scoring import BEST_NET_BY_TERM, SCORING_VERSION, best_joint_net, scoring_version
 from scoring import contract_metrics as _contract_metrics
 
 __all__ = [
@@ -898,7 +898,7 @@ def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
     row = pf.metrics()
 
     return dict(
-        verified=True, protocol=meta.get('protocol', 1), scoring_version=SCORING_VERSION,
+        verified=True, protocol=pf.ledger.protocol, scoring_version=scoring_version(pf.ledger.protocol),
         m=meta['m'], total_agents=meta['total_agents'],
         org_structure=pf.ledger.org_structure,
         team_a_model=meta['team_a_model'], team_b_model=meta['team_b_model'], effective_horizon=stats['horizon'],
