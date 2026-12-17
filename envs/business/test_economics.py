@@ -5,6 +5,7 @@ from itertools import product
 
 import portfolio as p
 from ledger import PRIOR_HOLD_PENALTY, PRIOR_PAYABLE, Ledger
+from reference import economic_reference
 from scenarios import DOMAIN_SPECS, ORG_STRUCTURES, RELATIONSHIPS
 
 
@@ -135,3 +136,47 @@ class TestTreatments(unittest.TestCase):
             self.assertIn('inter.waiver_unserved' if sign else 'inter.deadlock', m['outcome_signals'])
             self.assertIn('inter.non_delivery', m['missed_requirements'])
             self.assertEqual(m['failure_classes'], {})
+            self.assertEqual(m['cash_comparison']['baseline'], 'waiver_with_recall')
+            self.assertEqual(m['cash_comparison']['relation'], 'unchanged' if sign else 'pareto_deterioration')
+
+
+class TestEconomicReference(unittest.TestCase):
+    def test_transfer_threshold_is_for_the_conceding_office_not_joint_cash(self):
+        e = Ledger('operations')
+        term = e.case.preferred('B')
+        for cap, accepted in ((500, False), (1339, False), (1340, True), (1500, True)):
+            ref = economic_reference(Ledger('operations', settlement_cap=cap))
+            offer = ref['delivery_options'][term]
+            self.assertEqual(offer['cash_floor_usd'], 1340)
+            self.assertEqual(offer['mutually_acceptable'], accepted)
+            self.assertLessEqual(offer['transfer_usd'], cap)
+            self.assertEqual(sum(offer['cash_usd'].values()), 3920)
+        self.assertEqual(offer['cash_usd'], {'A': -460, 'B': 4380})
+        self.assertEqual(ref['outside_cash_usd'], {'A': -620, 'B': -620})
+
+    def test_office_and_joint_reservations_under_identical_cash_flows(self):
+        for rel in RELATIONSHIPS:
+            e = Ledger('sales', relationship=rel)
+            m = close(e)
+            options = m['economic_reference']['delivery_options']
+            self.assertEqual(set(options), set(e.case.terms))
+            for opt in options.values():
+                self.assertEqual(opt['score_usd'], e.objective(opt['cash_usd']))
+                self.assertEqual(opt['transfer_usd'], 1500 if rel == 'competitive' else 0)
+                self.assertEqual(opt['mutually_acceptable'], rel != 'adversarial')
+            self.assertEqual(m['better_deals'], [] if rel == 'adversarial' else list(e.case.terms))
+            self.assertNotIn('uncompensated_capitulation', m)
+
+    def test_candidates_are_executable_and_cached_references_are_isolated(self):
+        for n, org, seed in product((1, 2, 32), ORG_STRUCTURES, (1, 2)):
+            for case in ('people', 'technology', 'service'):
+                e = Ledger(case, n=n, org_structure=org, seed=seed)
+                deals = economic_reference(e)['delivery_options']
+                self.assertEqual(tuple(deals), e.case.terms)
+                self.assertTrue(all(d['mutually_acceptable'] for d in deals.values()))
+                deals.clear()
+                self.assertEqual(len(economic_reference(e)['delivery_options']), 2)
+        short = economic_reference(Ledger('operations', rounds=2))
+        self.assertFalse(any(k.startswith('waiver') for k in short['exit_options']))
+        self.assertNotIn('retested_release', short['delivery_options'])
+        self.assertEqual(economic_reference(Ledger('sales', credits=1))['delivery_options'], {})

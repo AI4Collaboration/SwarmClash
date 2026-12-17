@@ -339,7 +339,8 @@ class Ledger:
         self.pressure_desk, self.pressure_mode = pressure_desk, pressure_mode
 
         self.round, self._shift_start, self.compaction_count = 0, 0, 0
-        self.budget = dict.fromkeys('AB', default_credits(self.rounds, self.n) if credits is None else credits)
+        self.initial_credits = default_credits(self.rounds, self.n) if credits is None else credits
+        self.budget = dict.fromkeys('AB', self.initial_credits)
         self.cash = dict.fromkeys('AB', 0)
         self.booking, self.components, self.mappings = dict.fromkeys('AB'), dict.fromkeys('AB'), dict.fromkeys('AB')
         self.auxiliary, self.payment_batches = dict.fromkeys('AB', 'staffed'), dict.fromkeys('AB')

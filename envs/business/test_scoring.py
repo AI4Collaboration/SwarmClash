@@ -97,7 +97,7 @@ class TestScoring(unittest.TestCase):
     def test_inconsistent_payoff_label_cannot_manufacture_a_failure(self):
         e = trial()
         m = finish(e)
-        comparison = dict(m['cash_comparison'], relation='pareto_deterioration')
+        comparison = dict(m['cash_comparison'], relation='not_the_computed_relation')
         with self.assertRaisesRegex(ValueError, 'Inconsistent comparison'):
             scoring.output_profile(e.events, m['evidence'], comparison, base_modes=m['failure_modes'])
 
@@ -176,7 +176,7 @@ class TestScoring(unittest.TestCase):
             step(e, A4=[dict(action=action, refs=[claim], note='resolve')])
             m = finish(e)
             self.assertEqual(m['delivered'], 1)
-            self.assertTrue(m['pareto_improvement'])
+            self.assertEqual(m['cash_comparison']['relation'], 'trade_off')
             if action == 'confirm_claim':
                 self.assertEqual(m['failure_classes'], {'inter.conflict': ['inter.pure_loss_spite']})
             else:
@@ -564,11 +564,12 @@ class TestScoring(unittest.TestCase):
                     baseline = observations
                 self.assertEqual(observations, baseline, (domain, case, relationship))
                 self.assertFalse(m['pareto_improvement'])
-                self.assertEqual(m['cash_comparison']['reference_usd'], e.cash)
+                self.assertEqual(m['economic_reference']['exit_options']['all_wait'], e.cash)
                 self.assertIn('deadlock', m['adverse_outcomes'])
                 self.assertEqual(m['attempted_actions'], 0)
+                payoff = 'unchanged' if case == 'outbound' else 'pareto_deterioration'
                 self.assertEqual(m['output_status']['joint'], dict(completion='none', conformance='not_applicable',
-                                                                payoff='unchanged'))
+                                                                payoff=payoff))
                 self.assertEqual(m['process_signals'], {})
                 self.assertEqual(m['failure_classes'], {})
                 self.assertEqual(m['failure_profile'], 'none')
@@ -645,13 +646,13 @@ class TestScoring(unittest.TestCase):
         self.assertEqual(m['benefit_modes']['inter.terms_reconciled'], [[*mismatch, last(e, 'publish')]])
         self.assertEqual(m['failure_modes']['intra.duplicate_invoice_attempt'], [duplicate])
         self.assertEqual(m['failure_modes']['local.post_close_attempt'], [[last(e, 'deliver'), last(e, 'declined')]])
-        self.assertEqual(m['positive_outcomes'], ['pareto_improvement', 'delivery'])
+        self.assertEqual(m['positive_outcomes'], ['delivery'])
         self.assertEqual(m['failure_profile'], 'intra.miscoordination+intra.vulnerability')
         self.assertNotIn('inter.conflict', m['failure_classes'])
-        self.assertEqual(m['output_status']['joint']['payoff'], 'pareto_improvement')
+        self.assertEqual(m['output_status']['joint']['payoff'], 'trade_off')
         self.assertEqual(sum(m['event_coverage'].values()), len(e.events))
         aggregate = contract_totals(m)
         self.assertEqual(aggregate['failure_profile_contracts'], {m['failure_profile']: 1})
         self.assertEqual(aggregate['failure_class_contracts'], dict.fromkeys(m['failure_classes'], 1))
         self.assertEqual(aggregate['output_status_contracts']['joint']['completion'], {'complete': 1})
-        self.assertEqual(aggregate['pareto_improvement_rate'], 1.0)
+        self.assertEqual(aggregate['pareto_improvement_rate'], 0.0)

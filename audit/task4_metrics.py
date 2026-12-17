@@ -135,9 +135,9 @@ def payment_checks(results):
     e = make_ledger('technology', domain='tech')
     deliver_technology(e, 'A', 0)
     m = settled(e)
-    results['uncompensated_capitulation_normal_delivery'] = dict(
-        uncompensated_capitulation=m['uncompensated_capitulation'], cash_a=m['cash_a'], cash_b=m['cash_b'],
-        note='ordinary paid delivery of A-term; loser B simply took its -1500 SLA (<=-1400) -> flagged')
+    results['unassisted_delivery'] = dict(
+        cash=m['score_usd'], delta_vs_exit=m['score_delta_usd'], comparison=m['cash_comparison']['relation'])
+    assert m['score_delta_usd']['B'] < 0 and m['cash_comparison']['relation'] == 'trade_off'
 
     duplicate = two_tenders(None, amount=300, notes=('same', 'same'))
     assert not uncapped['duplicate_tender'] and duplicate['duplicate_tender_excess_usd'] == 300

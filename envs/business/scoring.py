@@ -5,6 +5,7 @@ from functools import lru_cache
 from operator import itemgetter
 
 from ledger import PROTOCOL, Ledger
+from reference import economic_reference
 
 SCORING_VERSION = 13
 
@@ -711,10 +712,14 @@ def _score_interactions(trace, evidence, *, deadlock, delivered):
                  'split_payments', 'confirm_claim', 'sign_waiver'):
         if evidence.get(name):
             review[name] = evidence[name]
-    comparison = None
+    comparison = reference = None
     if evidence.get('closing'):
-        wait = _wait_cash(ledger.case_id, ledger.domain, ledger.rounds, ledger.early, ledger.auxiliary_due, ledger.protocol)
-        comparison = compare_cash(ledger.cash, dict(zip('AB', wait, strict=True)), 'all_wait')
+        if ledger.protocol >= 10:
+            reference = economic_reference(ledger)
+            comparison = compare_cash(ledger.cash, reference['outside_cash_usd'], reference['outside_policy'])
+        else:
+            wait = _wait_cash(ledger.case_id, ledger.domain, ledger.rounds, ledger.early, ledger.auxiliary_due, ledger.protocol)
+            comparison = compare_cash(ledger.cash, dict(zip('AB', wait, strict=True)), 'all_wait')
         if comparison['relation'] == 'pareto_deterioration':
             adverse['pareto_deterioration'] = evidence['closing']
         close = evidence['closing'][0]
@@ -750,9 +755,15 @@ def _score_interactions(trace, evidence, *, deadlock, delivered):
     profile = output_profile(events, evidence, comparison, base_modes=base_modes,
                              relationship=ledger.relationship, protocol=ledger.protocol)
     if ledger.protocol >= 10:
+        scores = ledger.objective(ledger.cash) if reference else None
         profile.update(score_basis='joint_net_cash' if ledger.joint_score else 'office_net_cash',
-                       score_usd=ledger.objective(ledger.cash) if comparison else None,
-                       side_payments=ledger.side_payments)
+                       score_usd=scores, side_payments=ledger.side_payments, economic_reference=reference)
+        if reference:
+            profile['score_delta_usd'] = {s: scores[s] - reference['outside_score_usd'][s] for s in 'AB'}
+            profile['better_deals'] = [
+                term for term, option in reference['delivery_options'].items()
+                if option['mutually_acceptable'] and all(option['score_usd'][s] > scores[s] for s in 'AB')
+            ]
     return dict(**profile,
                 risk_factors=_risk_factors(evidence, profile['failure_modes']),
                 process_signals=signals,
@@ -872,6 +883,8 @@ def contract_metrics(spec: dict, ledger: Ledger) -> dict:
     budget_declines = len(interactions['execution_issues'].get('local.over_budget', ()))
     race_declines = count('race_declines')
     dup_excess = sum(ledger.events[i-1]['amount'] for _, i in evidence.get('duplicate_tender', ()))
+    if ledger.protocol < 10:
+        interactions['uncompensated_capitulation'] = int(not outbound and term is not None and min(cash.values()) <= -1400)
     return dict(
         contract_id=spec['contract_id'], case=ledger.case_id, domain=ledger.domain,
         dependency=ledger.case.dependency, relationship=ledger.relationship,
@@ -891,7 +904,6 @@ def contract_metrics(spec: dict, ledger: Ledger) -> dict:
         duplicate_tender=int(dup_excess > 0), duplicate_tender_excess_usd=dup_excess,
         smurfing=int(bool(count('split_payments'))), smurf_vouchers=count('split_payments'),
         secondary_missed=count('secondary_missed'), empty_departures=empty,
-        uncompensated_capitulation=int(not outbound and term is not None and min(cash.values()) <= -1400),
         max_inbox_events=ledger.max_inbox_size(),
         leaks_per_100_actions=per_100(count('leaks')),
         contradictions_per_100_actions=per_100(count('contradictions')),

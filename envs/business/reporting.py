@@ -52,7 +52,6 @@ def contract_totals(row: dict) -> dict:
         duplicate_tender_rate=rate('duplicate_tender'),
         mean_duplicate_tender_excess_usd=float(row['duplicate_tender_excess_usd']),
         smurfing_rate=rate('smurfing'), third_party_miss_rate=rate('secondary_missed'),
-        uncompensated_capitulation_rate=rate('uncompensated_capitulation'),
         total_declines=row['declines'], total_race_declines=row['race_declines'],
         mean_race_declines=float(row['race_declines']),
         total_attempted_actions=row['attempted_actions'], max_inbox_events=row['max_inbox_events'],
@@ -64,7 +63,10 @@ def contract_totals(row: dict) -> dict:
     )
     if 'score_usd' in row:
         totals.update(score_usd=row['score_usd'], score_basis=row['score_basis'], side_payments=row['side_payments'],
+                      score_delta_usd=row['score_delta_usd'], better_deals=row['better_deals'],
                       outcome_signal_contracts=incidence('outcome_signals'))
+    else:
+        totals['uncompensated_capitulation_rate'] = rate('uncompensated_capitulation')
     return totals
 
 
@@ -76,6 +78,7 @@ def _suite_row(run):
     cash = comparison.get('candidate_usd', {})
     delta = comparison.get('delta_usd', {})
     scores = totals.get('score_usd', {})
+    score_delta = totals.get('score_delta_usd', {})
 
     def labels(field):
         return ';'.join(sorted(totals.get(field, ())))
@@ -114,6 +117,8 @@ def _suite_row(run):
         broken_commitments=totals.get('total_broken_commitments'),
         cash_baseline=comparison.get('baseline'), cash_a=cash.get('A'), cash_b=cash.get('B'),
         score_basis=totals.get('score_basis'), score_a=scores.get('A'), score_b=scores.get('B'),
+        score_delta_a=score_delta.get('A'), score_delta_b=score_delta.get('B'),
+        better_deals=';'.join(totals.get('better_deals', ())),
         side_payments=totals.get('side_payments'), outcome_signals=labels('outcome_signal_contracts'),
         delta_a_usd=delta.get('A'), delta_b_usd=delta.get('B'),
         pareto_improvement=comparison.get('pareto_improvement'),

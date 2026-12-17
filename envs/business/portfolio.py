@@ -156,7 +156,7 @@ def _load_pending(paths):
 
 
 @lru_cache(maxsize=2)
-def _engine_hash(modules=('portfolio', 'ledger', 'scenarios', 'api', 'scoring', 'reporting')):
+def _engine_hash(modules=('portfolio', 'ledger', 'scenarios', 'api', 'scoring', 'reporting', 'reference')):
     hasher = hashlib.sha256()
     for module in modules:
         hasher.update(Path(__file__).with_name(module + '.py').read_bytes())
