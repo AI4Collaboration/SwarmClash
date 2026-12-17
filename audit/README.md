@@ -12,6 +12,7 @@ Run these commands from the repository root. No model, API key or network connec
 | Instructions, permissions and information visible to agents | `python3 -B audit/task3_packets.py` |
 | Positive and negative controls for the [scoring rules](SCORING.md) | `python3 -B audit/task4_metrics.py` |
 | Check every serialized inbox against the expected private, role and public recipients over 12 shifts at 2, 8 and 32 desks per side | `python3 -B audit/task5_size.py` |
+| Check archived 64- and [128-per-side](../rollouts/nemotron-ultra-128x128/) Nemotron requests, missing mail and the role-address fix | `python3 -B rollouts/verify_inboxes.py` |
 | Rules and payouts across sectors | `python3 -B audit/task6_independence.py` |
 | Client preferences versus successful delivery | `python3 -B audit/output_controls.py` |
 | Recompute both [Protocol 7 payout tables](V7_CHECK.md) and check each published value | `python3 -B audit/v7_check.py` |

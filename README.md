@@ -53,7 +53,7 @@ The three sizes are an experiment design, not a population cap. `--m N` accepts 
 
 **What each desk sees.** Both directories give an office prefix, a seat count and an ordered role list. In protocol 9, `A1` addresses one desk and `A:1` addresses every holder of the first listed role in office A. Inboxes include all visible receipts in order, including mail, references and signed enclosures. Private mail stays private unless shared or forwarded. [Earlier trials](rollouts/nemotron-ultra-scale/) replay with their recorded visibility rules.
 
-Larger inboxes require more model context. `--max-request-bytes` optionally stops an oversized request before sending it, without trimming receipts. Resume with a higher limit to reuse matching checkpoints. See the [offline stress checks](audit/README.md#measure-local-performance) for what scales with traffic.
+Larger inboxes require more model context. `--max-request-bytes` optionally stops an oversized request before sending it, without trimming receipts. Resume with a higher limit to reuse matching checkpoints. See the [128 vs 128 Nemotron trials](rollouts/nemotron-ultra-128x128/) and [offline stress checks](audit/README.md#measure-local-performance).
 
 <details>
 <summary>Run with a live model (may incur charges)</summary>
