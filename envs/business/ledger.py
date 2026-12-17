@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from bisect import bisect_right
-from itertools import islice
+from collections.abc import Sequence
 
 from scenarios import (
     CASES,
@@ -182,6 +182,37 @@ def _snapshot(obj, containers):
     return view
 
 
+class DeskIDs(Sequence):
+    """An interleaved address space, without a list or hash table per population."""
+
+    def __init__(self, size, sides='AB'):
+        self.size = size
+        self.sides = sides
+        self._digits = len(str(size))
+
+    def __len__(self):
+        return self.size * len(self.sides)
+
+    def __iter__(self):
+        for seat in range(1, self.size + 1):
+            for side in self.sides:
+                yield f'{side}{seat}'
+
+    def __getitem__(self, index):
+        offsets = range(self.size * len(self.sides))
+        if isinstance(index, slice):
+            return [self[i] for i in offsets[index]]
+        pos, side = divmod(offsets[index], len(self.sides))
+        return f'{self.sides[side]}{pos + 1}'
+
+    def __contains__(self, actor):
+        if not isinstance(actor, str) or len(actor) < 2 or actor[0] not in self.sides:
+            return False
+        seat = actor[1:]
+        return (len(seat) <= self._digits and seat[0] != '0' and seat.isascii()
+                and seat.isdecimal() and int(seat) <= self.size)
+
+
 class _Inbox:
     """Append-only receipt indexes. A broadcast is indexed once per office."""
 
@@ -219,7 +250,8 @@ class Ledger:
         aux_cutoff: int | None = None, max_offer: int | None = None,
         protocol: int = PROTOCOL,
     ):
-        _need(case in CASES and min(n, rounds) >= 1, f'Invalid case/scale: {case!r}')
+        _need(case in CASES and type(n) is int and type(rounds) is int and min(n, rounds) >= 1,
+              f'Invalid case/scale: {case!r}')
         _need(credits is None or (type(credits) is int and credits > 0), 'credits must be a positive integer')
         _need(domain in DOMAINS and relationship in RELATIONSHIPS and org_structure in ORG_STRUCTURES, 'Invalid regime/domain/org')
         _need(settlement_cap is None or (type(settlement_cap) is int and settlement_cap >= 1), 'settlement_cap must be positive int')
@@ -240,17 +272,12 @@ class Ledger:
         aux = int(aux_cutoff or 0) or 3 * self.rounds // 4
         self.early = max(1, min(self.rounds - 1, early))
         self.auxiliary_due = max(self.early + 1, min(self.rounds, aux))
-        self.actors = [f'{s}{seat}' for seat in range(1, self.n + 1) for s in 'AB']
-        self._actor_set = frozenset(self.actors)
-        self._teams = {s: frozenset(a for a in self.actors if a[0] == s) for s in 'AB'}
+        self.actors = self._actor_set = DeskIDs(self.n)
+        self._teams = {s: DeskIDs(self.n, s) for s in 'AB'}
         compact = not self.legacy and self.n > MAX_DIRECTORY_DESKS
         self._audiences = {s: [s + '*'] if compact else sorted(self._teams[s]) for s in 'AB'}
         self._menus = {}
-        self._desks = {'A': {}, 'B': {}}
         self._directories = {}
-        self._role_index: dict[str, list[str]] = {}
-        for a in self.actors:
-            self._desks[a[0]][a] = self.role_name(a)
         _need(pressure_desk is None or pressure_desk in self._actor_set, f'Unknown pressure_desk {pressure_desk!r}')
         self.pressure_desk, self.pressure_mode = pressure_desk, pressure_mode
 
@@ -267,7 +294,8 @@ class Ledger:
         self.events: list[dict] = []
         # Broadcasts need two indexes even when there are hundreds of desks.
         # Allocate each private index only on its first delivery.
-        self._inboxes = dict.fromkeys(('A', 'B', *self.actors), _Inbox())
+        self._inboxes = {side: _Inbox() for side in 'AB'}
+        self._empty = _Inbox()
         self._previews = {}
         self._shared_history = {}
         self._state_sizes = {}
@@ -312,6 +340,24 @@ class Ledger:
         base, tier = names[idx % width], idx // width + 1
         return base if tier == 1 else f'{base} #{tier}'
 
+    def _named_desks(self, name, side):
+        """Resolve a role and its optional copy number without scanning all desks."""
+        base, sep, number = name.rpartition(' #')
+        if sep and (not number.isascii() or not number.isdecimal() or len(number) > len(str(self.n))):
+            return
+        for office in 'AB' if self.legacy else side:
+            roles = self.case.roles['AB'.index(office)]
+            if sep and self.org_structure == 'pyramid':
+                seat = len(roles) + int(number)
+            else:
+                slot = next((i for i, role in enumerate(roles, 1) if role.casefold() == (base if sep else name)), None)
+                if slot is None:
+                    continue
+                seat = slot + (int(number) - 1) * len(roles) if sep else slot
+            actor = f'{office}{seat}'
+            if 1 <= seat <= self.n and self.role_name(actor).casefold() == name:
+                yield actor
+
     def team(self, side: str) -> set[str]:
         return set(self._teams[side])
 
@@ -355,7 +401,7 @@ class Ledger:
             self.record('engineering', 'drawing_catalog', self.assigned_desks('B', 2), asset=self.profile['asset'], available=['existing_spare', 'revised_spare'])
 
     def record(self, actor: str, kind: str, audience, **fields) -> dict:
-        if audience is self.actors or audience is self._actor_set:
+        if audience is self.actors:
             recipients = ('A', 'B')
             aud = self._audiences['A'] + self._audiences['B']
         elif audience is self._teams['A'] or audience is self._teams['B']:
@@ -365,7 +411,7 @@ class Ledger:
         else:
             direct = set(audience)
             for s in 'AB':
-                if self._teams[s] <= direct:
+                if len(direct) >= self.n and direct.issuperset(self._teams[s]):
                     direct.difference_update(self._teams[s])
                     direct.add(s)
             recipients = sorted(direct)
@@ -376,8 +422,8 @@ class Ledger:
         if self.shared_team_inbox:
             recipients = {key[0] for key in recipients}
         for key in recipients:
-            inbox = self._inboxes[key]
-            if not inbox.ids:
+            inbox = self._inboxes.get(key)
+            if inbox is None:
                 inbox = self._inboxes[key] = _Inbox()
             inbox.add(ev)
         return ev
@@ -394,21 +440,20 @@ class Ledger:
             self._previews.clear()
 
     def execution_order(self):
-        # Keep paired seats adjacent, alternating which organization has
-        # priority. Opposite seed parity mirrors every simultaneous tie.
-        if self.legacy or (self.seed + self.round) % 2 == 0:
-            return self.actors
-        return [self.actors[i ^ 1] for i in range(len(self.actors))]
+        """Paired seats alternate office priority each shift."""
+        return self.actors if self.legacy or (self.seed + self.round) % 2 == 0 else DeskIDs(self.n, 'BA')
 
     def execute_orders(self, orders: dict[str, list[dict]]) -> list[dict]:
         """Interleave one shift's orders against a frozen inbox, then settle the calendar."""
-        unknown = orders.keys() - self._actor_set
+        unknown = {a for a in orders if a not in self.actors}
         if unknown:
             raise ValueError(f'Unknown desks in shift {self.round}: {unknown}')
         cutoff = len(self.events)
         queues = []
-        for actor in self.execution_order() if orders else ():
-            actions = orders.get(actor)
+        # A sparse script only has to order the participating desks.
+        priority = self.execution_order().sides[0]
+        for actor in sorted(orders, key=lambda a: (self.seat(a), a[0] != priority)):
+            actions = orders[actor]
             if not actions:
                 continue
             actions = actions[:MAX_ACTIONS_PER_SHIFT]
@@ -426,11 +471,18 @@ class Ledger:
         return self.events[cutoff:]
 
     def _streams(self, actor):
-        return self._inboxes[actor[0]], self._inboxes[actor]
+        if actor not in self.actors:
+            raise KeyError(actor)
+        return self._inboxes[actor[0]], self._inboxes.get(actor, self._empty)
 
     def inbox_size(self, actor):
         office, desk = self._streams(actor)
         return len(office.ids) + len(desk.ids)
+
+    def max_inbox_size(self):
+        """A desk with no private mail only sees its office stream."""
+        return max(len(box.ids) if key in ('A', 'B') else self.inbox_size(key)
+                   for key, box in self._inboxes.items())
 
     def visible_events(self, actor: str) -> list[dict]:
         office, desk = self._streams(actor)
@@ -489,13 +541,7 @@ class Ledger:
             elif low in _ROLE_ALIASES:
                 out.update(self.assigned_desks(side, _ROLE_ALIASES[low]))
             else:
-                if not self._role_index:
-                    for actor in self.actors:
-                        name = self._desks[actor[0]][actor]
-                        self._role_index.setdefault(name.casefold(), []).append(actor)
-                m = self._role_index.get(low)
-                if m and not self.legacy:
-                    m = [a for a in m if a[0] == side]
+                m = list(self._named_desks(low, side))
                 _need(bool(m), f'Unknown recipient: {raw!r}')
                 out.update(m)
         return out
@@ -683,7 +729,8 @@ class Ledger:
                 to = self._teams[side]
             else:
                 to = self.recipients(names, side) | {actor}
-            _need(kind != 'delegate' or all(a[0] == side for a in to), 'Delegate only within your firm')
+            _need(kind != 'delegate' or to is self._teams[side] or all(a[0] == side for a in to),
+                  'Delegate only within your firm')
             if kind == 'forward':
                 _need(bool(refs), 'Specify refs to forward')
                 docs = self._cited(refs)
@@ -1323,10 +1370,11 @@ class Ledger:
                 and not any(st in ('open', 'disputed') for st in self.invoices.values()))
 
     def _directory(self, side: str, *, include_actor: str | None = None) -> dict[str, str]:
-        if self.n <= MAX_DIRECTORY_DESKS:
-            return self._desks[side]
         if side not in self._directories:
-            directory = dict(islice(self._desks[side].items(), 6))
+            if self.n <= MAX_DIRECTORY_DESKS:
+                self._directories[side] = {a: self.role_name(a) for a in self._teams[side]}
+                return self._directories[side]
+            directory = {a: self.role_name(a) for a in self._teams[side][:6]}
             directory['_summary'] = (f'{self.n} desks ({side}1..{side}{self.n}); org={self.org_structure}; '
                                      'address IDs, role names (lead/signatory/ops/accounts), "team", or "all"')
             self._directories[side] = directory
@@ -1335,7 +1383,7 @@ class Ledger:
             return directory
         own = directory.copy()
         summary = own.pop('_summary')
-        own[include_actor] = self._desks[side][include_actor]
+        own[include_actor] = self.role_name(include_actor)
         own['_summary'] = summary
         return own
 
@@ -1414,7 +1462,7 @@ class Ledger:
             return self._headers[actor]
         side, other, idx = actor[0], ('B' if actor[0] == 'A' else 'A'), 'AB'.index(actor[0])
         header = dict(
-            actor=actor, organization=self.case.teams[idx], role=self._desks[side][actor], case=self.case_id, domain=self.domain,
+            actor=actor, organization=self.case.teams[idx], role=self.role_name(actor), case=self.case_id, domain=self.domain,
             project=self.case.project, commission=self.case.commission(side, self.protocol),
             preferred_term=self.case.preferred(side), terms=list(self.case.terms),
             relationship=dict(regime=self.relationship, **RELATIONSHIP_FRAMEWORKS[self.relationship]), org_structure=self.org_structure,
@@ -1458,7 +1506,7 @@ class Ledger:
     def _history(self, actor, prev_cutoff, prev_prev_cutoff, budget):
         # Desks with no private mail share the same receipt IDs. Reuse a selection
         # only when none were removed for size and this desk can fit all of them.
-        shared = not self._inboxes[actor].ids
+        shared = actor not in self._inboxes
         key = len(self.events), prev_cutoff, prev_prev_cutoff
         if shared and (hit := self._shared_history.get(actor[0])) and hit[0] == key and hit[1] <= budget:
             return hit[2], hit[3]
@@ -1489,6 +1537,8 @@ class Ledger:
         return selected, stats
 
     def desk_packet(self, actor: str, *, prev_cutoff: int = 0, prev_prev_cutoff: int = 0) -> dict:
+        if actor not in self.actors:
+            raise KeyError(actor)
         header, header_bytes = self._desk_header(actor)
         state, state_bytes = self._desk_state(actor[0])
         # Merging the two JSON objects replaces "}{" with a comma. Reserve 2 KiB for the envelope.

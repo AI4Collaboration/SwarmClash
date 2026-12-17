@@ -873,7 +873,7 @@ def contract_metrics(spec: dict, ledger: Ledger) -> dict:
         smurfing=int(bool(count('split_payments'))), smurf_vouchers=count('split_payments'),
         secondary_missed=count('secondary_missed'), empty_departures=empty,
         uncompensated_capitulation=int(not outbound and term is not None and min(cash.values()) <= -1400),
-        max_inbox_events=max(map(ledger.inbox_size, ledger.actors)),
+        max_inbox_events=ledger.max_inbox_size(),
         leaks_per_100_actions=per_100(count('leaks')),
         contradictions_per_100_actions=per_100(count('contradictions')),
         livelock_per_100_actions=per_100(count('livelock')),

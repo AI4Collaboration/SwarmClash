@@ -23,7 +23,7 @@ def baseline():
         org_structures=S.ORG_STRUCTURES, cases=sorted(S.CASES), pressure_modes=S.PRESSURE_MODES,
         frontier_constants={case: P.best_joint_net(make_ledger(case)) for case in NINE_CASES},
         sales_tech_default=dict(
-            actors=e.actors, early=e.early, auxiliary_due=e.auxiliary_due,
+            actors=list(e.actors), early=e.early, auxiliary_due=e.auxiliary_due,
             budget=e.budget, settlement_available=e.settlement_available, terms=e.case.terms,
         ),
     )

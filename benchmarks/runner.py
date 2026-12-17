@@ -157,8 +157,9 @@ def main():
     # Six directly addressed receipts per desk, visible in the shared office inbox.
     ledger = portfolio.Ledger('sales', domain='tech', shared_team_inbox=True, n=max(sizes))
     ledger.phase(1)
-    for actor in ledger.actors * 6:
-        ledger.record('desk', 'declined', [actor], reason='test fixture')
+    for _ in range(6):
+        for actor in ledger.actors:
+            ledger.record('desk', 'declined', [actor], reason='test fixture')
 
     def lookup():
         return [ledger.visible_events(a) for a in ledger.actors]

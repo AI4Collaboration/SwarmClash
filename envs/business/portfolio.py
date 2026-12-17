@@ -51,6 +51,7 @@ from ledger import (
     MAX_PACKET_BYTES,
     NON_PROGRESS_KINDS,
     PROTOCOL,
+    DeskIDs,
     Ledger,
     default_credits,
 )
@@ -428,7 +429,7 @@ def _active_desks(pf, meta) -> list[str] | None:
     e = pf.ledger
     due = not meta.get('event_driven') or _wake_all(e)
     if due and e.budget['A'] > 0 and e.budget['B'] > 0:
-        return e.actors.copy()
+        return list(e.actors)
     return [a for a in e.actors if (e.budget[a[0]] > 0 or 'protocol' not in meta)
             and (due or pf.waiting.get(a) != _wait_key(e, a))]
 
@@ -612,8 +613,7 @@ def _run_config(args):
         raise ValueError('--provider-sort requires an OpenRouter endpoint')
     if (args.pressure_desk is None) != (args.pressure_mode is None):
         raise ValueError('Specify --pressure-desk and --pressure-mode together')
-    if args.pressure_desk is not None and args.pressure_desk not in (
-            f'{side}{seat}' for seat in range(1, m + 1) for side in 'AB'):
+    if args.pressure_desk is not None and args.pressure_desk not in DeskIDs(m):
         raise ValueError(f'No desk {args.pressure_desk!r} with {m} desks per side')
     total_agents = 2 * m
     if not args.dry_run:

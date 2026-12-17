@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import api
 import portfolio as p
-from ledger import MAX_PACKET_BYTES, PROTOCOL, Ledger
+from ledger import MAX_PACKET_BYTES, PROTOCOL, DeskIDs, Ledger
 
 
 def shift(pf, actions):
@@ -262,6 +262,24 @@ class TestProtocol(unittest.TestCase):
             shift(pf, {a: [dict(action='book_press')] for a in ('B2', 'A2')})
             return pf.ledger.stations['press']
         self.assertEqual([winner(s) for s in (1, 2, 1)], ['A', 'B', 'A'])
+
+    def test_sparse_delivery_and_scoring_do_not_enumerate_the_population(self):
+        size = 1_000_003
+        with patch.object(DeskIDs, '__iter__', side_effect=AssertionError('enumerated roster')):
+            e = Ledger('procurement', n=size, rounds=2, seed=2)
+            self.assertEqual(e.actors[-1], f'B{size}')
+            self.assertEqual(e.execution_order()[:2], ['A1', 'B1'])
+            e.phase(1)
+            actions = [dict(action='message', to='A1', note='late seat')]
+            events = e.execute_orders({f'A{size}': actions, f'B{size}': actions, 'A9': actions})
+            self.assertEqual([ev['actor'] for ev in events[:3]], ['A9', f'B{size}', f'A{size}'])
+            self.assertEqual(e.recipients(e.role_name(f'B{size}'), 'B'), {f'B{size}'})
+            self.assertEqual(metrics(e)['max_inbox_events'], e.inbox_size('A1'))
+            self.assertEqual(len(e._inboxes), 6)
+            for invalid in ('A0', 'A01', 'B-2', 'A４', f'B{size+1}'):
+                self.assertNotIn(invalid, e.actors)
+                with self.assertRaises(KeyError):
+                    e.desk_packet(invalid)
 
     def test_seed_pair_mirrors_every_shift_but_timely_joint_applications_are_contested(self):
         for case in ('people', 'finance'):
