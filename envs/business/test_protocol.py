@@ -762,6 +762,29 @@ class TestContext(unittest.TestCase):
 
 
 class TestRunControls(unittest.TestCase):
+    def test_large_live_schedule_only_pulls_work_for_the_current_window(self):
+        iterate = DeskIDs.__iter__
+
+        def bounded(roster):
+            for i, actor in enumerate(iterate(roster)):
+                if i >= 16:
+                    raise AssertionError('enumerated desks beyond the worker window')
+                yield actor
+
+        ok = ('{"actions":[]}', {}, 'stop', None)
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(DeskIDs, '__iter__', bounded),
+              patch.object(api, '_post', return_value=ok) as post):
+            path = Path(tmp)
+            args = p.build_parser().parse_args([
+                tmp, '--model', 'mock', '--api-key', 'test', '--case', 'people', '--rounds', '2',
+                '--m', '1000000000', '--max-decisions', '4000000000', '--max-concurrency', '2', '--max-requests', '3'])
+            for _ in range(2):
+                with self.assertRaises(api.RequestLimitExceeded):
+                    p.run_portfolio(args, path)
+            actors = [json.loads(json.loads(call.args[3])['messages'][1]['content'])['actor'] for call in post.call_args_list]
+            self.assertEqual((len(actors), len(set(actors))), (6, 6))
+            self.assertEqual(len(p._load_pending(path.glob('pending-*.jsonl'))), 6)
+
     def test_raising_byte_guard_resumes_without_resampling_saved_peers(self):
         seen = []
 

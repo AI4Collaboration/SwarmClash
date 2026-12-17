@@ -26,10 +26,11 @@ python3 -B benchmarks/runner.py --stress --repeat 5
 
 The benchmark simulates HTTP replies and times the runner, checkpoint reuse, inbox lookups, large-team packet construction and missed-handoff scoring. It does not measure provider latency. To compare another checkout on the same machine, add `--source /path/to/checkout` and check that the request, event and score hashes match before comparing timings.
 
-`--stress` adds two engineering checks outside the standard size comparison. It reports peak Python allocations (`tracemalloc`, not process RSS) separately from timings.
+`--stress` adds engineering checks outside the standard size comparison. It reports peak Python allocations (`tracemalloc`, not process RSS) separately from timings.
 
 - **Fixed traffic:** run a 12-shift scripted calendar with 128 and then one billion addresses per side. Only one desk acts. The script exercises role assignments, group mail, event-driven scheduling, settlement and scoring without enumerating the population.
-- **Full participation:** simulate three shifts in which all 256 desks broadcast, once per seed, with four workers. Check that the runner preserves the full inbox and report the largest request and the combined size of `shift-*.json`.
+- **Point-to-point traffic:** simulate 128, 1,024 and 4,096 desks per side with eight workers. Each desk messages its opposite number, then receives exactly its own copy and its peer's message. `us_per_request` divides the full cold run, including persistence and replay, by the number of simulated HTTP calls.
+- **All-to-all traffic:** simulate three shifts in which all 256 desks broadcast, once per seed, with four workers. Check that the runner preserves the full inbox and report the largest request and the combined size of `shift-*.json`.
 
 Protocol 8 stores a broadcast once per office and a role delivery once per role. `A*` means office A; `A:5` means all holders of its fifth role. In parallel and flat organizations the six roles repeat. In a pyramid the extra desks are analysts, not additional signatories. A desk can read `ledger.iter_receipts(actor, after=i, through=j)` to stream its own receipts in `(i, j]` without building the whole history. Each iterator stops at the last receipt available when it was created.
 

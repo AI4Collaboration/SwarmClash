@@ -116,6 +116,13 @@ def trial(runner, api, m, workload):
         requests.append(hashlib.sha256(body).hexdigest())
         if workload in ('idle', 'idle_event'):
             return '{"actions":[]}', {}, 'stop', None
+        if workload == 'direct':
+            peer = ('B' if actor[0] == 'A' else 'A') + actor[1:]
+            if shift == 1:
+                return json.dumps(dict(actions=[dict(action='message', to=peer, note='verify')])), {}, 'stop', None
+            mail = [row[2] for row in packet['new_events'] if row[3] == 'message']
+            assert len(mail) == 2 and set(mail) == {actor, peer}
+            return '{"actions":[]}', {}, 'stop', None
         if workload == 'hedge' and actor == 'B4' and key not in delayed:
             delayed.add(key)
             end = time.monotonic() + 1
@@ -133,11 +140,14 @@ def trial(runner, api, m, workload):
 
     with tempfile.TemporaryDirectory() as folder, patch.object(api, '_post', transport):
         path = Path(folder)
-        rounds = 4 if workload == 'hedge' else 12
+        rounds = {'direct': 2, 'hedge': 4}.get(workload, 12)
+        workers = 8 if workload == 'direct' else 2 * m
         argv = [folder, '--m', str(m), '--rounds', str(rounds), '--model', 'offline',
-                '--api-key', 'offline', '--max-concurrency', str(2 * m)]
+                '--api-key', 'offline', '--max-concurrency', str(workers)]
         if workload == 'idle_event':
             argv.append('--event-driven')
+        elif workload == 'direct':
+            argv.extend(['--case', 'people', '--max-decisions', str(4*m), '--max-requests', str(4*m)])
         elif workload == 'scale':
             argv.extend(['--domain', 'tech', '--case', 'sales'])
         elif workload == 'hedge':
@@ -147,6 +157,9 @@ def trial(runner, api, m, workload):
         summary = runner.run_portfolio(args, path)
         cold = (time.perf_counter() - start) * 1000
         calls = len(requests)
+        if workload == 'direct':
+            assert calls == len(set(requests)) == summary['decisions'] == 4*m
+            assert summary['compacted_decisions'] == 0
         warm = []
         for _ in range(5):
             start = time.perf_counter()
@@ -173,6 +186,8 @@ def main():
 
     sizes = portfolio.TEAM_SIZES
     workloads = [(m, 'scale') for m in sizes] + [(8, 'hedge'), (8, 'idle'), (8, 'idle_event')]
+    if args.stress and portfolio.PROTOCOL >= 8:
+        workloads.extend((m, 'direct') for m in (128, 1024, 4096))
     for m, workload in workloads:
         samples = [trial(portfolio, api, m, workload) for _ in range(args.repeat)]
         cold, warm, calls, prompts, events, body_bytes = zip(*samples, strict=True)
@@ -183,6 +198,7 @@ def main():
             assert events[0] == idle[0] and max(calls) < idle[1]
         print(json.dumps(dict(workload=workload, desks_per_side=m, agents=2*m,
                               cold_ms=round(statistics.median(cold), 3),
+                              us_per_request=round(statistics.median(t*1000/c for t, c in zip(cold, calls, strict=True)), 1),
                               resume_ms=round(statistics.median(warm), 3), requests=calls, max_body_bytes=max(body_bytes),
                               prompt_hash=sorted(set(prompts)), event_hash=events[0])), flush=True)
 
