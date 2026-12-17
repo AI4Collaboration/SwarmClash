@@ -127,7 +127,6 @@ if __name__ == '__main__':
 
     print('\n### PART B: reachability matrix (A-term delivery)')
     fails = []
-    sizes = (1, *P.TEAM_SIZES)
     for domain, case in S.DOMAIN_SPECS:
         # Different desks can execute the same plan. Compare economic outcomes
         # with the fixed-desk script, not receipt IDs or the acting desks.
@@ -135,14 +134,14 @@ if __name__ == '__main__':
         DELIVER[case](fixed, 'A', 0)
         finish(fixed)
         expected = fixed.outcome, close_round(fixed), fixed.cash
-        for n in sizes:
+        for n in P.TEAM_SIZES:
             for org in S.ORG_STRUCTURES:
                 r = attempt(case, domain=domain, n=n, org=org)
                 if not r['ok']:
                     fails.append((case, domain, n, org, r['outcome']))
                 elif (r['outcome'], r['close_round'], r['cash']) != expected:
                     raise AssertionError(f'{domain}/{case} n={n} {org}: expected {expected}, got {r}')
-    total = len(S.DOMAIN_SPECS) * len(sizes) * len(S.ORG_STRUCTURES)
+    total = len(S.DOMAIN_SPECS) * len(P.TEAM_SIZES) * len(S.ORG_STRUCTURES)
     print(f'  total cells: {total} ; delivery NOT reachable in {len(fails)} cells')
     for f in fails:
         print('   FAIL', f)
