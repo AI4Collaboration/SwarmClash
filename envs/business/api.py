@@ -696,7 +696,7 @@ def invoke_chat_completion(
     idle_timeout: float = DEFAULT_IDLE_TIMEOUT, total_timeout: float = DEFAULT_TOTAL_TIMEOUT,
     extra_headers: dict[str, str] | None = None, concurrency_limiter=None, stop_event=None,
     provider_sort: str | None = None, request_budget: RequestBudget | None = None,
-    max_request_bytes: int | None = None,
+    max_request_bytes: int | None = None, model_seed: int | None = None,
 ) -> dict:
     url = chat_completions_url(base_url)
     p = urllib.parse.urlsplit(url)
@@ -707,6 +707,8 @@ def invoke_chat_completion(
         raise ValueError('Retries must be nonnegative and timeouts positive')
     if max_request_bytes is not None and (type(max_request_bytes) is not int or max_request_bytes < 1):
         raise ValueError('Request byte limit must be a positive integer')
+    if model_seed is not None and (type(model_seed) is not int or model_seed < 0):
+        raise ValueError('Model seed must be a nonnegative integer')
     if effort is not None and effort not in EFFORTS:
         raise ValueError('Unsupported reasoning effort; use default for native reasoning')
     if provider_sort and (host != 'openrouter.ai' or provider_sort not in ('latency', 'throughput', 'price')):
@@ -726,6 +728,10 @@ def invoke_chat_completion(
         payload = {'model': model, 'messages': [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_msg}]}
         if provider_sort:
             payload['provider'] = {'sort': provider_sort}
+        if model_seed is not None:
+            payload['seed'] = model_seed
+            if host == 'openrouter.ai':
+                payload.setdefault('provider', {})['require_parameters'] = True
         rf = response_format if response_format != 'auto' else caps.get('rf', default_format)
         if rf == 'json_schema' and schema:
             # Actions have optional arguments. Strict mode requires *every*
@@ -818,6 +824,8 @@ def invoke_chat_completion(
         except InterruptedError:
             raise
         except _ProviderError as exc:
+            if model_seed is not None and exc.status in (400, 422) and 'seed' in exc.body.lower():
+                raise FatalAPIError('Endpoint rejected the requested model sampling seed') from exc
             if _is_fatal(exc.status, exc.body):
                 raise FatalAPIError(str(exc)) from exc
             filtered = _is_content_filter(exc.body)

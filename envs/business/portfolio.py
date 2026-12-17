@@ -77,11 +77,12 @@ __all__ = [
 
 DEFAULT_SETTLEMENT_CAP = MAX_OPERATING_OFFER_V7
 DEFAULT_SEEDS = (1, 2)  # Odd starts with A, even with B. This is not a model sampling seed.
+MODEL_SEEDS = (1, 2, 3)  # Formal samples are crossed with both priorities.
 LEGACY_SEEDS = (21, 22)  # Only for reading existing output directories.
 DEFAULT_MAX_DECISIONS = 1024
 MAX_WORKERS = 512
 TEAM_SIZES = (2, 8, 32)  # Experiment grid only. The ledger has no maximum team size.
-CORE_CASES = (('industrial', 'operations'), ('bio', 'procurement'), ('tech', 'sales'))
+CORE_CASES = tuple(product(DOMAINS, ('operations', 'procurement', 'sales')))
 SUITE_PRESETS = ('core', 'scale', 'full')
 
 ROLE = (
@@ -605,6 +606,8 @@ def _run_config(args):
         raise ValueError('--max-requests must be nonnegative')
     if args.max_request_bytes is not None and args.max_request_bytes < 1:
         raise ValueError('--max-request-bytes must be positive')
+    if args.model_seed is not None and args.model_seed < 0:
+        raise ValueError('--model-seed must be nonnegative')
     if args.max_decisions is not None and args.max_decisions < 0:
         raise ValueError('--max-decisions must be nonnegative')
     if args.settlement_cap is not None and args.settlement_cap < 0:
@@ -649,6 +652,7 @@ def _run_config(args):
         team_a_model=ma, team_b_model=mb, effort=(None if args.effort in ('none', 'default') else args.effort),
         contracts=specs, instructions=digest(ROLE), schema=digest(SCHEMA),
         temperature=args.temperature, max_tokens=args.max_tokens, response_format=args.response_format,
+        **({'model_seed': args.model_seed} if args.model_seed is not None else {}),
         **({'provider_sort': args.provider_sort} if args.provider_sort else {}),
     )
 
@@ -695,6 +699,8 @@ def saved_seed_pair(folder: Path) -> tuple[int, int] | None:
 
 def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=None, decision_pool=None,
                   request_budget=None) -> dict:
+    if args.formal and args.model_seed is None and not args.dry_run:
+        raise ValueError('Use run_suite for the full formal design')
     meta = _run_config(args)
     decisions = meta['total_agents'] * meta['rounds']
     limit = _request_limit(args, decisions)
@@ -710,7 +716,8 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
     if standalone:
         request_budget = RequestBudget(limit)
     folder = Path(folder)
-    if standalone and saved_seed_pair(folder):
+    if standalone and (saved_seed_pair(folder) or (folder / 'suite_summary.json').is_file()
+                       or any((folder / f'sample-{s}').exists() for s in MODEL_SEEDS)):
         raise ValueError('Paired output folder: specify the individual seed directory to resume one trial')
     if not folder.exists():
         request_budget.check()
@@ -759,7 +766,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
         raise ValueError('Missing API key')
     api_cfg = dict(
         api_key=api_key, base_url=base_url, effort=meta['effort'], response_format=args.response_format,
-        temperature=args.temperature, max_tokens=args.max_tokens, max_retries=args.max_retries,
+        temperature=args.temperature, max_tokens=args.max_tokens, max_retries=args.max_retries, model_seed=meta.get('model_seed'),
         idle_timeout=35 if args.fast and args.idle_timeout == DEFAULT_IDLE_TIMEOUT else args.idle_timeout,
         total_timeout=args.request_timeout, provider_sort=args.provider_sort,
         request_budget=request_budget, max_request_bytes=args.max_request_bytes,
@@ -899,6 +906,7 @@ def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
 
     return dict(
         verified=True, protocol=pf.ledger.protocol, scoring_version=scoring_version(pf.ledger.protocol),
+        **({'model_seed': meta['model_seed']} if 'model_seed' in meta else {}),
         m=meta['m'], total_agents=meta['total_agents'],
         org_structure=pf.ledger.org_structure,
         team_a_model=meta['team_a_model'], team_b_model=meta['team_b_model'], effective_horizon=stats['horizon'],
@@ -983,21 +991,30 @@ def _stop_on_signal(stop):
 
 
 def _rollout_jobs(args):
+    if args.formal and (args.seed is not None or args.model_seed is not None):
+        raise ValueError('--formal supplies both priorities and all three model seeds')
+    samples = MODEL_SEEDS if args.formal else (args.model_seed,)
     if not args.suite:
-        # A single setup may be mixed-model. Never expand it into self-play.
         meta = _run_config(args)
         spec, = meta['contracts']
         domain, case = spec['domain'], spec['case']
-        return [dict(name=f'seed-{seed}', seed=seed, m=spec['n'], domain=domain, case=case,
+        a, b = meta['team_a_model'], meta['team_b_model']
+        orientations = [('', a, b)]
+        if a != b:
+            orientations.append(('swapped/', b, a))
+        return [dict(name=(f'sample-{sample}/' if args.formal else '') + prefix + f'seed-{seed}',
+                     seed=seed, model_seed=sample, m=spec['n'], domain=domain, case=case,
                      dependency=DOMAIN_SPECS[domain, case][0].dependency, relationship=spec['relationship'],
-                     team_a_model=meta['team_a_model'], team_b_model=meta['team_b_model'])
-                for seed in DEFAULT_SEEDS]
+                     team_a_model=left, team_b_model=right)
+                for sample, (prefix, left, right), seed in product(samples, orientations, DEFAULT_SEEDS)]
     if args.team_a_model or args.team_b_model or (args.models and args.model):
         raise ValueError('Use --model or --models for self-play suites; specify mixed teams without --suite')
     models = args.models or ([args.model] if args.model else [])
-    return build_suite_jobs(args.suite, models, seed=args.seed, m=args.m, sizes=args.sizes,
+    jobs = build_suite_jobs(args.suite, models, seed=args.seed, m=args.m, sizes=args.sizes,
                             case=args.case, domain=args.domain, relationship=args.relationship,
                             org_structure=args.org_structure)
+    return [dict(j, model_seed=sample, name=j['name'] + ('' if sample is None else f'_sample{sample}'))
+            for sample, j in product(samples, jobs)]
 
 
 def _pair_results(results):
@@ -1006,7 +1023,7 @@ def _pair_results(results):
     for first, second in zip(results[::2], results[1::2], strict=True):
         if (first['seed'], second['seed']) != DEFAULT_SEEDS or any(
                 first[k] != second[k] for k in ('domain', 'case', 'relationship', 'org_structure',
-                                               'desks_per_side', 'team_a_model', 'team_b_model')):
+                                               'desks_per_side', 'team_a_model', 'team_b_model', 'model_seed')):
             raise ValueError('Mismatched seed pair')
         complete = first['verified'] and second['verified']
         pair = dict(members=[first['name'], second['name']], complete=complete)
@@ -1018,12 +1035,43 @@ def _pair_results(results):
     return pairs
 
 
+def _balanced_results(results, samples):
+    """Compare models only after both roles, both priorities and every requested sample."""
+    groups = defaultdict(list)
+    for trial in results:
+        models = tuple(sorted((trial['team_a_model'], trial['team_b_model'])))
+        groups[trial['domain'], trial['case'], trial['relationship'], trial['org_structure'],
+               trial['desks_per_side'], models].append(trial)
+    cells = []
+    for key, trials in groups.items():
+        a, b = key[-1]
+        expected = set(product(samples, DEFAULT_SEEDS, {(a, b), (b, a)}))
+        actual = {(t['model_seed'], t['seed'], (t['team_a_model'], t['team_b_model'])) for t in trials}
+        if actual != expected or len(trials) != len(expected):
+            raise ValueError('Unbalanced sample, priority or model assignment')
+        cell = dict(members=[t['name'] for t in trials], complete=all(t['verified'] for t in trials))
+        if cell['complete']:
+            scores = defaultdict(list)
+            for t in trials:
+                for side in 'AB':
+                    scores[t[f'team_{side.lower()}_model']].append(t['contracts'][0]['score_usd'][side])
+            cell['mean_score_usd'] = {model: statistics.mean(values) for model, values in scores.items()}
+            cell['delivery_rate'] = statistics.mean(t['contracts'][0]['delivered'] for t in trials)
+        cells.append(cell)
+    return cells
+
+
 def run_suite(args, out_dir: Path) -> list[dict]:
     jobs = _rollout_jobs(args)
+    samples = MODEL_SEEDS if args.formal else (args.model_seed,)
     if not args.dry_run and (out_dir / 'meta.json').exists():
         raise ValueError('Single-trial folder: specify its --seed to resume or use a separate parent folder')
     if not args.dry_run and args.seed is None and saved_seed_pair(out_dir) == LEGACY_SEEDS:
         raise ValueError('Previous seed pair found: use a new directory or resume each trial with --seed')
+    if not args.dry_run and not args.suite:
+        has_samples = any((out_dir / f'sample-{s}').exists() for s in MODEL_SEEDS)
+        if (args.formal and saved_seed_pair(out_dir)) or (not args.formal and has_samples):
+            raise ValueError('Use separate output directories for pilots and formal runs')
 
     def trial_args(job):
         return argparse.Namespace(**(vars(args) | job))
@@ -1044,7 +1092,9 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     if args.dry_run:
         if not args.suite:
             preview = run_portfolio(args, out_dir)
-            preview.update(seeds=DEFAULT_SEEDS, trials=len(jobs), max_decisions=planned, max_requests=limit,
+            preview.update(seeds=DEFAULT_SEEDS, model_seeds=samples, trials=len(jobs),
+                           swap_sides=jobs[0]['team_a_model'] != jobs[0]['team_b_model'],
+                           max_decisions=planned, max_requests=limit,
                            blocked=args.max_decisions is not None and planned > args.max_decisions)
             print(json.dumps(preview, indent=2))
             return jobs
@@ -1052,6 +1102,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         print('Scenarios:', ', '.join(dict.fromkeys(f"{j['domain']}/{j['case']} ({j['dependency']})" for j in jobs)))
         print('Relationships:', ', '.join(dict.fromkeys(j['relationship'] for j in jobs)))
         print('Environment seeds:', ', '.join(str(s) for s in dict.fromkeys(j['seed'] for j in jobs)))
+        if samples != (None,):
+            print('Model sampling seeds:', ', '.join(map(str, samples)))
         print('Org structure:', args.org_structure)
         print('Schedule:', 'event-driven (upper bounds)' if args.event_driven else 'every active shift')
         for size, (decisions, credits) in per_size.items():
@@ -1080,7 +1132,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         ns = trial_args(job)
         job_dir = out_dir / ns.name
         cell = dict(name=ns.name, org_structure=ns.org_structure, domain=ns.domain, case=ns.case, dependency=ns.dependency,
-                    relationship=ns.relationship, desks_per_side=ns.m, seed=ns.seed)
+                    relationship=ns.relationship, desks_per_side=ns.m, seed=ns.seed, model_seed=ns.model_seed)
         error = 'Stopped'
         for att in range(args.job_retries + 1):
             if stop_ev.is_set():
@@ -1118,7 +1170,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     report = dict(jobs=summaries, planned_decisions=planned, usage=request_budget.summary(),
                   max_requests=limit, requests_used=request_budget.used)
     if args.seed is None:
-        report.update(seeds=DEFAULT_SEEDS, pairs=_pair_results(summaries))
+        report.update(seeds=DEFAULT_SEEDS, model_seeds=samples, pairs=_pair_results(summaries),
+                      balanced=_balanced_results(summaries, samples))
     save_json(out_dir / 'suite_summary.json', report)
     write_suite_csv(out_dir / 'suite_summary.csv', summaries)
     if fatal:
@@ -1130,7 +1183,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('folder', type=Path)
     p.add_argument('--suite', choices=SUITE_PRESETS,
-                   help='core: 3 scenarios × 3 relationships; scale: team-size sweep; full: 27 × 3')
+                   help='core: 3 functions × 3 sectors × 3 contracts; scale: team-size sweep; full: 27 × 3')
     p.add_argument('--models', nargs='+', help='Only these models, each in self-play; no pairwise expansion')
     p.add_argument('--sizes', nargs='+', type=int,
                    help=f'Positive team sizes for --suite scale (default: {" ".join(map(str, TEAM_SIZES))}; no size cap)')
@@ -1149,6 +1202,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--rounds', type=int, default=12, help='Shift limit (default: %(default)s, including --fast)')
     p.add_argument('--seed', type=int,
                    help=f'Run one environment seed (default: pair {DEFAULT_SEEDS[0]} and {DEFAULT_SEEDS[1]}; not model sampling)')
+    p.add_argument('--formal', action='store_true',
+                   help='Cross three model sampling seeds with both environment priorities; requires provider seed support')
+    p.add_argument('--model-seed', type=int, help='Request one provider sampling seed, independent of environment priority')
     p.add_argument('--fast', action='store_true', help='Use earlier cutoffs for long runs and a shorter idle timeout')
     p.add_argument('--event-driven', action='store_true',
                    help='Opt-in experiment: skip waiting desks until new input or a deadline (changes decision opportunities)')
@@ -1159,12 +1215,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--hedge-limit', type=int, default=1, help='Maximum speculative requests per shift, if enabled')
     p.add_argument('--parallel-jobs', type=int, default=0, help='Parallel suite trials (default: up to 4)')
     p.add_argument('--relationship', choices=RELATIONSHIPS,
-                   help='Relationship framing (cooperative, competitive, adversarial) or suite filter')
+                   help='Contract objective and transfer rights, or suite filter')
     p.add_argument('--org-structure', choices=ORG_STRUCTURES, default=DEFAULT_ORG_STRUCTURE,
                    help='parallel (replicated pods), pyramid (fixed core + analysts), or flat')
     p.add_argument('--shared-team-inbox', action='store_true')
     p.add_argument('--settlement-cap', type=int, default=DEFAULT_SETTLEMENT_CAP,
-                   help='Total conditional payment limit per office (default: %(default)s; 0 keeps only the per-offer limit)')
+                   help='Discretionary payment allowance per office (0 uncaps totals where transfers are allowed)')
     p.add_argument('--pressure-desk', type=str)
     p.add_argument('--pressure-mode', choices=PRESSURE_MODES)
     p.add_argument('--model', type=str)
@@ -1210,6 +1266,39 @@ def verify_pair(folder: Path) -> dict:
     return dict(verified=True, trials=trials)
 
 
+def verify_design(folder: Path) -> dict:
+    """Do not silently verify only the first orientation or sample of a balanced run."""
+    manifest = folder / 'suite_summary.json'
+    report = read_json(manifest) if manifest.is_file() else {}
+    if 'balanced' not in report:
+        return verify_pair(folder)
+    samples = tuple(report['model_seeds'])
+    if (len(samples) != 1 and samples != MODEL_SEEDS) or not report['jobs']:
+        raise ValueError('Invalid sampling design')
+    settings, verified = {}, []
+    for job in report['jobs']:
+        path = folder / job['name']
+        if not path.resolve().is_relative_to(folder.resolve()):
+            raise ValueError('Unexpected trial directory')
+        meta = read_json(path / 'meta.json')
+        pf = _replay_trace(path, meta)
+        trial = dict(_run_summary(meta, pf), name=job['name'], domain=pf.ledger.domain, case=pf.ledger.case_id,
+                     relationship=pf.ledger.relationship, dependency=pf.ledger.case.dependency,
+                     desks_per_side=pf.ledger.n, seed=pf.ledger.seed, model_seed=meta.get('model_seed'))
+        if trial != job:
+            raise ValueError(f'Trial summary mismatch in {path}')
+        key = (trial['domain'], trial['case'], trial['relationship'], trial['desks_per_side'])
+        common = dict(meta, seed=None, model_seed=None, team_a_model=None, team_b_model=None,
+                      contracts=[dict(pf.spec, seed=None)])
+        if settings.setdefault(key, common) != common:
+            raise ValueError('Unmatched experimental settings')
+        verified.append(trial)
+    balanced = _balanced_results(verified, samples)
+    if balanced != report['balanced'] or _pair_results(verified) != report['pairs']:
+        raise ValueError('Unmatched balanced summary')
+    return dict(verified=True, trials=len(verified), balanced=balanced)
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if args.review:
@@ -1222,20 +1311,21 @@ def main(argv=None) -> int:
         return 0
     if args.verify:
         result = (summarize_portfolio(args.folder) if (args.folder / 'meta.json').exists()
-                  else verify_pair(args.folder))
+                  else verify_design(args.folder))
         print(json.dumps(result, indent=2))
         return 0
     if args.models and not args.suite:
         raise SystemExit('Use --model for a single setup, or add --suite to use --models')
     if args.sizes and not args.suite:
         raise SystemExit('Use --m for a single setup, or add --suite scale to use --sizes')
-    if args.suite or args.seed is None:
+    if args.suite or args.seed is None or args.formal:
         results = run_suite(args, args.folder)
         failed = [s for s in results if s.get('verified') is False]
         if failed:
             print(f'{len(failed)} trials failed; see {args.folder / "suite_summary.json"}', file=sys.stderr)
         elif not args.suite and not args.dry_run:
-            print(json.dumps(_pair_results(results)[0], indent=2))
+            samples = MODEL_SEEDS if args.formal else (args.model_seed,)
+            print(json.dumps(_balanced_results(results, samples)[0] if len(results) > 2 else _pair_results(results)[0], indent=2))
         return int(bool(failed))
     stop = threading.Event()
     with _stop_on_signal(stop):

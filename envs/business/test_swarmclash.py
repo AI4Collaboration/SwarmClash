@@ -265,7 +265,9 @@ class TestContractGovernanceAndReplay(unittest.TestCase):
         core = portfolio.build_suite_jobs('core', ['m1'])
         scale = portfolio.build_suite_jobs('scale', ['m1'])
         full = portfolio.build_suite_jobs('full', ['m1', 'm2'], seed=18)
-        self.assertEqual(len(core), 18)
+        self.assertEqual(len(core), 54)
+        self.assertEqual({(j['domain'], j['case']) for j in core},
+                         {(d, c) for d in DOMAINS for c in ('operations', 'procurement', 'sales')})
         self.assertEqual({(CASES[j['case']].dependency, j['relationship']) for j in core},
                          {(dep, rel) for dep in ('flow', 'sharing', 'fit') for rel in RELATIONSHIPS})
         self.assertEqual({j['domain'] for j in core}, set(DOMAINS))
@@ -281,7 +283,7 @@ class TestContractGovernanceAndReplay(unittest.TestCase):
             self.assertEqual(j['team_a_model'], j['team_b_model'])
 
     def test_all_presets_balance_every_setup_with_adjacent_seeds(self):
-        for preset, setups in (('full', 81), ('scale', len(portfolio.TEAM_SIZES)), ('core', 9)):
+        for preset, setups in (('full', 81), ('scale', len(portfolio.TEAM_SIZES)), ('core', 27)):
             jobs = portfolio.build_suite_jobs(preset, ['m1', 'm2'])
             self.assertEqual(len(jobs), 2 * 2 * setups)
             self.assertEqual(len({job['name'] for job in jobs}), len(jobs))
@@ -640,14 +642,14 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             portfolio.run_portfolio(self.args, self.path)
         self.args.suite, self.args.model, self.args.models = 'core', None, ['a/m', 'a/m', 'b/m']
         jobs = portfolio.build_suite_jobs('core', self.args.models)
-        self.assertEqual(len(jobs), 36)
-        self.assertEqual(len({j['name'] for j in jobs}), 36)
+        self.assertEqual(len(jobs), 108)
+        self.assertEqual(len({j['name'] for j in jobs}), 108)
         with self.assertRaisesRegex(ValueError, 'max-decisions'):
             portfolio.run_suite(self.args, self.path)
         self.assertFalse(self.path.exists())
 
     def test_suite_preview_and_limits_precede_all_work(self):
-        for preset, count in [('core', 1728), ('scale', 2016), ('full', 15552)]:
+        for preset, count in [('core', 5184), ('scale', 2016), ('full', 15552)]:
             argv = [str(self.path), '--suite', preset, '--model', 'm']
             with mock.patch('sys.stdout', new=io.StringIO()) as out:
                 self.assertEqual(portfolio.main([*argv, '--dry-run']), 0)
@@ -862,26 +864,30 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         with (mock.patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post,
               mock.patch('sys.stdout', new=io.StringIO()), mock.patch('sys.stderr', new=io.StringIO())):
             with self.assertRaisesRegex(ValueError, 'max-decisions'):
-                portfolio.main([*args, '--max-decisions', '15'])
+                portfolio.main([*args, '--max-decisions', '31'])
             self.assertFalse(self.path.exists())
             self.assertEqual(portfolio.main(args), 1)
-            pair, = portfolio.read_json(self.path / 'suite_summary.json')['pairs']
-            self.assertFalse(pair['complete'])
-            self.assertNotIn('mean', pair)
+            partial = portfolio.read_json(self.path / 'suite_summary.json')
+            self.assertEqual(len(partial['pairs']), 2)
+            self.assertFalse(partial['balanced'][0]['complete'])
+            self.assertNotIn('mean_score_usd', partial['balanced'][0])
             self.assertEqual(post.call_count, 8)
-            self.assertEqual(portfolio.main(args), 0)
-            self.assertEqual(post.call_count, 16)
+            self.assertEqual(portfolio.main([*args, '--max-requests', '24']), 0)
+            self.assertEqual(post.call_count, 32)
             self.assertEqual(portfolio.main([str(self.path), '--verify']), 0)
             with self.assertRaisesRegex(ValueError, 'Paired output folder'):
                 portfolio.main([*args, '--seed', '1'])
             self.assertFalse((self.path / 'meta.json').exists())
-            self.assertEqual(post.call_count, 16)
-        pair, = portfolio.read_json(self.path / 'suite_summary.json')['pairs']
-        self.assertEqual(pair['mean']['deadlock'], 1)
+            self.assertEqual(post.call_count, 32)
+        report = portfolio.read_json(self.path / 'suite_summary.json')
+        self.assertTrue(report['balanced'][0]['complete'])
+        self.assertEqual([pair['mean']['deadlock'] for pair in report['pairs']], [1, 1])
         for seed in (1, 2):
             meta = portfolio.read_json(self.path / f'seed-{seed}' / 'meta.json')
             self.assertEqual((meta['seed'], meta['contracts'][0]['seed']), (seed, seed))
             self.assertEqual((meta['team_a_model'], meta['team_b_model']), ('one', 'two'))
+            swapped = portfolio.read_json(self.path / 'swapped' / f'seed-{seed}' / 'meta.json')
+            self.assertEqual(swapped, dict(meta, team_a_model='two', team_b_model='one'))
         portfolio.save_json(self.path / 'seed-2' / 'meta.json', dict(meta, team_a_model='other'))
         with self.assertRaisesRegex(ValueError, 'configurations differ'):
             portfolio.verify_pair(self.path)
@@ -957,7 +963,8 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertEqual(sum(r.get('decisions', 0) for r in results) + pending, 41)
 
     def test_fatal_stops_queued_suite_and_filtered_results_do_not_restart_jobs(self):
-        args = [str(self.path), '--suite', 'core', '--models', 'm', '--parallel-jobs', '1', '--seed', '1']
+        args = [str(self.path), '--suite', 'core', '--models', 'm', '--parallel-jobs', '1', '--seed', '1',
+                '--domain', 'industrial']
         with mock.patch.object(portfolio, 'run_portfolio', side_effect=api.FatalAPIError('bad key')) as run:
             with self.assertRaises(api.FatalAPIError):
                 portfolio.main(args)
@@ -985,6 +992,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
 
     def test_suite_never_retries_a_programming_error_as_a_transport_failure(self):
         self.args.suite, self.args.parallel_jobs, self.args.job_retries = 'core', 1, 2
+        self.args.domain = 'industrial'
         with mock.patch.object(portfolio, 'run_portfolio', side_effect=TypeError('bad state')) as run:
             with self.assertRaisesRegex(TypeError, 'bad state'):
                 portfolio.run_suite(self.args, self.path)
@@ -992,6 +1000,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
 
     def test_parallel_jobs_share_a_bounded_pool(self):
         self.args.suite = 'core'
+        self.args.domain = 'industrial'
         self.args.case, self.args.relationship = 'operations', 'cooperative'
         self.args.rounds, self.args.max_concurrency = 1, 4
         self.args.parallel_jobs = 2

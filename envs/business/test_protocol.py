@@ -802,6 +802,65 @@ class TestContext(unittest.TestCase):
 
 
 class TestRunControls(unittest.TestCase):
+    def test_formal_model_seeds_cross_both_priorities_and_both_roles(self):
+        calls = []
+
+        def reply(_host, _path, _headers, body, *_args):
+            payload = json.loads(body)
+            prompt = json.loads(payload['messages'][1]['content'])
+            self.assertNotIn('seed', prompt)
+            self.assertTrue(payload['provider']['require_parameters'])
+            calls.append((payload['seed'], payload['model'], prompt['actor']))
+            actions = []
+            if payload['model'] == 'x' and prompt['actor'].endswith('2'):
+                actions = [dict(action='book', term=prompt['preferred_term']), dict(action='book_proof'),
+                           dict(action='book_press'), dict(action='exercise')]
+            return json.dumps(dict(actions=actions)), {}, 'stop', None
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(api, '_post', reply):
+            path = Path(tmp) / 'study'
+            opts = [str(path), '--formal', '--team-a-model', 'x', '--team-b-model', 'y',
+                    '--base-url', 'https://openrouter.ai/api/v1', '--api-key', 'mock', '--case', 'procurement',
+                    '--m', '2', '--rounds', '1']
+            args = p.build_parser().parse_args(opts)
+            args.max_decisions = 47
+            with self.assertRaisesRegex(ValueError, 'max-decisions'):
+                p.run_suite(args, path)
+            self.assertFalse(path.exists())
+            args.max_decisions = 48
+            jobs = p.run_suite(args, path)
+            self.assertEqual(len(jobs), 12)
+            self.assertEqual({(j['model_seed'], j['seed'], j['team_a_model']) for j in jobs},
+                             set(product((1, 2, 3), (1, 2), ('x', 'y'))))
+            self.assertCountEqual(calls, list(product((1, 2, 3), ('x', 'y'), ('A1', 'A2', 'B1', 'B2'))) * 2)
+            summary = p.verify_design(path)
+            self.assertEqual(summary['balanced'][0]['mean_score_usd'], {'x': 6000, 'y': -1500})
+            self.assertEqual(p.run_suite(args, path), jobs)
+            self.assertEqual(len(calls), 48)
+            last = path / 'sample-3/swapped/seed-2/meta.json'
+            p.save_json(last, dict(p.read_json(last), model_seed=2))
+            with self.assertRaisesRegex(ValueError, 'mismatch'):
+                p.verify_design(path)
+            with self.assertRaisesRegex(ValueError, 'different configuration'):
+                p.run_suite(args, path)
+            self.assertEqual(len(calls), 48)
+
+    def test_formal_core_is_fully_crossed_and_seed_rejections_never_fall_back(self):
+        opts = ['unused', '--suite', 'core', '--model', 'x', '--formal', '--dry-run']
+        jobs = p._rollout_jobs(p.build_parser().parse_args(opts))
+        self.assertEqual(len({j['name'] for j in jobs}), 162)
+        self.assertEqual({(j['domain'], j['case'], j['relationship'], j['seed'], j['model_seed']) for j in jobs},
+                         set(product(p.DOMAINS, ('operations', 'procurement', 'sales'), p.RELATIONSHIPS,
+                                     (1, 2), (1, 2, 3))))
+        for flag in ('--seed', '--model-seed'):
+            with self.assertRaisesRegex(ValueError, 'formal'):
+                p._rollout_jobs(p.build_parser().parse_args([*opts, flag, '1']))
+        with patch.object(api, '_post', side_effect=api._ProviderError(400, 'unsupported seed')) as post:
+            with self.assertRaisesRegex(api.FatalAPIError, 'sampling seed'):
+                api.invoke_chat_completion(model='test', prompt={}, instructions='', model_seed=3)
+            self.assertEqual(post.call_count, 1)
+            self.assertEqual(json.loads(post.call_args.args[3])['seed'], 3)
+
     def test_large_live_schedule_only_pulls_work_for_the_current_window(self):
         iterate = DeskIDs.__iter__
 
