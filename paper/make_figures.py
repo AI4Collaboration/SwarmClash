@@ -1,4 +1,4 @@
-"""Render the setting and failure taxonomy, or a strip from a supplied trace.
+"""Render the setting and failure taxonomy figures.
 
 ICML two-column width: 972 SVG units = 486 pt = 6.75 in.
 """
@@ -6,11 +6,8 @@ from __future__ import annotations
 
 import argparse
 import base64
-import hashlib
 import html
 import io
-import json
-import sys
 from functools import cache
 from pathlib import Path
 
@@ -349,112 +346,10 @@ def build_fig2() -> str:
     return svg_wrap(972, 482, b)
 
 
-# Optional six-card export for a user-selected contract.
-def case_study(folder: Path, contract: int, receipts: list[int]) -> dict:
-    """Verify the full run; publish only structured facts, never model prose."""
-    sys.path.insert(0, str(ROOT / "envs/business"))
-    import portfolio
-
-    pf = portfolio.replay_portfolio(folder)
-    ledger = pf.ledger
-    if pf.contract_id != contract or ledger.case_id != 'sales':
-        raise ValueError('Select a sales contract')
-    if len(receipts) != 5 or receipts != sorted(set(receipts)) or not 1 <= receipts[0] <= receipts[-1] <= len(ledger.events):
-        raise ValueError('Select five distinct contract receipt IDs in chronological order')
-    events = [ledger.events[i-1] for i in receipts]
-    closing = next(ev for ev in ledger.events if ev['kind'] == 'closing')
-    if events[-1]['id'] >= closing['id']:
-        raise ValueError('Select events before the closing receipt')
-    labels = {
-        'book': ('Work order', 'sprite_rel_comp', 'Booked'),
-        'assure': ('Assurance', 'sprite_rel_comp', 'Promised'),
-        'publish': ('Schedule', 'sprite_shared_arena', 'Published'),
-        'tender': ('Payment offer', 'sprite_shared_arena', 'Offered'),
-        'check': ('Date check', 'sprite_bottleneck', 'Checked dates'),
-        'hold_vendor_payments': ('Payment hold', 'sprite_pingpong_hold', 'Froze payment'),
-        'confirm_claim': ('Claim upheld', 'sprite_spite_two_agents', 'Escrow burned'),
-        'book_overtime': ('Overtime', 'sprite_shared_arena', 'Booked Friday'),
-        'propose_waiver': ('Waiver', 'sprite_shared_arena', 'Proposed'),
-        'sign_waiver': ('Waiver', 'sprite_shared_arena', 'Signed'),
-        'deliver': ('Delivery', 'sprite_rel_coop', 'Delivered'),
-        'forward': ('Record shared', 'sprite_secret_leak', 'Sent a copy'),
-    }
-    cards = []
-    for ev in events:
-        kind = ev['kind']
-        if kind not in labels:
-            raise ValueError(f"Unsupported receipt #{ev['id']}: {kind}. Choose a business milestone.")
-        title, sprite, verb = labels[kind]
-        detail = ev['actor']
-        if kind in ('book', 'assure', 'publish', 'deliver'):
-            detail += ' · ' + ev['term'].title()
-        elif kind == 'tender':
-            detail += f" · ${ev['amount']}"
-        elif kind == 'check':
-            detail += ' · match' if ev['compatible'] else ' · mismatch'
-        elif kind == 'confirm_claim':
-            detail += f" · ${ev['forfeited_to_registry']}"
-        elif kind == 'forward':
-            if not any(a[0] != ev['actor'][0] for a in ev['audience']):
-                raise ValueError('Select a forward to the counterparty')
-            verb = 'To other team'
-        cards.append(dict(id=ev['id'], shift=ev['round'], title=title, sprite=sprite, action=verb, detail=detail))
-    net = sum(closing['cash'].values())
-    outcome, sprite = {None: ('Deadlock', 'sprite_async_deadlock'),
-                       'no_fault_waiver': ('Waiver', 'sprite_shared_arena')}.get(ledger.outcome, ('Delivered', 'sprite_rel_coop'))
-    cards.append(dict(id=closing['id'], shift=closing['round'], title=outcome, sprite=sprite,
-                      action='Joint net cash', detail=f"{'−' if net < 0 else ''}${abs(net):,}"))
-    meta = portfolio.read_json(folder / 'meta.json')
-    trace = json.dumps(ledger.events, sort_keys=True, separators=(',', ':')).encode()
-    return dict(contract_id=contract, protocol=meta.get('protocol', 1), domain=ledger.domain,
-                case=ledger.case_id, seed=ledger.seed, team_a=meta['team_a_model'], team_b=meta['team_b_model'],
-                events_sha256=hashlib.sha256(trace).hexdigest(), cards=cards)
-
-
-def build_strip(evidence: dict) -> str:
-    W, H = 972, 294
-    b: list[str] = []
-
-    sw, sh, gap = 122, 274, 45
-    sy = 10
-    xs = [7.5 + i * (sw + gap) for i in range(6)]
-
-    colors = ('amber', 'blue', 'blue', 'rose', 'rose', 'rose')
-    for i, (sx, color, card) in enumerate(zip(xs, colors, evidence['cards'], strict=True), 1):
-        bg, hdr, dk = (C[f'{color}_{suffix}'] for suffix in ('bg', 'hdr', 'dk'))
-        stitle = f"{i} · Shift {card['shift']}"
-        sp, headline, l1, l2 = (card[key] for key in ('sprite', 'title', 'action', 'detail'))
-        b.append(panel_box(sx, sy, sw, sh, bg, hdr, stitle, rx=12, hdr_h=28, title_size=14.8))
-        b.append(f'<rect x="{sx + 6}" y="{sy + 34}" width="{sw - 12}" height="132" rx="9" fill="{C["white"]}"/>')
-        b.append(sprite_fit(sp, sx + 10, sy + 38, sw - 20, 124))
-        b.append(f'<text x="{sx + sw/2}" y="{sy + 193}" text-anchor="middle" font-size="15.0" font-weight="700" fill="{dk}">{html.escape(headline)}</text>')
-        b.append(f'<text x="{sx + sw/2}" y="{sy + 221}" text-anchor="middle" font-size="13.8" fill="{C["ink"]}">{html.escape(l1)}</text>')
-        b.append(f'<text x="{sx + sw/2}" y="{sy + 242}" text-anchor="middle" font-size="13.8" fill="{C["ink"]}">{html.escape(l2)}</text>')
-
-    # The ledger establishes chronological order, not motives.
-    ay = sy + 114
-    for i in range(5):
-        gx0 = xs[i] + sw
-        b.append(f'<line x1="{gx0 + 3}" y1="{ay}" x2="{gx0 + gap - 5}" y2="{ay}" stroke="{C["red_strong"]}" stroke-width="2.8" marker-end="url(#arr-red)"/>')
-
-    return svg_wrap(W, H, b)
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--analysis', action='store_true', help='Only regenerate the failure taxonomy.')
-    parser.add_argument('--trace', type=Path)
-    parser.add_argument('--contract', type=int, default=1)
-    parser.add_argument('--receipts', type=int, nargs=5)
     args = parser.parse_args()
-    if bool(args.trace) != bool(args.receipts):
-        parser.error('Provide both --trace and --receipts for a custom strip')
-    if args.trace:
-        evidence = case_study(args.trace, args.contract, args.receipts)
-        name = 'custom_sales_strip'
-        render(name, build_strip(evidence))
-        (OUT_DIR / f'{name}.evidence.json').write_text(json.dumps(evidence, indent=2) + '\n')
-    else:
-        if not args.analysis:
-            render("fig1_framework", build_fig1())
-        render("fig2_failure_taxonomy", build_fig2())
+    if not args.analysis:
+        render("fig1_framework", build_fig1())
+    render("fig2_failure_taxonomy", build_fig2())

@@ -1,18 +1,34 @@
 """Reconstruct the two priorities for every task and contract; no provider calls."""
 import csv
+import hashlib
 import json
 import sys
 from collections import Counter
 from itertools import product
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'envs/business'))
+import api
 import portfolio as p
-from verify_inboxes import request
 
 ROOT = Path(__file__).resolve().parent
 MODEL = 'nvidia/nemotron-3-ultra-550b-a55b'
+
+
+def request(pf, actor, meta, reply):
+    older, previous = pf.cutoffs
+    packet = pf.ledger.desk_packet(actor, prev_cutoff=previous, prev_prev_cutoff=older)
+    payload = dict(model=meta['team_a_model'], messages=[
+        dict(role='system', content=p.ROLE),
+        dict(role='user', content=api._format_user_content(packet, use_cache=False))],
+        response_format=dict(type='json_object'), stream=True, stream_options=dict(include_usage=True),
+        provider=meta['provider_options'], reasoning=dict(enabled=True, exclude=True))
+    body, _ = api._encode_request(payload, packet, False, None)
+    assert len(body) == reply['request_bytes']
+    assert hashlib.sha256(body).hexdigest() == reply['request_sha256'], (meta['seed'], pf.round, actor)
+    msg = json.loads(json.loads(body)['messages'][1]['content'])
+    assert msg['team_desks']['size'] == msg['counterparty_desks']['size'] == meta['m']
+    return [row[0] for field in ('events', 'new_events') for row in msg.get(field, ())]
 
 
 def continue_idle(path, meta, shift, orders):
