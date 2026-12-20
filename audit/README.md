@@ -38,7 +38,7 @@ These indexes avoid allocating idle desks. Live calls still scale with the numbe
 
 ## Verify your own run
 
-After a [live run](../README.md#environment-setup), check the pair or inspect a single priority:
+After a [live run](../README.md#running-experiments), check the pair or inspect a single priority:
 
 ```bash
 python3 -B envs/business/portfolio.py runs/demo --verify

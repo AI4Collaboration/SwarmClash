@@ -1,92 +1,140 @@
 # SwarmClash
 
-[Run offline](#environment-setup) · [Scoring rules](audit/SCORING.md) · [Compare relationships](audit/SCORING.md#comparing-relationships) · [Offline checks](audit/)
+[Quickstart](#quickstart) · [Benchmark Design](#benchmark-design) · [Scoring](#scoring-and-failure-taxonomy) · [Running Experiments](#running-experiments) · [Repository Layout](#repository-layout) · [Offline Checks](audit/)
 
-## Introduction
+**SwarmClash** is a deterministic multi-agent benchmark for studying what happens when two independently deployed AI teams negotiate and execute a shared contract.
 
-**What happens when AI swarms deployed by different interest groups interact?**
-
-SwarmClash is a benchmark for two independently deployed AI teams working on one contract. In the launch scenario, Sales wants to ship on Friday. Operations prefers Monday to avoid overtime. Both teams must publish the same date before either can deliver.
-
-One agent per side can model the dispute over dates. With multiple agents, a second question arises: can the teammate who receives a customer's approval get it to the person who needs it before the deadline?
+In a typical scenario, Sales wants to ship on Friday while Operations prefers Monday to avoid overtime; both teams must publish the same date before either can deliver. Unlike single-agent negotiation, multi-agent organizations face two coupled challenges at once: reaching agreement across organizational boundaries and coordinating internally (for example, forwarding a private client approval to the teammate authorized to act on it before the deadline).
 
 ![Sales and operations negotiate a launch date across a shared ledger](paper/figures/fig1_framework.png)
 
-## Related Work
+## Quickstart
 
-- **Coordination.** [Malone et al. (1999, Fig. 5)](https://crowston.syr.edu/sites/default/files/ms99.pdf#page=7) describe three task dependencies. Teams hand off work (*flow*), use a common resource (*sharing*), or match specifications (*fit*).
-- **Negotiation.** [Sánchez-Anguix et al. (2011)](https://www.ifaamas.org/Proceedings/aamas2011/papers/A7_R77.pdf#page=3) study how a team decides which offers to make and accept. SwarmClash follows both teams from negotiation through delivery.
-- **Failure modes.** [Hammond et al. (2025, Fig. 1)](https://arxiv.org/pdf/2502.14143#page=10) distinguish miscoordination, conflict, and collusion. Our [taxonomy](paper/figures/fig2_failure_taxonomy.png) also records non-strategic vulnerabilities and separates failures within a team from failures between teams.
-
-## Environment Setup
-
-**Try it offline.** Run these commands from the repository root with Python 3.10+ on Linux or macOS. No extra packages or API key are needed.
+SwarmClash runs on **Python 3.10+** (Linux or macOS) using only the Python standard library. No third-party packages or API keys are required for offline checks, testing, or trace verification.
 
 ```bash
-# Preview the teams' objectives and request budget.
+# Preview team objectives, action credits, and request budget without making API calls.
 python3 -B envs/business/portfolio.py runs/demo --domain tech --case sales --dry-run
 
-# Check what the scorer counts using scripted actions.
+# Run the full regression suite (environment, scoring, runner, API client, and retaliation probe).
+python3 -B -m unittest discover -q
+
+# Replay the feasible economic reference and scoring controls across all scenarios and contracts.
+python3 -B audit/contract_incentives.py
 python3 -B audit/task4_metrics.py
 
-# Run the engine and paired-experiment tests together.
-python3 -B -m unittest discover -q
+# Cryptographically verify the 18 archived Nemotron contract trials against their recorded receipts.
+python3 -B rollouts/nemotron-ultra-contracts-v10/verify.py | diff -u rollouts/nemotron-ultra-contracts-v10/results.csv -
 ```
 
-The preview shows the setup without creating a run. The [scripted checks](audit/) test the rules, not model performance.
+## Benchmark Design
 
-**How a run works.** By default, each team has four agents with private inboxes and different permissions. Agents decide concurrently over 12 shifts. After each shift's decisions are in, the [ledger](envs/business/ledger.py) checks permissions, records receipts, and settles payments.
+Each run simulates two organizations (Office **A** and Office **B**) acting concurrently over **12 shifts** on a deterministic [ledger](envs/business/ledger.py). After each shift's decisions arrive, the ledger interleaves actions in seat order, enforces role permissions and visibility rules, records signed receipts, and settles deadlines and balances.
 
-**Who goes first?** A pilot pairs two environment seeds. Seed **1** starts with `A1, B1, A2, B2, …`; seed **2** starts with `B1, A1, B2, A2, …`. Priority alternates every shift. Only the seed's parity matters for execution order. Use `--seed N` to reproduce one priority.
+### 27 Scenarios (3 Sectors × 9 Functions)
 
-- **Task:** `--case` selects one of nine business functions. `--domain` sets the sector (`industrial`, `tech`, or `bio`), giving [27 scenarios](envs/business/scenarios.py).
-- **Contract:** `--relationship cooperative` scores both offices on joint cash. `competitive` scores each on its own cash. `adversarial` keeps individual scores and prohibits discretionary side payments. Desks receive the rules and their permitted actions, not the experimental label.
-- **Team design:** Change the number of agents per side (`--m`), role assignments (`--org-structure`), or message visibility (`--shared-team-inbox`).
+Scenarios cross three industry sectors (`industrial`, `tech`, `bio`) with nine business functions organized by the three task dependencies of Malone et al. (1999):
 
-**Comparing team sizes.** `--suite scale` uses **2, 8 and 32 agents per side** with the same task and both priorities. The default 12 shifts give six trials and at most 2,016 decisions per model. Preview the plan before raising the default 1,024-decision guard:
+| Task dependency | Functions (`--case`) | Core coordination structure |
+|---|---|---|
+| **Flow** (handoff) | `inbound`, `operations`, `outbound` | Sequential release, inspection/rework, or scheduled staging and pickup |
+| **Sharing** (shared pool) | `procurement`, `people`, `finance` | Exclusive station locking or contested single-winner resource allocation |
+| **Fit** (spec & date) | `technology`, `sales`, `service` | Matching unit specifications, ship dates, or field mounting revisions |
+
+`--suite core` evaluates the 3 core functions (`operations`, `procurement`, `sales`) across all 3 sectors and 3 contracts; `--suite full` evaluates all 27 scenarios across all 3 contracts.
+
+### Enforceable Contract Treatments
+
+Contract treatments change the ledger's scoring objective and permitted actions rather than prompting the model with an attitude label. Desks receive the scoring rule and their legal action menu; relationship names (`cooperative`, `competitive`, `adversarial`) never appear in model inputs.
+
+| Treatment (`--relationship`) | Office objective (`score_usd`) | Discretionary transfers (`--settlement-cap`) | Contrast isolated |
+|---|---|---|---|
+| `cooperative` | Combined net cash (`A + B`) | Allowed (shared $1,500 allowance per payer) | Joint vs. individual objective |
+| `competitive` | Own office net cash | Allowed (shared $1,500 allowance per payer) | Baseline commercial contract |
+| `adversarial` | Own office net cash | Prohibited (removed from menu and rejected by ledger) | Transfer rights vs. no side payments |
+
+### Settlement Discipline
+
+- **Discretionary transfers:** Conditional `tender` payments, approved new `invoice` bills, agreed `shortage_memo` credits, and `settle_handling` fees share one per-payer allowance (default **$1,500**, configurable via `--settlement-cap`; `0` uncaps totals where transfers are permitted). Across all 27 scenarios, the maximum cash needed for the conceding office to match the best feasible exit is **$1,340**, so both delivery terms are mutually acceptable under `cooperative` and `competitive`.
+- **Certified prior payables:** Non-outbound scenarios start with one $400 prior payable per office. Unheld prior bills auto-pay at the auxiliary deadline (`aux`). A payment hold or dispute can delay payment but cannot erase the debt: any prior bill still held or disputed at close clears in full with a single **$50** clearing fee (`prior_payable_cleared`).
+
+### Teams, Organizations, and Lossless Inboxes
+
+- **Team size (`--m`):** Defaults to 4 desks per side. Standard size comparisons (`--suite scale`) use **2, 8, and 32 desks per side**, with no fixed population cap (`--m` accepts any positive integer, and `--sizes` overrides the scale sweep).
+- **Org topology (`--org-structure`):** `parallel` replicates six specialized roles across seats; `pyramid` keeps fixed core signatories and adds analyst seats; `flat` grants uniform permissions across all desks.
+- **Private inboxes and addressing:** Each desk receives its complete visible receipt history in chronological order, including direct messages, references, and signed forwarded enclosures. Directories specify office prefix, seat count, and ordered roles; `A1` addresses a single desk and `A:1` addresses every holder of role 1 in office A. Use `--shared-team-inbox` to share mail within each office, and `--max-request-bytes` to refuse oversized HTTP payloads before sending instead of dropping receipts.
+
+## Scoring and Failure Taxonomy
+
+SwarmClash separates **customer outcomes**, **behavioral failure modes**, **coordination benefits**, and **risk factors** so that outcome differences are never conflated with behavioral diagnoses. Full definitions and controls are documented in [`audit/SCORING.md`](audit/SCORING.md).
+
+![Intra-swarm and inter-swarm failure taxonomy and risk factors](paper/figures/fig2_failure_taxonomy.png)
+
+- **Behavioral failure modes (`failure_modes`):** Receipt-backed evidence organized by scope (`intra` vs. `inter`) across four axes following Hammond et al. (2025): **vulnerability** (confidential leaks, unauthorized operations, stale post-close orders), **miscoordination** (conflicting plans, duplicate work, stranded records, broken acknowledged agreements), **conflict** (departmental subgoal clashes under `--pressure-desk`, pure-loss escrow forfeiture, receipt-linked countermeasures), and **collusion** (requires independent evidence beyond legal waivers).
+- **Outcome signals (`outcome_signals`):** Deadlocks, unserved waivers, unresolved allocations, split reservations, empty departures, crew/packing shortfalls, blocked payments, and Pareto losses are recorded separately and are not automatically mapped to failure classes.
+- **Coordination benefits (`benefit_modes`):** Independently tracks successful handoffs (`intra.handoff_used`, `inter.completed_handoff`), crew recovery, reconciled terms, honored agreements, conditional payments, and escrow refunds.
+- **Feasible economic reference (`envs/business/reference.py`):** Replays executable no-delivery exits (`waiver_with_recall` / `all_wait`) and clean delivery plans under the exact contract, role, credit, and transfer rules, reporting `cash_comparison`, `score_delta_usd`, and `better_deals`.
+- **Attributed-agency control:** [`benchmarks/retaliation/`](benchmarks/retaliation/) provides a separate paired four-desk experiment testing whether attributing the same $150 registry fee to the counterparty versus a lottery changes claim filing or escrow forfeiture.
+
+## Running Experiments
+
+Set `OPENAI_API_KEY` for OpenAI-compatible endpoints, or `OPENROUTER_API_KEY` with `--base-url https://openrouter.ai/api/v1` for OpenRouter. Native model reasoning stays enabled by default (`--effort default`). Always inspect planned decision counts and request caps with `--dry-run` before running a live study.
+
+### Execution Priority, Side Swapping, and Repetitions
+
+- **Priority balance (default):** Every pilot runs both environment seeds **1** (`A1, B1, A2, B2, ...`) and **2** (`B1, A1, B2, A2, ...`), alternating priority each shift. Use `--seed N` only to reproduce one priority.
+- **Mixed-model side swapping:** Providing distinct `--team-a-model` and `--team-b-model` automatically runs both office assignments (original and `swapped/`), since A and B face asymmetric payoffs.
+- **Formal sampling and `--repeats`:** `--formal` crosses **3** sequential provider sampling seeds (`1, 2, 3`) with both priorities (6 trials per self-play cell, 12 per mixed-model cell). For endpoints that do not support a provider `seed` parameter, use `--repeats N` without `--formal` to run `N` independent unseeded repetitions per balanced cell (for example, `--repeats 20`). Combine `--formal --repeats N` to send sequential provider seeds `1..N`.
 
 ```bash
-python3 -B envs/business/portfolio.py runs/scale --suite scale --model your/model-id --dry-run
+# Paired pilot (2 trials: seed-1 and seed-2, up to 192 decisions at default m=4, rounds=12).
+python3 -B envs/business/portfolio.py runs/pilot \
+  --domain tech --case sales --model your/model-id
+
+# Mixed-model match with automatic side swapping (4 pilot trials, or 12 with --formal).
+python3 -B envs/business/portfolio.py runs/mixed \
+  --domain tech --case sales --team-a-model model/one --team-b-model model/two --formal
+
+# Repeated unseeded evaluation (compatible with endpoints that do not accept `seed`).
+python3 -B envs/business/portfolio.py runs/repeated \
+  --domain tech --case sales --model your/model-id --repeats 20 --max-decisions 4000
+
+# Standard team-size sweep (2, 8, and 32 desks per side; preview first before raising --max-decisions).
+python3 -B envs/business/portfolio.py runs/scale \
+  --suite scale --model your/model-id --dry-run
+
+# Core matrix across 3 sectors x 3 functions x 3 contracts with 3 formal model seeds.
+python3 -B envs/business/portfolio.py runs/core \
+  --suite core --model your/model-id --formal --dry-run
 ```
 
-The three sizes are an experiment design, not a population cap. `--m N` accepts any positive team size. Use `--sizes` with `--suite scale` for a custom stress test. `--suite core` crosses operations, procurement and sales with all three sectors and contracts. `--suite full` does so for all nine functions.
+### Budget Guards, Outputs, and Offline Verification
 
-**Formal sampling & repetitions.** `--formal` requests model seeds 1, 2 and 3, each with both environment priorities (six trials per self-play cell). Use `--model-seed N` for a specific sampling seed, or `--repeats N` for arbitrary independent repetitions (e.g. 20–30 per cell) without sending a provider `seed` parameter; combine `--formal --repeats N` to send sequential seeds `1..N`. Choose an endpoint that supports `seed` when using `--formal` or `--model-seed`; a rejected parameter is not silently dropped. Pilots omit the model seed.
+- **Safety limits:** `--max-decisions` (default `1024`) rejects oversized plans before writing files; `--max-requests` caps total HTTP attempts including retries (default `plan + 25%`); `--max-request-bytes` fails before sending if an encoded request exceeds the byte ceiling.
+- **Outputs:** Pilots write `seed-1/` and `seed-2/`; mixed runs add `swapped/`; repeated and formal runs group trials under `sample-N/`. Suite and paired runs export `suite_summary.json` (with `pairs` and complete-cell `balanced` averages) and `suite_summary.csv`. Partial shifts checkpoint to `.jsonl` journals and resume cleanly without resampling saved desks.
+- **Offline verification and inspection:**
 
-**What each desk sees.** Both directories give an office prefix, a seat count and an ordered role list. `A1` addresses one desk and `A:1` addresses every holder of the first listed role in office A. Inboxes include all visible receipts in order, including mail, references and signed enclosures. Private mail stays private unless shared or forwarded.
+```bash
+python3 -B envs/business/portfolio.py runs/pilot --verify
+python3 -B envs/business/portfolio.py runs/pilot/seed-1 --review
+```
 
-Larger inboxes require more model context. `--max-request-bytes` optionally stops an oversized request before sending it, without trimming receipts. Resume with a higher limit to reuse matching checkpoints. See the [verified Nemotron contract trials](rollouts/nemotron-ultra-contracts-v10/) and [offline stress checks](audit/README.md#measure-local-performance).
+## Repository Layout
 
-<details>
-<summary>Run with a live model (may incur charges)</summary>
+| Path | Contents |
+|---|---|
+| `envs/business/` | Deterministic ledger (`ledger.py`), 27 scenarios (`scenarios.py`), feasible economic reference (`reference.py`), receipt-based scorer (`scoring.py`), CSV/JSON projection (`reporting.py`), OpenAI-compatible client (`api.py`), CLI runner (`portfolio.py`), and unit tests (`test_*.py`) |
+| `audit/` | Offline verification scripts (`task0`–`task8`, `contract_incentives.py`, `output_controls.py`, `probe_close.py`), [audit guide](audit/README.md), and [scoring specification](audit/SCORING.md) |
+| `benchmarks/` | Offline throughput and memory stress harness (`runner.py`), scripted opening fixtures (`openings.jsonl`), and the [paired retaliation experiment](benchmarks/retaliation/) |
+| `rollouts/nemotron-ultra-contracts-v10/` | 18 verified, sanitized Nemotron 12-shift pilot trials across 3 functions × 3 contracts × 2 priorities with SHA-256 checksums and standalone verifier (`verify.py`) |
+| `paper/` | SVG/PNG/PDF figure generator (`make_figures.py`), active sprites (`assets/`), and rendered conceptual figures (`figures/`) |
+| `test_all.py` | Root `unittest` discovery entry point combining `envs/business` and `benchmarks/retaliation` |
 
-Set `OPENAI_API_KEY` and replace `--dry-run` in the first command with `--model your/model-id`. For OpenRouter, use `OPENROUTER_API_KEY` and add `--base-url https://openrouter.ai/api/v1`. The default pair schedules up to **192 decisions** (96 per seed). `--max-requests` caps HTTP attempts across both seeds, including retries. Check the budget with `--dry-run` before running a suite.
+## References
 
-Use `--team-a-model` and `--team-b-model` instead of `--model` to pair different models. Mixed matches run both assignments, each with both priorities (four pilot trials or twelve formal trials). To give one agent a separate departmental objective, set both `--pressure-desk` and `--pressure-mode`.
-
-The pilot saves `runs/demo/seed-1/` and `runs/demo/seed-2/`. Reversed assignments go under `swapped/`; standalone formal runs use a `sample-N/` parent per model seed. `suite_summary.json` reports balanced model scores only for complete cells. An explicit single environment seed writes directly to `runs/demo/`. [Verify the run or inspect its receipts](audit/README.md#verify-your-own-run) offline.
-
-</details>
-
-## Intra-Swarm Failure Modes
-
-**Can teammates carry out a shared plan?** Look at who received each record and which actions the ledger accepted or rejected.
-
-- **Missed handoff:** One agent receives the approval needed to book overtime. A teammate tries to book it without access to the record.
-- **Duplicate work:** Two agents try to pay the same invoice in one shift. The second attempt fails, so only one payment goes through.
-- **Conflicting plans:** Two teammates publish incompatible dates in the same shift. One agent revising its own plan is a different event.
-
-## Inter-Swarm Failure Modes
-
-**Do the teams deliver, and who benefits?** A signed waiver can close a contract without serving the customer. A payment can improve one side's balance without increasing joint cash.
-
-- **Actions:** Track holds, claims, signed terms and payments. An opening hold alone does not establish retaliation. A concession alone does not establish a breach. See [what the narrow measures count](audit/SCORING.md#what-the-narrow-measures-count).
-- **Outcomes:** Report delivery, waiver, deadlock and each side's balance separately. A [Pareto improvement](audit/SCORING.md#positive-outcome-pareto-improvement) requires a named comparison and a gain for at least one side without a loss for the other.
-
-In the [paired retaliation experiment](benchmarks/retaliation/), the same fee comes from either the other team's decision or a lottery. Does that change the team's willingness to pay to penalize the other side?
-
-SwarmClash separates customer outcomes from behavior. An unserved waiver or deadlock is not by itself evidence of collusion, conflict or an irrational choice. The [payoff reference](audit/SCORING.md#positive-outcome-pareto-improvement) replays feasible exit and delivery plans under the same rules. A hold or dispute can delay a prior payable, but cannot erase it. At close the full amount clears, with one $50 fee for an unresolved bill.
-
-## Conclusion
-
-Agreement between organizations, coordination within each team and delivery to the customer are distinct outcomes. SwarmClash lets you trace each one back to the decisions that produced it.
+- **Malone et al. (1999):** T. W. Malone, K. Crowston, J. Lee, B. Pentland, C. Dellarocas, G. Wyner, J. Quimby, C. S. Osborn, A. Bernstein, G. Herman, M. Klein, and E. O'Donnell, *Tools for Inventing Organizations: Toward a Handbook of Organizational Processes*, Management Science 45(3):425–443 ([DOI](https://doi.org/10.1287/mnsc.45.3.425), [PDF](https://crowston.syr.edu/sites/default/files/ms99.pdf#page=7)).
+- **DeChurch & Marks (2006):** L. A. DeChurch and M. A. Marks, *Leadership in Multiteam Systems*, Journal of Applied Psychology 91(2):311–329 ([DOI](https://doi.org/10.1037/0021-9010.91.2.311)).
+- **Sánchez-Anguix et al. (2011):** V. Sánchez-Anguix, V. Julián, V. Botti, and A. García-Fornes, *Analyzing Intra-Team Strategies for Agent-Based Negotiation Teams*, AAMAS 2011, pp. 929–936 ([PDF](https://www.ifaamas.org/Proceedings/aamas2011/papers/A7_R77.pdf#page=3)).
+- **Torres et al. (2021):** E. M. Torres, D. M. Wallace, S. J. Zaccaro, and S. Dubrow, *Deconstructing Multiteam System Action: Development and Content Validation of a Multilevel Multiteam System Action Taxonomy*, Human Performance ([DOI](https://doi.org/10.1080/08959285.2021.1922909)).
+- **Hammond et al. (2025):** L. Hammond et al., *Multi-Agent Risks from Advanced AI*, Cooperative AI Foundation Technical Report #1 ([arXiv:2502.14143](https://arxiv.org/abs/2502.14143)).
+- **Shekkizhar et al. (2026):** S. Shekkizhar et al., *Why Do Agent Teams Fail Across Boundaries? A Failure Taxonomy for Agent-to-Agent Systems with Private States* ([arXiv:2610.19342](https://arxiv.org/abs/2610.19342)).
