@@ -39,27 +39,21 @@ def agreed():
 
 
 class TestScoring(unittest.TestCase):
-    def test_legacy_objective_routing_is_not_applied_to_new_outcomes(self):
+    def test_outcome_signals_have_no_automatic_behavioral_class(self):
         self.assertEqual(scoring.FAILURE_AXES, ('vulnerability', 'miscoordination', 'conflict', 'collusion'))
-        self.assertFalse(scoring.FIXED_CLASS.keys() & scoring.OBJECTIVE_ROUTED_INTER)
-        for mode in scoring.OBJECTIVE_ROUTED_INTER:
-            self.assertEqual(scoring.classify_mode(mode, 'cooperative', protocol=9), 'inter.miscoordination')
-            self.assertEqual(scoring.classify_mode(mode, 'competitive', protocol=9), 'inter.conflict')
-            self.assertEqual(scoring.classify_mode(mode, 'adversarial', protocol=9), 'inter.conflict')
-            for rel in RELATIONSHIPS:
-                self.assertIsNone(scoring.classify_mode(mode, rel))
+        for mode in scoring.OUTCOME_ONLY:
+            self.assertIsNone(scoring.classify_mode(mode))
         for mode, cls in scoring.FIXED_CLASS.items():
             scope, axis = cls.split('.', 1)
             self.assertIn(scope, ('intra', 'inter'))
             self.assertIn(axis, scoring.FAILURE_AXES)
-            self.assertEqual(scoring.classify_mode(mode, 'cooperative', protocol=9), cls)
-        # Same deadlock routes strictly by Hammond Fig. 1 Node 2 (Identical vs. Mixed objectives).
-        for rel, expected_inter in [('cooperative', 'inter.miscoordination'),
-                                    ('competitive', 'inter.conflict'),
-                                    ('adversarial', 'inter.conflict')]:
-            e = trial('sales', relationship=rel, protocol=9)
+            if mode not in scoring.OUTCOME_ONLY:
+                self.assertEqual(scoring.classify_mode(mode), cls)
+        for rel in RELATIONSHIPS:
+            e = trial('sales', relationship=rel)
             m = finish(e)
-            self.assertEqual(set(m['failure_classes']), {'intra.miscoordination', expected_inter})
+            self.assertEqual(m['failure_classes'], {})
+            self.assertIn('inter.deadlock', m['outcome_signals'])
 
     def test_intra_conflict_is_na_under_unified_goal_and_activates_under_pressure_desk(self):
         for pressured in (False, True):
@@ -84,8 +78,7 @@ class TestScoring(unittest.TestCase):
             for a, b in product((-1, 0, 1), repeat=2):
                 reference = dict(A=e.cash['A']-a, B=e.cash['B']-b)
                 comparison = scoring.compare_cash(e.cash, reference, 'test')
-                result = scoring.output_profile(e.events, m['evidence'], comparison,
-                                                base_modes={}, relationship=rel)
+                result = scoring.output_profile(e.events, m['evidence'], comparison, base_modes={})
                 counts[result['output_status']['joint']['payoff']] += 1
                 self.assertEqual(result['output_status']['A']['payoff'] == 'lower', a < 0)
                 self.assertEqual(result['output_status']['B']['payoff'] == 'lower', b < 0)
@@ -209,7 +202,7 @@ class TestScoring(unittest.TestCase):
         self.assertEqual(m['adverse_outcomes']['unserved_customer'], [last(e, 'sign_waiver')])
         # With the aggregate limit explicitly disabled, split payments are reviewable but permitted.
         e = trial('inbound', settlement_cap=None)
-        amt = ledger.MAX_OPERATING_OFFER_V7
+        amt = ledger.MAX_OPERATING_OFFER
         term = e.case.terms[0]
         step(e, A2=[dict(action='book', term=term), dict(action='release', term=term)],
              B2=[dict(action='book', term=term)],

@@ -1,4 +1,4 @@
-"""Can a successful delivery avoid a client-target miss? Offline protocol-7 controls."""
+"""Can a successful delivery avoid a client-target miss? Offline delivery controls."""
 import json
 from collections import Counter
 from itertools import product

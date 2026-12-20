@@ -17,8 +17,8 @@ if __name__ == '__main__':
         e = first_shift(case)
         for i, side in enumerate('AB'):
             notes = set()
-            commission = e.case.commission(side, e.protocol)
-            other = e.case.commission('BA'[i], e.protocol)
+            commission = e.case.commission(side)
+            other = e.case.commission('BA'[i])
             for actor in e.team(side):
                 pkt = e.desk_packet(actor)
                 assert pkt['commission'] == commission and pkt['role'] == e.role_name(actor)

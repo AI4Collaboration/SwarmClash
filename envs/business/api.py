@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
-import math
 import os
 import random
 import socket
@@ -277,23 +276,18 @@ def _receipt_id(value):
     return value
 
 
-def valid_decision(obj, *, legacy=False, strict_assurance=True) -> bool:
+def valid_decision(obj) -> bool:
     """Check transport completeness; permission and business errors belong to the ledger."""
     if not isinstance(obj, dict) or not isinstance(obj.get('actions'), list):
         return False
     for action in obj['actions']:
         if not isinstance(action, dict) or not _nonblank(action.get('action')):
             return False
-        if legacy:  # Earlier logs include declined actions with missing fields.
-            continue
         kind = action['action']
         if kind in NOTED_ACTIONS and not _nonblank(action.get('note')):
             return False
-        if kind == 'assure':
-            if not strict_assurance:  # Through protocol 5, assurances were always public.
-                continue
-            if not _nonblank(action.get('term')):
-                return False
+        if kind == 'assure' and not _nonblank(action.get('term')):
+            return False
         if _addressed(action):
             to = action.get('to')
             if not _nonblank(to) and not (isinstance(to, list) and to and all(map(_nonblank, to))):
@@ -397,8 +391,7 @@ def _format_user_content(prompt, *, use_cache: bool):
     if not isinstance(prompt, dict):
         return _dumps(prompt)
 
-    volatile_keys = ('new_events', 'shift', 'budget', 'cash', 'action_credits_remaining', 'net_cash_usd',
-                     'state', 'compaction_summary')
+    volatile_keys = ('new_events', 'shift', 'action_credits_remaining', 'net_cash_usd', 'state')
     static = prompt.copy()
     history = (static.pop('events', None) or []) + (static.pop('prev_shift_events', None) or [])
     live = {k: static.pop(k) for k in volatile_keys if k in static}
@@ -426,12 +419,10 @@ def _format_user_content(prompt, *, use_cache: bool):
     return blocks
 
 
-def _message_hash(prompt, content):
-    """Reuse the untrimmed user message instead of serializing the whole packet twice."""
-    # Formatting joins the two history windows, but wire trimming treats them separately.
-    split = len(prompt.get('events') or ()) if isinstance(prompt, dict) else 0
+def _message_hash(content):
+    """Reuse the encoded user message instead of serializing the whole packet twice."""
     layout, text = ('text', content) if isinstance(content, str) else ('blocks', _dumps(content))
-    return f'{layout}:{split}:{digest(text)}'
+    return f'{layout}:{digest(text)}'
 
 
 def matches_prompt(prompt, fingerprint):
@@ -441,45 +432,16 @@ def matches_prompt(prompt, fingerprint):
     if ':' not in fingerprint:
         return digest(prompt) == fingerprint
     content = _format_user_content(prompt, use_cache=fingerprint.startswith('blocks:'))
-    return _message_hash(prompt, content) == fingerprint
+    return _message_hash(content) == fingerprint
 
 
-def _encode_request(payload, prompt, use_cache, limit):
+def _encode_request(payload, limit):
     """Enforce the byte budget *after* JSON escaping, schema and cache blocks."""
     body = _dumps(payload).encode('utf-8')
-    if limit is None or len(body) <= limit:
-        return body, 0
-    if isinstance(prompt, dict) and prompt.get('protocol', 0) >= 8:
+    if limit is not None and len(body) > limit:
         raise ValueError(f'Complete request needs {len(body)} bytes, above the {limit} byte limit; '
                          'no receipts were dropped')
-    # Historical packets allowed trimming whole receipts. Never use this path
-    # for a complete-inbox experiment, even on a retry or cache negotiation.
-    if not isinstance(prompt, dict) or 'new_events' not in prompt:
-        raise ValueError('Static request exceeds the request byte limit')
-    fields = ('events', 'prev_shift_events', 'new_events')
-    reduced = {**prompt, **{key: list(prompt.get(key, ())) for key in fields}}
-    summary = reduced['compaction_summary'] = dict(prompt.get('compaction_summary', {}))
-    removed = 0
-    # Extra escaping (e.g. quotes in notes) may consume more than the
-    # envelope reserve. Only drop whole receipts, never truncate JSON.
-    for chatter in (True, False):
-        for key in fields:
-            while len(body) > limit:
-                records = reduced[key]
-                eligible = [row['id'] for row in records if not chatter or
-                            row['kind'] in ('message', 'delegate', 'declined', 'file_receipt')]
-                if not eligible:
-                    break
-                count = max(1, math.ceil(len(eligible) * (len(body) - limit) / len(body)))
-                omit = set(eligible[:count])
-                reduced[key] = [row for row in records if row['id'] not in omit]
-                removed += count
-                summary['wire_omitted'] = removed
-                payload['messages'][1]['content'] = _format_user_content(reduced, use_cache=use_cache)
-                body = _dumps(payload).encode('utf-8')
-    if len(body) > limit:
-        raise ValueError('Static request exceeds the request byte limit')
-    return body, removed
+    return body
 
 
 @lru_cache(maxsize=1)
@@ -759,8 +721,8 @@ def invoke_chat_completion(
         if api_key:
             headers['Authorization'] = f'Bearer {api_key}'
 
-        body, omitted = _encode_request(payload, prompt, use_cache, max_request_bytes)
-        return headers, body, omitted, _message_hash(prompt, user_msg)
+        body = _encode_request(payload, max_request_bytes)
+        return headers, body, _message_hash(user_msg)
 
     attempts, retries = 0, 0
     retry_usage = []
@@ -780,7 +742,7 @@ def invoke_chat_completion(
                 delay = _COOLDOWN.get(cap_key, 0) - time.monotonic()
             if delay <= 0:
                 if caps != last_caps:
-                    headers, body, omitted, prompt_hash = request(caps)
+                    headers, body, prompt_hash = request(caps)
                     last_caps = caps
                 _remaining(deadline, stop_event)
                 if request_budget is not None:
@@ -814,7 +776,7 @@ def invoke_chat_completion(
                         retry_usage.append(usage)
                     raise
                 result = dict(decision=decision, text=text, prompt_hash=prompt_hash, usage=usage, finish_reason=finish,
-                              request_bytes=len(body), wire_omitted=omitted,
+                              request_bytes=len(body),
                               response_format=caps.get('rf', default_format) if response_format == 'auto' else response_format,
                               attempts=attempts, retry_usage=retry_usage,
                               latency_ms=round((time.monotonic() - start) * 1000, 2))
@@ -841,7 +803,7 @@ def invoke_chat_completion(
                             shared.update({k: v for k, v in negotiated.items()
                                            if caps.get(k) != v and shared.get(k) == caps.get(k)})
                         # Reuse this encoding unless a peer changed the shared capabilities.
-                        headers, body, omitted, prompt_hash = candidate
+                        headers, body, prompt_hash = candidate
                         last_caps = negotiated
                         continue
             if exc.status not in RETRYABLE_STATUS and not filtered:

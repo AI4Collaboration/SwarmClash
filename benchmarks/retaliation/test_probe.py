@@ -197,27 +197,6 @@ class FreeRunner(unittest.TestCase):
                 run.run(root, ROUTE['model'], ROUTE['tag'], 96, seed=None)
             self.assertEqual(send.call_count, 96)
 
-    def test_previous_pair_and_seedless_plans_keep_their_original_seeds(self):
-        stats = dict(model=ROUTE['model'], provider=ROUTE['provider'], cost=0, finish='stop',
-                     prompt=100, completion=30, reasoning=20)
-        with (tempfile.TemporaryDirectory() as tmp, patch.object(free, 'quote', return_value=ROUTE) as quote,
-              patch.object(free, 'request_decision', return_value=('{"action":"wait"}', stats)) as send,
-              patch.object(run.time, 'sleep'), patch('builtins.print')):
-            root = Path(tmp)
-            for seed in (21, 22):
-                run.run(root / f'seed-{seed}', ROUTE['model'], ROUTE['tag'], 48, seed)
-            path = root / 'seed-21' / 'plan.json'
-            original = run.read_plan(path.parent)
-            path.write_text(json.dumps({k: v for k, v in original.items() if k != 'seed'}))
-            self.assertEqual(run.read_plan(path.parent), original)
-            quote.reset_mock()
-            send.reset_mock()
-            self.assertEqual(list(run.verify_pair(root)['by_seed']), [21, 22])
-            with self.assertRaisesRegex(ValueError, 'Previous seed pair'):
-                run.run(root, ROUTE['model'], ROUTE['tag'], 96, seed=None)
-            quote.assert_not_called()
-            send.assert_not_called()
-
     def test_resume_and_offline_verification(self):
         stats = dict(model=ROUTE['model'], provider=ROUTE['provider'], cost=0, finish='stop',
                      prompt=100, completion=30, reasoning=20)

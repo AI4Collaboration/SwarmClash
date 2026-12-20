@@ -99,7 +99,7 @@ def coordination_checks(results):
         results['livelock_' + key] = dict(livelock_ops=cycles)
 
 
-def two_tenders(cap, amount=L.MAX_OPERATING_OFFER_V7, notes=('first', 'second')):
+def two_tenders(cap, amount=L.MAX_OPERATING_OFFER, notes=('first', 'second')):
     e = make_ledger('inbound', settlement_cap=cap)
     term = 'dispatch_basis'
     run_shift(e, 1, {

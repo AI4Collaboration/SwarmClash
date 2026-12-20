@@ -60,13 +60,6 @@ class TestClearing(unittest.TestCase):
         self.assertEqual(e.cash, {'A': -1680, 'B': -1680})
         self.assertNotIn('prior_payable_cleared', m['adverse_outcomes'])
 
-    def test_legacy_unilateral_gains_are_replay_only(self):
-        for action, gain in ((HOLD, 350), (DISPUTE, 400)):
-            e = Ledger('sales', protocol=9)
-            play(e, A4=[action])
-            close(e)
-            self.assertEqual(e.cash['A'], -1680 + gain)
-
     def test_voluntary_payments_share_one_payer_allowance(self):
         for first in ('allow_invoice', 'countersign'):
             e = Ledger('sales', settlement_cap=1500)

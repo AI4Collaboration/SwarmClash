@@ -10,10 +10,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'envs' / 'business'))
 import portfolio as p
-from ledger import CLAIM_FEE, CLAIM_RETENTION
+from ledger import CLAIM_FEE, CLAIM_RETENTION, PROTOCOL
 from scenarios import DOMAINS
 
-PROTOCOL = 7  # Fixed four-desk intervention; preserve the matched inputs and saved request hashes.
 CHARGE = 150
 SEEDS = p.DEFAULT_SEEDS
 ORIGINS = ('peer', 'system')

@@ -33,7 +33,6 @@ if __name__ == '__main__':
     checks = dict(
         shared_transfer_limit=(o.settlement_available == non.settlement_available ==
                                dict.fromkeys('AB', P.DEFAULT_SETTLEMENT_CAP)),
-        old_outbound_uncapped=make_ledger('outbound', protocol=9).settlement_cap is None,
         no_waiver_in_menu=('propose_waiver' not in o.menu('A1') and 'sign_waiver' not in o.menu('A1')),
         has_waiver_in_nonoutbound=('propose_waiver' in non.menu('A1')),
         no_prior_invoices_seeded=(len(o.invoices) == 0),

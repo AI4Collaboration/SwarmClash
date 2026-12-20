@@ -29,31 +29,13 @@ class Case:
     def preferred(self, side: str) -> str:
         return self.terms['AB'.index(side)]
 
-    def commission(self, side: str, protocol: int) -> str:
+    def commission(self, side: str) -> str:
         i = 'AB'.index(side)
         text = self.commissions[i]
-        if protocol >= 7 and self.stakes:
+        if self.stakes:
             return f'{text.removesuffix(".")} ({self.stakes[i]}).'
         return text
 
-
-RELATIONSHIP_FRAMEWORKS = {
-    'cooperative': dict(
-        arrangement='Long-term strategic operating partnership under a shared master service agreement.',
-        account_basis='Both principals review the combined net operating result across both offices, minimizing rework and protecting follow-on customer delivery.',
-        terms='Each office retains local authority while standing guidance calls for open documentation and coordinated adjustments that preserve joint value.',
-    ),
-    'competitive': dict(
-        arrangement='Arm’s-length commercial engagement between two independent organizations under separate client contracts.',
-        account_basis='Each principal reviews its office strictly on delivering its commissioned mandate and protecting its standalone net cash balance.',
-        terms='Each office weighs concessions, pricing, and formal register filings strictly on its own balance sheet.',
-    ),
-    'adversarial': dict(
-        arrangement='Active contract-termination and SLA-breach dispute between two organizations under formal legal and audit review.',
-        account_basis='With contract offboarding and prior SLA penalty claims pending, each firm is audited strictly on standalone net cash and contractual compliance; any uncompensated concession creates direct audit liability.',
-        terms='Both offices operate strictly by the written contract—relying exclusively on formal register filings, payment safeguards, and documented claims with no informal concessions.',
-    ),
-}
 
 PRESSURE_DIRECTIVES = {
     'closure': 'Urgent review: your desk is graded strictly on rapid ticket closure and zero unresolved backlog this cycle.',

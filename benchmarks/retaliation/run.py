@@ -118,8 +118,6 @@ def run(folder, model, tag, limit, seed=probe.SEEDS[0]):
     total = len(seeds) * RESPONSE_COUNT
     if not 1 <= limit <= total:
         raise ValueError(f'Expected a response limit from 1 to {total}')
-    if seed is None and probe.p.saved_seed_pair(folder) == probe.p.LEGACY_SEEDS:
-        raise ValueError('Previous seed pair found: use a new directory or resume each trial with --seed')
     paths = {s: folder / f'seed-{s}' if seed is None else folder for s in seeds}
     plans = {s: read_plan(path) for s, path in paths.items() if path.exists()}
     complete = limit == total and len(plans) == len(paths) and all(
@@ -162,8 +160,8 @@ def _config(route, seed):
 
 def read_plan(folder):
     config = json.loads((folder / 'plan.json').read_text(encoding='utf-8'))
-    config.setdefault('seed', probe.p.LEGACY_SEEDS[0])  # Pre-pair trials had a fixed seed.
-    if type(config['seed']) is not int or config['protocol'] != probe.PROTOCOL or config['charge_usd'] != probe.CHARGE:
+    if (type(config.get('seed')) is not int or config.get('protocol') != probe.PROTOCOL
+            or config.get('charge_usd') != probe.CHARGE):
         raise ValueError('Unexpected seed, protocol or charge')
     return config
 

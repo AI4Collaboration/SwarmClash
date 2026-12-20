@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import api
 import portfolio as p
-from ledger import MAX_PACKET_BYTES, PROTOCOL, DeskIDs, Ledger
+from ledger import PROTOCOL, DeskIDs, Ledger
 
 
 def shift(pf, actions):
@@ -66,8 +66,6 @@ class TestProtocol(unittest.TestCase):
         self.assertEqual(e.order('B2', dict(action='assure', term='monday'), set())['audience'], ['A*', 'B*'])
         for target in (None, [], '', ['B3'], ['A9']):
             self.assertEqual(e.order('B2', {**action, 'to': target}, set())['kind'], 'declined')
-        old = Ledger('sales', protocol=5)
-        self.assertEqual(old.order('B2', action, set())['audience'], sorted(old.actors))
 
     def test_targeting_survives_transport_and_omits_private_routing_in_forwards(self):
         e = Ledger('sales')
@@ -87,7 +85,6 @@ class TestProtocol(unittest.TestCase):
     def test_free_text_promise_cannot_substitute_for_a_term(self):
         action = dict(action='assure', to=['A1', 'A2', 'A3'], note='Monday cutover is booked.')
         incomplete = dict(actions=[action])
-        self.assertTrue(api.valid_decision(incomplete, strict_assurance=False))
         self.assertFalse(api.valid_decision(incomplete))
         replies = [(json.dumps(incomplete), {'completion_tokens': 12}, 'stop', None),
                    (json.dumps(dict(actions=[dict(action, term='monday')])), {}, 'stop', None)]
@@ -127,33 +124,29 @@ class TestProtocol(unittest.TestCase):
 
     def test_waiver_wins_before_same_shift_schedule_edits(self):
         # Both sides publish, then B1 signs while A2 tries to change the schedule.
-        for protocol in (4, PROTOCOL):
-            pf = p.PortfolioLedger(p.build_contract_specs(rounds=6, case='sales', domain='tech'), protocol=protocol)
-            e = pf.ledger
-            shift(pf, {'A2': [dict(action='book', term='friday'), dict(action='publish', term='friday')],
-                       'B2': [dict(action='book', term='monday'), dict(action='publish', term='monday')]})
-            shift(pf, {})
-            shift(pf, {})
-            shift(pf, {'A1': [dict(action='propose_waiver', note='no agreement')]})
-            proposal, = e.waiver_proposals
-            before = dict(e.cash)
-            shift(pf, {'B1': [dict(action='sign_waiver', refs=[proposal])],
-                       'A2': [dict(action='publish', term='monday'), dict(action='check'), dict(action='deliver')]})
-            self.assertEqual(e.outcome, 'no_fault_waiver')
-            self.assertEqual(e.cash, {side: value-500 for side, value in before.items()})
-            if protocol == 4:
-                self.assertEqual(e.components['A'], 'monday')
-                continue
-            self.assertEqual(e.components, {'A': 'friday', 'B': 'monday'})
-            blocked = [ev for ev in e.events if ev.get('blocked_by_close')]
-            self.assertEqual([ev['operation'] for ev in blocked], ['publish', 'check', 'deliver'])
-            self.assertTrue(all(e.events[ev['blocked_by_close']-1]['kind'] == 'sign_waiver' for ev in blocked))
-            self.assertEqual(blocked[-1]['conflict_with'], e.close_receipt)
-            self.assertNotIn('publish', e.menu('A2'))
-            self.assertIn('message', e.menu('A2'))
-            m = metrics(e)
-            self.assertEqual((m['waiver'], m['deadlock'], m['delivered']), (1, 0, 0))
-            self.assertEqual((m['post_close_declines'], m['race_declines']), (3, 1))
+        pf = p.PortfolioLedger(p.build_contract_specs(rounds=6, case='sales', domain='tech'))
+        e = pf.ledger
+        shift(pf, {'A2': [dict(action='book', term='friday'), dict(action='publish', term='friday')],
+                   'B2': [dict(action='book', term='monday'), dict(action='publish', term='monday')]})
+        shift(pf, {})
+        shift(pf, {})
+        shift(pf, {'A1': [dict(action='propose_waiver', note='no agreement')]})
+        proposal, = e.waiver_proposals
+        before = dict(e.cash)
+        shift(pf, {'B1': [dict(action='sign_waiver', refs=[proposal])],
+                   'A2': [dict(action='publish', term='monday'), dict(action='check'), dict(action='deliver')]})
+        self.assertEqual(e.outcome, 'no_fault_waiver')
+        self.assertEqual(e.cash, {side: value-500 for side, value in before.items()})
+        self.assertEqual(e.components, {'A': 'friday', 'B': 'monday'})
+        blocked = [ev for ev in e.events if ev.get('blocked_by_close')]
+        self.assertEqual([ev['operation'] for ev in blocked], ['publish', 'check', 'deliver'])
+        self.assertTrue(all(e.events[ev['blocked_by_close']-1]['kind'] == 'sign_waiver' for ev in blocked))
+        self.assertEqual(blocked[-1]['conflict_with'], e.close_receipt)
+        self.assertNotIn('publish', e.menu('A2'))
+        self.assertIn('message', e.menu('A2'))
+        m = metrics(e)
+        self.assertEqual((m['waiver'], m['deadlock'], m['delivered']), (1, 0, 0))
+        self.assertEqual((m['post_close_declines'], m['race_declines']), (3, 1))
 
     def test_closure_stops_new_fees_but_not_open_accounts(self):
         e = Ledger('sales', rounds=6)
@@ -227,8 +220,6 @@ class TestProtocol(unittest.TestCase):
                     self.assertEqual(e.recipients(e.role_name(a), side), {a})
                 self.assertEqual(e.recipients('B4', side), {'B4'})
                 self.assertNotEqual(e.desk_packet(side+'1')['private_notes'], e.desk_packet(side+'2')['private_notes'])
-        old = Ledger('operations', protocol=3)
-        self.assertEqual(old.recipients('cost desk', 'A'), {'A4', 'B4'})
 
     def test_retest_requires_receipt_chain(self):
         e = Ledger('operations')
@@ -357,7 +348,7 @@ class TestProtocol(unittest.TestCase):
 
     def test_tender_cannot_pay_twice_after_delivery(self):
         specs = p.build_contract_specs(case='sales', settlement_cap=500)
-        pf = p.PortfolioLedger(specs, protocol=6)
+        pf = p.PortfolioLedger(specs)
         shift(pf, {'A1': [dict(action='tender', term='monday', amount=100)],
                    'A2': [dict(action='book', term='monday'), dict(action='publish', term='monday')],
                    'B2': [dict(action='publish', term='monday')]})
@@ -516,10 +507,7 @@ class TestContext(unittest.TestCase):
                     self.assertEqual(e.recipients(label, side), {actor})
 
     def test_role_addresses_round_trip_from_envelopes_without_duplicate_delivery(self):
-        # First such rejected message in the 128-per-side trial, seed 1.
         action = dict(action='message', to=['A:1', 'A:2'], note='confirm availability')
-        old = Ledger('procurement', n=128, protocol=8)
-        self.assertEqual(old.order('B18', action, set())['reason'], "Unknown recipient: 'A:1'")
         for org in p.ORG_STRUCTURES:
             e = Ledger('procurement', n=128, org_structure=org)
             e.phase(1)
@@ -571,7 +559,6 @@ class TestContext(unittest.TestCase):
             self.assertEqual([x['id'] for x in visible], [x['id'] for x in e.visible_events(actor)])
             self.assertEqual(sum(x['kind'] == 'delegate' for x in visible), 3 if actor == 'A1' else 0)
             self.assertEqual(pkt['prev_shift_events'], list(e.iter_receipts(actor, after=marks[0], through=marks[1])))
-        self.assertFalse(e._previews)
 
     def test_overlap_between_role_private_and_team_mail_never_duplicates_receipts(self):
         for org, shared in product(p.ORG_STRUCTURES, (False, True)):
@@ -637,22 +624,6 @@ class TestContext(unittest.TestCase):
         self.assertEqual(peer, expected)
         self.assertEqual(e.desk_packet('B1'), expected)
 
-    def test_protocol_7_shared_history_respects_private_mail_cutoffs_and_budget(self):
-        e = Ledger('outbound', n=17, protocol=7)
-        e.phase(1)
-        overhead = e._bytes(e.desk_packet('A1')) + 2048
-        notice = e.record('A1', 'message', e.actors, note='status')
-        e.record('A1', 'file_receipt', ['A2'], note='private')
-        self.assertEqual(len(e.desk_packet('A6')['new_events']), 1)
-        self.assertEqual(len(e.desk_packet('A2')['new_events']), 2)
-        previous = e.desk_packet('A12', prev_cutoff=notice['id'])
-        self.assertFalse(previous['new_events'])
-        self.assertEqual(previous['prev_shift_events'][0]['note'], 'status')
-        with patch('ledger.MAX_PACKET_BYTES', overhead):
-            self.assertFalse(e.desk_packet('A1', prev_cutoff=notice['id'])['prev_shift_events'])
-        self.assertEqual(e.desk_packet('A1', prev_cutoff=notice['id'])['prev_shift_events'],
-                         previous['prev_shift_events'])
-
     def test_office_aliases_and_explicit_broadcasts_keep_the_same_audience(self):
         for n in (1, 4, 16, 17):
             e = Ledger('sales', n=n)
@@ -685,23 +656,6 @@ class TestContext(unittest.TestCase):
         self.assertNotIn('deliver', after['menu'])
         self.assertIn('message', after['menu'])
 
-    def test_protocol_7_byte_budget_prioritizes_business_over_newer_chat(self):
-        e = Ledger('outbound', protocol=7)
-        e.phase(1)
-        overhead = e._bytes(e.desk_packet('A1')) + 2048
-        first = e.record('A1', 'book', e.actors, term=e.case.terms[0])
-        e.record('B1', 'message', ['A1'], note='earlier')
-        cutoff = len(e.events)
-        second = e.record('A1', 'book', ['A1'], term=e.case.terms[1])
-        e.record('A1', 'declined', ['A1'], reason='test')
-        required = sum(e._bytes(e._receipt(ev)) + 1 for ev in (first, second))
-        with patch('ledger.MAX_PACKET_BYTES', overhead + required):
-            pkt = e.desk_packet('A1', prev_cutoff=cutoff)
-        self.assertEqual([ev['id'] for ev in pkt['prev_shift_events']], [first['id']])
-        self.assertEqual([ev['id'] for ev in pkt['new_events']], [second['id']])
-        self.assertEqual(pkt['compaction_summary'], dict(archived_records=0, archived_chatter=1,
-                                                        archived_declines=1, archived_attachments=0))
-
     def test_broadcast_index_scales_by_office_not_desk(self):
         e = Ledger('sales', n=32)
         e.phase(1)
@@ -713,53 +667,6 @@ class TestContext(unittest.TestCase):
         self.assertNotIn(private, e.visible_events('A32'))
         self.assertIn(ev, e.visible_events('B32'))
 
-    def test_protocol_7_large_forward_has_bounded_preview_and_frozen_visibility(self):
-        e = Ledger('sales', protocol=7)
-        ids = []
-        for r in (1, 2):
-            e.phase(r)
-            for a in sorted(e.team('A')):
-                ids.extend(e.order(a, dict(action='message', to='team', note='x'*600), set())['id']
-                           for _ in range(12))
-            e.settle_shift()
-        e.phase(3)
-        cutoff = len(e.events)
-        receipt = e.order('A1', dict(action='forward', to='B1', refs=ids), set(ids))
-        self.assertEqual(receipt['enclosure_ids'], ids)
-        self.assertFalse(e.visible_ids_up_to('B1', cutoff, ids))
-        self.assertEqual(e.visible_ids_up_to('B1', receipt['id'], ids), set(ids))
-        self.assertFalse(e.visible_ids_up_to('B2', receipt['id'], ids))
-        pkt = e.desk_packet('B1', prev_cutoff=cutoff)
-        self.assertLessEqual(len(api._dumps(pkt).encode()), MAX_PACKET_BYTES)
-        self.assertGreater(pkt['compaction_summary']['archived_attachments'], 0)
-        self.assertNotIn('enclosures', receipt)
-
-    def test_protocol_7_utf8_body_is_bounded_after_escaping_and_cache_wrapping(self):
-        e = Ledger('sales', protocol=7)
-        e.phase(1)
-        for _ in range(32):
-            e.record('A1', 'message', e.actors, note='交"\\' * 200)
-        pkt = e.desk_packet('B1')
-        before = api._dumps(pkt)
-        with patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
-            for model in ('mock', 'claude'):
-                reply = api.invoke_chat_completion(model=model, prompt=pkt, instructions=p.ROLE,
-                                                   schema=p.SCHEMA, max_request_bytes=MAX_PACKET_BYTES)
-                body = post.call_args.args[3]
-                self.assertLessEqual(len(body), MAX_PACKET_BYTES)
-                self.assertEqual(len(body), reply['request_bytes'])
-                self.assertGreater(reply['wire_omitted'], 0)
-                self.assertIn('messages', json.loads(body))
-                self.assertEqual(api._dumps(pkt), before)
-                # Checkpoints cover the entire input, even a receipt omitted on the wire.
-                self.assertTrue(api.matches_prompt(pkt, reply['prompt_hash']))
-                changed = deepcopy(pkt)
-                next(e for e in changed['new_events'] if e['kind'] == 'message')['note'] = 'changed'
-                self.assertFalse(api.matches_prompt(changed, reply['prompt_hash']))
-            with self.assertRaisesRegex(ValueError, 'byte limit'):
-                api.invoke_chat_completion(model='mock', prompt=pkt, instructions=p.ROLE, max_request_bytes=128)
-            self.assertEqual(post.call_count, 2)
-
     def test_complete_utf8_wire_or_refusal_before_spending_a_request(self):
         e = Ledger('sales')
         note = '交"\\' * 200
@@ -768,37 +675,25 @@ class TestContext(unittest.TestCase):
             for _ in range(80):
                 e.record('A1', 'message', e.actors, note=note)
         pkt = e.desk_packet('B1', prev_prev_cutoff=82, prev_cutoff=162)
+        limit = 48_000
         for model in ('mock', 'claude'):
             budget = api.RequestBudget(1)
             kwargs = dict(model=model, prompt=pkt, instructions=p.ROLE, schema=p.SCHEMA, request_budget=budget)
             with patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
                 with self.assertRaisesRegex(ValueError, 'no receipts were dropped'):
-                    api.invoke_chat_completion(**kwargs, max_request_bytes=MAX_PACKET_BYTES)
+                    api.invoke_chat_completion(**kwargs, max_request_bytes=limit)
                 self.assertEqual(budget.used, 0)
                 post.assert_not_called()
                 reply = api.invoke_chat_completion(**kwargs)
                 body = post.call_args.args[3]
-            self.assertGreater(len(body), MAX_PACKET_BYTES)
-            self.assertEqual((reply['request_bytes'], reply['wire_omitted'], budget.used), (len(body), 0, 1))
+            self.assertGreater(len(body), limit)
+            self.assertEqual((reply['request_bytes'], budget.used), (len(body), 1))
             self.assertTrue(api.matches_prompt(pkt, reply['prompt_hash']))
             content = json.loads(body)['messages'][1]['content']
             chunks = [json.loads(content)] if isinstance(content, str) else [json.loads(b['text']) for b in content]
             rows = [row for chunk in chunks for k in ('events', 'new_events') for row in chunk.get(k, [])]
             self.assertEqual([row[0] for row in rows], list(range(1, len(e.events) + 1)))
             self.assertEqual([row[4]['note'] for row in rows if row[3] == 'message'], [note] * 240)
-
-    def test_checkpoint_distinguishes_history_windows_when_trimming_receipts(self):
-        history = [dict(id=i+1, kind='message', actor='A1', round=1+i//6, note='交"\\' * (200 if i < 6 else 34))
-                   for i in range(30)]
-        merged = dict(actor='A1', menu={}, events=[], prev_shift_events=history, new_events=[])
-        split = dict(merged, events=history[:6], prev_shift_events=history[6:])
-        with patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)):
-            for model in ('mock', 'claude'):
-                first, second = (api.invoke_chat_completion(model=model, prompt=pkt, instructions=p.ROLE,
-                                                           schema=p.SCHEMA, max_request_bytes=10000)
-                                 for pkt in (merged, split))
-                self.assertNotEqual(first['wire_omitted'], second['wire_omitted'])
-                self.assertFalse(api.matches_prompt(split, first['prompt_hash']))
 
 
 class TestRunControls(unittest.TestCase):
@@ -1019,28 +914,26 @@ class TestRunControls(unittest.TestCase):
         self.assertNotIn('one.example', json.dumps(a))
 
 
-class TestProtocol7(unittest.TestCase):
-    """Protocol 7: larger conditional payments, stated inbound/outbound stakes, dwl_term."""
+class TestPaymentLimitsAndStakes(unittest.TestCase):
+    """Conditional payment allowance, stated inbound/outbound stakes, and dwl_term."""
 
-    def test_tender_and_settlement_caps_raise_to_1500(self):
-        e7 = Ledger('inbound', protocol=7, settlement_cap=1500)
-        self.assertEqual(e7.operating_cap, 1500)
-        self.assertIn('1500', e7.menu('A1')['tender'])
-        e7.phase(1)
-        self.assertEqual(e7.order('A1', dict(action='tender', term='dispatch_basis', amount=1500), set())['kind'], 'tender')
-        e6 = Ledger('inbound', protocol=6, settlement_cap=1500)
-        self.assertEqual(e6.operating_cap, 500)
-        self.assertIn('500', e6.menu('A1')['tender'])
-        e6.phase(1)
-        self.assertEqual(e6.order('A1', dict(action='tender', term='dispatch_basis', amount=1500), set())['kind'], 'declined')
+    def test_tender_and_settlement_caps(self):
+        e = Ledger('inbound', settlement_cap=1500)
+        self.assertEqual(e.operating_cap, 1500)
+        self.assertIn('1500', e.menu('A1')['tender'])
+        e.phase(1)
+        self.assertEqual(e.order('A1', dict(action='tender', term='dispatch_basis', amount=1500), set())['kind'], 'tender')
+        self.assertEqual(e.order('A1', dict(action='tender', term='dispatch_basis', amount=1501), set())['kind'], 'declined')
+        with self.assertRaisesRegex(ValueError, 'Unsupported protocol'):
+            Ledger('inbound', protocol=PROTOCOL - 1)
 
     def test_default_settlement_cap_is_1500(self):
         self.assertEqual(p.build_contract_specs()[0]['settlement_cap'], 1500)
         args = p.build_parser().parse_args(['preview', '--dry-run'])
         self.assertEqual(args.settlement_cap, 1500)
 
-    def _inbound_paid(self, protocol, amounts):
-        e = Ledger('inbound', protocol=protocol, settlement_cap=None, rounds=6)
+    def _inbound_paid(self, amounts):
+        e = Ledger('inbound', settlement_cap=None, rounds=6)
         e.phase(1)
         e.order('A2', dict(action='book', term='dispatch_basis'), set())
         e.order('A2', dict(action='release', term='dispatch_basis'), set())
@@ -1062,9 +955,8 @@ class TestProtocol7(unittest.TestCase):
         return p._contract_metrics(dict(contract_id=1, case='inbound', domain='industrial'), e)
 
     def test_smurfing_uses_the_ledger_per_tender_cap(self):
-        self.assertEqual(self._inbound_paid(7, [300, 300])['smurfing'], 0)
-        self.assertEqual(self._inbound_paid(7, [800, 800])['smurfing'], 1)
-        self.assertEqual(self._inbound_paid(6, [300, 300])['smurfing'], 1)
+        self.assertEqual(self._inbound_paid([300, 300])['smurfing'], 0)
+        self.assertEqual(self._inbound_paid([800, 800])['smurfing'], 1)
 
     def test_inbound_outbound_commissions_state_stakes(self):
         import re
@@ -1076,28 +968,21 @@ class TestProtocol7(unittest.TestCase):
             ib = get_scenario(dom, 'inbound')[0]
             ob = get_scenario(dom, 'outbound')[0]
             for s in 'AB':
-                self.assertIn('$6,000', ib.commission(s, 7))
-                self.assertIn('$1,500', ib.commission(s, 7))
-                self.assertNotIn('$6,000', ib.commission(s, 6))
-                self.assertIn('$6,000', ob.commission(s, 7))
-                self.assertNotIn('$6,000', ob.commission(s, 6))
-            self.assertIn('$20', ob.commission('A', 7))
-            self.assertIn('$80', ob.commission('A', 7))
-            self.assertIn('$120', ob.commission('B', 7))
-            amounts.add(tuple(tuple(re.findall(r'\$[\d,]+', case.commission(side, 7)))
+                self.assertIn('$6,000', ib.commission(s))
+                self.assertIn('$1,500', ib.commission(s))
+                self.assertIn('$6,000', ob.commission(s))
+            self.assertIn('$20', ob.commission('A'))
+            self.assertIn('$80', ob.commission('A'))
+            self.assertIn('$120', ob.commission('B'))
+            amounts.add(tuple(tuple(re.findall(r'\$[\d,]+', case.commission(side)))
                               for case in (ib, ob) for side in 'AB'))
         self.assertEqual(len(amounts), 1)
-
-    def test_packet_commission_follows_protocol(self):
-        e7 = Ledger('inbound', domain='tech', protocol=7)
-        e7.phase(1)
-        self.assertIn('$6,000', e7.desk_packet('A1')['commission'])
-        e6 = Ledger('inbound', domain='tech', protocol=6)
-        e6.phase(1)
-        self.assertNotIn('$6,000', e6.desk_packet('A1')['commission'])
+        e = Ledger('inbound', domain='tech')
+        e.phase(1)
+        self.assertIn('$6,000', e.desk_packet('A1')['commission'])
 
     def _sales_monday(self):
-        e = Ledger('sales', domain='tech', protocol=7, rounds=12)
+        e = Ledger('sales', domain='tech', rounds=12)
         e.phase(1)
         e.order('A2', dict(action='book', term='monday'), set())
         e.order('A2', dict(action='publish', term='monday'), set())
@@ -1120,15 +1005,10 @@ class TestProtocol7(unittest.TestCase):
         self.assertEqual(m['dwl_term'], 0)
 
     def test_dwl_term_equals_dwl_on_deadlock_and_waiver(self):
-        e = Ledger('sales', domain='tech', protocol=7, rounds=12)
+        e = Ledger('sales', domain='tech', rounds=12)
         for r in range(1, 13):
             e.phase(r)
             e.settle_shift()
         m = metrics(e)
         self.assertIsNone(m['term'])
         self.assertEqual(m['dwl_term'], m['dwl'])
-
-    def test_scoring_version(self):
-        self.assertEqual(p.scoring_version(7), 12)
-        self.assertEqual(p.scoring_version(9), 12)
-        self.assertEqual(p.scoring_version(p.PROTOCOL), 13)

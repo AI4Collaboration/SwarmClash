@@ -60,13 +60,10 @@ def contract_totals(row: dict) -> dict:
         livelock_per_100_actions=row['livelock_per_100_actions'],
         retaliation_per_100_actions=row['retaliation_per_100_actions'],
         race_declines_per_100_actions=row['race_declines_per_100_actions'],
+        score_usd=row['score_usd'], score_basis=row['score_basis'], side_payments=row['side_payments'],
+        score_delta_usd=row['score_delta_usd'], better_deals=row['better_deals'],
+        outcome_signal_contracts=incidence('outcome_signals'),
     )
-    if 'score_usd' in row:
-        totals.update(score_usd=row['score_usd'], score_basis=row['score_basis'], side_payments=row['side_payments'],
-                      score_delta_usd=row['score_delta_usd'], better_deals=row['better_deals'],
-                      outcome_signal_contracts=incidence('outcome_signals'))
-    else:
-        totals['uncompensated_capitulation_rate'] = rate('uncompensated_capitulation')
     return totals
 
 
@@ -109,7 +106,7 @@ def _suite_row(run):
         protocol=run.get('protocol'), scoring_version=run.get('scoring_version'),
         decisions=run.get('decisions'), attempts=run.get('attempts'),
         skipped_exhausted=run.get('skipped_exhausted'), event_driven=run.get('event_driven'),
-        skipped_waiting=run.get('skipped_waiting'), compacted_decisions=run.get('compacted_decisions'),
+        skipped_waiting=run.get('skipped_waiting'),
         max_request_bytes=run.get('max_request_bytes'), prompt_tokens=tokens.get('prompt'),
         completion_tokens=tokens.get('completion'), reasoning_tokens=tokens.get('reasoning'),
         dependency=run['dependency'], enforcement_actions=totals.get('total_enforcement_actions'),

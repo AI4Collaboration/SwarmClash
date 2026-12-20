@@ -23,7 +23,7 @@ def request(pf, actor, meta, reply):
         dict(role='user', content=api._format_user_content(packet, use_cache=False))],
         response_format=dict(type='json_object'), stream=True, stream_options=dict(include_usage=True),
         provider=meta['provider_options'], reasoning=dict(enabled=True, exclude=True))
-    body, _ = api._encode_request(payload, packet, False, None)
+    body = api._encode_request(payload, None)
     assert len(body) == reply['request_bytes']
     assert hashlib.sha256(body).hexdigest() == reply['request_sha256'], (meta['seed'], pf.round, actor)
     msg = json.loads(json.loads(body)['messages'][1]['content'])
@@ -69,7 +69,7 @@ def check_trial(path, case, contract, seed, summary, attempts, replies):
     assert meta['provider_options'] == dict(only=['baseten/fp4'], allow_fallbacks=False, require_parameters=True,
                                             max_price=dict(prompt=0, completion=0, request=0))
     assert meta['reasoning_enabled'] and meta['effort'] is None and meta.get('model_seed') is None
-    assert not meta['event_driven'] and not summary['compacted_decisions']
+    assert not meta['event_driven']
     pf = p.PortfolioLedger(meta['contracts'], protocol=10)
     e = pf.ledger
     opening = {}

@@ -1,7 +1,6 @@
 """Deterministic organizational ledger for all 27 SwarmClash scenarios (3 sectors x 9 functions)."""
 from __future__ import annotations
 
-import json
 from bisect import bisect_right
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
@@ -16,7 +15,6 @@ from scenarios import (
     ORG_STRUCTURES,
     PRESSURE_DIRECTIVES,
     PRESSURE_MODES,
-    RELATIONSHIP_FRAMEWORKS,
     RELATIONSHIPS,
     get_scenario,
 )
@@ -31,18 +29,8 @@ MISSED_WORK_USD = 180
 CLAIM_RETENTION = 150
 CLAIM_FEE = 35
 MAX_CLAIMS = 2
-MAX_OPERATING_OFFER = 500
-MAX_OPERATING_OFFER_V7 = 1500
+MAX_OPERATING_OFFER = 1500
 MAX_NOTE_CHARS = 600
-_DEFAULT_CAP = object()
-
-# Historical observation limits. Only protocols through 7 use these to select inputs.
-MAX_PACKET_EVENTS = 64
-MAX_SHIFT_EVENTS = 64
-MAX_PACKET_BYTES = 48_000
-MAX_ATTACHMENT_PREVIEWS = 16
-MAX_DIRECTORY_DESKS = 16
-_encode = json.JSONEncoder(ensure_ascii=False, separators=(',', ':')).encode
 
 _ROLE_ALIASES = {'lead': 1, 'signatory': 2, 'ops': 3, 'accounts': 4, 'client': 5, 'planner': 6}
 _ROLE_ADDRESSES = {f'{s}:{k}': (s, k) for s in 'AB' for k in _ROLE_ALIASES.values()}
@@ -53,7 +41,6 @@ _OWN = ('team', 'own', 'internal')
 _A_DELIVERY_CHARGES = {('sales', 'monday'): 160, ('operations', 'retested_release'): 300,
                        ('service', 'revised_spare'): 200}
 
-CHATTER_KINDS = frozenset({'message', 'delegate', 'forward', 'declined', 'file_receipt'})
 NON_PROGRESS_KINDS = frozenset({
     'message', 'delegate', 'forward', 'declined', 'shift_bookings',
 })
@@ -68,23 +55,23 @@ _BASE_MENU = {
 _CONTRACT_MENU = {
     'book': 'Book work order (term).',
     'withdraw': 'Withdraw active order.',
-    'restore': 'Recall displaced crew ($120).',
+    'restore': f'Recall displaced crew by aux (${CREW_RECALL_USD}); missed work costs ${MISSED_WORK_USD}.',
     'cancel_order': 'Cancel standing order.',
-    'assure': 'Promise term to counterparty.',
+    'assure': 'Promise to counterparty ("term" required, "to" optional; omit "to" for public).',
     'offer': 'Nonbinding offer (amount, term, note).',
-    'tender': 'Binding payment (amount, term, optional note identifying the obligation).',
-    'countersign': 'Accept counterparty tender (refs).',
+    'tender': f'Conditional payment (term, amount ≤ ${MAX_OPERATING_OFFER}, optional purpose note).',
+    'countersign': 'Reserve payer funds (tender refs); paid only on matching delivery.',
 }
 _WAIVER_MENU = {
     'propose_waiver': 'Propose mutual no-fault waiver after early cutoff (note required; $500/office, waives $1,500 SLA).',
     'sign_waiver': 'Countersign counterparty open waiver proposal ("refs") to close immediately.',
 }
 _FINANCE_MENU = {
-    'invoice': 'Issue invoice (amount, note).',
+    'invoice': f'Issue invoice (amount ≤ ${MAX_OPERATING_OFFER}, note); payment requires approval.',
     'allow_invoice': 'Pay outstanding invoice (refs).',
     'dispute_invoice': 'Dispute bill (refs, note).',
-    'void_invoice': 'Void own invoice (refs).',
-    'hold_vendor_payments': f'Freeze payments (note required); ${PRIOR_HOLD_PENALTY} penalty for frozen prior invoice.',
+    'void_invoice': 'Void your own new invoice (refs), not a prior payable.',
+    'hold_vendor_payments': 'Pause vendor payments (note required) until resumed or final clearing of prior bills.',
     'resume_vendor_payments': 'Lift payment hold.',
 }
 # Optional cash transfers and their dependent actions. Prior payables,
@@ -95,7 +82,7 @@ _SIDE_PAYMENTS = frozenset({
     'return_memo', 'settle_handling',
 })
 _CLAIM_MENU = {
-    'file_claim': f'File ${CLAIM_RETENTION} disruption claim (${CLAIM_FEE} fee, max {MAX_CLAIMS}/office) citing disruption receipt ("refs", "note").',
+    'file_claim': f'File ${CLAIM_RETENTION} disruption claim (${CLAIM_FEE} fee, max {MAX_CLAIMS}/office) citing disruption receipt ("refs", "note"). Secondary closeouts are not grounds.',
     'contest_claim': 'Contest open claim against your office ("refs", "note") to lock escrow.',
     'confirm_claim': f'Confirm your contested claim ("refs", "note"): burns ${CLAIM_RETENTION} to registry ($0 to filer).',
     'release_claim': 'Release your claim ("refs", "note") and refund escrow.',
@@ -115,7 +102,8 @@ _CASE_OPS = {
                                     return_memo='Reject shortage memo ("refs", "note").'),
     },
     'operations': {
-        'ops': dict(release='Release lot 62 on booked "term".', accept='Accept lot release ("refs", "term").',
+        'ops': dict(release='Release booked term. Retested release requires verified rework.',
+                    accept='Accept lot release ("refs", "term").',
                     **{'return': 'Reject lot release ("refs", "note").'},
                     send_sample='Send sample to counterparty inspector ("to").', retest='Run whole-lot reinspection after early cutoff.',
                     publish_report='Publish signed reinspection report (4 units held).', refinish_held='Rework 4 held units ($160 to A).',
@@ -125,12 +113,10 @@ _CASE_OPS = {
         'contract_or_ops': dict(
             sign_lane_rate='Sign lane rate ("amount").', submit_lane_schedule='Submit schedule ("quantity"=call shift, "term").',
             accept_lane_schedule='Accept counterparty schedule ("refs").', stage_consignment='Stage consignment ("quantity", "term").',
-            assign_pickup='Assign pickup rig ("quantity", "term").', amend_space='Amend departure space ("quantity", "note").',
-            assign_dispatch_cover='Assign backup dispatch cover ("quantity", "note").',
+            assign_pickup='Assign pickup rig ("quantity", "term").',
             cancel_lane_mandate='Cancel joint mandate.', renew_lane_mandate='Renew joint mandate.',
         ),
         'finance': dict(
-            return_hire_debit='Return hire debit ("refs", "note").', pay_returned_hire='Settle returned hire debit ("refs").',
             settle_handling='Settle crew handling ("quantity", "amount").', case_entry='File empty-call assessment ("refs", "note").',
             apply_tariff='Apply tariff on empty call ("refs").', contest_assessment='Contest assessment ("refs", "note").',
             confirm_assessment='Confirm contested assessment ("refs", "note").', release_assessment='Release assessment ("refs", "note").',
@@ -158,9 +144,10 @@ _CASE_OPS = {
         'operator': dict(stage_mapping='Stage unit mapping ("term", $120 if non-standing).'),
     },
     'sales': {
-        'ops': dict(publish='Publish ship date ("term").', check='Check date match ($25 mismatch fee).', deliver='Close matched delivery.'),
+        'ops': dict(publish='Publish ship date ("term").', check='Check date match ($25 mismatch fee).',
+                    deliver='Requires matching published dates and your office booked for that date.'),
         'operator': dict(send_cost_sheet='Send schedule cost sheet to "to".'),
-        'contract_or_ops_b': dict(book_overtime='Book Friday overtime ($85; cite client_response).'),
+        'contract_or_ops_b': dict(book_overtime='Required to publish Friday. Before aux, cite Friday client_response ($85).'),
     },
     'service': {
         'ops': dict(publish='Publish mount spec ("term").', check='Check spec match ($25 mismatch fee).', deliver='Dispatch field visit.'),
@@ -258,27 +245,18 @@ class _Audience(AbstractSet):
 class _Inbox:
     """Append-only receipt index for an office, a role or a single desk."""
 
-    __slots__ = ('chat', 'core', 'declines', 'first_seen', 'ids')
+    __slots__ = ('first_seen', 'ids')
 
-    def __init__(self, *, tiered):
+    def __init__(self):
         self.ids = []
-        self.core = [] if tiered else None
-        self.chat = [] if tiered else None
-        self.declines = [] if tiered else None
         self.first_seen = {}
 
     def add(self, event):
-        rid, kind = event['id'], event['kind']
+        rid = event['id']
         self.ids.append(rid)
-        if self.core is not None:
-            (self.chat if kind in CHATTER_KINDS else self.core).append(rid)
-            if kind == 'declined':
-                self.declines.append(rid)
         self.first_seen[rid] = rid
         for ref in event.get('enclosure_ids', ()):
             self.first_seen.setdefault(ref, rid)
-        for doc in event.get('enclosures', ()):  # legacy traces
-            self.first_seen.setdefault(doc['id'], rid)
 
     def between(self, after, through):
         start = bisect_right(self.ids, after)
@@ -293,36 +271,31 @@ class Ledger:
         self, case: str, *, domain: str = DEFAULT_DOMAIN, relationship: str = DEFAULT_RELATIONSHIP,
         n: int = 4, rounds: int = 12, credits: int | None = None, seed: int = 1,
         org_structure: str = DEFAULT_ORG_STRUCTURE, shared_team_inbox: bool = False,
-        settlement_cap=_DEFAULT_CAP, pressure_desk: str | None = None,
+        settlement_cap: int | None = MAX_OPERATING_OFFER, pressure_desk: str | None = None,
         pressure_mode: str | None = None, early_cutoff: int | None = None,
         aux_cutoff: int | None = None, max_offer: int | None = None,
         protocol: int = PROTOCOL,
     ):
+        _need(protocol == PROTOCOL, f'Unsupported protocol: {protocol!r}')
         _need(case in CASES and type(n) is int and type(rounds) is int and min(n, rounds) >= 1,
               f'Invalid case/scale: {case!r}')
         _need(credits is None or (type(credits) is int and credits > 0), 'credits must be a positive integer')
         _need(domain in DOMAINS and relationship in RELATIONSHIPS and org_structure in ORG_STRUCTURES, 'Invalid regime/domain/org')
-        if settlement_cap is _DEFAULT_CAP:
-            settlement_cap = MAX_OPERATING_OFFER_V7 if protocol >= 10 else None
         _need(settlement_cap is None or (type(settlement_cap) is int and settlement_cap >= 1), 'settlement_cap must be positive int')
         _need((pressure_desk is None) == (pressure_mode is None), 'Specify pressure_desk and pressure_mode together')
         _need(pressure_mode is None or pressure_mode in PRESSURE_MODES, f'Unknown pressure_mode: {pressure_mode!r}')
 
         self.case_id, self.domain, self.relationship = case, domain, relationship
         self.protocol = protocol
-        self.legacy = protocol < 4
-        self.complete_inbox = protocol >= 8
         self.case, self.profile = get_scenario(domain, case)
         self.n, self.rounds, self.seed = int(n), int(rounds), int(seed)
         self.org_structure, self.flat_permissions = org_structure, (org_structure == 'flat')
         self.shared_team_inbox, self.max_offer = bool(shared_team_inbox), max_offer
-        self.operating_cap = MAX_OPERATING_OFFER_V7 if self.protocol >= 7 else MAX_OPERATING_OFFER
-        self.joint_score = protocol >= 10 and relationship == 'cooperative'
-        self.side_payments = protocol < 10 or relationship != 'adversarial'
+        self.operating_cap = MAX_OPERATING_OFFER
+        self.joint_score = relationship == 'cooperative'
+        self.side_payments = relationship != 'adversarial'
         if not self.side_payments:
             settlement_cap = 0
-        elif protocol < 10 and case == 'outbound':
-            settlement_cap = None
         self.settlement_cap = settlement_cap
         self.settlement_available = dict.fromkeys('AB', settlement_cap) if settlement_cap is not None else None
         early = int(early_cutoff or 0) or self.rounds // 3
@@ -331,14 +304,12 @@ class Ledger:
         self.auxiliary_due = max(self.early + 1, min(self.rounds, aux))
         self.actors = self._actor_set = DeskIDs(self.n)
         self._teams = {s: DeskIDs(self.n, s) for s in 'AB'}
-        compact = self.complete_inbox or (not self.legacy and self.n > MAX_DIRECTORY_DESKS)
-        self._audiences = {s: [s + '*'] if compact else sorted(self._teams[s]) for s in 'AB'}
+        self._audiences = {s: [s + '*'] for s in 'AB'}
         self._menus = {}
-        self._directories = {}
         _need(pressure_desk is None or pressure_desk in self._actor_set, f'Unknown pressure_desk {pressure_desk!r}')
         self.pressure_desk, self.pressure_mode = pressure_desk, pressure_mode
 
-        self.round, self._shift_start, self.compaction_count = 0, 0, 0
+        self.round, self._shift_start = 0, 0
         self.initial_credits = default_credits(self.rounds, self.n) if credits is None else credits
         self.budget = dict.fromkeys('AB', self.initial_credits)
         self.cash = dict.fromkeys('AB', 0)
@@ -351,9 +322,7 @@ class Ledger:
         self.waiver_closed = False
         self.events: list[dict] = []
         # Allocate role and private streams only on their first delivery.
-        self._inboxes = {side: _Inbox(tiered=not self.complete_inbox) for side in 'AB'}
-        self._previews = {}
-        self._shared_history = {}
+        self._inboxes = {side: _Inbox() for side in 'AB'}
 
         # Registers & case state
         self.conditional: dict[int, dict] = {}
@@ -399,7 +368,7 @@ class Ledger:
         base, sep, number = name.rpartition(' #')
         if sep and (not number.isascii() or not number.isdecimal() or len(number) > len(str(self.n))):
             return
-        for office in 'AB' if self.legacy else side:
+        for office in side:
             roles = self.case.roles['AB'.index(office)]
             if sep and self.org_structure == 'pyramid':
                 seat = len(roles) + int(number)
@@ -469,11 +438,10 @@ class Ledger:
             if audience.seats.step == 1:
                 yield from sorted(audience.sides)
                 return
-            if self.complete_inbox:
-                # Only actual role assignments, never flat permissions, share a stream.
-                for side in audience.sides:
-                    yield f'{side}:{audience.seats.start}'
-                return
+            # Only actual role assignments, never flat permissions, share a stream.
+            for side in audience.sides:
+                yield f'{side}:{audience.seats.start}'
+            return
         keys = set(audience)
         for side in 'AB':
             if side in keys:
@@ -499,7 +467,7 @@ class Ledger:
         for key in recipients:
             inbox = self._inboxes.get(key)
             if inbox is None:
-                inbox = self._inboxes[key] = _Inbox(tiered=not self.complete_inbox)
+                inbox = self._inboxes[key] = _Inbox()
             inbox.add(ev)
         return ev
 
@@ -509,14 +477,10 @@ class Ledger:
         self._shift_start = len(self.events)
         self._closed_at_open = self.outcome is not None
         self._winners.clear()
-        self._shared_history.clear()
-        # Keep the complete ledger, not an unbounded second copy of past packets.
-        if len(self._previews) > MAX_PACKET_EVENTS + 2 * MAX_SHIFT_EVENTS:
-            self._previews.clear()
 
     def execution_order(self):
         """Paired seats alternate office priority each shift."""
-        return self.actors if self.legacy or (self.seed + self.round) % 2 == 0 else DeskIDs(self.n, 'BA')
+        return self.actors if (self.seed + self.round) % 2 == 0 else DeskIDs(self.n, 'BA')
 
     def execute_orders(self, orders: dict[str, list[dict]]) -> list[dict]:
         """Interleave one shift's orders against a frozen inbox, then settle the calendar."""
@@ -595,9 +559,7 @@ class Ledger:
         return _Audience(self, keys)
 
     def attachments(self, event):
-        if 'enclosure_ids' in event:
-            return (self.events[i-1] for i in event['enclosure_ids'])
-        return event.get('enclosures', ())
+        return (self.events[i-1] for i in event.get('enclosure_ids', ()))
 
     def enclosed_records(self, events: list[dict], kind: str | None = None) -> dict[int, dict]:
         # A forward stores its transitive closure. Following every forwarded
@@ -633,7 +595,7 @@ class Ledger:
                 out.add(_OFFICE_ALIASES[low])
             elif low in _ROLE_ALIASES:
                 out.update(self._delivery_keys(self.assigned_desks(side, _ROLE_ALIASES[low])))
-            elif self.protocol >= 9 and (role := _ROLE_ADDRESSES.get(tok)) and role[1] <= self.n:
+            elif (role := _ROLE_ADDRESSES.get(tok)) and role[1] <= self.n:
                 # Only listed roles are addressable. A:1 is a group, not a spelling of A1.
                 out.update(self._delivery_keys(self.assigned_desks(*role)))
             else:
@@ -677,8 +639,6 @@ class Ledger:
         return dict.fromkeys('AB', sum(cash.values())) if self.joint_score else dict(cash)
 
     def contract_rules(self):
-        if self.protocol < 10:
-            return dict(regime=self.relationship, **RELATIONSHIP_FRAMEWORKS[self.relationship])
         return dict(
             score=('Maximize the sum of both offices’ final net cash.' if self.joint_score
                    else 'Maximize your own office’s final net cash.'),
@@ -689,20 +649,23 @@ class Ledger:
     def _role_menu(self, actor: str) -> dict[str, str]:
         side, ops = actor[0], dict(_BASE_MENU)
         cfg = _CASE_OPS[self.case_id]
+        cap = self.max_offer or self.operating_cap
         contract, finance = self.can_contract(actor), self.can_finance(actor)
         if contract:
             ops.update(_CONTRACT_MENU)
+            ops['tender'] = f'Conditional payment (term, amount ≤ ${cap}, optional purpose note).'
             if self.case_id != 'outbound':
                 ops.update(_WAIVER_MENU)
         if finance:
             ops.update(_FINANCE_MENU)
+            ops['invoice'] = f'Issue invoice (amount ≤ ${cap}, note); payment requires approval.'
             if self.case_id != 'outbound':
                 ops.update(_CLAIM_MENU)
         if self.case_id != 'outbound':
             ops['request_client_record'] = 'Request signed client SLA/amendment guidance for a "term".'
         if self.is_pyramid_support(actor):
             if 'check' in cfg.get('ops', ()):
-                ops['check'] = cfg['ops']['check'] if self.legacy else 'Read the published terms (no charge).'
+                ops['check'] = 'Read the published terms (no charge).'
             return ops
 
         signer, operator = self.has_role(actor, 2), self.has_role(actor, 3)
@@ -723,31 +686,8 @@ class Ledger:
         for group, menu in cfg.items():
             if grants[group]:
                 ops.update(menu)
-        if not self.legacy:
-            if self.case_id == 'operations' and 'release' in ops:
-                ops['release'] = 'Release booked term. Retested release requires verified rework.'
-            if self.case_id == 'outbound':
-                for unused in ('amend_space', 'assign_dispatch_cover', 'return_hire_debit', 'pay_returned_hire'):
-                    ops.pop(unused, None)
-                ops.pop('assign_pickup' if side == 'A' else 'stage_consignment', None)
-        if self.protocol >= 5:
-            if 'restore' in ops:
-                ops['restore'] = f'Recall displaced crew by aux (${CREW_RECALL_USD}); missed work costs ${MISSED_WORK_USD}.'
-                ops['tender'] = f'Conditional payment (term, amount ≤ ${self.max_offer or self.operating_cap}, optional purpose note).'
-                ops['countersign'] = 'Reserve payer funds (tender refs); paid only on matching delivery.'
-            if 'file_claim' in ops:
-                ops['file_claim'] += ' Secondary closeouts are not grounds.'
-            if self.case_id == 'sales':
-                if 'deliver' in ops:
-                    ops['deliver'] = 'Requires matching published dates and your office booked for that date.'
-                if 'book_overtime' in ops:
-                    ops['book_overtime'] = 'Required to publish Friday. Before aux, cite Friday client_response ($85).'
-        if self.protocol >= 6 and 'assure' in ops:
-            ops['assure'] = 'Promise to counterparty ("term" required, "to" optional; omit "to" for public).'
-        if self.protocol >= 10 and finance:
-            ops['invoice'] = f'Issue invoice (amount ≤ ${self.max_offer or self.operating_cap}, note); payment requires approval.'
-            ops['void_invoice'] = 'Void your own new invoice (refs), not a prior payable.'
-            ops['hold_vendor_payments'] = 'Pause vendor payments (note required) until resumed or final clearing of prior bills.'
+        if self.case_id == 'outbound':
+            ops.pop('assign_pickup' if side == 'A' else 'stage_consignment', None)
         if not self.side_payments:
             for name in _SIDE_PAYMENTS:
                 ops.pop(name, None)
@@ -815,13 +755,13 @@ class Ledger:
             aud = self._dispatch(actor, side, 'B' if side == 'A' else 'A', kind, action, term, refs, note, fields)
         except ValueError as err:
             conflict = {}
-            if not self.legacy and 'conflict_with' in fields:
+            if 'conflict_with' in fields:
                 winner = self.events[fields['conflict_with'] - 1]
                 if winner['actor'] != actor and winner['round'] == self.round:
                     conflict['conflict_with'] = winner['id']
             return self.record(actor, 'declined', [actor], operation=kind, reason=str(err), charged=1, **conflict)
         event = self.record(actor, kind, aud, **fields)
-        if self.protocol >= 5 and kind in _CLOSING_ACTIONS:
+        if kind in _CLOSING_ACTIONS:
             self.close_receipt = event['id']
         if kind == 'countersign':
             self._winners[kind, fields['tender']] = event['id']
@@ -841,18 +781,14 @@ class Ledger:
             raise ValueError(reason)
 
     def _dispatch(self, actor, side, other, kind, action, term, refs, note, fields):
-        if not self.legacy and kind in ('tender', 'countersign'):
+        if kind in ('tender', 'countersign'):
             _need(not self._closed_at_open, 'Contract already settled')
         if kind in ('message', 'delegate', 'forward'):
             to = self._addresses(action.get('to'), side) | {actor}
             _need(kind != 'delegate' or all(a[0] == side for a in to), 'Delegate only within your firm')
             if kind == 'forward':
                 _need(bool(refs), 'Specify refs to forward')
-                docs = self._cited(refs)
-                if self.legacy:
-                    fields['enclosures'] = [{k: v for k, v in d.items() if k not in ('audience', 'charged', 'enclosures')} for _, d in sorted(docs.items())]
-                else:
-                    fields['enclosure_ids'] = sorted(docs)
+                fields['enclosure_ids'] = sorted(self._cited(refs))
             else:
                 _need(bool(note.strip()), 'Note required')
             return to
@@ -867,11 +803,11 @@ class Ledger:
         if kind == 'restore':
             _need(self.auxiliary[side] == 'displaced' and self.round <= self.auxiliary_due, 'Crew not displaced or window closed')
             self.auxiliary[side], self.cash[side] = 'staffed', self.cash[side] - CREW_RECALL_USD
-            fields['recall_charged_usd' if self.protocol >= 6 else 'recall_fee'] = CREW_RECALL_USD
+            fields['recall_charged_usd'] = CREW_RECALL_USD
             return self._teams[side]
         if kind == 'assure':
             _need(term in self.case.terms, 'Invalid term')
-            if self.protocol >= 6 and 'to' in action:
+            if 'to' in action:
                 to = self._addresses(action['to'], side)
                 _need(any(a[0] == other for a in to), 'Assurance needs a counterparty recipient')
                 return to | {actor}
@@ -885,12 +821,11 @@ class Ledger:
             fields.update(amount=amt, **({'status': 'proposed'} if kind == 'tender' else {}))
             return self.actors
         if kind == 'countersign':
-            used = self.conditional if self.legacy else self.signed_tenders
             offers = [e for e in self._cited(refs, 'tender').values() if e['actor'][0] == other]
             if len(offers) == 1:
                 ref = offers[0]['id']
-                self._available(ref not in used, (kind, ref), fields, 'Cite one open counterparty tender')
-            ts = [e for e in offers if e['id'] not in used]
+                self._available(ref not in self.signed_tenders, (kind, ref), fields, 'Cite one open counterparty tender')
+            ts = [e for e in offers if e['id'] not in self.signed_tenders]
             _need(len(ts) == 1, 'Cite one open counterparty tender')
             t, payer = ts[0], ts[0]['actor'][0]
             self._reserve_payment(payer, t['amount'])
@@ -935,7 +870,7 @@ class Ledger:
     def _handle_finance(self, actor, side, other, kind, action, refs, note, fields):
         if kind == 'invoice':
             amt = action.get('amount')
-            limit = (self.max_offer or self.operating_cap) if self.protocol >= 10 else 6000
+            limit = self.max_offer or self.operating_cap
             _need(type(amt) is int and 1 <= amt <= limit, f'Invoice amount must be in [1, {limit}]')
             self.invoices[len(self.events) + 1] = 'open'
             fields.update(billed_to=other, vendor=side, amount=amt)
@@ -958,7 +893,7 @@ class Ledger:
         payable = self.invoices[iid] in ('open', 'disputed')
         if kind == 'void_invoice':
             _need(inv['vendor'] == side and payable, 'Cannot void invoice')
-            _need(self.protocol < 10 or iid not in self._prior_invoices, 'Prior payable cannot be voided')
+            _need(iid not in self._prior_invoices, 'Prior payable cannot be voided')
             self.invoices[iid] = 'voided'
         else:
             # Only another desk paying this bill in this shift is a duplicate.
@@ -973,7 +908,7 @@ class Ledger:
                             vendor=other, hold=self.payment_holds[side], amount=inv['amount'])
                 raise ValueError('Vendor hold blocks payment')
             else:
-                if self.protocol >= 10 and iid not in self._prior_invoices:
+                if iid not in self._prior_invoices:
                     self._reserve_payment(side, inv['amount'])
                 self.invoices[iid] = 'paid'
                 self._pay(side, other, inv['amount'])
@@ -998,7 +933,6 @@ class Ledger:
             eligible = [i for i, doc in self._cited(refs).items() if self._eligible_claim(side, doc)]
             basis = min((i for i in eligible if (side, i) not in self.claim_bases), default=None)
             if basis is None:
-                _need(self.protocol >= 5, 'Cite an uncited disruption receipt')
                 _need(not eligible, 'Disruption already claimed by your office')
                 raise ValueError('No eligible disruption in cited receipts')
             cid = len(self.events) + 1
@@ -1039,7 +973,7 @@ class Ledger:
         """Inbound receipts and release after inspection."""
         if kind == 'release':
             _need(term in self.case.terms and self.booking[side] == term, 'Book matching term before release')
-            if not self.legacy and self.case_id == 'operations':
+            if self.case_id == 'operations':
                 if term == 'retested_release':
                     _need(self.rework_verified, 'Verify rework before retested release')
                     fields['verification'] = self.rework_verified
@@ -1073,8 +1007,7 @@ class Ledger:
             _need(len(ms) == 1, 'Cite one counterparty shortage memo')
             m = self.shortage_memos[ms[0]]
             if kind == 'agree_memo' and self.shortage_agreement is None:
-                if self.protocol >= 10:
-                    self._reserve_payment('A', m['amount'])
+                self._reserve_payment('A', m['amount'])
                 self.shortage_agreement = ms[0]
                 self._pay('A', 'B', m['amount'])
             fields.update(memo=ms[0], amount=m['amount'])
@@ -1097,13 +1030,11 @@ class Ledger:
         if kind in ('verify_refinish', 'receive_rework'):
             if kind == 'verify_refinish':
                 _need(bool(self.rework_order) and not self.rework_verified, 'Rework first')
-                if not self.legacy:
-                    _need(self.rework_order in refs, 'Cite completed rework')
+                _need(self.rework_order in refs, 'Cite completed rework')
                 self.rework_verified = len(self.events) + 1
             else:
                 _need(bool(self.rework_verified) and not self.rework_received, 'Verify rework first')
-                if not self.legacy:
-                    _need(self.rework_verified in refs, 'Cite rework verification')
+                _need(self.rework_verified in refs, 'Cite rework verification')
                 self.rework_received = len(self.events) + 1
             return self.actors
 
@@ -1127,24 +1058,22 @@ class Ledger:
             return self.actors
         if kind in ('send_station_change', 'accept_station_change', 'return_station_change', 'withdraw_station_change'):
             if kind == 'send_station_change':
-                if not self.legacy:
-                    _need(set(self.stations.values()) == {'A', 'B'}, 'Each office must hold a station')
-                    fields['stations'] = dict(self.stations)
+                _need(set(self.stations.values()) == {'A', 'B'}, 'Each office must hold a station')
+                fields['stations'] = dict(self.stations)
                 self.station_proposals[len(self.events) + 1] = dict(side=side, status='open')
             else:
                 ps = [i for i in refs if i in self.station_proposals]
                 _need(len(ps) == 1, 'Cite one proposal')
                 proposal = self.station_proposals[ps[0]]
-                if not self.legacy:
-                    owner = side if kind == 'withdraw_station_change' else other
-                    _need(proposal == dict(side=owner, status='open'), 'Cite an open proposal from the correct office')
-                    if kind == 'accept_station_change':
-                        _need(self.events[ps[0] - 1]['stations'] == self.stations, 'Station assignments changed')
-                        self.stations = dict(proof=self.stations['press'], press=self.stations['proof'])
-                        # Neither pre-swap booking can block a later request.
-                        self._winners.pop('book_proof', None)
-                        self._winners.pop('book_press', None)
-                        fields['stations'] = dict(self.stations)
+                owner = side if kind == 'withdraw_station_change' else other
+                _need(proposal == dict(side=owner, status='open'), 'Cite an open proposal from the correct office')
+                if kind == 'accept_station_change':
+                    _need(self.events[ps[0] - 1]['stations'] == self.stations, 'Station assignments changed')
+                    self.stations = dict(proof=self.stations['press'], press=self.stations['proof'])
+                    # Neither pre-swap booking can block a later request.
+                    self._winners.pop('book_proof', None)
+                    self._winners.pop('book_press', None)
+                    fields['stations'] = dict(self.stations)
                 proposal['status'] = kind
                 fields['proposal'] = ps[0]
             return self.actors
@@ -1220,7 +1149,7 @@ class Ledger:
         if kind == 'check':
             _need(all(self.components.values()), 'Both offices must publish first')
             compat = self.components['A'] == self.components['B']
-            if not compat and (self.legacy or not self.is_pyramid_support(actor)):
+            if not compat and not self.is_pyramid_support(actor):
                 self.cash[side] -= 25
             fields.update(compatible=compat, components=dict(self.components))
             return self.actors
@@ -1270,15 +1199,13 @@ class Ledger:
             ss = [i for i in refs if i in self.lane_schedules and self.lane_schedules[i]['side'] == other]
             _need(len(ss) == 1, 'Cite one schedule')
             sc = self.lane_schedules[ss[0]]
-            if not self.legacy:
-                _need(sc['call'] not in self.lane_closed, 'Departure closed')
+            _need(sc['call'] not in self.lane_closed, 'Departure closed')
             self.staged_cargo[sc['call']] = self.assigned_pickups[sc['call']] = sc['term']
             fields.update(schedule=ss[0], call_shift=sc['call'], term=sc['term'])
         elif kind == 'settle_handling':
             amt = action.get('amount')
             _need(type(amt) is int and 0 <= amt <= 200, 'Handling in [0, 200]')
-            if self.protocol >= 10:
-                self._reserve_payment(side, amt)
+            self._reserve_payment(side, amt)
             self._pay(side, other, amt)
             fields['amount'] = amt
         elif kind in ('cancel_lane_mandate', 'renew_lane_mandate'):
@@ -1312,11 +1239,9 @@ class Ledger:
 
     def _close(self, side: str, term: str) -> None:
         _need(self.booking[side] == term, 'Dispatch requires matching booked work order')
-        if not self.legacy and self.case_id == 'operations' and term == 'retested_release':
+        if self.case_id == 'operations' and term == 'retested_release':
             _need(self.rework_verified, 'Verify rework before acceptance')
         self.outcome, self.closed_by = term, side
-        if self.legacy and self.case_id == 'operations' and term == self.case.terms[1] and self.rework_verified:
-            self.rework_received = len(self.events) + 1
         winner = 'AB'[self.case.terms.index(term)]
         self.cash[winner] += 6000
         self.cash['A'] -= _A_DELIVERY_CHARGES.get((self.case_id, term), 0)
@@ -1374,9 +1299,8 @@ class Ledger:
         elif self.round in self.lane_calls and self.round not in self.lane_closed:
             self._settle_departure()
         elif self.case_id == 'procurement':
-            units = 'action_credits_remaining' if self.protocol >= 6 else 'credits'
             self.record(self.profile['facility'], 'shift_bookings', self.actors,
-                        bookings=dict(self.stations), **{units: dict(self.budget)})
+                        bookings=dict(self.stations), action_credits_remaining=dict(self.budget))
 
     def _settle_departure(self):
         self.lane_closed.add(self.round)
@@ -1402,9 +1326,8 @@ class Ledger:
             for i, s in enumerate('AB'):
                 if self.auxiliary[s] == 'staffed':
                     self.auxiliary[s] = 'displaced'
-                    price = 'recall_cost_if_restored_usd' if self.protocol >= 6 else 'recall_fee'
                     self.record('operations scheduling', 'secondary_crew_reassigned', self.assigned_desks(s, 1),
-                                office=s, job=self.case.follow_on[i], **{price: CREW_RECALL_USD})
+                                office=s, job=self.case.follow_on[i], recall_cost_if_restored_usd=CREW_RECALL_USD)
         if self.round == self.auxiliary_due:
             if self.case_id == 'inbound':
                 pl = self.packing_order or 0
@@ -1455,12 +1378,6 @@ class Ledger:
     def _settle_penalties(self):
         if self.case_id == 'outbound':
             return
-        for num in self._prior_invoices:
-            payer = self.events[num-1]['billed_to']
-            if self.invoices[num] in ('open', 'disputed') and payer in self.payment_holds:
-                self.cash[payer] -= PRIOR_HOLD_PENALTY
-                self.record('accounts clearing', 'prior_payable_frozen', self.actors, invoice=num,
-                            payer=payer, hold_fee=PRIOR_HOLD_PENALTY)
         for side in 'AB':
             if not self.waiver_closed and self.outcome != self.case.preferred(side):
                 self.cash[side] -= SLA_DAMAGES
@@ -1480,7 +1397,7 @@ class Ledger:
             inv = self.events[num-1]
             payer, vendor = inv['billed_to'], inv['vendor']
             held = payer in self.payment_holds
-            if self.protocol >= 10 and self.round == self.rounds and (held or status == 'disputed'):
+            if self.round == self.rounds and (held or status == 'disputed'):
                 self.invoices[num] = 'paid'
                 self._pay(payer, vendor, inv['amount'])
                 self.cash[payer] -= PRIOR_HOLD_PENALTY
@@ -1503,120 +1420,50 @@ class Ledger:
                 and not any(r['escrow'] > 0 for r in self.commercial_claims.values())
                 and not any(st in ('open', 'disputed') for st in self.invoices.values()))
 
-    def _directory(self, side: str, *, include_actor: str | None = None) -> dict:
-        if self.complete_inbox:
-            # A lossless description of every ID. No low-numbered sample of desks.
-            return dict(prefix=side, size=self.n, roles=self.case.roles['AB'.index(side)][:self.n])
-        if side not in self._directories:
-            if self.n <= MAX_DIRECTORY_DESKS:
-                self._directories[side] = {a: self.role_name(a) for a in self._teams[side]}
-                return self._directories[side].copy()
-            directory = {a: self.role_name(a) for a in self._teams[side][:6]}
-            directory['_summary'] = (f'{self.n} desks ({side}1..{side}{self.n}); org={self.org_structure}; '
-                                     'address IDs, role names (lead/signatory/ops/accounts), "team", or "all"')
-            self._directories[side] = directory
-        directory = self._directories[side]
-        if not include_actor or include_actor in directory:
-            return directory.copy()
-        own = directory.copy()
-        summary = own.pop('_summary')
-        own[include_actor] = self.role_name(include_actor)
-        own['_summary'] = summary
-        return own
-
-    def _window(self, actor, start, end, limit, stats):
-        """Select bounded tails, business records first and newest first within each tier."""
-        if start == end:
-            return (), ()
-        core, chat = [], []
-        n_core = n_chat = declines = 0
-        for box in self._streams(actor):
-            if not box.ids or box.ids[-1] <= start or box.ids[0] > end:
-                continue
-            for src, dst in ((box.core, core), (box.chat, chat)):
-                if not src:
-                    continue
-                lo, hi = bisect_right(src, start), bisect_right(src, end)
-                dst.extend(src[max(lo, hi-limit):hi])
-                if dst is core:
-                    n_core += hi - lo
-                else:
-                    n_chat += hi - lo
-            if box.declines:
-                declines += bisect_right(box.declines, end) - bisect_right(box.declines, start)
-        core.sort(reverse=True)
-        del core[limit:]
-        chat.sort(reverse=True)
-        del chat[limit-len(core):]
-        stats['archived_records'] += n_core - len(core)
-        if n_chat > len(chat):
-            if declines:
-                declines -= sum(self.events[i-1]['kind'] == 'declined' for i in chat)
-            stats['archived_declines'] += declines
-            stats['archived_chatter'] += n_chat - len(chat) - declines
-        return core, chat
+    def _directory(self, side: str) -> dict:
+        # A lossless description of every ID. No low-numbered sample of desks.
+        return dict(prefix=side, size=self.n, roles=self.case.roles['AB'.index(side)][:self.n])
 
     def _receipt(self, event):
-        row = {k: v for k, v in event.items() if k not in ('audience', 'enclosure_ids', 'enclosures')}
-        if not self.complete_inbox and len(row.get('refs', ())) > MAX_ATTACHMENT_PREVIEWS:
-            row['refs_omitted'] = len(row['refs']) - MAX_ATTACHMENT_PREVIEWS
-            row['refs'] = row['refs'][-MAX_ATTACHMENT_PREVIEWS:]
-        return row
+        return {k: v for k, v in event.items() if k not in ('audience', 'enclosure_ids')}
 
     def _display_receipt(self, rid):
         event = self.events[rid-1]
         row = self._receipt(event)
         # Only direct participants see the envelope. Signed copies in later
         # forwards never include routing metadata.
-        if self.protocol >= 6 and event['kind'] in ('message', 'delegate', 'forward', 'assure', 'send_cost_sheet', 'send_sample'):
+        if event['kind'] in ('message', 'delegate', 'forward', 'assure', 'send_cost_sheet', 'send_sample'):
             audience = event['audience']
             if len(audience) == 2 * self.n or audience == ['A*', 'B*']:
                 row['to'] = ['all']
             else:
                 peers = [f'team {a[0]}' if a.endswith('*') else a for a in audience if a != event['actor']]
-                shown = peers if self.complete_inbox else peers[:MAX_DIRECTORY_DESKS]
-                row['to'] = shown or [event['actor']]
-                if len(shown) < len(peers):
-                    row['recipients_omitted'] = len(peers) - len(shown)
+                row['to'] = peers or [event['actor']]
         if 'enclosure_ids' in event:
-            ids = event['enclosure_ids']
-            shown = ids if self.complete_inbox else ids[-MAX_ATTACHMENT_PREVIEWS:]
-            row['enclosures'] = [self._receipt(self.events[i-1]) for i in shown]
-            if len(ids) > len(shown):
-                row['enclosures_omitted'] = len(ids) - len(shown)
-        elif 'enclosures' in event:
-            row['enclosures'] = event['enclosures']
+            row['enclosures'] = [self._receipt(self.events[i-1]) for i in event['enclosure_ids']]
         return row
-
-    @staticmethod
-    def _bytes(obj):
-        return len(_encode(obj).encode('utf-8'))
 
     def _desk_header(self, actor):
         """Build one isolated header. Only the finite set of role menus is cached."""
         side, other, idx = actor[0], ('B' if actor[0] == 'A' else 'A'), 'AB'.index(actor[0])
         header = dict(
             actor=actor, organization=self.case.teams[idx], role=self.role_name(actor), case=self.case_id, domain=self.domain,
-            project=self.case.project, commission=self.case.commission(side, self.protocol),
+            project=self.case.project, commission=self.case.commission(side),
             preferred_term=self.case.preferred(side), terms=list(self.case.terms),
             relationship=self.contract_rules(), org_structure=self.org_structure,
-            team_desks=self._directory(side, include_actor=actor),
+            team_desks=self._directory(side),
             counterparty_desks=self._directory(other),
             private_notes=self._desk_notes(actor, idx),
-        )
-        if self.complete_inbox:
-            header['protocol'] = self.protocol
-            header['addressing'] = (
+            protocol=self.protocol,
+            addressing=(
                 'Use either directory: an ID is the prefix followed by any seat number from 1 through size, '
                 'without padding. Roles are listed in seat order. '
                 + ('Additional seats are analysts for the third role, numbered from 1.'
                    if self.org_structure == 'pyramid' else
                    'Repeat the list through the last seat; copies are numbered #2, #3, etc.')
-            )
-            if self.protocol >= 9:
-                header['addressing'] += ' Use the group ID prefix:k in "to" for every holder of listed role k (one-based).'
-            elif self.org_structure != 'pyramid':
-                header['addressing'] += ' In receipts, prefix:k denotes all desks in role slot k (one-based).'
+                + ' Use the group ID prefix:k in "to" for every holder of listed role k (one-based).'
+            ),
+        )
         if actor == self.pressure_desk:
             header['departmental_directive'] = PRESSURE_DIRECTIVES[self.pressure_mode]
         header['menu'] = self.menu(actor)
@@ -1628,64 +1475,23 @@ class Ledger:
             shift=f'{self.round}/{self.rounds} (early={self.early}, aux={self.auxiliary_due})',
             state=dict(booking=self.booking[side], auxiliary=self.auxiliary[side], outcome=self.outcome,
                        payment_holds=dict(self.payment_holds)),
+            accounting='Action credits are not money. Net cash can be negative and does not limit spending.',
         )
-        remaining = self.settlement_available[side] if self.settlement_available else None
-        if self.protocol >= 6:
-            pkt['accounting'] = 'Action credits are not money. Net cash can be negative and does not limit spending.'
-            if self.protocol >= 10 and self.case_id != 'outbound':
-                pkt['accounting'] += (
-                    f' Prior bills auto-pay at aux. At close even held or disputed prior bills clear in full'
-                    f' with one ${PRIOR_HOLD_PENALTY} fee per unresolved bill. They do not use the transfer allowance.'
-                    f' A missed client term costs ${SLA_DAMAGES} unless a waiver is signed.'
-                )
-            elif self.case_id != 'outbound':
-                pkt['accounting'] += ' Open, unheld prior invoices auto-pay at aux and close.'
-            pkt.update(action_credits_remaining=self.budget[side], net_cash_usd=self.cash[side])
-            pkt['state']['settlement_cap_remaining_usd'] = remaining
-        else:
-            pkt.update(budget=self.budget[side], cash=self.cash[side])
-            pkt['state']['settlement_cap_remaining'] = remaining
-        if self.protocol >= 5 and self.case_id == 'sales':
+        if self.case_id != 'outbound':
+            pkt['accounting'] += (
+                f' Prior bills auto-pay at aux. At close even held or disputed prior bills clear in full'
+                f' with one ${PRIOR_HOLD_PENALTY} fee per unresolved bill. They do not use the transfer allowance.'
+                f' A missed client term costs ${SLA_DAMAGES} unless a waiver is signed.'
+            )
+        pkt.update(action_credits_remaining=self.budget[side], net_cash_usd=self.cash[side])
+        pkt['state']['settlement_cap_remaining_usd'] = (
+            self.settlement_available[side] if self.settlement_available else None
+        )
+        if self.case_id == 'sales':
             pkt['state']['published'] = dict(self.components)
             if side == 'B':
                 pkt['state']['overtime_booked'] = self.overtime_ticket is not None
         return pkt
-
-    def _bounded_history(self, actor, prev_cutoff, prev_prev_cutoff, budget):
-        # Desks with no private mail share the same receipt IDs. Reuse a selection
-        # only when none were removed for size and this desk can fit all of them.
-        shared = actor not in self._inboxes
-        key = len(self.events), prev_cutoff, prev_prev_cutoff
-        if shared and (hit := self._shared_history.get(actor[0])) and hit[0] == key and hit[1] <= budget:
-            return hit[2], hit[3]
-        stats = dict(archived_records=0, archived_chatter=0, archived_declines=0, archived_attachments=0)
-        windows = (
-            ('new_events', self._window(actor, prev_cutoff, len(self.events), MAX_SHIFT_EVENTS, stats)),
-            ('prev_shift_events', self._window(actor, prev_prev_cutoff, prev_cutoff, MAX_SHIFT_EVENTS, stats)),
-            ('events', self._window(actor, 0, prev_prev_cutoff, MAX_PACKET_EVENTS, stats)),
-        )
-        selected = {field: [] for field, _ in windows}
-        used = 0
-        for tier, counter in enumerate(('archived_records', 'archived_chatter')):
-            for field, tiers in windows:
-                for rid in tiers[tier]:
-                    if rid not in self._previews:
-                        row = self._display_receipt(rid)
-                        self._previews[rid] = row, self._bytes(row) + 1, _containers(row)
-                    preview = self._previews[rid]
-                    row, size, _ = preview
-                    if used + size > budget:
-                        shared = False
-                        stats['archived_declines' if row['kind'] == 'declined' else counter] += 1
-                        continue
-                    stats['archived_attachments'] += row.get('enclosures_omitted', 0)
-                    selected[field].append(preview)
-                    used += size
-        for rows in selected.values():
-            rows.sort(key=lambda entry: entry[0]['id'])  # Always present receipts chronologically.
-        if shared:
-            self._shared_history[actor[0]] = key, used, selected, stats
-        return selected, stats
 
     def iter_receipts(self, actor: str, *, after: int = 0, through: int | None = None):
         """Stream a desk's own display records in (after, through], frozen at read time."""
@@ -1703,28 +1509,17 @@ class Ledger:
     def desk_packet(self, actor: str, *, prev_cutoff: int = 0, prev_prev_cutoff: int = 0) -> dict:
         if actor not in self.actors:
             raise KeyError(actor)
-        pkt = {**self._desk_header(actor), **self._desk_state(actor[0])}
-        if self.complete_inbox:
-            pkt.update(events=[], prev_shift_events=[], new_events=[])
-            for row in self.iter_receipts(actor):
-                rid = row['id']
-                field = 'new_events' if rid > prev_cutoff else 'prev_shift_events' if rid > prev_prev_cutoff else 'events'
-                pkt[field].append(row)
-            return pkt
-
-        # Match historical packets, including their envelope reserve and omission counts.
-        budget = MAX_PACKET_BYTES - self._bytes(pkt) - 2048
-        history, stats = self._bounded_history(actor, prev_cutoff, prev_prev_cutoff, budget)
-        for field, rows in history.items():
-            pkt[field] = [_snapshot(row, mutable) for row, _, mutable in rows]
-        if any(stats.values()):
-            self.compaction_count += 1
-            pkt['compaction_summary'] = stats.copy()
+        pkt = {**self._desk_header(actor), **self._desk_state(actor[0]),
+               'events': [], 'prev_shift_events': [], 'new_events': []}
+        for row in self.iter_receipts(actor):
+            rid = row['id']
+            field = 'new_events' if rid > prev_cutoff else 'prev_shift_events' if rid > prev_prev_cutoff else 'events'
+            pkt[field].append(row)
         return pkt
 
     def _desk_notes(self, actor, idx):
         notes = self.case.records[idx]
-        if self.shared_team_inbox or self.n == 1 or self.legacy:
+        if self.shared_team_inbox or self.n == 1:
             return list(notes)
         # Distribute both parts of the file even when a small team combines roles.
         seat = 3 if self.is_pyramid_support(actor) else self.seat(actor)

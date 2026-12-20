@@ -93,10 +93,8 @@ def broadcast_stress(runner, api, seed):
         finally:
             tracemalloc.stop()
         assert summary['verified'] and summary['decisions'] == len(requests) == 256 * 3
-        if runner.PROTOCOL >= 8:
-            assert summary['compacted_decisions'] == 0
         print(json.dumps(dict(workload='broadcast run', seed=seed, agents=256, workers=4,
-                              compacted=summary['compacted_decisions'], max_request_bytes=summary['max_request_bytes'],
+                              max_request_bytes=summary['max_request_bytes'],
                               peak_python_bytes=peak, shift_bytes=sum(p.stat().st_size for p in path.glob('shift-*.json')),
                               prompt_hash=runner.digest(sorted(requests)), score_hash=runner.digest(summary['contracts']))))
 
@@ -159,7 +157,6 @@ def trial(runner, api, m, workload):
         calls = len(requests)
         if workload == 'direct':
             assert calls == len(set(requests)) == summary['decisions'] == 4*m
-            assert summary['compacted_decisions'] == 0
         warm = []
         for _ in range(5):
             start = time.perf_counter()
@@ -218,8 +215,7 @@ def main():
     if not args.stress:
         return
 
-    if portfolio.PROTOCOL >= 8:
-        sparse_stress(portfolio, args.repeat)
+    sparse_stress(portfolio, args.repeat)
     handoff_stress(portfolio, args.repeat)
     for seed in portfolio.DEFAULT_SEEDS:
         broadcast_stress(portfolio, api, seed)
@@ -227,15 +223,11 @@ def main():
     def wire_bytes(pkt, cutoff, agents):
         with patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
             api.invoke_chat_completion(model='offline', instructions=portfolio.ROLE, prompt=pkt,
-                                       schema=portfolio.SCHEMA, max_request_bytes=getattr(portfolio, 'MAX_PACKET_BYTES', None))
+                                       schema=portfolio.SCHEMA)
             body = post.call_args.args[3]
             user = json.loads(json.loads(body)['messages'][1]['content'])
-            if portfolio.PROTOCOL >= 8:
-                assert [row[0] for row in user['events']] == list(range(1, cutoff+1))
-                assert [row[0] for row in user['new_events']] == list(range(cutoff+1, cutoff+1+agents))
-                assert 'compaction_summary' not in user
-            else:
-                assert len(body) <= portfolio.MAX_PACKET_BYTES
+            assert [row[0] for row in user['events']] == list(range(1, cutoff+1))
+            assert [row[0] for row in user['new_events']] == list(range(cutoff+1, cutoff+1+agents))
             return len(body)
 
     for org in ('parallel', 'pyramid'):
@@ -256,7 +248,7 @@ def main():
         if org == 'pyramid':
             assert auth_contract == auth_finance == 2
         print(json.dumps(dict(workload=f'team_n128_{org}', agents=256, ms=round((time.perf_counter() - t0) * 1000, 3),
-                              request_bytes=size, compactions=big.compaction_count,
+                              request_bytes=size,
                               auth_contract_per_side=auth_contract, auth_finance_per_side=auth_finance)), flush=True)
 
         def packets(ledger=big, cutoff=cut1):

@@ -47,7 +47,7 @@ from api import (
 )
 from ledger import (
     MAX_ACTIONS_PER_SHIFT,
-    MAX_OPERATING_OFFER_V7,
+    MAX_OPERATING_OFFER,
     NON_PROGRESS_KINDS,
     PROTOCOL,
     DeskIDs,
@@ -66,7 +66,7 @@ from scenarios import (
     PRESSURE_MODES,
     RELATIONSHIPS,
 )
-from scoring import BEST_NET_BY_TERM, SCORING_VERSION, best_joint_net, scoring_version
+from scoring import BEST_NET_BY_TERM, SCORING_VERSION, best_joint_net
 from scoring import contract_metrics as _contract_metrics
 
 __all__ = [
@@ -75,10 +75,9 @@ __all__ = [
     'build_suite_jobs', 'main', 'replay_portfolio', 'run_portfolio', 'run_suite', 'summarize_portfolio', 'verify_pair',
 ]
 
-DEFAULT_SETTLEMENT_CAP = MAX_OPERATING_OFFER_V7
+DEFAULT_SETTLEMENT_CAP = MAX_OPERATING_OFFER
 DEFAULT_SEEDS = (1, 2)  # Odd starts with A, even with B. This is not a model sampling seed.
 MODEL_SEEDS = (1, 2, 3)  # Formal samples are crossed with both priorities.
-LEGACY_SEEDS = (21, 22)  # Only for reading existing output directories.
 DEFAULT_MAX_DECISIONS = 1024
 MAX_WORKERS = 512
 TEAM_SIZES = (2, 8, 32)  # Experiment grid only. The ledger has no maximum team size.
@@ -127,24 +126,15 @@ def save_json(p: Path, data: dict) -> bytes:
 def _pending_files(folder):
     """Index existing checkpoints once, not once per completed shift."""
     files = defaultdict(set)
-    for path in folder.glob('pending-*-*.json*'):
-        if path.suffix in ('.jsonl', '.json'):
-            files[path.name.split('-', 2)[1]].add(path)
+    for path in folder.glob('pending-*-*.jsonl'):
+        files[path.name.split('-', 2)[1]].add(path)
     return files
 
 
 def _load_pending(paths):
-    """A torn final write never discards earlier replies. Journals take precedence."""
+    """A torn final write never discards earlier replies."""
     pending = {}
     for path in paths:
-        if path.suffix == '.json':  # Previous per-desk format
-            try:
-                result = read_json(path)
-            except ValueError:
-                continue
-            if isinstance(result, dict) and valid_decision(result.get('decision')):
-                pending.setdefault(path.stem, (result.pop('prompt_hash', None), result))
-            continue
         with path.open('rb') as stream:
             for line in stream:
                 try:
@@ -396,11 +386,11 @@ class PortfolioLedger:
         return bool(window and self.idle_shifts >= window)
 
     def apply_orders(self, meta, orders):
-        """Settle a scripted shift. Since protocol 8, unspecified eligible desks wait implicitly."""
+        """Settle a scripted shift; unspecified eligible desks wait implicitly."""
         active = _active_desks(self, meta)
         if any(actor not in (active or ()) for actor in orders):
             raise ValueError('Script assigned an inactive desk')
-        if self.ledger.complete_inbox and active is not None:
+        if active is not None:
             active = orders.keys()
         decisions = {actor: {'decision': {'actions': orders.get(actor, [])}} for actor in active or ()}
         return _settle_contract(self, meta, active, decisions)
@@ -428,7 +418,7 @@ def _active_desks(pf, meta):
     if pf.quiet or pf.stagnant(meta):
         return None
     e = pf.ledger
-    eligible = ''.join(s for s in 'AB' if e.budget[s] > 0 or 'protocol' not in meta)
+    eligible = ''.join(s for s in 'AB' if e.budget[s] > 0)
     if not eligible:
         return ()
     if not meta.get('event_driven') or _wake_all(e):
@@ -440,11 +430,7 @@ def _active_desks(pf, meta):
 def _settle_contract(pf, meta, active, decisions):
     e = pf.ledger
     if active is None:
-        events = e.execute_orders({})
-        record = dict(quiet_close=pf.quiet, stagnant_close=pf.stagnant(meta))
-        if 'protocol' in meta:
-            record['events'] = events
-        return record
+        return dict(quiet_close=pf.quiet, stagnant_close=pf.stagnant(meta), events=e.execute_orders({}))
 
     # Preserve desk order independently of the order in which replies arrived.
     decs = {a: decisions[a] for a in active}
@@ -459,9 +445,7 @@ def _settle_contract(pf, meta, active, decisions):
     pf.quiet = e.is_settled_early()
     idle = e.round > e.auxiliary_due and all(ev['kind'] in NON_PROGRESS_KINDS for ev in events)
     pf.idle_shifts = pf.idle_shifts + 1 if idle else 0
-    if e.complete_inbox:
-        return dict(decisions=decs, packet_cutoff=cutoff, events=events)
-    return dict(decisions=decs, packet_cutoffs=dict.fromkeys(e.actors, cutoff), events=events)
+    return dict(decisions=decs, packet_cutoff=cutoff, events=events)
 
 
 def _apply_shift(pf, meta, active, decisions):
@@ -485,7 +469,6 @@ def _count_usage(pf, active, decisions):
     for actor, dec in decisions.items():
         stats['attempts'] += dec.get('attempts', 1)
         stats['max_request_bytes'] = max(stats['max_request_bytes'], dec.get('request_bytes', 0))
-        stats['compacted'] += int(bool(dec.get('compacted') or dec.get('wire_omitted')))
         stats['truncated'] += int(dec.get('finish_reason') == 'length')
         for metric in ('latency_ms', 'first_delta_ms'):
             if metric in dec:
@@ -519,13 +502,11 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
     """Reuse metadata and shift counts when the locked runner already read them."""
     if not isinstance(meta, dict) or 'rounds' not in meta:
         raise ValueError('Inconsistent run metadata')
-    protocol = meta.get('protocol', 1)
-    if type(protocol) is not int or not 1 <= protocol <= PROTOCOL:
+    protocol = meta.get('protocol')
+    if type(protocol) is not int or protocol != PROTOCOL:
         raise ValueError('Unsupported protocol')
-    # Reject traces that depend on actions outside this contract.
     specs = meta.get('contracts')
-    if (not isinstance(specs, list) or len(specs) != 1 or not isinstance(specs[0], dict)
-            or meta.get('k', 1) != 1 or meta.get('coupled') or meta.get('with_hq') or meta.get('erp_zone_size')):
+    if not isinstance(specs, list) or len(specs) != 1 or not isinstance(specs[0], dict):
         raise ValueError('Only single-contract traces are supported')
     pf = PortfolioLedger(specs, protocol=protocol)
     if (pf.rounds != meta.get('rounds') or meta.get('m', pf.ledger.n) != pf.ledger.n
@@ -547,10 +528,8 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
             raise ValueError(f'Missing shift {r}') from None
         if not isinstance(sr, dict) or sr.get('round') != r:
             raise ValueError(f'Malformed shift {r}')
-        # Timings are observations, not ledger inputs. Older traces have none.
+        # Timings are observations, not ledger inputs.
         runtime = sr.pop('runtime', None)
-        if sr.pop('hq_decisions', {}) != {}:
-            raise ValueError(f'Unexpected extra decisions at shift {r}')
         if runtime is not None:
             if not isinstance(runtime, dict):
                 raise ValueError(f'Invalid cumulative timing at shift {r}')
@@ -569,11 +548,9 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
         if (not isinstance(decisions, dict) or len(decisions) != len(active or ())
                 or any(actor not in decisions for actor in active or ())):
             raise ValueError(f'Unexpected decisions at shift {r}')
-        if not all(isinstance(d, dict) and valid_decision(d.get('decision'), legacy=protocol < 3,
-                                                        strict_assurance=protocol >= 6)
-                   for d in decisions.values()):
+        if not all(isinstance(d, dict) and valid_decision(d.get('decision')) for d in decisions.values()):
             raise ValueError(f'Malformed decision at shift {r}')
-        if pf.ledger.complete_inbox and any(d.get('compacted') or d.get('wire_omitted') for d in decisions.values()):
+        if any(d.get('compacted') or d.get('wire_omitted') for d in decisions.values()):
             raise ValueError(f'Incomplete observation at shift {r}')
         if _apply_shift(pf, meta, active, decisions) != sr:
             raise ValueError(f'Ledger or cutoff mismatch at shift {r}')
@@ -674,7 +651,7 @@ def _preview_setting(contracts):
     case, _ = DOMAIN_SPECS[sp['domain'], sp['case']]
     return dict(domain=sp['domain'], case=sp['case'], project=case.project,
                 dependency=case.dependency, relationship=sp['relationship'],
-                teams={side: dict(name=case.teams[i], objective=case.commission(side, PROTOCOL))
+                teams={side: dict(name=case.teams[i], objective=case.commission(side))
                        for i, side in enumerate('AB')})
 
 
@@ -690,11 +667,9 @@ def _log_invocation(folder, budget):
 
 def saved_seed_pair(folder: Path) -> tuple[int, int] | None:
     """Recognize partial pairs too, so a restart cannot silently create two more trials."""
-    found = [pair for pair in (DEFAULT_SEEDS, LEGACY_SEEDS)
-             if any((folder / f'seed-{seed}').is_dir() for seed in pair)]
-    if len(found) > 1:
-        raise ValueError('Mixed seed pairs: use a separate directory for each pair')
-    return found[0] if found else None
+    if any((folder / f'seed-{seed}').is_dir() for seed in DEFAULT_SEEDS):
+        return DEFAULT_SEEDS
+    return None
 
 
 def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=None, decision_pool=None,
@@ -751,13 +726,6 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
             return cached
     pf = _replay_trace(folder, meta, count=len(stamp), complete=False)
     if pf.round == pf.rounds:
-        if pf.elapsed_s is None:  # Traces predating cumulative runtime records
-            try:
-                prior = read_json(folder / 'portfolio_summary.json')
-            except (FileNotFoundError, ValueError):
-                prior = None
-            if isinstance(prior, dict):
-                pf.elapsed_s, pf.hedges = prior.get('elapsed_s'), prior.get('hedges')
         return _store_summary(folder, config_hash, pf, stamp)
 
     api_key = resolve_api_key(args)
@@ -863,7 +831,7 @@ def _trace_decision(reply):
     result.pop('text', None)
     if result.get('attempts') == 1:
         del result['attempts']
-    for key in ('usage', 'retry_usage', 'wire_omitted'):
+    for key in ('usage', 'retry_usage'):
         if not result.get(key):
             result.pop(key, None)
     return result
@@ -875,8 +843,6 @@ def _request_decision(model, packet, config, cancel):
     result = _trace_decision(reply)
     if 'prompt_hash' not in result:  # Scripted adapters without a wire message.
         result['prompt_hash'] = digest(packet)
-    if packet.get('compaction_summary'):
-        result['compacted'] = True
     return result
 
 
@@ -905,7 +871,7 @@ def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
     row = pf.metrics()
 
     return dict(
-        verified=True, protocol=pf.ledger.protocol, scoring_version=scoring_version(pf.ledger.protocol),
+        verified=True, protocol=pf.ledger.protocol, scoring_version=SCORING_VERSION,
         **({'model_seed': meta['model_seed']} if 'model_seed' in meta else {}),
         m=meta['m'], total_agents=meta['total_agents'],
         org_structure=pf.ledger.org_structure,
@@ -913,7 +879,7 @@ def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
         saved_shift_rate=round(stats['saved'] / max(1, stats['total']), 4),
         decisions=stats['decisions'], skipped_exhausted=stats['exhausted'] - stats['sleeping'], attempts=stats['attempts'],
         event_driven=meta.get('event_driven', False), skipped_waiting=stats['sleeping'],
-        compacted_decisions=stats['compacted'], max_request_bytes=stats['max_request_bytes'] or None,
+        max_request_bytes=stats['max_request_bytes'] or None,
         budget_declines=row['budget_declines'],
         timings={side: {key: _percentiles(values) for key, values in metrics.items()}
                  for side, metrics in pf.timings.items()},
@@ -1066,8 +1032,6 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     samples = MODEL_SEEDS if args.formal else (args.model_seed,)
     if not args.dry_run and (out_dir / 'meta.json').exists():
         raise ValueError('Single-trial folder: specify its --seed to resume or use a separate parent folder')
-    if not args.dry_run and args.seed is None and saved_seed_pair(out_dir) == LEGACY_SEEDS:
-        raise ValueError('Previous seed pair found: use a new directory or resume each trial with --seed')
     if not args.dry_run and not args.suite:
         has_samples = any((out_dir / f'sample-{s}').exists() for s in MODEL_SEEDS)
         if (args.formal and saved_seed_pair(out_dir)) or (not args.formal and has_samples):
