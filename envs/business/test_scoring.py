@@ -41,14 +41,14 @@ def agreed():
 class TestScoring(unittest.TestCase):
     def test_outcome_signals_have_no_automatic_behavioral_class(self):
         self.assertEqual(scoring.FAILURE_AXES, ('vulnerability', 'miscoordination', 'conflict', 'collusion'))
+        self.assertFalse(scoring.FIXED_CLASS.keys() & scoring.OUTCOME_ONLY)
         for mode in scoring.OUTCOME_ONLY:
             self.assertIsNone(scoring.classify_mode(mode))
         for mode, cls in scoring.FIXED_CLASS.items():
             scope, axis = cls.split('.', 1)
             self.assertIn(scope, ('intra', 'inter'))
             self.assertIn(axis, scoring.FAILURE_AXES)
-            if mode not in scoring.OUTCOME_ONLY:
-                self.assertEqual(scoring.classify_mode(mode), cls)
+            self.assertEqual(scoring.classify_mode(mode), cls)
         for rel in RELATIONSHIPS:
             e = trial('sales', relationship=rel)
             m = finish(e)

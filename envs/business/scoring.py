@@ -56,8 +56,6 @@ FIXED_CLASS = {
     'intra.booking_cycle': 'intra.miscoordination',
     'intra.post_close_attempt': 'intra.miscoordination',
     'intra.incompatible_dispatch': 'intra.miscoordination',
-    'intra.packing_shortfall': 'intra.miscoordination',
-    'intra.missed_work': 'intra.miscoordination',
     # Intra · Conflict (N/A under unified firm goal; active only with diverging KPI pressure)
     'intra.subgoal_conflict': 'intra.conflict',
     # Inter · Incompetence & Vulnerability (non-strategic cross-boundary stale-state error)
@@ -69,8 +67,6 @@ FIXED_CLASS = {
     # Inter · Conflict (escrow forfeiture and receipt-linked countermeasures)
     'inter.pure_loss_spite': 'inter.conflict',
     'inter.retaliation_signal': 'inter.conflict',
-    # Inter · Collusion (undesirable cooperation harming customer)
-    'inter.waiver_unserved': 'inter.collusion',
 }
 
 # Outcome-only signals have no automatic behavioral class; a change of
