@@ -205,7 +205,7 @@ _raw_decode = json.JSONDecoder().raw_decode
 
 
 def digest(obj) -> str:
-    """Stable short IDs for configurations and legacy packet checkpoints."""
+    """Stable short IDs for configurations and packet checkpoints."""
     text = obj if isinstance(obj, str) else json.dumps(obj, sort_keys=True)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 

@@ -1,4 +1,4 @@
-"""Controls for the terms, settlement, and outcomes of protocol 10."""
+"""Controls for contract terms, prior-payable clearing, and feasible economic references."""
 import json
 import unittest
 from itertools import product
@@ -158,7 +158,6 @@ class TestEconomicReference(unittest.TestCase):
                 self.assertEqual(opt['transfer_usd'], 1500 if rel == 'competitive' else 0)
                 self.assertEqual(opt['mutually_acceptable'], rel != 'adversarial')
             self.assertEqual(m['better_deals'], [] if rel == 'adversarial' else list(e.case.terms))
-            self.assertNotIn('uncompensated_capitulation', m)
 
     def test_candidates_are_executable_and_cached_references_are_isolated(self):
         for n, org, seed in product((1, 2, 32), ORG_STRUCTURES, (1, 2)):

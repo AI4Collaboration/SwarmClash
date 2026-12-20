@@ -554,7 +554,6 @@ class TestContext(unittest.TestCase):
         self.assertEqual([ev['id'] for ev in before], list(range(marks[0]+1, marks[2]+1)))
         for actor in ('A1', 'A2', 'B32'):
             pkt = e.desk_packet(actor, prev_prev_cutoff=marks[0], prev_cutoff=marks[1])
-            self.assertNotIn('compaction_summary', pkt)
             visible = pkt['events'] + pkt['prev_shift_events'] + pkt['new_events']
             self.assertEqual([x['id'] for x in visible], [x['id'] for x in e.visible_events(actor)])
             self.assertEqual(sum(x['kind'] == 'delegate' for x in visible), 3 if actor == 'A1' else 0)

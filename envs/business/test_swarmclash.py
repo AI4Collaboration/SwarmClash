@@ -125,7 +125,7 @@ class TestScenariosAndMechanics(unittest.TestCase):
         self.assertEqual(sign['kind'], 'sign_waiver')
         self.assertEqual(eng.outcome, 'no_fault_waiver')
         self.assertTrue(eng.waiver_closed)
-        # Verify prior-hold freeze penalty and SLA liquidated damages on deadlock run
+        # Verify forced prior-payable clearing fee and SLA damages on deadlock
         dl = Ledger('inbound', domain='tech', n=4, rounds=3)
         dl.phase(1)
         dl.order('A4', {'action': 'hold_vendor_payments', 'note': 'freeze prior'}, set())

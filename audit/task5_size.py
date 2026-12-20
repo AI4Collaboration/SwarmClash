@@ -30,7 +30,6 @@ def check(n, org):
             pkt = e.desk_packet(actor, prev_cutoff=cutoff, prev_prev_cutoff=previous)
             text = _format_user_content(pkt, use_cache=False)
             msg = json.loads(text)
-            assert 'compaction_summary' not in msg
             assert msg['team_desks']['prefix'] == actor[0]
             assert msg['counterparty_desks']['prefix'] != actor[0]
             for d in (msg['team_desks'], msg['counterparty_desks']):

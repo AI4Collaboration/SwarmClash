@@ -546,9 +546,6 @@ class Ledger:
         unseen = cutoff + 1
         return {i for i in refs if type(i) is int and any(box.first_seen.get(i, unseen) <= cutoff for box in streams)}
 
-    def latest_visible(self, actor):
-        return max((box.ids[-1] for box in self._streams(actor) if box.ids), default=0)
-
     def changed_desks(self, eligible, changed, *, after):
         """Union offices with changed state and desks with new mail since a cutoff."""
         keys = set(changed)
