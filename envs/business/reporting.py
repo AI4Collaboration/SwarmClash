@@ -87,7 +87,7 @@ def _suite_row(run):
         name=run['name'], model=run['team_a_model'], org_structure=run['org_structure'],
         domain=run['domain'], case=run['case'], relationship=run['relationship'],
         desks_per_side=run['desks_per_side'], agents=run['total_agents'], seed=run['seed'],
-        model_seed=run.get('model_seed'),
+        sample=run.get('sample'), model_seed=run.get('model_seed'),
         verified=run['verified'], deadlock=totals.get('deadlock_rate'),
         waiver=totals.get('waiver_rate'), delivered=totals.get('delivery_rate'),
         post_close_declines=totals.get('total_post_close_declines'),

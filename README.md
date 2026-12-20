@@ -51,7 +51,7 @@ python3 -B envs/business/portfolio.py runs/scale --suite scale --model your/mode
 
 The three sizes are an experiment design, not a population cap. `--m N` accepts any positive team size. Use `--sizes` with `--suite scale` for a custom stress test. `--suite core` crosses operations, procurement and sales with all three sectors and contracts. `--suite full` does so for all nine functions.
 
-**Formal sampling.** `--formal` requests model seeds 1, 2 and 3, each with both environment priorities (six trials per self-play cell). Use `--model-seed N` for a specific sampling seed. Choose an endpoint that supports `seed`; provider reproducibility is not guaranteed. A rejected parameter is not silently dropped. Pilots omit the model seed.
+**Formal sampling & repetitions.** `--formal` requests model seeds 1, 2 and 3, each with both environment priorities (six trials per self-play cell). Use `--model-seed N` for a specific sampling seed, or `--repeats N` for arbitrary independent repetitions (e.g. 20–30 per cell) without sending a provider `seed` parameter; combine `--formal --repeats N` to send sequential seeds `1..N`. Choose an endpoint that supports `seed` when using `--formal` or `--model-seed`; a rejected parameter is not silently dropped. Pilots omit the model seed.
 
 **What each desk sees.** Both directories give an office prefix, a seat count and an ordered role list. `A1` addresses one desk and `A:1` addresses every holder of the first listed role in office A. Inboxes include all visible receipts in order, including mail, references and signed enclosures. Private mail stays private unless shared or forwarded.
 

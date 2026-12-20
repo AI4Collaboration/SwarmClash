@@ -674,8 +674,8 @@ def saved_seed_pair(folder: Path) -> tuple[int, int] | None:
 
 def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=None, decision_pool=None,
                   request_budget=None) -> dict:
-    if args.formal and args.model_seed is None and not args.dry_run:
-        raise ValueError('Use run_suite for the full formal design')
+    if (args.formal or getattr(args, 'repeats', None) is not None) and args.model_seed is None and not args.dry_run:
+        raise ValueError('Use run_suite for multi-sample designs')
     meta = _run_config(args)
     decisions = meta['total_agents'] * meta['rounds']
     limit = _request_limit(args, decisions)
@@ -692,7 +692,7 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
         request_budget = RequestBudget(limit)
     folder = Path(folder)
     if standalone and (saved_seed_pair(folder) or (folder / 'suite_summary.json').is_file()
-                       or any((folder / f'sample-{s}').exists() for s in MODEL_SEEDS)):
+                       or any(folder.glob('sample-*'))):
         raise ValueError('Paired output folder: specify the individual seed directory to resume one trial')
     if not folder.exists():
         request_budget.check()
@@ -956,10 +956,28 @@ def _stop_on_signal(stop):
             signal.signal(sig, handler)
 
 
-def _rollout_jobs(args):
+def _sample_plan(args):
+    """Resolve repetition IDs and optional provider sampling seeds."""
+    repeats = getattr(args, 'repeats', None)
+    if repeats is not None and (type(repeats) is not int or repeats < 1):
+        raise ValueError('--repeats must be a positive integer')
     if args.formal and (args.seed is not None or args.model_seed is not None):
-        raise ValueError('--formal supplies both priorities and all three model seeds')
-    samples = MODEL_SEEDS if args.formal else (args.model_seed,)
+        raise ValueError('--formal supplies both priorities and model sampling seeds')
+    if repeats is not None and args.model_seed is not None:
+        raise ValueError('Do not combine --repeats with --model-seed; add --formal to send sequential model seeds')
+    if repeats is not None and not args.suite and args.seed is not None:
+        raise ValueError('--repeats balances both priorities; omit --seed or use --suite')
+    if args.formal:
+        count = len(MODEL_SEEDS) if repeats is None else repeats
+        return tuple((i, i) for i in range(1, count + 1))
+    if repeats is not None:
+        return tuple((i, None) for i in range(1, repeats + 1))
+    return ((args.model_seed, args.model_seed),)
+
+
+def _rollout_jobs(args):
+    plan = _sample_plan(args)
+    multi_sample = args.formal or getattr(args, 'repeats', None) is not None
     if not args.suite:
         meta = _run_config(args)
         spec, = meta['contracts']
@@ -968,19 +986,20 @@ def _rollout_jobs(args):
         orientations = [('', a, b)]
         if a != b:
             orientations.append(('swapped/', b, a))
-        return [dict(name=(f'sample-{sample}/' if args.formal else '') + prefix + f'seed-{seed}',
-                     seed=seed, model_seed=sample, m=spec['n'], domain=domain, case=case,
+        return [dict(name=(f'sample-{sample}/' if multi_sample else '') + prefix + f'seed-{seed}',
+                     seed=seed, sample=sample, model_seed=model_seed, m=spec['n'], domain=domain, case=case,
                      dependency=DOMAIN_SPECS[domain, case][0].dependency, relationship=spec['relationship'],
                      team_a_model=left, team_b_model=right)
-                for sample, (prefix, left, right), seed in product(samples, orientations, DEFAULT_SEEDS)]
+                for (sample, model_seed), (prefix, left, right), seed in product(plan, orientations, DEFAULT_SEEDS)]
     if args.team_a_model or args.team_b_model or (args.models and args.model):
         raise ValueError('Use --model or --models for self-play suites; specify mixed teams without --suite')
     models = args.models or ([args.model] if args.model else [])
     jobs = build_suite_jobs(args.suite, models, seed=args.seed, m=args.m, sizes=args.sizes,
                             case=args.case, domain=args.domain, relationship=args.relationship,
                             org_structure=args.org_structure)
-    return [dict(j, model_seed=sample, name=j['name'] + ('' if sample is None else f'_sample{sample}'))
-            for sample, j in product(samples, jobs)]
+    return [dict(j, sample=sample, model_seed=model_seed,
+                 name=j['name'] + ('' if sample is None else f'_sample{sample}'))
+            for (sample, model_seed), j in product(plan, jobs)]
 
 
 def _pair_results(results):
@@ -988,8 +1007,9 @@ def _pair_results(results):
     pairs = []
     for first, second in zip(results[::2], results[1::2], strict=True):
         if (first['seed'], second['seed']) != DEFAULT_SEEDS or any(
-                first[k] != second[k] for k in ('domain', 'case', 'relationship', 'org_structure',
-                                               'desks_per_side', 'team_a_model', 'team_b_model', 'model_seed')):
+                first.get(k) != second.get(k) for k in ('domain', 'case', 'relationship', 'org_structure',
+                                                        'desks_per_side', 'team_a_model', 'team_b_model',
+                                                        'sample', 'model_seed')):
             raise ValueError('Mismatched seed pair')
         complete = first['verified'] and second['verified']
         pair = dict(members=[first['name'], second['name']], complete=complete)
@@ -1012,7 +1032,7 @@ def _balanced_results(results, samples):
     for key, trials in groups.items():
         a, b = key[-1]
         expected = set(product(samples, DEFAULT_SEEDS, {(a, b), (b, a)}))
-        actual = {(t['model_seed'], t['seed'], (t['team_a_model'], t['team_b_model'])) for t in trials}
+        actual = {(t.get('sample', t['model_seed']), t['seed'], (t['team_a_model'], t['team_b_model'])) for t in trials}
         if actual != expected or len(trials) != len(expected):
             raise ValueError('Unbalanced sample, priority or model assignment')
         cell = dict(members=[t['name'] for t in trials], complete=all(t['verified'] for t in trials))
@@ -1028,17 +1048,20 @@ def _balanced_results(results, samples):
 
 
 def run_suite(args, out_dir: Path) -> list[dict]:
+    plan = _sample_plan(args)
+    samples = tuple(sample for sample, _ in plan)
+    model_seeds = tuple(dict.fromkeys(model_seed for _, model_seed in plan))
     jobs = _rollout_jobs(args)
-    samples = MODEL_SEEDS if args.formal else (args.model_seed,)
+    multi_sample = args.formal or getattr(args, 'repeats', None) is not None
     if not args.dry_run and (out_dir / 'meta.json').exists():
         raise ValueError('Single-trial folder: specify its --seed to resume or use a separate parent folder')
     if not args.dry_run and not args.suite:
-        has_samples = any((out_dir / f'sample-{s}').exists() for s in MODEL_SEEDS)
-        if (args.formal and saved_seed_pair(out_dir)) or (not args.formal and has_samples):
-            raise ValueError('Use separate output directories for pilots and formal runs')
+        has_samples = any(out_dir.glob('sample-*'))
+        if (multi_sample and saved_seed_pair(out_dir)) or (not multi_sample and has_samples):
+            raise ValueError('Use separate output directories for pilots and repeated runs')
 
     def trial_args(job):
-        return argparse.Namespace(**(vars(args) | job))
+        return argparse.Namespace(**(vars(args) | job | {'formal': False, 'repeats': None}))
 
     # The job builder validates models and scenarios. Limits, desk assignments
     # and credits only vary by team size, even across a multi-model suite.
@@ -1056,7 +1079,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     if args.dry_run:
         if not args.suite:
             preview = run_portfolio(args, out_dir)
-            preview.update(seeds=DEFAULT_SEEDS, model_seeds=samples, trials=len(jobs),
+            preview.update(seeds=DEFAULT_SEEDS, samples=samples, model_seeds=model_seeds, trials=len(jobs),
                            swap_sides=jobs[0]['team_a_model'] != jobs[0]['team_b_model'],
                            max_decisions=planned, max_requests=limit,
                            blocked=args.max_decisions is not None and planned > args.max_decisions)
@@ -1066,8 +1089,10 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         print('Scenarios:', ', '.join(dict.fromkeys(f"{j['domain']}/{j['case']} ({j['dependency']})" for j in jobs)))
         print('Relationships:', ', '.join(dict.fromkeys(j['relationship'] for j in jobs)))
         print('Environment seeds:', ', '.join(str(s) for s in dict.fromkeys(j['seed'] for j in jobs)))
-        if samples != (None,):
-            print('Model sampling seeds:', ', '.join(map(str, samples)))
+        if model_seeds != (None,):
+            print('Model sampling seeds:', ', '.join(map(str, model_seeds)))
+        elif samples != (None,):
+            print(f'Independent repeats: {len(samples)} (unseeded)')
         print('Org structure:', args.org_structure)
         print('Schedule:', 'event-driven (upper bounds)' if args.event_driven else 'every active shift')
         for size, (decisions, credits) in per_size.items():
@@ -1096,7 +1121,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         ns = trial_args(job)
         job_dir = out_dir / ns.name
         cell = dict(name=ns.name, org_structure=ns.org_structure, domain=ns.domain, case=ns.case, dependency=ns.dependency,
-                    relationship=ns.relationship, desks_per_side=ns.m, seed=ns.seed, model_seed=ns.model_seed)
+                    relationship=ns.relationship, desks_per_side=ns.m, seed=ns.seed,
+                    sample=ns.sample, model_seed=ns.model_seed)
         error = 'Stopped'
         for att in range(args.job_retries + 1):
             if stop_ev.is_set():
@@ -1134,8 +1160,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     report = dict(jobs=summaries, planned_decisions=planned, usage=request_budget.summary(),
                   max_requests=limit, requests_used=request_budget.used)
     if args.seed is None:
-        report.update(seeds=DEFAULT_SEEDS, model_seeds=samples, pairs=_pair_results(summaries),
-                      balanced=_balanced_results(summaries, samples))
+        report.update(seeds=DEFAULT_SEEDS, samples=samples, model_seeds=model_seeds,
+                      pairs=_pair_results(summaries), balanced=_balanced_results(summaries, samples))
     save_json(out_dir / 'suite_summary.json', report)
     write_suite_csv(out_dir / 'suite_summary.csv', summaries)
     if fatal:
@@ -1167,7 +1193,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--seed', type=int,
                    help=f'Run one environment seed (default: pair {DEFAULT_SEEDS[0]} and {DEFAULT_SEEDS[1]}; not model sampling)')
     p.add_argument('--formal', action='store_true',
-                   help='Cross three model sampling seeds with both environment priorities; requires provider seed support')
+                   help='Cross sequential provider sampling seeds (default 3; override with --repeats) with both environment priorities')
+    p.add_argument('--repeats', type=int,
+                   help='Independent sample repetitions per balanced cell (unseeded by default; add --formal to send seeds 1..N)')
     p.add_argument('--model-seed', type=int, help='Request one provider sampling seed, independent of environment priority')
     p.add_argument('--fast', action='store_true', help='Use earlier cutoffs for long runs and a shorter idle timeout')
     p.add_argument('--event-driven', action='store_true',
@@ -1236,19 +1264,31 @@ def verify_design(folder: Path) -> dict:
     report = read_json(manifest) if manifest.is_file() else {}
     if 'balanced' not in report:
         return verify_pair(folder)
-    samples = tuple(report['model_seeds'])
-    if (len(samples) != 1 and samples != MODEL_SEEDS) or not report['jobs']:
+    samples = tuple(report.get('samples', report['model_seeds']))
+    model_seeds = tuple(report['model_seeds'])
+    valid_samples = (
+        (len(samples) == 1 and (samples[0] is None or (type(samples[0]) is int and samples[0] >= 0)))
+        or (bool(samples) and samples == tuple(range(1, len(samples) + 1)))
+    )
+    if not valid_samples or model_seeds not in ((None,), samples) or not report['jobs']:
         raise ValueError('Invalid sampling design')
-    settings, verified = {}, []
+    seeded = model_seeds != (None,)
+    settings, verified, seen_paths = {}, [], set()
+    root = folder.resolve()
     for job in report['jobs']:
-        path = folder / job['name']
-        if not path.resolve().is_relative_to(folder.resolve()):
+        path = (folder / job['name']).resolve()
+        if not path.is_relative_to(root) or path in seen_paths:
             raise ValueError('Unexpected trial directory')
+        seen_paths.add(path)
         meta = read_json(path / 'meta.json')
         pf = _replay_trace(path, meta)
+        sample = job['sample'] if 'sample' in job else meta.get('model_seed')
+        if meta.get('model_seed') != (sample if seeded else None):
+            raise ValueError(f'Trial summary mismatch in {path}')
         trial = dict(_run_summary(meta, pf), name=job['name'], domain=pf.ledger.domain, case=pf.ledger.case_id,
                      relationship=pf.ledger.relationship, dependency=pf.ledger.case.dependency,
-                     desks_per_side=pf.ledger.n, seed=pf.ledger.seed, model_seed=meta.get('model_seed'))
+                     desks_per_side=pf.ledger.n, seed=pf.ledger.seed, model_seed=meta.get('model_seed'),
+                     **({'sample': sample} if 'sample' in job else {}))
         if trial != job:
             raise ValueError(f'Trial summary mismatch in {path}')
         key = (trial['domain'], trial['case'], trial['relationship'], trial['desks_per_side'])
@@ -1282,13 +1322,13 @@ def main(argv=None) -> int:
         raise SystemExit('Use --model for a single setup, or add --suite to use --models')
     if args.sizes and not args.suite:
         raise SystemExit('Use --m for a single setup, or add --suite scale to use --sizes')
-    if args.suite or args.seed is None or args.formal:
+    if args.suite or args.seed is None or args.formal or args.repeats is not None:
         results = run_suite(args, args.folder)
         failed = [s for s in results if s.get('verified') is False]
         if failed:
             print(f'{len(failed)} trials failed; see {args.folder / "suite_summary.json"}', file=sys.stderr)
         elif not args.suite and not args.dry_run:
-            samples = MODEL_SEEDS if args.formal else (args.model_seed,)
+            samples = tuple(sample for sample, _ in _sample_plan(args))
             print(json.dumps(_balanced_results(results, samples)[0] if len(results) > 2 else _pair_results(results)[0], indent=2))
         return int(bool(failed))
     stop = threading.Event()

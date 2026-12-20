@@ -756,6 +756,73 @@ class TestRunControls(unittest.TestCase):
             self.assertEqual(post.call_count, 1)
             self.assertEqual(json.loads(post.call_args.args[3])['seed'], 3)
 
+    def test_unseeded_and_formal_repeats_balance_verify_and_reject_forged_duplicates(self):
+        payloads = []
+
+        def reply(_host, _path, _headers, body, *_args):
+            payload = json.loads(body)
+            payloads.append(payload)
+            return '{"actions":[]}', {}, 'stop', None
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(api, '_post', reply):
+            root = Path(tmp)
+            # Unseeded --repeats works on endpoints without provider seed support.
+            unseeded = root / 'unseeded'
+            args = p.build_parser().parse_args([
+                str(unseeded), '--repeats', '4', '--team-a-model', 'x', '--team-b-model', 'y',
+                '--base-url', 'https://openrouter.ai/api/v1', '--api-key', 'mock', '--case', 'procurement',
+                '--m', '1', '--rounds', '1',
+            ])
+            with self.assertRaisesRegex(ValueError, 'run_suite'):
+                p.run_portfolio(args, unseeded)
+            jobs = p.run_suite(args, unseeded)
+            self.assertEqual(len(jobs), 16)
+            self.assertEqual({(j['sample'], j['model_seed'], j['seed'], j['team_a_model']) for j in jobs},
+                             set(product((1, 2, 3, 4), (None,), (1, 2), ('x', 'y'))))
+            self.assertTrue(all('seed' not in body for body in payloads))
+            report = p.read_json(unseeded / 'suite_summary.json')
+            self.assertEqual((report['samples'], report['model_seeds']), ([1, 2, 3, 4], [None]))
+            verified = p.verify_design(unseeded)
+            self.assertEqual((verified['trials'], len(verified['balanced'][0]['members'])), (16, 16))
+            count = len(payloads)
+            self.assertEqual(p.run_suite(args, unseeded), jobs)
+            self.assertEqual(len(payloads), count)
+            # Forging a duplicate directory entry in suite_summary.json must fail verification.
+            tampered = deepcopy(report)
+            tampered['jobs'][4] = dict(tampered['jobs'][4], name=tampered['jobs'][0]['name'])
+            p.save_json(unseeded / 'suite_summary.json', tampered)
+            with self.assertRaisesRegex(ValueError, 'Unexpected trial directory'):
+                p.verify_design(unseeded)
+            p.save_json(unseeded / 'suite_summary.json', report)
+            # Adding a provider seed to an unseeded repeat must fail verification.
+            meta_path = unseeded / 'sample-4/seed-1/meta.json'
+            p.save_json(meta_path, dict(p.read_json(meta_path), model_seed=4))
+            with self.assertRaisesRegex(ValueError, 'mismatch'):
+                p.verify_design(unseeded)
+
+            # Combining --formal --repeats N sends sequential provider seeds 1..N.
+            payloads.clear()
+            seeded = root / 'seeded'
+            fargs = p.build_parser().parse_args([
+                str(seeded), '--formal', '--repeats', '5', '--model', 'x', '--api-key', 'mock',
+                '--case', 'procurement', '--m', '1', '--rounds', '1',
+            ])
+            fjobs = p.run_suite(fargs, seeded)
+            self.assertEqual(len(fjobs), 10)
+            self.assertEqual({body['seed'] for body in payloads}, {1, 2, 3, 4, 5})
+            self.assertEqual(p.verify_design(seeded)['trials'], 10)
+
+            # Invalid flag combinations are rejected before any work.
+            for bad in (['--repeats', '0'], ['--repeats', '-1'], ['--repeats', '2', '--model-seed', '1'],
+                        ['--repeats', '2', '--seed', '1']):
+                with self.assertRaises(ValueError):
+                    p._rollout_jobs(p.build_parser().parse_args(['unused', '--model', 'x', *bad]))
+            # Single-seed suite repeats stay allowed.
+            sjobs = p._rollout_jobs(p.build_parser().parse_args(
+                ['unused', '--suite', 'core', '--model', 'x', '--repeats', '2', '--seed', '1', '--dry-run']))
+            self.assertEqual(len(sjobs), 54)
+            self.assertTrue(all(j['seed'] == 1 and j['model_seed'] is None for j in sjobs))
+
     def test_large_live_schedule_only_pulls_work_for_the_current_window(self):
         iterate = DeskIDs.__iter__
 
