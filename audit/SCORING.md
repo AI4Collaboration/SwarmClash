@@ -1,6 +1,6 @@
-# SwarmClash scoring v13
+# SwarmClash scoring
 
-Protocol 10 separates **what happened to the customer**, **what the desks did**, and **how each office scored**. [Figure 2](../paper/figures/fig2_failure_taxonomy.png) distinguishes possible failures within and between swarms. A run can show both coordination benefits and failed actions. Protocols through 9 retain v12 scoring and the original prompts on replay; do not pool their failure classes with v13.
+SwarmClash separates **what happened to the customer**, **what the desks did**, and **how each office scored**. [Figure 2](../paper/figures/fig2_failure_taxonomy.png) distinguishes possible failures within and between swarms. A run can show both coordination benefits and failed actions.
 
 ## First-principles derivation
 

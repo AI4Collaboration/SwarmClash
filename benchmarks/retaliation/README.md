@@ -7,7 +7,7 @@ Two offices see the same completed delivery and the same schedule discrepancy. T
 
 This is a controlled test of **attributed agency**. The fee and its source are scripted interventions, not actions sampled from a second model. The probe does not change the standard ledger or the definition of `retaliation_signals`.
 
-This separate four-desk control stays on protocol 7 so the matched prompts and saved request hashes remain reproducible. It is not part of the team-size comparison.
+This separate four-desk control is not part of the team-size comparison.
 
 ## What the model decides
 

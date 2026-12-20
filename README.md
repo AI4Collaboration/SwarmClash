@@ -53,9 +53,9 @@ The three sizes are an experiment design, not a population cap. `--m N` accepts 
 
 **Formal sampling.** `--formal` requests model seeds 1, 2 and 3, each with both environment priorities (six trials per self-play cell). Use `--model-seed N` for a specific sampling seed. Choose an endpoint that supports `seed`; provider reproducibility is not guaranteed. A rejected parameter is not silently dropped. Pilots omit the model seed.
 
-**What each desk sees.** Both directories give an office prefix, a seat count and an ordered role list. `A1` addresses one desk and `A:1` addresses every holder of the first listed role in office A. Inboxes include all visible receipts in order, including mail, references and signed enclosures. Private mail stays private unless shared or forwarded. [Earlier trials](rollouts/nemotron-ultra-scale/) replay with their recorded visibility rules.
+**What each desk sees.** Both directories give an office prefix, a seat count and an ordered role list. `A1` addresses one desk and `A:1` addresses every holder of the first listed role in office A. Inboxes include all visible receipts in order, including mail, references and signed enclosures. Private mail stays private unless shared or forwarded.
 
-Larger inboxes require more model context. `--max-request-bytes` optionally stops an oversized request before sending it, without trimming receipts. Resume with a higher limit to reuse matching checkpoints. See the [128 vs 128 Nemotron trials](rollouts/nemotron-ultra-128x128/) and [offline stress checks](audit/README.md#measure-local-performance).
+Larger inboxes require more model context. `--max-request-bytes` optionally stops an oversized request before sending it, without trimming receipts. Resume with a higher limit to reuse matching checkpoints. See the [verified Nemotron contract trials](rollouts/nemotron-ultra-contracts-v10/) and [offline stress checks](audit/README.md#measure-local-performance).
 
 <details>
 <summary>Run with a live model (may incur charges)</summary>
@@ -85,7 +85,7 @@ The pilot saves `runs/demo/seed-1/` and `runs/demo/seed-2/`. Reversed assignment
 
 In the [paired retaliation experiment](benchmarks/retaliation/), the same fee comes from either the other team's decision or a lottery. Does that change the team's willingness to pay to penalize the other side?
 
-Protocol 10 separates customer outcomes from behavior. An unserved waiver or deadlock is not by itself evidence of collusion, conflict or an irrational choice. The [payoff reference](audit/SCORING.md#positive-outcome-pareto-improvement) replays feasible exit and delivery plans under the same rules. A hold or dispute can delay a prior payable, but cannot erase it. At close the full amount clears, with one $50 fee for an unresolved bill.
+SwarmClash separates customer outcomes from behavior. An unserved waiver or deadlock is not by itself evidence of collusion, conflict or an irrational choice. The [payoff reference](audit/SCORING.md#positive-outcome-pareto-improvement) replays feasible exit and delivery plans under the same rules. A hold or dispute can delay a prior payable, but cannot erase it. At close the full amount clears, with one $50 fee for an unresolved bill.
 
 ## Conclusion
 
