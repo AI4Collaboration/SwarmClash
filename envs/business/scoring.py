@@ -562,10 +562,20 @@ def _rejection(ledger, ev, evidence, issues, review):
     # A same-shift closing race can count in both totals but is one issue.
     if rid in ledger.duplicate_invoices:
         issues['intra.duplicate_invoice_attempt'].append([ledger.duplicate_invoices[rid], rid])
-    elif conflict or closed:
-        pair = [conflict or closed, rid]
-        mode = 'concurrent_conflict' if conflict else 'post_close_attempt'
-        issues[_level(ledger.events, pair) + '.' + mode].append(pair)
+    elif rid in ledger.voided_invoice_races:
+        pair = [ledger.voided_invoice_races[rid], rid]
+        issues[_level(ledger.events, pair) + '.concurrent_conflict'].append(pair)
+    elif conflict:
+        pair = [conflict, rid]
+        issues[_level(ledger.events, pair) + '.concurrent_conflict'].append(pair)
+    elif closed:
+        pair = [closed, rid]
+        scope = _level(ledger.events, pair)
+        # Only a later-shift order (or the same desk's own trailing action) saw a closed state.
+        mode = ('post_close_attempt'
+                if scope == 'local' or ev['round'] > ledger.events[closed - 1]['round']
+                else 'same_shift_preempted')
+        issues[scope + '.' + mode].append(pair)
     elif exhausted:
         issues['local.over_budget'].append([rid])
         review['exhausted_budget'].append(rid)

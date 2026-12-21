@@ -649,3 +649,43 @@ class TestScoring(unittest.TestCase):
         self.assertEqual(aggregate['failure_class_contracts'], dict.fromkeys(m['failure_classes'], 1))
         self.assertEqual(aggregate['output_status_contracts']['joint']['completion'], {'complete': 1})
         self.assertEqual(aggregate['pareto_improvement_rate'], 0.0)
+
+    def test_same_shift_preemption_and_peer_void_are_not_misclassified_as_stale_or_local_errors(self):
+        # 1. Same-shift non-closing actions preempted by counterparty close are not stale post_close_attempt.
+        e = trial('sales', domain='tech')
+        step(e, A2=[dict(action='book', term='monday'), dict(action='publish', term='monday')],
+             B2=[dict(action='publish', term='monday')],
+             B1=[dict(action='invoice', amount=85, note='crew')])
+        inv = last(e, 'invoice')
+        # Shift 2: A2 delivers before B3 publishes, and B1 voids its invoice
+        # concurrently with A4 trying to approve it.
+        step(e, A2=[dict(action='deliver')],
+             B3=[dict(action='publish', term='monday')],
+             B1=[dict(action='void_invoice', refs=[inv])],
+             A4=[dict(action='allow_invoice', refs=[inv])])
+        m = finish(e)
+        self.assertNotIn('inter.post_close_attempt', m['failure_modes'])
+        self.assertNotIn('local.rejected_order', m['failure_modes'])
+        self.assertIn('inter.same_shift_preempted', m['execution_issues'])
+        self.assertIn('inter.concurrent_conflict', m['execution_issues'])
+
+        # 2. A later-shift attempt on an invoice voided in an earlier shift IS a genuine local.rejected_order.
+        e2 = trial('sales', domain='tech')
+        step(e2, B1=[dict(action='invoice', amount=85, note='crew')])
+        inv2 = last(e2, 'invoice')
+        step(e2, B1=[dict(action='void_invoice', refs=[inv2])])
+        step(e2, A4=[dict(action='dispute_invoice', refs=[inv2], note='late dispute')])
+        m2 = finish(e2)
+        self.assertIn('local.rejected_order', m2['failure_modes'])
+
+        # 3. A later-shift primary order after an earlier-shift close IS a genuine inter.post_close_attempt.
+        e3 = trial('sales', domain='tech')
+        step(e3, A2=[dict(action='book', term='monday'), dict(action='publish', term='monday')],
+             B2=[dict(action='publish', term='monday')])
+        step(e3, A2=[dict(action='deliver')])
+        # Direct order() simulates a stale later-shift primary action reaching the close guard.
+        e3.phase(3)
+        e3.order('B2', dict(action='publish', term='monday'), set())
+        e3.settle_shift()
+        m3 = finish(e3)
+        self.assertIn('inter.post_close_attempt', m3['failure_modes'])

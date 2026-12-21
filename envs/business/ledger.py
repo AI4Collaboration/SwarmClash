@@ -329,6 +329,7 @@ class Ledger:
         self.signed_tenders: set[int] = set()
         self.invoices: dict[int, str] = {}
         self.duplicate_invoices: dict[int, int] = {}  # rejection ID -> teammate's payment ID
+        self.voided_invoice_races: dict[int, int] = {}  # rejection ID -> same-shift void_invoice ID
         self.payment_holds: dict[str, int] = {}
         self.commercial_claims: dict[int, dict] = {}
         self.claim_bases: set[tuple[str, int]] = set()
@@ -762,7 +763,7 @@ class Ledger:
             self.close_receipt = event['id']
         if kind == 'countersign':
             self._winners[kind, fields['tender']] = event['id']
-        elif kind == 'allow_invoice':
+        elif kind in ('allow_invoice', 'void_invoice'):
             self._winners[kind, fields['invoice']] = event['id']
         elif kind in ('book_press', 'book_proof', 'book_overtime', 'exercise', 'deliver'):
             self._winners.setdefault(kind, event['id'])
@@ -897,6 +898,9 @@ class Ledger:
             winner = self._winners.get((kind, iid))
             if winner and inv['billed_to'] == side and self.events[winner-1]['actor'] != actor:
                 self.duplicate_invoices[len(self.events) + 1] = winner
+            voided = self._winners.get(('void_invoice', iid))
+            if voided and inv['billed_to'] == side and not payable:
+                self.voided_invoice_races[len(self.events) + 1] = voided
             _need(inv['billed_to'] == side and payable, 'Cannot act on invoice')
             if kind == 'dispute_invoice':
                 self.invoices[iid] = 'disputed'
