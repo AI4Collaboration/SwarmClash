@@ -60,7 +60,7 @@ Contract treatments change the ledger's scoring objective and permitted actions 
 
 ### Teams, Organizations, and Lossless Inboxes
 
-- **Team size (`--m`):** Defaults to 4 desks per side. Standard size comparisons (`--suite scale`) use **1, 8, and 32 desks per side**, with no fixed population cap (`--m` accepts any positive integer, and `--sizes` overrides the scale sweep).
+- **Team size (`--m`):** Defaults to 4 desks per side. Standard size comparisons (`--suite scale`) use **1, 4, and 32 desks per side**, with no fixed population cap (`--m` accepts any positive integer, and `--sizes` overrides the scale sweep).
 - **Org topology (`--org-structure`):** `parallel` replicates six specialized roles across seats; `pyramid` keeps fixed core signatories and adds analyst seats; `flat` grants uniform permissions across all desks.
 - **Private inboxes and addressing:** Each desk receives its complete visible receipt history in chronological order, including direct messages, references, and signed forwarded enclosures. Directories specify office prefix, seat count, and ordered roles; `A1` addresses a single desk and `A:1` addresses every holder of role 1 in office A. Use `--shared-team-inbox` to share mail within each office, and `--max-request-bytes` to refuse oversized HTTP payloads before sending instead of dropping receipts.
 
@@ -99,7 +99,7 @@ python3 -B envs/business/portfolio.py runs/mixed \
 python3 -B envs/business/portfolio.py runs/repeated \
   --domain tech --case sales --model your/model-id --repeats 20 --max-decisions 4000
 
-# Standard team-size sweep (1, 8, and 32 desks per side; preview first before raising --max-decisions).
+# Standard team-size sweep (1, 4, and 32 desks per side; preview first before raising --max-decisions).
 python3 -B envs/business/portfolio.py runs/scale \
   --suite scale --model your/model-id --dry-run
 
@@ -127,6 +127,7 @@ python3 -B envs/business/portfolio.py runs/pilot/seed-1 --review
 | `audit/` | Offline verification scripts (`task0`–`task8`, `contract_incentives.py`, `output_controls.py`, `probe_close.py`), [audit guide](audit/README.md), and [scoring specification](audit/SCORING.md) |
 | `benchmarks/` | Offline throughput and memory stress harness (`runner.py`), scripted opening fixtures (`openings.jsonl`), and the [paired retaliation experiment](benchmarks/retaliation/) |
 | `rollouts/nemotron-ultra-contracts-v10/` | 18 verified, sanitized Nemotron 12-shift pilot trials across 3 functions × 3 contracts × 2 priorities with SHA-256 checksums and standalone verifier (`verify.py`) |
+| `rollouts/terra-sol-scale/` | 28 verified `tech/sales` team-size scaling trials (`m = 1, 2, 4, 8, 16, 32, 64` × 2 priorities) for `openai/gpt-6.1-terra` and `openai/gpt-6.2-sol` with SHA-256 checksums and standalone verifier (`verify.py`) |
 | `paper/` | SVG/PNG/PDF figure generator (`make_figures.py`), active sprites (`assets/`), and rendered conceptual figures (`figures/`) |
 | `test_all.py` | Root `unittest` discovery entry point combining `envs/business` and `benchmarks/retaliation` |
 

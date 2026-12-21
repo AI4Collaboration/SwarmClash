@@ -243,7 +243,7 @@ class TestContractGovernanceAndReplay(unittest.TestCase):
         self.assertEqual({(CASES[j['case']].dependency, j['relationship']) for j in core},
                          {(dep, rel) for dep in ('flow', 'sharing', 'fit') for rel in RELATIONSHIPS})
         self.assertEqual({j['domain'] for j in core}, set(DOMAINS))
-        self.assertEqual(portfolio.TEAM_SIZES, (1, 8, 32))
+        self.assertEqual(portfolio.TEAM_SIZES, (1, 4, 32))
         self.assertEqual([j['m'] for j in scale], [m for m in portfolio.TEAM_SIZES for _ in portfolio.DEFAULT_SEEDS])
         self.assertEqual({(j['domain'], j['case'], j['relationship']) for j in scale},
                          {('tech', 'sales', 'competitive')})
@@ -621,7 +621,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertFalse(self.path.exists())
 
     def test_suite_preview_and_limits_precede_all_work(self):
-        for preset, count in [('core', 5184), ('scale', 1968), ('full', 15552)]:
+        for preset, count in [('core', 5184), ('scale', 1776), ('full', 15552)]:
             argv = [str(self.path), '--suite', preset, '--model', 'm']
             with mock.patch('sys.stdout', new=io.StringIO()) as out:
                 self.assertEqual(portfolio.main([*argv, '--dry-run']), 0)
