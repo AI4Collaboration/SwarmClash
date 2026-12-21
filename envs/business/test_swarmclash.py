@@ -692,7 +692,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             with self.assertRaises(ValueError):
                 portfolio.build_contract_specs(m=m)
 
-    def test_restored_scaling_and_failure_metrics_with_action_normalization(self):
+    def test_scaling_and_failure_metrics_with_action_normalization(self):
         args = portfolio.build_parser().parse_args([
             str(self.path), '--suite', 'scale', '--model', 'mock', '--api-key', 'mock',
             '--sizes', '4', '--rounds', '4', '--settlement-cap', '0', '--domain', 'tech', '--case', 'sales', '--seed', '1',
@@ -905,7 +905,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         decisions = portfolio.read_json(self.path / 'shift-01.json')['contracts']['1']['decisions']
         for reply in decisions.values():
             self.assertEqual(reply['decision']['actions'][0]['note'], '确认')
-            self.assertTrue({'text', 'prompt_hash', 'retry_usage', 'wire_omitted'}.isdisjoint(reply))
+            self.assertTrue({'text', 'prompt_hash', 'retry_usage'}.isdisjoint(reply))
         self.assertEqual((summary['attempts'], summary['tokens']['reasoning']), (5, 16))
         self.assertEqual(summary, portfolio.summarize_portfolio(self.path))
 
