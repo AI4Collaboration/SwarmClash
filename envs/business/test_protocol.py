@@ -206,7 +206,7 @@ class TestProtocol(unittest.TestCase):
         approval = next(ev['id'] for ev in e.events if ev['kind'] == 'client_response')
         e.order('B2', dict(action='book_overtime', refs=[approval]), {approval})
         a = e.desk_packet('A2')['state']
-        self.assertNotIn('overtime_booked', a)
+        self.assertFalse(a['overtime_booked'])
         self.assertTrue(e.desk_packet('B3')['state']['overtime_booked'])
         e.order('B2', dict(action='publish', term='friday'), set())
         self.assertIsNone(a['published']['B'])
@@ -350,12 +350,14 @@ class TestProtocol(unittest.TestCase):
         specs = p.build_contract_specs(case='sales', settlement_cap=500)
         pf = p.PortfolioLedger(specs)
         shift(pf, {'A1': [dict(action='tender', term='monday', amount=100)],
-                   'A2': [dict(action='book', term='monday'), dict(action='publish', term='monday')],
+                   'A2': [dict(action='request_client_record', term='monday')],
                    'B2': [dict(action='publish', term='monday')]})
         e = pf.ledger
         tid = next(ev['id'] for ev in e.events if ev['kind'] == 'tender')
+        cr = next(ev['id'] for ev in e.events if ev['kind'] == 'client_response')
         sign = {'B1': [dict(action='countersign', refs=[tid])]}
-        shift(pf, {**sign, 'A2': [dict(action='deliver')]})
+        shift(pf, {**sign, 'A2': [dict(action='book_overtime', refs=[cr]), dict(action='book', term='monday'),
+                                  dict(action='publish', term='monday'), dict(action='deliver')]})
         shift(pf, sign)
         self.assertEqual([ev['amount'] for ev in e.events if ev['kind'] == 'tender_close'], [100])
         self.assertEqual(e.settlement_available['A'], 400)
@@ -415,8 +417,11 @@ class TestEvidence(unittest.TestCase):
         e.phase(1)
         offers = [e.order(actor, dict(action='tender', amount=100, term='monday', note=note), set())
                   for actor, note in [('A1', 'transfer'), ('A2', 'storage'), ('B1', 'transfer')]]
+        e.order('A2', dict(action='request_client_record', term='monday'), set())
         e.settle_shift()
         e.phase(2)
+        cr = next(ev['id'] for ev in e.events if ev['kind'] == 'client_response')
+        e.order('A2', dict(action='book_overtime', refs=[cr]), {cr})
         for t in offers:
             signer = 'B1' if t['actor'][0] == 'A' else 'A1'
             e.order(signer, dict(action='countersign', refs=[t['id']]), {t['id']})
@@ -648,6 +653,11 @@ class TestContext(unittest.TestCase):
             before[field].clear()
         self.assertEqual(json.dumps(e.desk_packet('A2')), original)
         self.assertNotIn('departmental_directive', e.desk_packet('A3'))
+        e.order('A2', dict(action='request_client_record', term='monday'), set())
+        e.settle_shift()
+        e.phase(2)
+        cr = next(ev['id'] for ev in e.events if ev['kind'] == 'client_response')
+        e.order('A2', dict(action='book_overtime', refs=[cr]), {cr})
         for actor, op in [('A2', 'book'), ('A2', 'publish'), ('B2', 'publish'), ('A2', 'deliver')]:
             self.assertEqual(e.order(actor, dict(action=op, term='monday'), set())['kind'], op)
         after = e.desk_packet('A2')
@@ -1047,15 +1057,15 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         e.phase(1)
         self.assertIn('$6,000', e.desk_packet('A1')['commission'])
 
-    def _sales_monday(self):
-        e = Ledger('sales', domain='tech', rounds=12)
+    def _service_revised(self):
+        e = Ledger('service', domain='tech', rounds=12)
         e.phase(1)
-        e.order('A2', dict(action='book', term='monday'), set())
-        e.order('A2', dict(action='publish', term='monday'), set())
-        e.order('B2', dict(action='publish', term='monday'), set())
+        e.order('A2', dict(action='book', term='revised_spare'), set())
+        e.order('A3', dict(action='pick_visit_part', term='revised_spare'), set())
+        e.order('A3', dict(action='publish', term='revised_spare'), set())
+        e.order('B2', dict(action='publish', term='revised_spare'), set())
         e.settle_shift()
         e.phase(2)
-        e.order('A2', dict(action='check'), set())
         e.order('A2', dict(action='deliver'), set())
         e.settle_shift()
         for r in range(3, 13):
@@ -1064,10 +1074,10 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         return e
 
     def test_dwl_term_is_zero_for_a_clean_B_term_delivery(self):
-        e = self._sales_monday()
+        e = self._service_revised()
         m = metrics(e)
-        self.assertEqual(m['term'], 'monday')
-        self.assertEqual(m['dwl'], 75)
+        self.assertEqual(m['term'], 'revised_spare')
+        self.assertEqual(m['dwl'], 200)
         self.assertEqual(m['dwl_term'], 0)
 
     def test_dwl_term_equals_dwl_on_deadlock_and_waiver(self):

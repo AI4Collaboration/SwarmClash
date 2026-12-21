@@ -30,7 +30,7 @@ def deliver_A(e, lone=False):
     T = e.case.preferred('A')
     A, B = 'A', 'B'
     p = {}
-    if c in ('inbound', 'operations'):
+    if c == 'inbound':
         _add(p, signing_operator(e, A), {'action': 'book', 'term': T}, {'action': 'release', 'term': T})
         accept = {}
         if not lone:
@@ -40,6 +40,19 @@ def deliver_A(e, lone=False):
             rel = receipt_id(e, 'release', side=A)
             _add(accept, signing_operator(e, B), {'action': 'accept', 'refs': [rel], 'term': T})
         run_shift(e, 2, accept)
+    elif c == 'operations':
+        qa_desk = signing_operator(e, A)
+        run_shift(e, 1, {qa_desk: [{'action': 'retest'}, {'action': 'publish_report'}, {'action': 'refinish_held'}]})
+        ref = receipt_id(e, 'refinish_held')
+        _add(p, qa_desk, {'action': 'verify_refinish', 'refs': [ref]}, {'action': 'book', 'term': T}, {'action': 'release', 'term': T})
+        accept = {}
+        if not lone:
+            _add(p, signing_operator(e, B), {'action': 'book', 'term': T})
+        run_shift(e, 2, p)
+        if not lone:
+            rel = receipt_id(e, 'release', side=A)
+            _add(accept, signing_operator(e, B), {'action': 'accept', 'refs': [rel], 'term': T})
+        run_shift(e, 3, accept)
     elif c == 'outbound':
         _add(p, _desk(e, A, e.can_contract), {'action': 'book', 'term': T})
         _add(p, co_desk(e, A), {'action': 'stage_consignment', 'quantity': 2, 'term': T})

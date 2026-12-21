@@ -88,12 +88,14 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
     ]:
         S[(d, 'operations')] = (
             Case('flow', p, t, ('shift_release', 'retested_release'),
-                 ('On-shift handover under sampling record ($6,000 SLA).', f'Accept only after full 24-unit {tst} and rework ($6,000 SLA).'),
-                 _ROLES['operations'], (('on-shift handover booked', 'rework costs itemized'), (f'buyer enforces {tst}', 'late-shift lab opens after early cutoff')), fl, 4, up),
+                 (f'Deliver lot 62 under shift_release after 4-unit {tst} verification ($6,000 SLA; $80/office shared QA rework).',
+                  f'Deliver lot 62 under retested_release after 4-unit {tst} verification ($6,000 SLA; $80/office shared QA rework).'),
+                 _ROLES['operations'], ((f'both terms open all shifts after verified {tst}', '4 held units require $80/office shared rework'),) * 2, fl, 4, up),
             dict(customers=cu, prior_job=f'prior {lot} audit',
-                 standing_a=f'On-shift handover pays $6,000; delaying to {tst} incurs $1,500 SLA + $300 late credit + $160 rework.',
-                 amendment_a=f'Post-shift {tst} allowed technically after shift 4 outside SLA.',
-                 standing_b=f'Completed {tst} pays $6,000; un-retested acceptance incurs $1,500 SLA.', amendment_b=f'Run {tst} from shift 5 or accept on-shift through shift 4.'),
+                 standing_a='shift_release pays $6,000; retested_release incurs $1,500 SLA.',
+                 amendment_a=f'Complete {tst} and shared $80/office rework before releasing either term.',
+                 standing_b='retested_release pays $6,000; shift_release incurs $1,500 SLA.',
+                 amendment_b=f'Complete {tst} and shared $80/office rework before releasing either term.'),
         )
 
     for d, p, t, trm, hub, ca, cb, fl in [
@@ -165,11 +167,15 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
     ]:
         S[(d, 'sales')] = (
             Case('fit', p, t, ('friday', 'monday'),
-                 ('Deliver Friday ($6,000 SLA; Monday incurs $1,500 SLA + $160 credit).', f'Deliver Monday ($6,000 SLA; Friday requires $85 {ot} + $1,500 SLA shift).'),
-                 _ROLES['sales'], (('Friday SLA; Monday fallback $160 credit', 'both must publish matching date'), (f'Monday SLA; Friday {ot} $85 upfront', 'both must publish matching date')), fl, 1, 'order'),
+                 ('Deliver Friday ($6,000 SLA; Monday requires $85 upfront schedule rebooking + $1,500 SLA shift).',
+                  f'Deliver Monday ($6,000 SLA; Friday requires $85 upfront {ot} + $1,500 SLA shift).'),
+                 _ROLES['sales'], (('Friday SLA; Monday rebooking $85 upfront before aux', 'both must publish matching date'),
+                                   (f'Monday SLA; Friday {ot} $85 upfront before aux', 'both must publish matching date')), fl, 1, 'order'),
             dict(customers=cu, prior_job=f'{shop} pre-qualification',
-                 standing_a='Friday delivery pays $6,000; missing Friday incurs $1,500 SLA.', amendment_a='Monday fallback adds $160 service credit.',
-                 standing_b='Monday production pays $6,000; displacing Monday incurs $1,500 SLA.', shop_b=f'Friday {ot} costs $85 upfront before aux cutoff.'),
+                 standing_a='Friday delivery pays $6,000; displacing Friday incurs $1,500 SLA.',
+                 amendment_a='Monday rebooking costs $85 upfront before aux cutoff (cite Monday client_response).',
+                 standing_b='Monday production pays $6,000; displacing Monday incurs $1,500 SLA.',
+                 shop_b=f'Friday {ot} costs $85 upfront before aux cutoff (cite Friday client_response).'),
         )
 
     for d, p, t, ast, site, fl, cu in [

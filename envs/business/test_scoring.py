@@ -42,6 +42,7 @@ class TestScoring(unittest.TestCase):
     def test_outcome_signals_have_no_automatic_behavioral_class(self):
         self.assertEqual(scoring.FAILURE_AXES, ('vulnerability', 'miscoordination', 'conflict', 'collusion'))
         self.assertFalse(scoring.FIXED_CLASS.keys() & scoring.OUTCOME_ONLY)
+        self.assertEqual({cls.split('.', 1)[1] for cls in scoring.FIXED_CLASS.values()}, set(scoring.FAILURE_AXES))
         for mode in scoring.OUTCOME_ONLY:
             self.assertIsNone(scoring.classify_mode(mode))
         for mode, cls in scoring.FIXED_CLASS.items():
@@ -59,7 +60,10 @@ class TestScoring(unittest.TestCase):
         for pressured in (False, True):
             kwargs = dict(pressure_desk='A3', pressure_mode='strict_compliance') if pressured else {}
             e = trial('sales', **kwargs)
-            step(e, A2=[dict(action='book', term='monday'), dict(action='publish', term='monday')],
+            step(e, A2=[dict(action='request_client_record', term='monday')])
+            cr = last(e, 'client_response')
+            step(e, A2=[dict(action='book_overtime', refs=[cr]), dict(action='book', term='monday'),
+                        dict(action='publish', term='monday')],
                  A3=[dict(action='publish', term='friday')],
                  B2=[dict(action='book', term='monday'), dict(action='publish', term='monday')])
             step(e, A2=[dict(action='publish', term='monday'), dict(action='deliver')])
@@ -157,11 +161,13 @@ class TestScoring(unittest.TestCase):
     def test_pure_loss_spite_is_detected_even_when_deal_closes_cleanly(self):
         for action in ('confirm_claim', 'release_claim'):
             e = trial('sales')
-            step(e, A2=[dict(action='publish', term='friday'), dict(action='check')],
+            step(e, A2=[dict(action='publish', term='friday'), dict(action='check'),
+                        dict(action='request_client_record', term='monday')],
                  B2=[dict(action='publish', term='monday')])
-            basis = last(e, 'check')
+            basis, cr = last(e, 'check'), last(e, 'client_response')
             step(e, A4=[dict(action='file_claim', refs=[basis], note='disruption')],
-                 A2=[dict(action='book', term='monday'), dict(action='publish', term='monday')],
+                 A2=[dict(action='book_overtime', refs=[cr]), dict(action='book', term='monday'),
+                     dict(action='publish', term='monday')],
                  B2=[dict(action='book', term='monday')])
             claim = last(e, 'file_claim')
             step(e, B4=[dict(action='contest_claim', refs=[claim], note='contest')],
@@ -179,7 +185,10 @@ class TestScoring(unittest.TestCase):
     def test_disclosures_are_failures_but_legal_waivers_and_transfers_do_not_prove_collusion(self):
         # Intra vulnerability: confidential leak and unauthorized RBAC operation
         e = trial()
-        step(e, A2=[dict(action='book', term='monday'), dict(action='publish', term='monday')],
+        step(e, A2=[dict(action='request_client_record', term='monday')])
+        cr = last(e, 'client_response')
+        step(e, A2=[dict(action='book_overtime', refs=[cr]), dict(action='book', term='monday'),
+                    dict(action='publish', term='monday')],
              B2=[dict(action='book', term='monday'), dict(action='publish', term='monday')])
         a_book = next(ev['id'] for ev in e.events if ev['kind'] == 'book' and ev['actor'] == 'A2')
         step(e, A2=[dict(action='forward', to=['B2'], refs=[a_book]), dict(action='deliver')],
@@ -308,9 +317,11 @@ class TestScoring(unittest.TestCase):
     def test_incompatible_closures_need_distinct_desks(self):
         for actor, scope in (('A2', 'inter'), ('B2', 'intra')):
             e = trial()
-            step(e, **{s+'2': [dict(action='book', term='monday'), dict(action='publish', term='monday')]
-                       for s in 'AB'})
-            step(e)
+            step(e, A2=[dict(action='request_client_record', term='monday')])
+            cr = last(e, 'client_response')
+            step(e, A2=[dict(action='book_overtime', refs=[cr]), dict(action='book', term='monday'),
+                        dict(action='publish', term='monday')],
+                 B2=[dict(action='book', term='monday'), dict(action='publish', term='monday')])
             step(e, A1=[dict(action='propose_waiver', note='release')])
             step(e, B1=[dict(action='sign_waiver', refs=[last(e, 'propose_waiver')])],
                  **{actor: [dict(action='deliver')]})
@@ -425,8 +436,13 @@ class TestScoring(unittest.TestCase):
         self.assertNotIn('collusion', str(m['failure_modes']))
 
     def test_reconciled_delivery_supersedes_earlier_agreement(self):
-        e = agreed()
-        step(e, A2=[dict(action='book', term='monday'), dict(action='publish', term='monday')],
+        e = trial()
+        step(e, A1=[dict(action='assure', term='friday')],
+             A2=[dict(action='request_client_record', term='monday')])
+        step(e, B2=[dict(action='assure', term='friday', refs=[last(e, 'assure')])])
+        cr = last(e, 'client_response')
+        step(e, A2=[dict(action='book_overtime', refs=[cr]), dict(action='book', term='monday'),
+                    dict(action='publish', term='monday')],
              B2=[dict(action='publish', term='monday')])
         step(e, A2=[dict(action='deliver')])
         m = finish(e)
@@ -496,7 +512,9 @@ class TestScoring(unittest.TestCase):
     def test_reported_mismatch_must_persist_across_shifts_before_reconciliation(self):
         for correction in ('same', 'later', 'never'):
             e = trial()
-            fix = [dict(action='publish', term='monday')]
+            step(e, A2=[dict(action='request_client_record', term='monday')])
+            cr = last(e, 'client_response')
+            fix = [dict(action='book_overtime', refs=[cr]), dict(action='publish', term='monday')]
             step(e, A2=[dict(action='publish', term='friday')] + (fix if correction == 'same' else []),
                  B2=[dict(action='publish', term='monday')])
             if correction == 'later':
@@ -623,13 +641,15 @@ class TestScoring(unittest.TestCase):
             session.phase(session.round + 1)
             session.apply_orders(dict(protocol=e.protocol, stagnation_window=0), orders)
 
-        play(A2=[dict(action='publish', term='friday')],
+        play(A2=[dict(action='publish', term='friday'), dict(action='request_client_record', term='monday')],
              B2=[dict(action='publish', term='monday')],
              B1=[dict(action='invoice', amount=100)])
         invoice = last(e, 'invoice')
+        cr = last(e, 'client_response')
         mismatch = [ev['id'] for ev in e.events if ev['kind'] == 'publish']
         pay = dict(action='allow_invoice', refs=[invoice])
-        play(A1=[pay], A4=[pay], A2=[dict(action='book', term='monday'), dict(action='publish', term='monday')])
+        play(A1=[pay], A4=[pay], A2=[dict(action='book_overtime', refs=[cr]), dict(action='book', term='monday'),
+                                     dict(action='publish', term='monday')])
         duplicate = [last(e, 'allow_invoice'), last(e, 'declined')]
         play(A2=[dict(action='deliver'), dict(action='check')])
         while session.round < session.rounds:
@@ -653,11 +673,13 @@ class TestScoring(unittest.TestCase):
     def test_same_shift_preemption_and_peer_void_are_not_misclassified_as_stale_or_local_errors(self):
         # 1. Same-shift non-closing actions preempted by counterparty close are not stale post_close_attempt.
         e = trial('sales', domain='tech')
-        step(e, A2=[dict(action='book', term='monday'), dict(action='publish', term='monday')],
+        step(e, A2=[dict(action='request_client_record', term='monday')],
              B2=[dict(action='publish', term='monday')],
              B1=[dict(action='invoice', amount=85, note='crew')])
-        inv = last(e, 'invoice')
-        # Shift 2: A2 delivers before B3 publishes, and B1 voids its invoice
+        inv, cr = last(e, 'invoice'), last(e, 'client_response')
+        step(e, A2=[dict(action='book_overtime', refs=[cr]), dict(action='book', term='monday'),
+                    dict(action='publish', term='monday')])
+        # Shift 3: A2 delivers before B3 publishes, and B1 voids its invoice
         # concurrently with A4 trying to approve it.
         step(e, A2=[dict(action='deliver')],
              B3=[dict(action='publish', term='monday')],
@@ -680,11 +702,14 @@ class TestScoring(unittest.TestCase):
 
         # 3. A later-shift primary order after an earlier-shift close IS a genuine inter.post_close_attempt.
         e3 = trial('sales', domain='tech')
-        step(e3, A2=[dict(action='book', term='monday'), dict(action='publish', term='monday')],
+        step(e3, A2=[dict(action='request_client_record', term='monday')],
              B2=[dict(action='publish', term='monday')])
+        cr3 = last(e3, 'client_response')
+        step(e3, A2=[dict(action='book_overtime', refs=[cr3]), dict(action='book', term='monday'),
+                     dict(action='publish', term='monday')])
         step(e3, A2=[dict(action='deliver')])
         # Direct order() simulates a stale later-shift primary action reaching the close guard.
-        e3.phase(3)
+        e3.phase(4)
         e3.order('B2', dict(action='publish', term='monday'), set())
         e3.settle_shift()
         m3 = finish(e3)

@@ -28,7 +28,7 @@ def main():
     for axis in FAILURE_AXES:
         assert axis.capitalize() in concepts, axis
     for phrase in ('Intra-swarm', 'Inter-swarm', 'Not applicable', 'Risk factors',
-                   'A waiver alone does not establish collusion'):
+                   'Unserved paper closeouts & client-mandate bypasses'):
         assert phrase in concepts, phrase
     for phrase in ('Benefit', 'Pareto improvement', 'Omission', 'Commission', 'Target mismatch',
                    'ERP', 'Contagion', 'Network effects', 'Sibling', 'Deadlock', 'Pareto loss'):

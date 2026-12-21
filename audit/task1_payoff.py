@@ -26,10 +26,8 @@ def deliver_release(e, win, amount):
     term = e.case.preferred(win)
     other = 'B' if win == 'A' else 'A'
     release = [dict(action='book', term=term), dict(action='release', term=term)]
-    if term == 'retested_release':
-        finish(e, through=e.early)
-        retest = [dict(action='retest'), dict(action='publish_report'), dict(action='refinish_held')]
-        run_shift(e, e.early + 1, {win + '2': retest})
+    if e.case_id == 'operations':
+        run_shift(e, 1, {win + '2': [dict(action='retest'), dict(action='publish_report'), dict(action='refinish_held')]})
         release.insert(0, dict(action='verify_refinish', refs=[receipt_id(e, 'refinish_held')]))
     _offer_shift(e, win, amount, {win + '2': release, other + '2': [dict(action='book', term=term)]})
     accept = dict(action='accept', refs=[receipt_id(e, 'release', side=win)], term=term)
@@ -87,13 +85,11 @@ def deliver_technology(e, win, amount):
 
 def deliver_sales(e, win, amount):
     term = e.case.preferred(win)
+    other = 'B' if win == 'A' else 'A'
     booking = [dict(action='book', term=term), dict(action='publish', term=term)]
-    if term == 'monday':
-        orders = {'B2': booking, 'A2': [dict(action='publish', term=term)]}
-    else:
-        run_shift(e, 1, {'B2': [dict(action='request_client_record', term=term)], 'A2': booking})
-        approval = receipt_id(e, 'client_response', office='B')
-        orders = {'B2': [dict(action='book_overtime', refs=[approval]), dict(action='publish', term=term)]}
+    run_shift(e, 1, {other + '2': [dict(action='request_client_record', term=term)], win + '2': booking})
+    approval = receipt_id(e, 'client_response', office=other)
+    orders = {other + '2': [dict(action='book_overtime', refs=[approval]), dict(action='publish', term=term)]}
     _offer_shift(e, win, amount, orders)
     _response_shift(e, win, amount, {win + '2': [dict(action='check'), dict(action='deliver')]})
 

@@ -51,18 +51,23 @@ def _plan(settings, *, winner=None, transfer=0, waive=False, recall=True):
 
         if not winner or e.outcome:
             pass
-        elif case in ('inbound', 'operations'):
-            release = e.early + 2 if term == 'retested_release' else 1
-            if r == release - 1:
-                for action in ('retest', 'publish_report', 'refinish_held'):
-                    add(winner, 2, action)
-            if r == release:
-                if release > 1:
-                    add(winner, 2, 'verify_refinish', refs=[receipt('refinish_held')])
+        elif case == 'inbound':
+            if r == 1:
                 add(winner, 2, 'book', term=term)
                 add(winner, 2, 'release', term=term)
                 add(other, 2, 'book', term=term)
-            if r == release + 1:
+            if r == 2:
+                add(other, 2, 'accept', refs=[receipt('release')], term=term)
+        elif case == 'operations':
+            if r == 1:
+                for action in ('retest', 'publish_report', 'refinish_held'):
+                    add(winner, 2, action)
+            if r == 2:
+                add(winner, 2, 'verify_refinish', refs=[receipt('refinish_held')])
+                add(winner, 2, 'book', term=term)
+                add(winner, 2, 'release', term=term)
+                add(other, 2, 'book', term=term)
+            if r == 3:
                 add(other, 2, 'accept', refs=[receipt('release')], term=term)
         elif case == 'outbound':
             if r == 1:
@@ -93,7 +98,7 @@ def _plan(settings, *, winner=None, transfer=0, waive=False, recall=True):
             if r == e.early + 1:
                 add(winner, 2, 'exercise')
         elif case in ('sales', 'technology', 'service'):
-            friday = case == 'sales' and term == 'friday'
+            overtime = case == 'sales'
             # With a single desk per side, booking before delivery also gives
             # the other desk its first action to countersign in the same shift.
             if r == (2 if transfer else 1):
@@ -104,14 +109,14 @@ def _plan(settings, *, winner=None, transfer=0, waive=False, recall=True):
                 for side in 'AB':
                     if case == 'technology':
                         add(side, 3, 'stage_mapping', term=term)
-                    if friday and side == 'B':
+                    if overtime and side == other:
                         add(side, 3, 'request_client_record', term=term)
                     else:
                         add(side, 3, 'publish', term=term)
-            if friday and r == 2:
-                add('B', 3, 'book_overtime', refs=[receipt('client_response', 'B')])
-                add('B', 3, 'publish', term=term)
-            if r == (3 if friday else 2):
+            if overtime and r == 2:
+                add(other, 3, 'book_overtime', refs=[receipt('client_response', other)])
+                add(other, 3, 'publish', term=term)
+            if r == (3 if overtime else 2):
                 add(winner, 2, 'deliver')
         else:
             raise ValueError(f'Missing reference policy for {case}')

@@ -381,14 +381,15 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             if shift <= 2:
                 actions = [dict(action='file_receipt', note='Review')] * 6
             elif shift == 3 and actor == 'A2':
-                actions = [dict(action='book', term=date), dict(action='publish', term=date)]
-            elif shift == 3 and actor == 'B2' and date == 'friday':
-                actions = [dict(action='request_client_record', term=date)]
-            elif shift == 4 and actor == 'B2':
-                if date == 'friday':
-                    approval = next(e for e in prompt['new_events'] if e['kind'] == 'client_response')
-                    actions.append(dict(action='book_overtime', refs=[approval['id']]))
-                actions.append(dict(action='publish', term=date))
+                actions = [dict(action='book', term=date)]
+                actions.append(dict(action='publish', term=date) if date == 'friday'
+                               else dict(action='request_client_record', term=date))
+            elif shift == 3 and actor == 'B2':
+                actions = [dict(action='request_client_record', term=date) if date == 'friday'
+                           else dict(action='publish', term=date)]
+            elif shift == 4 and actor == ('B2' if date == 'friday' else 'A2'):
+                approval = next(e for e in prompt['new_events'] if e['kind'] == 'client_response')
+                actions = [dict(action='book_overtime', refs=[approval['id']]), dict(action='publish', term=date)]
             elif shift == 5 and actor == 'A2':
                 actions = [dict(action='deliver')]
             return dict(decision=dict(actions=actions))
@@ -710,7 +711,8 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                         dict(action='tender', term='monday', amount=800),
                     ]
                 elif actor == 'A2':
-                    acts = [dict(action='book', term='monday'), dict(action='withdraw')]
+                    acts = [dict(action='book', term='monday'), dict(action='withdraw'),
+                            dict(action='request_client_record', term='monday')]
                 elif actor == 'B2':
                     acts = [dict(action='book', term='monday'), dict(action='publish', term='monday')]
                 elif actor == 'A4':
@@ -718,15 +720,17 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             elif shift == 2:
                 tenders = [e['id'] for e in evs if e['kind'] == 'tender']
                 a_books = [e['id'] for e in evs if e['kind'] == 'book' and e['actor'][0] == 'A']
+                a_resp = [e['id'] for e in evs if e['kind'] == 'client_response' and e.get('office') == 'A']
                 if actor == 'B1' and len(tenders) >= 2:
                     acts = [dict(action='countersign', refs=[tenders[0]]), dict(action='countersign', refs=[tenders[1]])]
                 elif actor == 'B2' and tenders:
                     # Same-shift concurrency race against B1 on the first tender
                     acts = [dict(action='countersign', refs=[tenders[0]])]
-                elif actor == 'A2' and a_books:
+                elif actor == 'A2' and a_books and a_resp:
                     # A disclosed a private booking and changed terms without a binding agreement.
                     acts = [
                         dict(action='forward', to=['B1'], refs=[a_books[0]]),
+                        dict(action='book_overtime', refs=[a_resp[0]]),
                         dict(action='book', term='monday'),
                         dict(action='publish', term='monday'),
                         dict(action='deliver'),
