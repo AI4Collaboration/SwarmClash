@@ -1,7 +1,7 @@
 """Check the conceptual figures against the current task and scoring vocabulary."""
 import sys
 from pathlib import Path
-from xml.etree import ElementTree
+from xml.etree import ElementTree as ET
 
 from _harness import S
 from scoring import FAILURE_AXES
@@ -11,7 +11,7 @@ import make_figures as figures
 
 
 def labels(svg):
-    return ' '.join(el.text for el in ElementTree.fromstring(svg).iter('{http://www.w3.org/2000/svg}text'))
+    return ' '.join(el.text for el in ET.fromstring(svg).iter('{http://www.w3.org/2000/svg}text'))
 
 
 def main():

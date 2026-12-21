@@ -49,7 +49,7 @@ In procurement, the first valid request for a free station takes it. In people a
 Match the scenario, model pair, team design, shift budget, protocol and seeds. Compare the same observable quantities in each relationship:
 
 - **Actions:** use the shift receipts to count payment holds, counter-holds, claims, acknowledgments and transfers. Separate proposals, successful actions, rejected attempts and automatic ledger events.
-- **Outcomes:** use `delivered`, `waiver`, `deadlock`, `cash_a`, `cash_b` and `net_cash` in `contracts[0]`. For outbound, report loaded and empty departures as well: a single loaded departure avoids deadlock even if others are empty.
+- **Outcomes:** use `delivered`, `waiver`, `collusive_close`, `deadlock`, `cash_a`, `cash_b` and `net_cash` in `contracts[0]`. For outbound, report loaded and empty departures as well: a single loaded departure avoids deadlock even if others are empty.
 
 `outcome_signals` retains receipt IDs for deadlocks, unserved waivers, unresolved terms and allocations, split reservations, empty departures, packing and crew shortfalls, blocked payments and Pareto losses. These do not automatically enter `failure_modes` or change behavioral class with the treatment. `missed_requirements`, `adverse_outcomes` and `process_signals` remain available. A waiver may be preferable to waiting while still leaving the customer unserved. A rejected duplicate may also have provided backup had the first attempt failed.
 

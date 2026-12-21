@@ -554,7 +554,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             key = (prompt['actor'], prompt['shift'])
             calls.append(key)
             if len(calls) >= 12:
-                raise InterruptedError()
+                raise InterruptedError
             return dict(self.reply, attempts=2, retry_usage=[{'prompt_tokens': 5}])
         with self.assertRaises(InterruptedError):
             self.run_mock(decide)
