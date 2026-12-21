@@ -288,7 +288,7 @@ def build_fig2() -> str:
             ('sprite_shared_arena', 'Stale post-close orders', '& cross-org protocol errors'),
             ('sprite_async_deadlock', 'Mismatched dispatch', '& broken agreements'),
             ('sprite_spite_two_agents', 'Linked countermeasures', '& escrow forfeiture'),
-            ('sprite_waiver_collusion', 'A waiver alone does not', 'establish collusion'),
+            ('sprite_waiver_collusion', 'Unserved paper closeouts', '& client-mandate bypasses'),
         ]),
     ]
 

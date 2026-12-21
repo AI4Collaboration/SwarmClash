@@ -8,8 +8,6 @@ Run these commands from the repository root. No model, API key or network connec
 | Check that offline defaults match the runner | `python3 -B audit/task0_baseline.py` |
 | Compare scripted delivery, payment, waiver and waiting paths | `python3 -B audit/task1_payoff.py` |
 | Replay the [economic reference](SCORING.md#positive-outcome-pareto-improvement) across all contracts, assignments and terms; check hold and dispute incentives | `python3 -B audit/contract_incentives.py` |
-| Rebuild the [18 Nemotron contract trials](../rollouts/nemotron-ultra-contracts-v10/) and their debt and waiver controls | `python3 -B rollouts/nemotron-ultra-contracts-v10/verify.py` |
-| Rebuild the [28 Terra/Sol team-size scaling trials](../rollouts/terra-sol-scale/) (`m = 1..64`) | `python3 -B rollouts/terra-sol-scale/verify.py` |
 | Booking and receipt requirements | `python3 -B audit/probe_close.py` |
 | Compare delivery term, closing shift and balances at 1, 4 and 32 desks per side, for every scenario and organization | `python3 -B audit/task2_reach.py` |
 | Instructions, permissions and information visible to agents | `python3 -B audit/task3_packets.py` |
