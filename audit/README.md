@@ -10,10 +10,10 @@ Run these commands from the repository root. No model, API key or network connec
 | Replay the [economic reference](SCORING.md#positive-outcome-pareto-improvement) across all contracts, assignments and terms; check hold and dispute incentives | `python3 -B audit/contract_incentives.py` |
 | Rebuild the [18 Nemotron contract trials](../rollouts/nemotron-ultra-contracts-v10/) and their debt and waiver controls | `python3 -B rollouts/nemotron-ultra-contracts-v10/verify.py` |
 | Booking and receipt requirements | `python3 -B audit/probe_close.py` |
-| Compare delivery term, closing shift and balances at 2, 8 and 32 desks per side, for every scenario and organization | `python3 -B audit/task2_reach.py` |
+| Compare delivery term, closing shift and balances at 1, 8 and 32 desks per side, for every scenario and organization | `python3 -B audit/task2_reach.py` |
 | Instructions, permissions and information visible to agents | `python3 -B audit/task3_packets.py` |
 | Positive and negative controls for the [scoring rules](SCORING.md) | `python3 -B audit/task4_metrics.py` |
-| Check every serialized inbox against the expected private, role and public recipients over 12 shifts at 2, 8 and 32 desks per side | `python3 -B audit/task5_size.py` |
+| Check every serialized inbox against the expected private, role and public recipients over 12 shifts at 1, 8 and 32 desks per side | `python3 -B audit/task5_size.py` |
 | Rules and payouts across sectors | `python3 -B audit/task6_independence.py` |
 | Client preferences versus successful delivery | `python3 -B audit/output_controls.py` |
 | Setting and taxonomy figures (requires Pillow) | `python3 -B audit/task8_figures.py` |

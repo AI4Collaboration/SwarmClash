@@ -80,7 +80,7 @@ DEFAULT_SEEDS = (1, 2)  # Odd starts with A, even with B. This is not a model sa
 MODEL_SEEDS = (1, 2, 3)  # Formal samples are crossed with both priorities.
 DEFAULT_MAX_DECISIONS = 1024
 MAX_WORKERS = 512
-TEAM_SIZES = (2, 8, 32)  # Experiment grid only. The ledger has no maximum team size.
+TEAM_SIZES = (1, 8, 32)  # Experiment grid only. The ledger has no maximum team size.
 CORE_CASES = tuple(product(DOMAINS, ('operations', 'procurement', 'sales')))
 SUITE_PRESETS = ('core', 'scale', 'full')
 
