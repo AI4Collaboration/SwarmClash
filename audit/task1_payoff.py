@@ -99,7 +99,7 @@ def deliver_service(e, win, amount):
     _offer_shift(e, win, amount, {
         'A2': [dict(action='book', term=term)],
         'A3': [dict(action='pick_visit_part', term=term), dict(action='publish', term=term)],
-        'B2': [dict(action='publish', term=term)],
+        'B2': [dict(action='pick_visit_part', term=term), dict(action='publish', term=term)],
     })
     _response_shift(e, win, amount, {'A2': [dict(action='deliver')]})
 

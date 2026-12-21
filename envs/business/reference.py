@@ -104,9 +104,9 @@ def _plan(settings, *, winner=None, transfer=0, waive=False, recall=True):
             if r == (2 if transfer else 1):
                 add(winner, 2, 'book', term=term)
             if r == 1:
-                if case == 'service':
-                    add('A', 3, 'pick_visit_part', term=term)
                 for side in 'AB':
+                    if case == 'service':
+                        add(side, 3, 'pick_visit_part', term=term)
                     if case == 'technology':
                         add(side, 3, 'stage_mapping', term=term)
                     if overtime and side == other:

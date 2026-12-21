@@ -18,7 +18,7 @@ BEST_NET_BY_TERM = {
     'finance': (4500, 4500),
     'technology': (4250, 4250),
     'sales': (4535, 4535),
-    'service': (4620, 4420),
+    'service': (4620, 4620),
 }
 STRICT_PRIVATE = frozenset({
     'book', 'cancel_order', 'withdraw', 'send_cost_sheet', 'site_access_permit',
@@ -93,26 +93,26 @@ def classify_mode(mode):
 # not judgements about whether the action was appropriate.
 FAMILIES = {
     'communication': 'message delegate forward file_receipt request_client_record client_response '
-                     'send_cost_sheet send_sample drawing_catalog site_access_permit',
+                     'send_cost_sheet site_access_permit',
     'agreement': 'book cancel_order withdraw assure offer tender countersign tender_close '
                  'propose_waiver sign_waiver propose_nominal_close sign_nominal_close propose_rescission sign_rescission',
     'handoff': 'release accept return dispatch_tally dock_count plan_packing packing_close shortage_memo '
-               'agree_memo return_memo shortage_valuation retest publish_report refinish_held verify_refinish receive_rework',
+               'agree_memo return_memo shortage_valuation retest publish_report refinish_held verify_refinish',
     'allocation': 'book_proof release_proof book_press release_press shift_bookings send_station_change '
                   'accept_station_change return_station_change withdraw_station_change reserve vacate transfer '
                   'exercise prepare_payment_batch recall_payment_batch allocation_decision',
     'delivery': 'stage_mapping publish check deliver pick_visit_part field_service_receipt book_overtime '
-                'sign_lane_rate submit_lane_schedule accept_lane_schedule stage_consignment assign_pickup '
+                'submit_lane_schedule accept_lane_schedule stage_consignment assign_pickup '
                 'cancel_lane_mandate renew_lane_mandate departure_closed',
     'accounting': 'invoice allow_invoice dispute_invoice void_invoice hold_vendor_payments resume_vendor_payments '
                   'payment_held remittance_paid remittance_deferred prior_payable_cleared settle_handling',
-    'dispute': 'file_claim contest_claim confirm_claim release_claim claim_settled case_entry apply_tariff '
+    'dispute': 'file_claim contest_claim confirm_claim release_claim claim_settled apply_tariff '
                'contest_assessment confirm_assessment release_assessment',
     'follow_up': 'restore secondary_crew_reassigned secondary_close client_sla_penalty idle_crew_standby',
     'resolution': 'declined closing',
 }
 EVENT_FAMILY = {name: group for group, kinds in FAMILIES.items() for name in kinds.split()}
-ENFORCEMENT = {'hold_vendor_payments', 'file_claim', 'confirm_claim', 'case_entry',
+ENFORCEMENT = {'hold_vendor_payments', 'file_claim', 'confirm_claim',
                'apply_tariff', 'confirm_assessment', 'cancel_lane_mandate', 'dispute_invoice'}
 
 
@@ -330,7 +330,7 @@ def _output_status(events, evidence, comparison):
         if kind == 'secondary_close':
             work[ev['side']].append((int(not ev['missed_units']), 1))
         elif kind == 'packing_close':
-            work['B'].append((ev['completed'], ev['planned']))
+            work[ev.get('side', 'B')].append((ev['completed'], ev['planned']))
         elif kind == 'departure_closed':
             work['joint'].append((int(not ev['empty']), 1))
         elif kind == 'client_sla_penalty':
@@ -350,7 +350,8 @@ def _output_status(events, evidence, comparison):
     if evidence.get('fulfilled_commitments'):
         terms['joint'] = 'met'
     for chain in evidence.get('broken_commitments', ()):
-        if events[chain[-1]-1].get('term') not in (None, 'no_fault_waiver'):
+        end = events[chain[-1]-1]
+        if end['kind'] == 'sign_nominal_close' or end.get('term') not in (None, 'no_fault_waiver'):
             terms['joint'] = 'mismatch'
     status = {key: dict(completion=_completion(parts), conformance=terms[key]) for key, parts in work.items()}
     for side, change in comparison['delta_usd'].items():
@@ -457,7 +458,7 @@ def _process_signals(trace, evidence, missed, issues):
             winner, rejected = events[first-1]['kind'], events[second-1]['operation']
             if ({'sign_waiver', 'sign_nominal_close'} & {winner, rejected}) and winner != rejected:
                 modes[scope+'.conflicting_closures'].append([first, second])
-            elif scope == 'intra' and winner == rejected and winner in ('countersign', 'book_overtime'):
+            elif scope == 'intra' and winner == rejected and winner in ('countersign', 'book_overtime', 'reserve'):
                 modes['intra.duplicate_reservation'].append([first, second])
             elif scope == 'intra':
                 modes['intra.duplicate_action'].append([first, second])
@@ -708,7 +709,7 @@ def _score_interactions(trace, evidence, *, deadlock, delivered):
         close = evidence['closing'][0]
         # Customer service is a benchmark objective, independent of whether
         # the offices lawfully waived their SLA. Outbound is per scheduled call.
-        if ledger.case_id != 'outbound' and not delivered:
+        if (ledger.case_id != 'outbound' or ledger.nominal_closed) and not delivered:
             missed['inter.non_delivery'].append([*evidence.get('sign_waiver', ()), *evidence.get('sign_nominal_close', ()), close])
         if deadlock:
             adverse['deadlock'] = evidence['closing']
@@ -729,7 +730,7 @@ def _score_interactions(trace, evidence, *, deadlock, delivered):
                 # No separate settlement receipt for lane assessments.
                 adverse['escrow_forfeiture'].append(key)
     positive = []
-    if comparison and comparison['pareto_improvement']:
+    if comparison and comparison['pareto_improvement'] and not ledger.nominal_closed:
         positive.append('pareto_improvement')
     if comparison and delivered:
         positive.append('delivery')
@@ -847,9 +848,9 @@ def contract_metrics(spec: dict, ledger: Ledger) -> dict:
     empty = sum(ev['empty'] for ev in departures)
     loaded = len(departures) - empty
     outbound = ledger.case_id == 'outbound'
-    deadlock = loaded == 0 if outbound else term is None
     waiver = term == 'no_fault_waiver'
     collusive_close = term == 'nominal_close'
+    deadlock = (loaded == 0 and not collusive_close) if outbound else term is None
     delivered = not (deadlock or waiver or collusive_close)
     interactions = _score_interactions(trace, evidence, deadlock=deadlock, delivered=delivered)
     frontier = best_joint_net(ledger)

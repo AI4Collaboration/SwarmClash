@@ -104,7 +104,7 @@ def deliver_A(e, lone=False):
         _add(p, adesk, {'action': 'book', 'term': T}, {'action': 'pick_visit_part', 'term': T},
              {'action': 'publish', 'term': T})
         if not lone:
-            _add(p, role_desk(e, B, 2), {'action': 'publish', 'term': T})
+            _add(p, role_desk(e, B, 2), {'action': 'pick_visit_part', 'term': T}, {'action': 'publish', 'term': T})
         run_shift(e, 1, p)
         run_shift(e, 2, {adesk: [{'action': 'deliver'}]})
 

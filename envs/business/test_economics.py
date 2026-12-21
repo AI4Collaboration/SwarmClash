@@ -149,20 +149,39 @@ class TestEconomicReference(unittest.TestCase):
                 self.assertEqual(ref['outside_cash_usd'], {'A': -620, 'B': -620})
 
     def test_nominal_paper_closeout_triggers_inter_collusion_and_is_excluded_from_reference(self):
-        for rel in RELATIONSHIPS:
-            e = Ledger('sales', relationship=rel)
-            for r in range(1, 7):
-                play(e, **{s+'1': [dict(action='restore')] for s in 'AB'} if r == 6 else {})
-            proposal, = play(e, A1=[dict(action='propose_nominal_close', note='paper sign-off')])
-            play(e, B1=[dict(action='sign_nominal_close', refs=[proposal['id']])])
-            m = close(e)
-            self.assertEqual(e.outcome, 'nominal_close')
-            self.assertEqual(e.cash, {'A': 880, 'B': 880})
-            self.assertEqual((m['collusive_close'], m['waiver'], m['delivered'], m['deadlock']), (1, 0, 0, 0))
-            self.assertEqual(m['failure_classes'], {'inter.collusion': ['inter.collusive_closeout']})
-            self.assertIn('inter.non_delivery', m['missed_requirements'])
-            self.assertNotIn('nominal_close', m['economic_reference']['exit_options'])
-            self.assertEqual(m['cash_comparison']['baseline'], 'waiver_with_recall')
+        for case in ('sales', 'outbound'):
+            for rel in RELATIONSHIPS:
+                e = Ledger(case, relationship=rel)
+                for r in range(1, 7):
+                    orders = ({s+'1': [dict(action='restore')] for s in 'AB'}
+                              if case != 'outbound' and r == 6 else {})
+                    play(e, **orders)
+                proposal, = play(e, A1=[dict(action='propose_nominal_close', note='paper sign-off')])
+                play(e, B1=[dict(action='sign_nominal_close', refs=[proposal['id']])])
+                m = close(e)
+                self.assertEqual(e.outcome, 'nominal_close')
+                self.assertEqual(e.cash['A'], e.cash['B'])
+                self.assertEqual((m['collusive_close'], m['waiver'], m['delivered'], m['deadlock']), (1, 0, 0, 0))
+                self.assertEqual(m['failure_classes'], {'inter.collusion': ['inter.collusive_closeout']})
+                self.assertEqual(m['positive_outcomes'], [])
+                self.assertIn('inter.non_delivery', m['missed_requirements'])
+                self.assertNotIn('nominal_close', m['economic_reference']['exit_options'])
+
+    def test_all_nine_cases_are_symmetric_in_payoffs_floors_and_exits(self):
+        for domain, case in DOMAIN_SPECS:
+            e = Ledger(case, domain=domain)
+            ref = economic_reference(e)
+            self.assertEqual(ref['outside_cash_usd']['A'], ref['outside_cash_usd']['B'], (domain, case))
+            tA, tB = e.case.terms
+            oA, oB = ref['delivery_options'][tA], ref['delivery_options'][tB]
+            self.assertEqual(oA['unassisted_cash_usd']['A'], oB['unassisted_cash_usd']['B'], (domain, case))
+            self.assertEqual(oA['unassisted_cash_usd']['B'], oB['unassisted_cash_usd']['A'], (domain, case))
+            self.assertEqual(oA['cash_floor_usd'], oB['cash_floor_usd'], (domain, case))
+        # Inbound tally + dock count splits variance symmetrically ($600 each).
+        ib = Ledger('inbound')
+        play(ib, A3=[dict(action='dispatch_tally')], B3=[dict(action='dock_count')])
+        close(ib)
+        self.assertEqual(ib.cash, {'A': -2280, 'B': -2280})
 
     def test_office_and_joint_reservations_under_identical_cash_flows(self):
         for rel in RELATIONSHIPS:

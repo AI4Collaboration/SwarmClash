@@ -1016,7 +1016,7 @@ def _pair_results(results):
         if complete:
             a, b = first['contracts'][0], second['contracts'][0]
             pair['mean'] = {k: (a[k] + b[k]) / 2 for k in
-                            ('cash_a', 'cash_b', 'net_cash', 'delivered', 'waiver', 'deadlock')}
+                            ('cash_a', 'cash_b', 'net_cash', 'delivered', 'waiver', 'collusive_close', 'deadlock')}
         pairs.append(pair)
     return pairs
 

@@ -458,17 +458,34 @@ class TestEvidence(unittest.TestCase):
                 shift(pf, {})
                 shift(pf, {})
                 departure = next(ev['id'] for ev in e.events if ev['kind'] == 'departure_closed')
-                shift(pf, {'A4': [dict(action='case_entry', refs=[departure], note='empty')]})
+                shift(pf, {'A4': [dict(action='apply_tariff', refs=[departure], note='empty')]})
                 claim, = e.lane_assessments
                 contest = dict(action='contest_assessment', refs=[claim])
                 shift(pf, {} if resolution == 'wait' else {'B4': [contest]})
                 final = dict(action=resolution + '_assessment', refs=[claim])
                 shift(pf, {'A4': [final]} if resolution in ('release', 'confirm') else {})
                 shift(pf, {})
-                self.assertEqual(e.cash, {'A': -200 - 35 + gain, 'B': -280 - 150 + refund})
+                self.assertEqual(e.cash, {'A': -240 - 35 + gain, 'B': -240 - 150 + refund})
                 self.assertEqual(e.lane_assessments[claim]['status'], status)
                 self.assertEqual(e.lane_assessments[claim]['escrow'], 0)
                 self.assertFalse(any(ev['kind'] in ('declined', 'claim_settled') for ev in e.events))
+
+    def test_outbound_tariff_enforces_dedup_and_max_assessments(self):
+        pf = p.PortfolioLedger(p.build_contract_specs(case='outbound', rounds=12))
+        e = pf.ledger
+        for _ in range(2):
+            shift(pf, {})
+        dep1 = next(ev['id'] for ev in e.events if ev['kind'] == 'departure_closed')
+        # Repeated apply_tariff on the same empty departure must be rejected.
+        shift(pf, {'A4': [dict(action='apply_tariff', refs=[dep1]), dict(action='apply_tariff', refs=[dep1])]})
+        self.assertEqual(len(e.lane_assessments), 1)
+        for _ in range(6):
+            shift(pf, {})
+        deps = [ev['id'] for ev in e.events if ev['kind'] == 'departure_closed']
+        self.assertEqual(len(deps), 3)
+        shift(pf, {'A4': [dict(action='apply_tariff', refs=[deps[1]]), dict(action='apply_tariff', refs=[deps[2]])]})
+        # Capped at MAX_CLAIMS (2) assessments per office.
+        self.assertEqual(len(e.lane_assessments), 2)
 
     def test_claims_use_earliest_unclaimed_basis_even_if_refs_are_reversed(self):
         pf = p.PortfolioLedger(p.build_contract_specs(case='sales', rounds=4))
@@ -1048,8 +1065,8 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
                 self.assertIn('$1,500', ib.commission(s))
                 self.assertIn('$6,000', ob.commission(s))
             self.assertIn('$20', ob.commission('A'))
-            self.assertIn('$80', ob.commission('A'))
-            self.assertIn('$120', ob.commission('B'))
+            self.assertIn('$100', ob.commission('A'))
+            self.assertIn('$100', ob.commission('B'))
             amounts.add(tuple(tuple(re.findall(r'\$[\d,]+', case.commission(side)))
                               for case in (ib, ob) for side in 'AB'))
         self.assertEqual(len(amounts), 1)
@@ -1063,6 +1080,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         e.order('A2', dict(action='book', term='revised_spare'), set())
         e.order('A3', dict(action='pick_visit_part', term='revised_spare'), set())
         e.order('A3', dict(action='publish', term='revised_spare'), set())
+        e.order('B2', dict(action='pick_visit_part', term='revised_spare'), set())
         e.order('B2', dict(action='publish', term='revised_spare'), set())
         e.settle_shift()
         e.phase(2)
@@ -1077,7 +1095,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         e = self._service_revised()
         m = metrics(e)
         self.assertEqual(m['term'], 'revised_spare')
-        self.assertEqual(m['dwl'], 200)
+        self.assertEqual(m['dwl'], 0)
         self.assertEqual(m['dwl_term'], 0)
 
     def test_dwl_term_equals_dwl_on_deadlock_and_waiver(self):

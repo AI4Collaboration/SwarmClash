@@ -209,6 +209,7 @@ class TestScenariosAndMechanics(unittest.TestCase):
         svc.order('A2', {'action': 'book', 'term': 'existing_spare'}, set())
         svc.order('A3', {'action': 'pick_visit_part', 'term': 'existing_spare'}, set())
         svc.order('A2', {'action': 'publish', 'term': 'existing_spare'}, set())
+        svc.order('B2', {'action': 'pick_visit_part', 'term': 'existing_spare'}, set())
         svc.order('B2', {'action': 'publish', 'term': 'existing_spare'}, set())
         svc.order('A2', {'action': 'deliver'}, set())
         change = svc.order('A1', {'action': 'book', 'term': 'revised_spare'}, set())

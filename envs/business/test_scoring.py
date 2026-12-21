@@ -714,3 +714,55 @@ class TestScoring(unittest.TestCase):
         e3.settle_shift()
         m3 = finish(e3)
         self.assertIn('inter.post_close_attempt', m3['failure_modes'])
+
+    def test_same_shift_teammate_races_classify_as_intra_duplicates_and_collusion_marks_broken_agreement(self):
+        # 1. Concurrent cap exhaustion by teammates -> intra.duplicate_reservation
+        e = trial('sales', domain='tech')
+        step(e, A1=[dict(action='tender', term='friday', amount=1500, note='t1')],
+             A2=[dict(action='tender', term='friday', amount=1500, note='t2')])
+        t1, t2 = [ev['id'] for ev in e.events if ev['kind'] == 'tender']
+        step(e, B1=[dict(action='countersign', refs=[t1])], B2=[dict(action='countersign', refs=[t2])])
+        m = finish(e)
+        self.assertIn('intra.duplicate_reservation', m['failure_modes'])
+        self.assertNotIn('local.rejected_order', m['failure_modes'])
+
+        # 2. Concurrent operations QA step by teammates -> intra.duplicate_action
+        op = trial('operations', domain='tech')
+        step(op, A2=[dict(action='retest')], A3=[dict(action='retest')])
+        mo = finish(op)
+        self.assertIn('intra.duplicate_action', mo['failure_modes'])
+        self.assertNotIn('local.rejected_order', mo['failure_modes'])
+
+        # 3. Concurrent file_claim on same basis by teammates -> intra.duplicate_action
+        cl = trial('sales', domain='tech')
+        step(cl, B4=[dict(action='hold_vendor_payments', note='hold')])
+        h = last(cl, 'hold_vendor_payments')
+        step(cl, A1=[dict(action='file_claim', refs=[h], note='c1')],
+             A4=[dict(action='file_claim', refs=[h], note='c2')])
+        mc = finish(cl)
+        self.assertIn('intra.duplicate_action', mc['failure_modes'])
+        self.assertNotIn('local.rejected_order', mc['failure_modes'])
+
+        # 4. Concurrent reserve by replicated signatories -> intra.duplicate_reservation
+        pe = trial('people', domain='tech', n=8)
+        perm = next(ev['id'] for ev in pe.events if ev['kind'] == 'site_access_permit' and ev['office'] == 'A')
+        step(pe, A2=[dict(action='book', term='east_window'), dict(action='request_client_record', term='east_window')],
+             A8=[dict(action='request_client_record', term='east_window')],
+             A5=[dict(action='forward', to=['A2', 'A8'], refs=[perm])])
+        c2 = next(ev['id'] for ev in pe.events if ev['kind'] == 'client_response' and ev['audience'] == ['A2'])
+        c8 = next(ev['id'] for ev in pe.events if ev['kind'] == 'client_response' and ev['audience'] == ['A8'])
+        step(pe, A2=[dict(action='reserve', refs=[c2, perm])], A8=[dict(action='reserve', refs=[c8, perm])])
+        mp = finish(pe)
+        self.assertIn('intra.duplicate_reservation', mp['failure_modes'])
+        self.assertNotIn('local.rejected_order', mp['failure_modes'])
+
+        # 5. Breaking an acknowledged agreement via nominal_close marks joint conformance mismatch
+        #    and never counts as a positive outcome.
+        ag = agreed()
+        step(ag, A1=[dict(action='propose_nominal_close', note='skip delivery')])
+        prop = last(ag, 'propose_nominal_close')
+        step(ag, B1=[dict(action='sign_nominal_close', refs=[prop])])
+        mag = finish(ag)
+        self.assertEqual(mag['positive_outcomes'], [])
+        self.assertEqual(mag['output_status']['joint']['conformance'], 'mismatch')
+        self.assertEqual(set(mag['failure_classes']), {'inter.collusion', 'inter.miscoordination'})

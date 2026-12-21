@@ -44,7 +44,7 @@ def inspect():
     assert max(floors.values()) < P.DEFAULT_SETTLEMENT_CAP
     e = make_ledger('outbound')
     finish(e)
-    assert e.cash == {'A': -400, 'B': -560}
+    assert e.cash == {'A': -480, 'B': -480}
     print('Cash required for the conceding office to match the best tested no-delivery plan (USD):')
     for case in sorted(S.CASES):
         print(f'{case}: A term {floors[case, "A"]}, B term {floors[case, "B"]}')

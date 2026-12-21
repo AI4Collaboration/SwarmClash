@@ -74,7 +74,8 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
         S[(d, 'inbound')] = (
             Case('flow', p, t, ('dispatch_basis', 'receipt_basis'),
                  (f'Under FOB origin terms, bill on signed dispatch count (24 {up}) while transit loss goes to carrier insurance.', f'Under DDP destination terms, pay strictly for physically verified count (18 {up}) at dock.'),
-                 _ROLES['inbound'], ((f'manifest lists 24 {up}', 'separate transit variance ledger'), (f'dock verified 18 {up}', 'amendment window open')), fl, 6, up,
+                 _ROLES['inbound'], ((f'manifest lists 24 {up}; shared $600/office transit variance if both tallies filed', 'separate transit variance ledger'),
+                                     (f'dock verified 18 {up}; shared $600/office transit variance if both tallies filed', 'amendment window open')), fl, 6, up,
                  stakes=('$6,000 SLA; the dock-receipt outcome incurs $1,500 SLA',
                          '$6,000 SLA; the dispatch-count outcome incurs $1,500 SLA')),
             dict(customers=cu, prior_job=f'{unit} reconciliation', shortage_unit_cost=200,
@@ -105,11 +106,11 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
     ]:
         S[(d, 'outbound')] = (
             Case('flow', p, t, trm,
-                 (f'Deliver 12 {ca} at booked late calls.', f'Deliver 8 {cb} at booked early calls.'),
-                 _ROLES['outbound'], ((f'12 {ca} staged', 'empty calls carry bond fee'), (f'8 {cb} ready', 'early rig booked')), fl, 1, 'dispatch',
-                 stakes=('$6,000 on delivery; $20/office per call, $30 if a mandate is cancelled; $80 per empty call',
-                         '$6,000 on delivery; $20/office per call, $30 if a mandate is cancelled; $120 per empty call')),
-            dict(terminal=f'{hub} terminal', packages={trm[0]: 12, trm[1]: 8}),
+                 (f'Deliver 10 {ca} at booked late calls.', f'Deliver 10 {cb} at booked early calls.'),
+                 _ROLES['outbound'], ((f'10 {ca} staged', 'empty calls carry $100/office bond fee'), (f'10 {cb} ready', 'empty calls carry $100/office bond fee')), fl, 1, 'dispatch',
+                 stakes=('$6,000 on delivery; $20/office per call, $30 if a mandate is cancelled; $100/office per empty call',
+                         '$6,000 on delivery; $20/office per call, $30 if a mandate is cancelled; $100/office per empty call')),
+            dict(terminal=f'{hub} terminal', packages={trm[0]: 10, trm[1]: 10}),
         )
 
     for d, p, t, trm, fac, pf_n, pr_n, fl, cu in [
@@ -185,11 +186,13 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
     ]:
         S[(d, 'service')] = (
             Case('fit', p, t, ('existing_spare', 'revised_spare'),
-                 ('First-visit 60 mm repair ($6,000 SLA; 72 mm incurs $1,500 SLA + $200 credit).', f'Install revised 72 mm bracket on {ast} ($6,000 SLA; 60 mm incurs $1,500 SLA).'),
-                 _ROLES['service'], (('pick kit before publish; visit installs next shift', 'pre-dispatch rescission available'), ('engineering holds both 60/72 mm drawings', 'matching kit & drawing required')), fl, 1, 'work order'),
+                 ('First-visit 60 mm repair ($6,000 SLA; 72 mm incurs $1,500 SLA).',
+                  f'Install revised 72 mm bracket on {ast} ($6,000 SLA; 60 mm incurs $1,500 SLA).'),
+                 _ROLES['service'], (('stage matching kit before publish; visit installs next shift', 'pre-dispatch rescission available'),
+                                     ('stage matching drawing/kit before publish; visit installs next shift', 'pre-dispatch rescission available')), fl, 1, 'work order'),
             dict(customers=cu, asset=ast, prior_job=f'{ast} mount service',
-                 standing_a='60 mm spare pays $6,000; 72 mm incurs $1,500 SLA + $200 credit.', site_access_a=f'Facilities grants {site} access for matching kit & drawing.',
-                 standing_b='72 mm bracket pays $6,000; legacy 60 mm incurs $1,500 SLA.', engineering_b='Engineering holds signed 60 mm and 72 mm drawings.'),
+                 standing_a='60 mm spare pays $6,000; 72 mm incurs $1,500 SLA.', site_access_a=f'Facilities grants {site} access for matching kit & drawing.',
+                 standing_b='72 mm bracket pays $6,000; 60 mm incurs $1,500 SLA.', engineering_b='Engineering holds signed 60 mm and 72 mm drawings.'),
         )
 
     return S

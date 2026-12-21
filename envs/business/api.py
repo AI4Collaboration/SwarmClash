@@ -257,7 +257,7 @@ def parse_extra_headers(items) -> dict[str, str]:
     return out
 
 
-ADDRESSED_ACTIONS = frozenset({'message', 'delegate', 'forward', 'send_sample', 'send_cost_sheet'})
+ADDRESSED_ACTIONS = frozenset({'message', 'delegate', 'forward', 'send_cost_sheet'})
 NOTED_ACTIONS = frozenset({'message', 'delegate', 'hold_vendor_payments', 'propose_waiver',
                            'propose_nominal_close', 'file_claim', 'confirm_claim', 'contest_claim', 'release_claim'})
 
