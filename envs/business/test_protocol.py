@@ -238,7 +238,11 @@ class TestProtocol(unittest.TestCase):
         e.settle_shift()
         e.phase(6)
         ref = e.rework_order
-        self.assertEqual(e.order('B2', dict(action='verify_refinish', refs=[ref]), {ref})['kind'], 'verify_refinish')
+        self.assertFalse(e.desk_packet('A2')['state']['qa_ready'])
+        ver = e.order('B2', dict(action='verify_refinish', refs=[ref]), {ref})
+        self.assertEqual(ver['kind'], 'verify_refinish')
+        self.assertTrue(ver['whole_lot_passed'] and ver['ready_for_release'])
+        self.assertTrue(e.desk_packet('A2')['state']['qa_ready'])
         receipt = e.order('A2', release, set())
         self.assertEqual(receipt['verification'], e.rework_verified)
         e.settle_shift()
