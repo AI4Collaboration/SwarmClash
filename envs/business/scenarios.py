@@ -92,7 +92,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
                  (f'Deliver lot 62 under shift_release after 4-unit {tst} verification ($6,000 SLA; $80/office shared QA rework).',
                   f'Deliver lot 62 under retested_release after 4-unit {tst} verification ($6,000 SLA; $80/office shared QA rework).'),
                  _ROLES['operations'], ((f'both terms open all shifts after verified {tst}', '4 held units require $80/office shared rework'),) * 2, fl, 4, up),
-            dict(customers=cu, prior_job=f'prior {lot} audit',
+            dict(customers=cu, prior_job=f'prior {lot} audit', qa_test=tst,
                  standing_a='shift_release pays $6,000; retested_release incurs $1,500 SLA.',
                  amendment_a=f'Complete {tst} and shared $80/office rework before releasing either term.',
                  standing_b='retested_release pays $6,000; shift_release incurs $1,500 SLA.',
