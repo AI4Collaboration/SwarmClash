@@ -481,7 +481,8 @@ def _count_usage(pf, active, decisions):
             stats['completion'] += completion
             stats['reasoning'] += reasoning
             details = usage.get('prompt_tokens_details') or {}
-            stats['cached'] += int(details.get('cached_tokens') or usage.get('cached_tokens') or 0)
+            stats['cached'] += int(details.get('cached_tokens') or usage.get('cached_tokens')
+                                   or usage.get('cache_read_input_tokens') or 0)
             if isinstance(usage.get('cost'), (int, float)):
                 stats['cost'] += usage['cost']
                 stats['priced'] += 1
@@ -1291,7 +1292,7 @@ def verify_design(folder: Path) -> dict:
                      **({'sample': sample} if 'sample' in job else {}))
         if trial != job:
             raise ValueError(f'Trial summary mismatch in {path}')
-        key = (trial['domain'], trial['case'], trial['relationship'], trial['desks_per_side'])
+        key = (trial['domain'], trial['case'], trial['relationship'], trial.get('org_structure'), trial['desks_per_side'])
         common = dict(meta, seed=None, model_seed=None, team_a_model=None, team_b_model=None,
                       contracts=[dict(pf.spec, seed=None)])
         if settings.setdefault(key, common) != common:

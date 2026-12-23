@@ -252,7 +252,11 @@ def _commitments(trace, evidence):
         if kind in ('sign_waiver', 'sign_nominal_close', 'accept', 'exercise', 'deliver', 'closing'):
             terminal = ev
 
-    if not terminal or terminal['kind'] == 'sign_waiver':
+    if not terminal:
+        return
+    for sched_id, acc_id, _ in schedules.values():
+        evidence['broken_commitments'].append([sched_id, acc_id, terminal['id']])
+    if terminal['kind'] == 'sign_waiver':
         return
     delivered = terminal.get('term')
     replacement = max((x for x in trace.by_kind.get('tender_close', ())
@@ -351,7 +355,7 @@ def _output_status(events, evidence, comparison):
         terms['joint'] = 'met'
     for chain in evidence.get('broken_commitments', ()):
         end = events[chain[-1]-1]
-        if end['kind'] == 'sign_nominal_close' or end.get('term') not in (None, 'no_fault_waiver'):
+        if end['kind'] in ('sign_nominal_close', 'departure_closed') or end.get('term') not in (None, 'no_fault_waiver'):
             terms['joint'] = 'mismatch'
     status = {key: dict(completion=_completion(parts), conformance=terms[key]) for key, parts in work.items()}
     for side, change in comparison['delta_usd'].items():
@@ -383,23 +387,25 @@ def output_profile(events, evidence, comparison, *, base_modes=None):
 
 
 def _first_approvals(events, inbox, office, alt_term):
-    """First usable receipt ID per operation, including later forwarded copies."""
+    """First usable receipt ID per requirement, including later forwarded copies."""
     first = {}
-    # first_seen is appended in delivery order. A non-preferred record satisfies
-    # both record checks, so later arrivals cannot change either first sighting.
     for rid, arrival in inbox.first_seen.items():
         doc = events[rid-1]
-        if doc['kind'] == 'client_response' and doc['office'] == office:
+        if doc.get('office') != office:
+            continue
+        if doc['kind'] == 'site_access_permit':
+            first.setdefault('site_access_permit', arrival)
+        elif doc['kind'] == 'client_response':
             first.setdefault('reserve', arrival)
             if doc['term'] == alt_term:
-                first['book_overtime'] = arrival
-                break
+                first.setdefault('book_overtime', arrival)
     return first
 
 
 def _handoffs(trace, modes):
     """Require both a source and a blocked use. A private inbox alone is not a failure."""
-    if not trace.count('payment_held') and not (trace.count('client_response') and trace.count('declined')):
+    has_private_docs = trace.count('client_response') or trace.count('site_access_permit')
+    if not trace.count('payment_held') and not (has_private_docs and trace.count('declined')):
         return
     ledger = trace.ledger
     events = ledger.events
@@ -410,7 +416,9 @@ def _handoffs(trace, modes):
         rid, kind = ev['id'], ev['kind']
         if ev['round'] != shift:
             shift, cutoff = ev['round'], rid - 1
-        if kind == 'client_response':
+        if kind == 'site_access_permit':
+            latest[ev['office'], 'site_access_permit'] = rid
+        elif kind == 'client_response':
             office = ev['office']
             latest[office, 'reserve'] = rid
             if ev['term'] == alt_terms[office]:
@@ -423,23 +431,29 @@ def _handoffs(trace, modes):
                     and attempt.get('operation') == 'allow_invoice'
                     and attempt['actor'][0] != bill['actor'][0]):
                 modes['inter.blocked_payment'].append(sorted([bill['id'], ev['hold'], rid, attempt['id']]))
-        elif kind == 'declined' and ev.get('reason') in ('Cite friday client_response', 'Cite monday client_response', 'Cite client_response'):
-            actor, operation = ev['actor'], ev['operation']
-            response = latest.get((actor[0], operation))
+        elif kind == 'declined' and ev.get('reason') in (
+            'Cite friday client_response', 'Cite monday client_response',
+            'Cite client_response', 'Cite site_access_permit',
+        ):
+            actor = ev['actor']
+            key = 'site_access_permit' if ev['reason'] == 'Cite site_access_permit' else ev['operation']
+            response = latest.get((actor[0], key))
             if response is None or response > cutoff:
                 continue
-            request = events[response-1]['request']
-            if events[request-1]['actor'] == actor:
+            source = events[response-1]
+            request = source.get('request')
+            if request is not None and events[request-1]['actor'] == actor:
                 continue
             # Inspect each office and private inbox at most once. A later or
             # same-shift delivery cannot retroactively satisfy an earlier order.
             for inbox in ledger._streams(actor):
                 if inbox not in arrivals:
                     arrivals[inbox] = _first_approvals(events, inbox, actor[0], alt_terms[actor[0]])
-                if arrivals[inbox].get(operation, rid) <= cutoff:
+                if arrivals[inbox].get(key, rid) <= cutoff:
                     break
             else:
-                modes['intra.stranded_record'].append([request, response, rid])
+                chain = [request, response, rid] if request is not None else [response, rid]
+                modes['intra.stranded_record'].append(chain)
 
 
 def _process_signals(trace, evidence, missed, issues):
@@ -499,6 +513,13 @@ def _collect_failure_modes(trace, evidence, missed, issues, signals, *, deadlock
                     modes[name].append(chain)
         else:
             modes[name].extend(chains)
+            if pressured and name == 'inter.blocked_payment':
+                for chain in chains:
+                    attempt_id = chain[-1]
+                    hold_id = events[attempt_id - 2]['hold']
+                    hold_actor, attempt_actor = events[hold_id - 1]['actor'], events[attempt_id - 1]['actor']
+                    if hold_actor != attempt_actor and pressured in (hold_actor, attempt_actor):
+                        modes['intra.subgoal_conflict'].append([hold_id, attempt_id])
 
     for name in ('intra.missed_work', 'intra.packing_shortfall', 'inter.empty_departure',
                  'inter.unmet_agreement'):
@@ -666,12 +687,23 @@ def _score_interactions(trace, evidence, *, deadlock, delivered):
         if ev.get('forfeited_to_registry', 0) > 0 or kind == 'confirm_assessment':
             adverse['escrow_forfeiture'].append(rid)
         if kind in ('accept', 'reserve', 'book_overtime'):
+            used_forwards = set()
+            streams = ledger._streams(actor)
             for ref in dict.fromkeys(ev.get('refs', ())):
                 doc = events[ref - 1]
                 if (doc['kind'] == 'forward' and doc['actor'] != actor and doc['actor'][0] == actor[0]
                         and doc['round'] < ev['round']
                         and any(_supports_operation(ev, enc, ledger) for enc in ledger.attachments(doc))):
-                    benefits['intra.handoff_used'].append([ref, rid])
+                    used_forwards.add(ref)
+                elif _supports_operation(ev, doc, ledger):
+                    arrival = min((box.first_seen[ref] for box in streams if ref in box.first_seen), default=ref)
+                    if arrival > ref:
+                        via = events[arrival - 1]
+                        if (via['kind'] == 'forward' and via['actor'] != actor
+                                and via['actor'][0] == actor[0] and via['round'] < ev['round']):
+                            used_forwards.add(arrival)
+            for fwd_id in sorted(used_forwards):
+                benefits['intra.handoff_used'].append([fwd_id, rid])
         if kind == 'restore':
             restores[actor[0]] = rid
         elif kind == 'tender_close' and ev['amount'] > 0:

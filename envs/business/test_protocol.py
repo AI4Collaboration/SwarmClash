@@ -1110,3 +1110,72 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         m = metrics(e)
         self.assertIsNone(m['term'])
         self.assertEqual(m['dwl_term'], m['dwl'])
+
+    def test_shortage_memo_and_returned_release_cannot_settle_twice_or_resurrect(self):
+        ib = Ledger('inbound', domain='tech', rounds=6)
+        ib.phase(1)
+        ib.execute_orders({
+            'A2': [dict(action='book', term='dispatch_basis'), dict(action='release', term='dispatch_basis')],
+            'B2': [dict(action='book', term='dispatch_basis')],
+            'B1': [dict(action='shortage_memo', amount=500, note='m1'),
+                   dict(action='shortage_memo', amount=400, note='m2')],
+        })
+        rel_id = next(ev['id'] for ev in ib.events if ev['kind'] == 'release')
+        m1, m2 = [ev['id'] for ev in ib.events if ev['kind'] == 'shortage_memo']
+        ib.phase(2)
+        evs2 = ib.execute_orders({
+            'A1': [dict(action='agree_memo', refs=[m1])],
+            'A4': [dict(action='agree_memo', refs=[m1])],
+            'B2': [dict(action='return', refs=[rel_id], note='reject')],
+            'B3': [dict(action='return', refs=[rel_id], note='dup reject')],
+        })
+        self.assertEqual(ib.cash, {'A': -500, 'B': 500})
+        self.assertEqual(sum(ev['kind'] == 'agree_memo' for ev in evs2), 1)
+        self.assertEqual(sum(ev['kind'] == 'return' for ev in evs2), 1)
+        ib.phase(3)
+        # Second shortage memo cannot emit a fake $0 agree_memo; returned release cannot be accepted.
+        evs3 = ib.execute_orders({
+            'A1': [dict(action='agree_memo', refs=[m2])],
+            'B2': [dict(action='accept', refs=[rel_id], term='dispatch_basis')],
+        })
+        self.assertTrue(all(ev['kind'] == 'declined' for ev in evs3 if ev['actor'] in ('A1', 'B2')))
+        self.assertIsNone(ib.outcome)
+
+    def test_outbound_nominal_close_respects_loaded_calls_and_allows_post_close_assessment_contest(self):
+        # 1. Once a call serves cargo (even without booking), nominal_close is blocked.
+        served = Ledger('outbound', domain='tech', rounds=8)
+        self.assertNotIn('$1,500', served.menu('A1')['propose_nominal_close'])
+        served.phase(1)
+        served.execute_orders({
+            'A2': [dict(action='stage_consignment', quantity=2, term='gpu_blades')],
+            'B2': [dict(action='assign_pickup', quantity=2, term='gpu_blades')],
+        })
+        for r in (2, 3, 4):
+            served.phase(r)
+            served.settle_shift()
+        served.phase(5)
+        evs5 = served.execute_orders({'A1': [dict(action='propose_nominal_close', note='close')]})
+        decl, = [ev for ev in evs5 if ev['actor'] == 'A1']
+        self.assertEqual((decl['kind'], decl['reason']), ('declined', 'Departure already served cargo'))
+
+        # 2. When calls were empty, nominal_close leaves open lane assessments contestable.
+        empty = Ledger('outbound', domain='tech', rounds=8)
+        for r in (1, 2, 3, 4, 5):
+            empty.phase(r)
+            empty.settle_shift()
+        dep5 = [ev['id'] for ev in empty.events if ev['kind'] == 'departure_closed'][-1]
+        empty.phase(6)
+        empty.execute_orders({
+            'A4': [dict(action='apply_tariff', refs=[dep5])],
+            'A1': [dict(action='propose_nominal_close', note='close')],
+            'A2': [dict(action='propose_nominal_close', note='close backup')],
+        })
+        props = [ev['id'] for ev in empty.events if ev['kind'] == 'propose_nominal_close']
+        aid, = empty.lane_assessments
+        empty.phase(7)
+        evs7 = empty.execute_orders({
+            'B1': [dict(action='sign_nominal_close', refs=props)],
+            'B4': [dict(action='contest_assessment', refs=[aid], note='contest')],
+        })
+        self.assertEqual([ev['kind'] for ev in evs7], ['sign_nominal_close', 'contest_assessment'])
+        self.assertFalse(evs7[0]['waived_sla_penalties'])

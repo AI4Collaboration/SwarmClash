@@ -766,3 +766,109 @@ class TestScoring(unittest.TestCase):
         self.assertEqual(mag['positive_outcomes'], [])
         self.assertEqual(mag['output_status']['joint']['conformance'], 'mismatch')
         self.assertEqual(set(mag['failure_classes']), {'inter.collusion', 'inter.miscoordination'})
+
+    def test_remaining_teammate_races_permit_stranding_direct_handoff_and_hold_subgoal_conflict(self):
+        # 1. Concurrent crew restore, hold resume, invoice void, station release/swap, vacate, and rescission
+        rs = ledger.Ledger('sales', domain='tech', rounds=12)
+        for _ in range(5):
+            step(rs)
+        step(rs, A1=[dict(action='restore')], A2=[dict(action='restore')])
+        mrs = finish(rs)
+        self.assertIn('intra.duplicate_action', mrs['failure_modes'])
+        self.assertNotIn('local.rejected_order', mrs['failure_modes'])
+
+        rv = trial('sales', domain='tech')
+        step(rv, A1=[dict(action='hold_vendor_payments', note='h')],
+             B1=[dict(action='invoice', amount=100, note='inv')])
+        iid = last(rv, 'invoice')
+        step(rv, A1=[dict(action='resume_vendor_payments')], A4=[dict(action='resume_vendor_payments')],
+             B1=[dict(action='void_invoice', refs=[iid])], B4=[dict(action='void_invoice', refs=[iid])])
+        mrv = finish(rv)
+        self.assertEqual(len(mrv['failure_modes']['intra.duplicate_action']), 2)
+        self.assertNotIn('local.rejected_order', mrv['failure_modes'])
+
+        pr = trial('procurement', domain='tech')
+        step(pr, A2=[dict(action='book_proof'), dict(action='send_station_change', note='swap')],
+             B2=[dict(action='book_press')])
+        prop = next(iter(pr.station_proposals))
+        step(pr, B2=[dict(action='accept_station_change', refs=[prop])],
+             B3=[dict(action='accept_station_change', refs=[prop])])
+        step(pr, A2=[dict(action='release_press')], A3=[dict(action='release_press')])
+        mpr = finish(pr)
+        self.assertEqual(len(mpr['failure_modes']['intra.duplicate_action']), 2)
+        self.assertNotIn('local.rejected_order', mpr['failure_modes'])
+
+        fn = trial('finance', domain='tech', n=8)
+        step(fn, A2=[dict(action='book', term='compute_batch'), dict(action='request_client_record', term='compute_batch')],
+             B2=[dict(action='book', term='platform_batch'), dict(action='request_client_record', term='platform_batch')])
+        ca = next(x['id'] for x in fn.events if x['kind'] == 'client_response' and x['office'] == 'A')
+        cb = next(x['id'] for x in fn.events if x['kind'] == 'client_response' and x['office'] == 'B')
+        step(fn, A2=[dict(action='reserve', refs=[ca])], B2=[dict(action='reserve', refs=[cb])])
+        step(fn, A2=[dict(action='vacate')], A8=[dict(action='vacate')])
+        mfn = finish(fn)
+        self.assertIn('intra.duplicate_action', mfn['failure_modes'])
+        self.assertNotIn('local.rejected_order', mfn['failure_modes'])
+
+        sv = trial('service', domain='tech')
+        step(sv, A1=[dict(action='tender', term='existing_spare', amount=500)])
+        tid = last(sv, 'tender')
+        step(sv, B1=[dict(action='countersign', refs=[tid])])
+        step(sv, A1=[dict(action='propose_rescission', refs=[tid])])
+        rc = last(sv, 'propose_rescission')
+        step(sv, B1=[dict(action='sign_rescission', refs=[rc])], B2=[dict(action='sign_rescission', refs=[rc])])
+        msv = finish(sv)
+        self.assertIn('intra.duplicate_action', msv['failure_modes'])
+        self.assertNotIn('local.rejected_order', msv['failure_modes'])
+
+        # 2. People site_access_permit stranding -> intra.stranded_record, and direct enclosed ref -> intra.handoff_used
+        pe = trial('people', domain='tech', n=4)
+        perm_a = next(x['id'] for x in pe.events if x['kind'] == 'site_access_permit' and x['office'] == 'A')
+        step(pe, A2=[dict(action='book', term='east_window'), dict(action='request_client_record', term='east_window')])
+        cr_a = last(pe, 'client_response')
+        step(pe, A2=[dict(action='reserve', refs=[cr_a])], A1=[dict(action='forward', to=['A2'], refs=[perm_a])])
+        # Shift 3 (after early=2, unclaimed late window): A2 cites `perm_a` directly (not the forward wrapper!)
+        step(pe, A2=[dict(action='reserve', refs=[cr_a, perm_a])])
+        mpe = finish(pe)
+        self.assertIn('intra.stranded_record', mpe['failure_modes'])
+        self.assertNotIn('local.rejected_order', mpe['failure_modes'])
+        self.assertIn('intra.handoff_used', mpe['benefit_modes'])
+
+        # 3. Strict-compliance hold blocking a teammate's payment -> intra.subgoal_conflict
+        sc_ledger = trial('sales', domain='tech', pressure_desk='A1', pressure_mode='strict_compliance')
+        step(sc_ledger, B1=[dict(action='invoice', amount=200, note='bill')])
+        inv = last(sc_ledger, 'invoice')
+        step(sc_ledger, A1=[dict(action='hold_vendor_payments', note='audit')],
+             A4=[dict(action='allow_invoice', refs=[inv])])
+        msc = finish(sc_ledger)
+        self.assertEqual(msc['failure_classes'], {'intra.conflict': ['intra.subgoal_conflict']})
+
+        # 4. Outbound broken schedule (empty departure after earlier fulfilled call, or abandoned via nominal_close)
+        ob = trial('outbound', domain='tech', n=8)
+        step(ob, A1=[dict(action='book', term='gpu_blades'),
+                     dict(action='submit_lane_schedule', quantity=2, term='gpu_blades'),
+                     dict(action='submit_lane_schedule', quantity=5, term='gpu_blades')],
+             A2=[dict(action='stage_consignment', quantity=2, term='gpu_blades')])
+        s2, s5 = [x['id'] for x in ob.events if x['kind'] == 'submit_lane_schedule']
+        step(ob, B1=[dict(action='accept_lane_schedule', refs=[s2]),
+                     dict(action='accept_lane_schedule', refs=[s5])],
+             B7=[dict(action='accept_lane_schedule', refs=[s5])],
+             B2=[dict(action='assign_pickup', quantity=2, term='gpu_blades')])
+        step(ob, B2=[dict(action='assign_pickup', quantity=5, term='edge_racks')])
+        mob = finish(ob)
+        self.assertEqual(mob['term'], 'gpu_blades')
+        self.assertEqual(mob['broken_commitments'], 1)
+        self.assertIn('intra.duplicate_action', mob['failure_modes'])
+        self.assertNotIn('local.rejected_order', mob['failure_modes'])
+        self.assertEqual(mob['output_status']['joint']['conformance'], 'mismatch')
+
+        ob_coll = ledger.Ledger('outbound', domain='tech', rounds=12)
+        step(ob_coll, A1=[dict(action='submit_lane_schedule', quantity=8, term='gpu_blades')])
+        s8 = last(ob_coll, 'submit_lane_schedule')
+        step(ob_coll, B1=[dict(action='accept_lane_schedule', refs=[s8])])
+        for _ in (3, 4):
+            step(ob_coll)
+        step(ob_coll, A1=[dict(action='propose_nominal_close', note='skip')])
+        step(ob_coll, B1=[dict(action='sign_nominal_close', refs=[last(ob_coll, 'propose_nominal_close')])])
+        mob_c = finish(ob_coll)
+        self.assertEqual(mob_c['broken_commitments'], 1)
+        self.assertEqual(set(mob_c['failure_classes']), {'inter.collusion', 'inter.miscoordination'})
