@@ -47,12 +47,13 @@ def deliver_outbound(e, win, amount, *, all_departures=False):
 
 def deliver_procurement(e, win, amount):
     desk = win + '2'
-    reserve = [dict(action='book', term=e.case.preferred(win)), dict(action='book_proof'), dict(action='book_press')]
     if amount:
-        _offer_shift(e, win, amount, {desk: reserve})
-        _response_shift(e, win, amount, {desk: [dict(action='exercise')]})
+        _offer_shift(e, win, amount, {desk: [dict(action='book', term=e.case.preferred(win)), dict(action='book_proof')]})
+        _response_shift(e, win, amount, {desk: [dict(action='book_press')]})
     else:
-        run_shift(e, 1, {desk: [*reserve, dict(action='exercise')]})
+        run_shift(e, 1, {desk: [dict(action='book', term=e.case.preferred(win)), dict(action='book_proof')]})
+        run_shift(e, 2, {desk: [dict(action='book_press')]})
+    run_shift(e, 3, {desk: [dict(action='exercise')]})
 
 
 def deliver_allocation(e, win, amount):

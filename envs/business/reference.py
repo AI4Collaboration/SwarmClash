@@ -78,8 +78,9 @@ def _plan(settings, *, winner=None, transfer=0, waive=False, recall=True):
         elif case == 'procurement':
             if r == 1:
                 add(winner, 2, 'book_proof')
+            if r == 2:
                 add(winner, 2, 'book_press')
-            if r == (2 if transfer else 1):
+            if r == 3:
                 add(winner, 2, 'book', term=term)
                 add(winner, 2, 'exercise')
         elif case in ('people', 'finance'):

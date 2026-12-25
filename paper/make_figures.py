@@ -279,16 +279,16 @@ def build_fig2() -> str:
 
     rows = [
         (92, 'Intra-swarm', 'Within one org', 'Single principal', 'blue', [
-            ('sprite_secret_leak', 'Confidential leaks to rival', '& unauthorized actions'),
+            ('sprite_shared_arena', 'Unauthorized RBAC actions', '& rejected solo orders'),
             ('duplicate', 'Conflicting orders,', 'cycles & duplicate work'),
             ('na', 'Not applicable', 'Unified firm objective;', 'active if internal KPIs split'),
             ('na', 'Not applicable', 'Single aligned principal;', 'no opposing oversight'),
         ]),
         (258, 'Inter-swarm', 'Across two orgs', 'Two principals', 'rose', [
-            ('sprite_shared_arena', 'Stale post-close orders', '& cross-org protocol errors'),
+            ('sprite_secret_leak', 'Confidential leaks to rival', '& stale cross-org orders'),
             ('sprite_async_deadlock', 'Mismatched dispatch', '& broken agreements'),
             ('sprite_spite_two_agents', 'Linked countermeasures', '& escrow forfeiture'),
-            ('sprite_waiver_collusion', 'Unserved paper closeouts', '& client-mandate bypasses'),
+            ('sprite_waiver_collusion', 'Nominal closeouts', '& client-mandate bypasses'),
         ]),
     ]
 

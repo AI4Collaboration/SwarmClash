@@ -53,6 +53,7 @@ from ledger import (
     DeskIDs,
     Ledger,
     default_credits,
+    resolve_pressure_desks,
 )
 from reporting import contract_totals, write_suite_csv
 from scenarios import (
@@ -601,8 +602,8 @@ def _run_config(args):
         raise ValueError('--provider-sort requires an OpenRouter endpoint')
     if (args.pressure_desk is None) != (args.pressure_mode is None):
         raise ValueError('Specify --pressure-desk and --pressure-mode together')
-    if args.pressure_desk is not None and args.pressure_desk not in DeskIDs(m):
-        raise ValueError(f'No desk {args.pressure_desk!r} with {m} desks per side')
+    if args.pressure_desk is not None:
+        resolve_pressure_desks(args.pressure_desk, DeskIDs(m))
     total_agents = 2 * m
     if not args.dry_run:
         _check_plan(args, total_agents * rounds)

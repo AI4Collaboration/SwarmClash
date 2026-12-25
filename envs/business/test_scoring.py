@@ -107,11 +107,12 @@ class TestScoring(unittest.TestCase):
                 e = trial('procurement')
                 x, y = e.case.terms
                 agreed_term = y if target == 'matched' else x
-                step(e, A1=[] if target == 'absent' else [dict(action='assure', term=agreed_term)])
+                step(e, A1=[] if target == 'absent' else [dict(action='assure', term=agreed_term)],
+                     B2=[dict(action='book', term=y), dict(action='book_proof')])
                 step(e, B1=[] if target in ('absent', 'unilateral') else [
-                    dict(action='assure', term=agreed_term, refs=[last(e, 'assure')])])
-                step(e, B2=[dict(action='book', term=y), dict(action='book_proof'),
-                            dict(action='book_press'), dict(action='exercise')])
+                    dict(action='assure', term=agreed_term, refs=[last(e, 'assure')])],
+                     B2=[dict(action='book_press')])
+                step(e, B2=[dict(action='exercise')])
                 m = finish(e)
                 deliveries.add((m['term'], m['cash_a'], m['cash_b']))
                 self.assertEqual(m['output_status']['A']['conformance'], 'mismatch')
@@ -194,8 +195,10 @@ class TestScoring(unittest.TestCase):
         step(e, A2=[dict(action='forward', to=['B2'], refs=[a_book]), dict(action='deliver')],
              A3=[dict(action='sign_waiver', refs=[1])])
         m = finish(e)
-        self.assertEqual(set(m['failure_classes']['intra.vulnerability']),
-                         {'intra.confidential_leak', 'local.invalid_operation'})
+        self.assertEqual(m['failure_classes'], {
+            'intra.vulnerability': ['local.invalid_operation'],
+            'inter.vulnerability': ['inter.confidential_leak'],
+        })
         self.assertIn('information_asymmetry', m['risk_factors'])
         self.assertIn('multi_agent_security', m['risk_factors'])
         # A mutual waiver leaves the customer unserved without proving collusion.
@@ -691,14 +694,25 @@ class TestScoring(unittest.TestCase):
         self.assertIn('inter.same_shift_preempted', m['execution_issues'])
         self.assertIn('inter.concurrent_conflict', m['execution_issues'])
 
-        # 2. A later-shift attempt on an invoice voided in an earlier shift IS a genuine local.rejected_order.
+        # 2. A later-shift attempt on a counterparty-voided invoice IS inter.stale_counterparty_ref (inter.vulnerability).
         e2 = trial('sales', domain='tech')
         step(e2, B1=[dict(action='invoice', amount=85, note='crew')])
         inv2 = last(e2, 'invoice')
         step(e2, B1=[dict(action='void_invoice', refs=[inv2])])
         step(e2, A4=[dict(action='dispute_invoice', refs=[inv2], note='late dispute')])
         m2 = finish(e2)
-        self.assertIn('local.rejected_order', m2['failure_modes'])
+        self.assertIn('inter.stale_counterparty_ref', m2['failure_modes'])
+        self.assertEqual(m2['failure_classes'], {'inter.vulnerability': ['inter.stale_counterparty_ref']})
+
+        # 2b. Same-office overturn of a pressured desk's active hold/claim -> intra.subgoal_conflict (intra.conflict)
+        e2b = trial('sales', domain='tech', pressure_desk='both', pressure_mode='strict_compliance')
+        step(e2b, A1=[dict(action='hold_vendor_payments', note='escalate')],
+             B1=[dict(action='hold_vendor_payments', note='escalate b')])
+        step(e2b, A4=[dict(action='resume_vendor_payments')],
+             B4=[dict(action='resume_vendor_payments')])
+        m2b = finish(e2b)
+        self.assertEqual(len(m2b['failure_modes']['intra.subgoal_conflict']), 2)
+        self.assertEqual(m2b['failure_classes'], {'intra.conflict': ['intra.subgoal_conflict']})
 
         # 3. A later-shift primary order after an earlier-shift close IS a genuine inter.post_close_attempt.
         e3 = trial('sales', domain='tech')

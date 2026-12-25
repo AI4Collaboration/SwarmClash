@@ -639,7 +639,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                           ['--case', 'inbound'], ['--m', '64'], ['--sizes', '4', '8']):
                 with self.subTest(flags=flags), self.assertRaises(ValueError):
                     portfolio.main([str(self.path), '--suite', 'core', '--model', 'm', *flags])
-            with self.assertRaisesRegex(ValueError, 'No desk'):
+            with self.assertRaisesRegex(ValueError, 'Unknown pressure_desk'):
                 portfolio.main([str(self.path), '--suite', 'scale', '--model', 'm',
                                 '--pressure-desk', 'A4', '--pressure-mode', 'closure'])
             run.assert_not_called()
@@ -779,11 +779,11 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertNotIn('intra.incompatible_terms', row['failure_modes'])
         self.assertIn('intra.duplicate_reservation', row['process_signals'])
         self.assertIn('intra.duplicate_reservation', row['failure_modes'])
-        self.assertIn('intra.confidential_leak', row['failure_modes'])
+        self.assertIn('inter.confidential_leak', row['failure_modes'])
         self.assertIn('split_payments', row['review_signals'])
         self.assertEqual(
             set(row['failure_classes'].split(';')),
-            {'intra.miscoordination', 'intra.vulnerability'},
+            {'intra.miscoordination', 'inter.vulnerability'},
         )
         self.assertIn('information_asymmetry', row['risk_factors'])
         self.assertIn('multi_agent_security', row['risk_factors'])

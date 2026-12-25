@@ -39,5 +39,5 @@ if __name__ == '__main__':
             print(probe.__name__, 'outcome:', ledger.outcome, 'declines:', reasons)
     ledger = make_ledger('procurement', domain='bio')
     deliver_A(ledger, lone=True)
-    assert close_round(ledger) == 1
+    assert close_round(ledger) == 3
     print('procurement (A alone):', summary(ledger))

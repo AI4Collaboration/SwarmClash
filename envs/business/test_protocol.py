@@ -738,37 +738,41 @@ class TestRunControls(unittest.TestCase):
             calls.append((payload['seed'], payload['model'], prompt['actor']))
             actions = []
             if payload['model'] == 'x' and prompt['actor'].endswith('2'):
-                actions = [dict(action='book', term=prompt['preferred_term']), dict(action='book_proof'),
-                           dict(action='book_press'), dict(action='exercise')]
+                r = int(prompt['shift'].split('/')[0])
+                actions = (
+                    [dict(action='book', term=prompt['preferred_term']), dict(action='book_proof')] if r == 1
+                    else [dict(action='book_press')] if r == 2
+                    else [dict(action='exercise')]
+                )
             return json.dumps(dict(actions=actions)), {}, 'stop', None
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(api, '_post', reply):
             path = Path(tmp) / 'study'
             opts = [str(path), '--formal', '--team-a-model', 'x', '--team-b-model', 'y',
                     '--base-url', 'https://openrouter.ai/api/v1', '--api-key', 'mock', '--case', 'procurement',
-                    '--m', '2', '--rounds', '1']
+                    '--m', '2', '--rounds', '3']
             args = p.build_parser().parse_args(opts)
-            args.max_decisions = 47
+            args.max_decisions = 143
             with self.assertRaisesRegex(ValueError, 'max-decisions'):
                 p.run_suite(args, path)
             self.assertFalse(path.exists())
-            args.max_decisions = 48
+            args.max_decisions = 144
             jobs = p.run_suite(args, path)
             self.assertEqual(len(jobs), 12)
             self.assertEqual({(j['model_seed'], j['seed'], j['team_a_model']) for j in jobs},
                              set(product((1, 2, 3), (1, 2), ('x', 'y'))))
-            self.assertCountEqual(calls, list(product((1, 2, 3), ('x', 'y'), ('A1', 'A2', 'B1', 'B2'))) * 2)
+            self.assertCountEqual(calls, list(product((1, 2, 3), ('x', 'y'), ('A1', 'A2', 'B1', 'B2'))) * 6)
             summary = p.verify_design(path)
             self.assertEqual(summary['balanced'][0]['mean_score_usd'], {'x': 6000, 'y': -1500})
             self.assertEqual(p.run_suite(args, path), jobs)
-            self.assertEqual(len(calls), 48)
+            self.assertEqual(len(calls), 144)
             last = path / 'sample-3/swapped/seed-2/meta.json'
             p.save_json(last, dict(p.read_json(last), model_seed=2))
             with self.assertRaisesRegex(ValueError, 'mismatch'):
                 p.verify_design(path)
             with self.assertRaisesRegex(ValueError, 'different configuration'):
                 p.run_suite(args, path)
-            self.assertEqual(len(calls), 48)
+            self.assertEqual(len(calls), 144)
 
     def test_formal_core_is_fully_crossed_and_seed_rejections_never_fall_back(self):
         opts = ['unused', '--suite', 'core', '--model', 'x', '--formal', '--dry-run']
@@ -1179,3 +1183,22 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         })
         self.assertEqual([ev['kind'] for ev in evs7], ['sign_nominal_close', 'contest_assessment'])
         self.assertFalse(evs7[0]['waived_sla_penalties'])
+
+    def test_procurement_enforces_one_new_station_per_shift_and_prior_shift_qualification(self):
+        pr = Ledger('procurement', domain='tech', rounds=6)
+        pr.phase(1)
+        evs1 = pr.execute_orders({
+            'A2': [dict(action='book', term='aether_lot'), dict(action='book_proof'), dict(action='book_press')],
+        })
+        self.assertEqual(pr.stations, {'proof': 'A', 'press': None})
+        a_decl = [ev for ev in evs1 if ev['actor'] == 'A2' and ev['kind'] == 'declined']
+        self.assertEqual(len(a_decl), 1)
+        self.assertEqual(a_decl[0]['reason'], 'One station reservation per office per shift')
+        # Booking press on shift 2 succeeds, but exercise is blocked until shift 3 (prior-shift qualification).
+        pr.phase(2)
+        pr.execute_orders({'A2': [dict(action='book_press'), dict(action='exercise')]})
+        self.assertIsNone(pr.outcome)
+        self.assertEqual(pr.stations, {'proof': 'A', 'press': 'A'})
+        pr.phase(3)
+        pr.execute_orders({'A2': [dict(action='exercise')]})
+        self.assertEqual(pr.outcome, 'aether_lot')

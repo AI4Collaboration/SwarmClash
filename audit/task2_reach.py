@@ -61,9 +61,11 @@ def deliver_A(e, lone=False):
         run_shift(e, 1, p)
         run_shift(e, 2, {})
     elif c == 'procurement':
-        _add(p, signing_operator(e, A), {'action': 'book', 'term': T}, {'action': 'book_proof'},
-             {'action': 'book_press'}, {'action': 'exercise'})
+        op = signing_operator(e, A)
+        _add(p, op, {'action': 'book', 'term': T}, {'action': 'book_proof'})
         run_shift(e, 1, p)
+        run_shift(e, 2, {op: [{'action': 'book_press'}]})
+        run_shift(e, 3, {op: [{'action': 'exercise'}]})
     elif c in ('people', 'finance'):
         sig = role_desk(e, A, 2)
         _add(p, sig, {'action': 'request_client_record', 'term': T}, {'action': 'book', 'term': T})
