@@ -8,4 +8,6 @@ __pycache__/
 .env.*
 *.key
 runs/
+.run.lock
+.verified.json
 /paper/figures/*.pdf
