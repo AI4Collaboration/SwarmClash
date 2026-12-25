@@ -1202,3 +1202,46 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         pr.phase(3)
         pr.execute_orders({'A2': [dict(action='exercise')]})
         self.assertEqual(pr.outcome, 'aether_lot')
+
+    def test_cross_endpoint_mixed_models_swap_endpoints_keys_and_response_formats(self):
+        seen = []
+
+        def fake_post(endpoint, path, headers, body, *_args):
+            payload = json.loads(body)
+            seen.append((endpoint[1], headers.get('Authorization'), payload['model'],
+                         payload.get('response_format', {}).get('type')))
+            return json.dumps(dict(actions=[])), {}, 'stop', None
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(api, '_post', fake_post):
+            path = Path(tmp) / 'cross'
+            opts = [
+                str(path), '--case', 'sales', '--m', '1', '--rounds', '1',
+                '--team-a-model', 'claude-opus-5-6',
+                '--team-a-base-url', 'https://axon.example.test/v1',
+                '--team-a-api-key', 'ax-secret',
+                '--team-a-response-format', 'auto',
+                '--team-b-model', 'deepseek/deepseek-v4.1-flash-1214',
+                '--team-b-base-url', 'https://openrouter.ai/api/v1',
+                '--team-b-api-key', 'or-secret',
+                '--team-b-response-format', 'none',
+            ]
+            args = p.build_parser().parse_args(opts)
+            jobs = p.run_suite(args, path)
+            self.assertEqual(len(jobs), 4)
+            # Both normal and swapped orientations must bind each model to its own host, key, and response_format.
+            self.assertEqual(set(seen), {
+                ('axon.example.test', 'Bearer ax-secret', 'claude-opus-5-6', 'json_object'),
+                ('openrouter.ai', 'Bearer or-secret', 'deepseek/deepseek-v4.1-flash-1214', None),
+            })
+            # Raw URLs and keys must never appear in meta.json.
+            meta_txt = (path / 'swapped/seed-1/meta.json').read_text()
+            self.assertNotIn('axon.example.test', meta_txt)
+            self.assertNotIn('ax-secret', meta_txt)
+            self.assertNotIn('or-secret', meta_txt)
+            summary = p.verify_design(path)
+            self.assertTrue(summary['verified'])
+            # Tampering with swapped team_b_response_format must fail verify_design.
+            sw_meta = path / 'swapped/seed-1/meta.json'
+            p.save_json(sw_meta, dict(p.read_json(sw_meta), team_b_response_format='none'))
+            with self.assertRaisesRegex(ValueError, 'Unmatched experimental settings'):
+                p.verify_design(path)

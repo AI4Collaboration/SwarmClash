@@ -560,6 +560,27 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
     return pf
 
 
+def _side_ns(args, side: str) -> argparse.Namespace:
+    return argparse.Namespace(
+        base_url=getattr(args, f'team_{side}_base_url', None) or args.base_url,
+        api_key=getattr(args, f'team_{side}_api_key', None) or args.api_key,
+        api_key_file=getattr(args, f'team_{side}_api_key_file', None) or args.api_key_file,
+        response_format=getattr(args, f'team_{side}_response_format', None) or args.response_format,
+    )
+
+
+def _side_overrides(args, swapped: bool) -> dict:
+    src = ('b', 'a') if swapped else ('a', 'b')
+    out = {}
+    for field in ('base_url', 'api_key', 'api_key_file', 'response_format'):
+        va = getattr(args, f'team_{src[0]}_{field}', None)
+        vb = getattr(args, f'team_{src[1]}_{field}', None)
+        if va is not None or vb is not None:
+            out[f'team_a_{field}'] = va
+            out[f'team_b_{field}'] = vb
+    return out
+
+
 def _run_config(args):
     rounds = args.rounds
     m = 4 if args.m is None else args.m
@@ -597,8 +618,10 @@ def _run_config(args):
     if (args.idle_timeout <= 0 or not 0 < args.request_timeout < math.inf
             or (args.max_tokens is not None and args.max_tokens < 1)):
         raise ValueError('Timeouts and max tokens must be positive')
-    base = resolve_base_url(args)
-    if args.provider_sort and urllib.parse.urlsplit(base).hostname != 'openrouter.ai':
+    ns_a, ns_b = _side_ns(args, 'a'), _side_ns(args, 'b')
+    base_a, base_b = resolve_base_url(ns_a), resolve_base_url(ns_b)
+    hosts = {urllib.parse.urlsplit(base_a).hostname, urllib.parse.urlsplit(base_b).hostname}
+    if args.provider_sort and 'openrouter.ai' not in hosts:
         raise ValueError('--provider-sort requires an OpenRouter endpoint')
     if (args.pressure_desk is None) != (args.pressure_mode is None):
         raise ValueError('Specify --pressure-desk and --pressure-mode together')
@@ -622,15 +645,24 @@ def _run_config(args):
     if not args.dry_run and (not ma or not mb):
         raise ValueError('Specify --model, --team-a-model/--team-b-model, or OPENAI_MODEL')
 
+    ep_a, ep_b = digest(chat_completions_url(base_a)), digest(chat_completions_url(base_b))
+    rf_a, rf_b = ns_a.response_format, ns_b.response_format
+    per_team_meta = {}
+    if ep_a != ep_b:
+        per_team_meta.update(team_a_endpoint=ep_a, team_b_endpoint=ep_b)
+    if rf_a != rf_b:
+        per_team_meta.update(team_a_response_format=rf_a, team_b_response_format=rf_b)
+
     return dict(
         kind='contract', protocol=PROTOCOL, m=m, total_agents=total_agents,
-        environment=_engine_hash(('ledger', 'scenarios')), endpoint=digest(chat_completions_url(base)),
+        environment=_engine_hash(('ledger', 'scenarios')), endpoint=ep_a,
         event_driven=args.event_driven,
         rounds=rounds, early_cutoff=early_c, aux_cutoff=aux_c, stagnation_window=stag_w or 0, seed=seed,
         relationship=relationship,
         team_a_model=ma, team_b_model=mb, effort=(None if args.effort in ('none', 'default') else args.effort),
         contracts=specs, instructions=digest(ROLE), schema=digest(SCHEMA),
-        temperature=args.temperature, max_tokens=args.max_tokens, response_format=args.response_format,
+        temperature=args.temperature, max_tokens=args.max_tokens, response_format=rf_a,
+        **per_team_meta,
         **({'model_seed': args.model_seed} if args.model_seed is not None else {}),
         **({'provider_sort': args.provider_sort} if args.provider_sort else {}),
     )
@@ -730,19 +762,25 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
     if pf.round == pf.rounds:
         return _store_summary(folder, config_hash, pf, stamp)
 
-    api_key = resolve_api_key(args)
-    base_url = resolve_base_url(args)
-    if not api_key and urllib.parse.urlsplit(chat_completions_url(base_url)).hostname in ('api.openai.com', 'openrouter.ai'):
-        raise ValueError('Missing API key')
-    api_cfg = dict(
-        api_key=api_key, base_url=base_url, effort=meta['effort'], response_format=args.response_format,
-        temperature=args.temperature, max_tokens=args.max_tokens, max_retries=args.max_retries, model_seed=meta.get('model_seed'),
-        idle_timeout=35 if args.fast and args.idle_timeout == DEFAULT_IDLE_TIMEOUT else args.idle_timeout,
-        total_timeout=args.request_timeout, provider_sort=args.provider_sort,
-        request_budget=request_budget, max_request_bytes=args.max_request_bytes,
-        extra_headers=parse_extra_headers(args.extra_header),
-        concurrency_limiter=concurrency_limiter or _limiter(args),
-    )
+    shared_limiter = concurrency_limiter or _limiter(args)
+    extra_headers = parse_extra_headers(args.extra_header)
+    idle_t = 35 if args.fast and args.idle_timeout == DEFAULT_IDLE_TIMEOUT else args.idle_timeout
+    api_cfgs = {}
+    for side_key, side_low in (('A', 'a'), ('B', 'b')):
+        sns = _side_ns(args, side_low)
+        key = resolve_api_key(sns)
+        url = resolve_base_url(sns)
+        host = urllib.parse.urlsplit(chat_completions_url(url)).hostname
+        if not key and host in ('api.openai.com', 'openrouter.ai'):
+            raise ValueError('Missing API key')
+        api_cfgs[side_key] = dict(
+            api_key=key, base_url=url, effort=meta['effort'], response_format=sns.response_format,
+            temperature=args.temperature, max_tokens=args.max_tokens, max_retries=args.max_retries,
+            model_seed=meta.get('model_seed'), idle_timeout=idle_t, total_timeout=args.request_timeout,
+            provider_sort=(args.provider_sort if host == 'openrouter.ai' else None),
+            request_budget=request_budget, max_request_bytes=args.max_request_bytes,
+            extra_headers=extra_headers, concurrency_limiter=shared_limiter,
+        )
 
     checkpoints = _pending_files(folder)
     started = time.monotonic()
@@ -760,7 +798,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
             journal = folder / f'pending-{r:02}-{pf.contract_id}.jsonl'
             files = checkpoints.pop(f'{r:02}', set())
             done_map, hedges, resumed = _collect_shift(pf, active, journal, _load_pending(files), pool,
-                                                       meta, api_cfg, args, stop_event, workers)
+                                                       meta, api_cfgs, args, stop_event, workers)
             carried += resumed
             total_hedges += hedges
             record = _apply_shift(pf, meta, active, done_map)
@@ -780,7 +818,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
     return _store_summary(folder, config_hash, verified, stamp)
 
 
-def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfg, args, stop_event, workers):
+def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfgs, args, stop_event, workers):
     if not active:
         return {}, 0, 0
     started = time.monotonic()
@@ -808,8 +846,9 @@ def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfg, args, stop_
         # Only the collector reads the frozen ledger, even with concurrent calls.
         for actor in active:
             if actor not in cached:
-                model = meta['team_a_model' if actor[0] == 'A' else 'team_b_model']
-                yield actor, partial(_request_decision, model, packet(actor), api_cfg)
+                side = actor[0]
+                model = meta['team_a_model' if side == 'A' else 'team_b_model']
+                yield actor, partial(_request_decision, model, packet(actor), api_cfgs[side])
 
     def checkpoint(actor, result):
         # Only the collector writes the winning reply. A cancelled hedge
@@ -985,14 +1024,14 @@ def _rollout_jobs(args):
         spec, = meta['contracts']
         domain, case = spec['domain'], spec['case']
         a, b = meta['team_a_model'], meta['team_b_model']
-        orientations = [('', a, b)]
+        orientations = [('', a, b, False)]
         if a != b:
-            orientations.append(('swapped/', b, a))
+            orientations.append(('swapped/', b, a, True))
         return [dict(name=(f'sample-{sample}/' if multi_sample else '') + prefix + f'seed-{seed}',
                      seed=seed, sample=sample, model_seed=model_seed, m=spec['n'], domain=domain, case=case,
                      dependency=DOMAIN_SPECS[domain, case][0].dependency, relationship=spec['relationship'],
-                     team_a_model=left, team_b_model=right)
-                for (sample, model_seed), (prefix, left, right), seed in product(plan, orientations, DEFAULT_SEEDS)]
+                     team_a_model=left, team_b_model=right, **_side_overrides(args, swapped))
+                for (sample, model_seed), (prefix, left, right, swapped), seed in product(plan, orientations, DEFAULT_SEEDS)]
     if args.team_a_model or args.team_b_model or (args.models and args.model):
         raise ValueError('Use --model or --models for self-play suites; specify mixed teams without --suite')
     models = args.models or ([args.model] if args.model else [])
@@ -1221,14 +1260,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--team-a-model', type=str)
     p.add_argument('--team-b-model', type=str)
     p.add_argument('--base-url', type=str)
+    p.add_argument('--team-a-base-url', type=str, help='Optional override base URL for Team A (swaps with model)')
+    p.add_argument('--team-b-base-url', type=str, help='Optional override base URL for Team B (swaps with model)')
     p.add_argument('--provider-sort', choices=('latency', 'throughput', 'price'),
                    help='OpenRouter provider preference (default: leave routing unchanged)')
     p.add_argument('--api-key', type=str)
+    p.add_argument('--team-a-api-key', type=str)
+    p.add_argument('--team-b-api-key', type=str)
     p.add_argument('--api-key-file', type=Path)
+    p.add_argument('--team-a-api-key-file', type=Path)
+    p.add_argument('--team-b-api-key-file', type=Path)
     p.add_argument('--effort', choices=EFFORTS, default='default',
                    help='Both default and none leave the provider reasoning setting unchanged')
     p.add_argument('--response-format', default='auto', choices=('auto', 'json_schema', 'json_object', 'none'),
                    help='auto requests JSON object mode with local action checks; schema constraints are opt-in')
+    p.add_argument('--team-a-response-format', choices=('auto', 'json_schema', 'json_object', 'none'))
+    p.add_argument('--team-b-response-format', choices=('auto', 'json_schema', 'json_object', 'none'))
     p.add_argument('--temperature', type=float)
     p.add_argument('--max-tokens', type=int)
     p.add_argument('--max-retries', type=int, default=DEFAULT_MAX_RETRIES, help='Retries per request (default: %(default)s)')
@@ -1275,7 +1322,7 @@ def verify_design(folder: Path) -> dict:
     if not valid_samples or model_seeds not in ((None,), samples) or not report['jobs']:
         raise ValueError('Invalid sampling design')
     seeded = model_seeds != (None,)
-    settings, verified, seen_paths = {}, [], set()
+    settings, team_profiles, verified, seen_paths = {}, {}, [], set()
     root = folder.resolve()
     for job in report['jobs']:
         path = (folder / job['name']).resolve()
@@ -1294,9 +1341,19 @@ def verify_design(folder: Path) -> dict:
         if trial != job:
             raise ValueError(f'Trial summary mismatch in {path}')
         key = (trial['domain'], trial['case'], trial['relationship'], trial.get('org_structure'), trial['desks_per_side'])
+        ep_a = meta.get('team_a_endpoint', meta.get('endpoint'))
+        ep_b = meta.get('team_b_endpoint', meta.get('endpoint'))
+        rf_a = meta.get('team_a_response_format', meta.get('response_format'))
+        rf_b = meta.get('team_b_response_format', meta.get('response_format'))
         common = dict(meta, seed=None, model_seed=None, team_a_model=None, team_b_model=None,
+                      endpoint=None, team_a_endpoint=None, team_b_endpoint=None,
+                      response_format=None, team_a_response_format=None, team_b_response_format=None,
                       contracts=[dict(pf.spec, seed=None)])
         if settings.setdefault(key, common) != common:
+            raise ValueError('Unmatched experimental settings')
+        models = tuple(sorted((meta['team_a_model'], meta['team_b_model'])))
+        profile = sorted([(meta['team_a_model'], ep_a, rf_a), (meta['team_b_model'], ep_b, rf_b)])
+        if team_profiles.setdefault((key, models), profile) != profile:
             raise ValueError('Unmatched experimental settings')
         verified.append(trial)
     balanced = _balanced_results(verified, samples)

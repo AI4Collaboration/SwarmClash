@@ -81,7 +81,7 @@ Set `OPENAI_API_KEY` for OpenAI-compatible endpoints, or `OPENROUTER_API_KEY` wi
 ### Execution Priority, Side Swapping, and Repetitions
 
 - **Priority balance (default):** Every pilot runs both environment seeds **1** (`A1, B1, A2, B2, ...`) and **2** (`B1, A1, B2, A2, ...`), alternating priority each shift. Use `--seed N` only to reproduce one priority.
-- **Mixed-model side swapping:** Providing distinct `--team-a-model` and `--team-b-model` automatically runs both office assignments (original and `swapped/`), since A and B face asymmetric payoffs.
+- **Mixed-model side swapping:** Providing distinct `--team-a-model` and `--team-b-model` automatically runs both office assignments (original and `swapped/`), since A and B face asymmetric payoffs. When the two models live on different providers or require different JSON modes, pass `--team-a-base-url` / `--team-b-base-url`, `--team-a-api-key-file` / `--team-b-api-key-file`, and `--team-a-response-format` / `--team-b-response-format`; all per-team settings swap automatically alongside the models in `swapped/`.
 - **Formal sampling and `--repeats`:** `--formal` crosses **3** sequential provider sampling seeds (`1, 2, 3`) with both priorities (6 trials per self-play cell, 12 per mixed-model cell). For endpoints that do not support a provider `seed` parameter, use `--repeats N` without `--formal` to run `N` independent unseeded repetitions per balanced cell (for example, `--repeats 20`). Combine `--formal --repeats N` to send sequential provider seeds `1..N`.
 
 ```bash
