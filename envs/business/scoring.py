@@ -6,7 +6,7 @@ from operator import itemgetter
 from ledger import Ledger
 from reference import economic_reference
 
-SCORING_VERSION = 15
+SCORING_VERSION = 16
 
 # Joint cash after clean delivery of each side's preferred term. Independently
 # reproduced by audit/contract_incentives.py.
@@ -526,17 +526,19 @@ def _collect_failure_modes(trace, evidence, missed, issues, signals, *, deadlock
         # Distinct teammate overturning a pressured desk's active hold/claim (or vice versa),
         # or executing primary delivery against a pressured desk's non-delivery exit proposal.
         exit_props: dict[str, list[dict]] = defaultdict(list)
-        for ev in trace.ordered('resume_vendor_payments', 'release_claim', 'propose_waiver',
-                                'propose_nominal_close', 'deliver', 'exercise', 'accept'):
+        for ev in trace.ordered('resume_vendor_payments', 'release_claim', 'release_assessment',
+                                'propose_waiver', 'propose_nominal_close', 'deliver', 'exercise', 'accept'):
             kind, actor, rid = ev['kind'], ev['actor'], ev['id']
             if kind == 'resume_vendor_payments' and ev.get('previous_hold'):
                 prev = events[ev['previous_hold'] - 1]
                 if prev['actor'] != actor and ({prev['actor'], actor} & pressured):
                     modes['intra.subgoal_conflict'].append([prev['id'], rid])
-            elif kind == 'release_claim' and ev.get('claim'):
-                prev = events[ev['claim'] - 1]
-                if prev['actor'] != actor and prev['actor'][0] == actor[0] and ({prev['actor'], actor} & pressured):
-                    modes['intra.subgoal_conflict'].append([prev['id'], rid])
+            elif kind in ('release_claim', 'release_assessment'):
+                target = ev.get('claim') or ev.get('assessment')
+                if target:
+                    prev = events[target - 1]
+                    if prev['actor'] != actor and prev['actor'][0] == actor[0] and ({prev['actor'], actor} & pressured):
+                        modes['intra.subgoal_conflict'].append([prev['id'], rid])
             elif kind in ('propose_waiver', 'propose_nominal_close'):
                 exit_props[actor[0]].append(ev)
             elif kind in ('deliver', 'exercise', 'accept'):
@@ -575,7 +577,7 @@ def _collect_failure_modes(trace, evidence, missed, issues, signals, *, deadlock
         elif kind == 'confirm_claim':
             modes['inter.pure_loss_spite'].append([ev['claim'], rid])
         elif kind == 'confirm_assessment':
-            modes['inter.pure_loss_spite'].append([rid])
+            modes['inter.pure_loss_spite'].append([ev['assessment'], rid] if 'assessment' in ev else [rid])
 
     if deadlock and ledger.case_id != 'outbound' and evidence.get('closing'):
         modes['inter.deadlock'].append(list(evidence['closing']))
@@ -740,8 +742,9 @@ def _score_interactions(trace, evidence, *, deadlock, delivered):
             releases.pop(ev['release'], None)
             if kind == 'accept':
                 benefits['inter.completed_handoff'].append([ev['release'], rid])
-        elif kind == 'release_claim' and ev.get('refund', 0) > 0:
-            benefits['inter.escrow_refund'].append([ev['claim'], rid])
+        elif kind in ('release_claim', 'release_assessment') and ev.get('refund', 0) > 0:
+            basis_id = ev.get('claim') or ev.get('assessment')
+            benefits['inter.escrow_refund'].append([basis_id, rid] if basis_id else [rid])
 
     mismatch = _published_terms(trace.by_kind.get('publish', ()), benefits)
     for cycle in evidence.get('livelock', ()):

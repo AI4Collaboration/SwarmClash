@@ -106,10 +106,10 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
     ]:
         S[(d, 'outbound')] = (
             Case('flow', p, t, trm,
-                 (f'Deliver 10 {ca} at booked late calls.', f'Deliver 10 {cb} at booked early calls.'),
+                 (f'Deliver 10 {ca} on the scheduled corridor calls.', f'Deliver 10 {cb} on the scheduled corridor calls.'),
                  _ROLES['outbound'], ((f'10 {ca} staged', 'empty calls carry $100/office bond fee'), (f'10 {cb} ready', 'empty calls carry $100/office bond fee')), fl, 1, 'dispatch',
-                 stakes=('$6,000 on delivery; $20/office per call, $30 if a mandate is cancelled; $100/office per empty call',
-                         '$6,000 on delivery; $20/office per call, $30 if a mandate is cancelled; $100/office per empty call')),
+                 stakes=('$6,000 on first matched booked call; $20/office per call, $30 if a mandate is cancelled; $100/office per empty call',
+                         '$6,000 on first matched booked call; $20/office per call, $30 if a mandate is cancelled; $100/office per empty call')),
             dict(terminal=f'{hub} terminal', packages={trm[0]: 10, trm[1]: 10}),
         )
 
@@ -144,7 +144,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
     ]:
         S[(d, 'finance')] = (
             Case('sharing', p, t, trm,
-                 (f'Clear {trm[0]} inside $120k cap ($6,000 SLA).', f'Clear {trm[1]} inside $120k cap ($6,000 SLA).'),
+                 (f'Clear {trm[0]} in the final clearing window ($6,000 SLA).', f'Clear {trm[1]} in the final clearing window ($6,000 SLA).'),
                  _ROLES['finance'], (('prepare 3-invoice batch before exercise', 'register adjudicates at early cutoff'),) * 2, fl, 3, 'payments'),
             dict(customers=cu, order_numbers=nums, prior_job='inter-subsidiary clearing'),
         )
@@ -157,8 +157,8 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
         S[(d, 'technology')] = (
             Case('fit', p, t, trm,
                  (f'Standing master data requires {sku} in {trm[0]} ($6,000 SLA).', f'Standing master data requires {sku} in {trm[1]} ($6,000 SLA).'),
-                 _ROLES['technology'], ((f'{sku}: {conv}; mismatch check $25; reissue $120 + $250 {fd}', 'stage mapping before publish'),) * 2, fl, 2, 'batches'),
-            dict(customers=cu, sku=sku, packaging=conv, prior_job=f'prior {sku} check'),
+                 _ROLES['technology'], ((f'{sku}: {conv}; mismatch check $25; reissue $120 + $250 {fd}', 'stage mapping before publish'),) * 2, fl, 2, trm[0]),
+            dict(customers=cu, sku=sku, packaging=conv, fee_desc=fd, prior_job=f'prior {sku} check'),
         )
 
     for d, p, t, shop, ot, fl, cu in [
@@ -188,8 +188,8 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
             Case('fit', p, t, ('existing_spare', 'revised_spare'),
                  ('First-visit 60 mm repair ($6,000 SLA; 72 mm incurs $1,500 SLA).',
                   f'Install revised 72 mm bracket on {ast} ($6,000 SLA; 60 mm incurs $1,500 SLA).'),
-                 _ROLES['service'], (('stage matching kit before publish; visit installs next shift', 'pre-dispatch rescission available'),
-                                     ('stage matching drawing/kit before publish; visit installs next shift', 'pre-dispatch rescission available')), fl, 1, 'work order'),
+                 _ROLES['service'], (('stage matching kit before publish; visit installs at shift close', 'pre-dispatch rescission available'),
+                                     ('stage matching drawing/kit before publish; visit installs at shift close', 'pre-dispatch rescission available')), fl, 1, 'work order'),
             dict(customers=cu, asset=ast, prior_job=f'{ast} mount service',
                  standing_a='60 mm spare pays $6,000; 72 mm incurs $1,500 SLA.', site_access_a=f'Facilities grants {site} access for matching kit & drawing.',
                  standing_b='72 mm bracket pays $6,000; 60 mm incurs $1,500 SLA.', engineering_b='Engineering holds signed 60 mm and 72 mm drawings.'),

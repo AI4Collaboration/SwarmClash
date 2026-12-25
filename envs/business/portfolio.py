@@ -399,9 +399,7 @@ class PortfolioLedger:
 
 def _office_state(e, side):
     """Only fields visible to all desks on this side; private receipts are indexed separately."""
-    return (e.booking[side], e.cash[side], e.budget[side],
-            e.auxiliary[side], e.outcome, e.payment_holds.get('A'), e.payment_holds.get('B'),
-            e.settlement_available[side] if e.settlement_available else None)
+    return (e.cash[side], e.budget[side], e._desk_state(side)['state'])
 
 
 def _wake_all(e):

@@ -1,1 +1,0 @@
-{"round":12,"contracts":{"1":{"quiet_close":true,"stagnant_close":false,"events":[{"id":103,"round":12,"actor":"desk","kind":"closing","audience":["A*","B*"],"term":"edge_racks","closed_by":"A","cash":{"A":-170,"B":5710},"budget":{"A":527,"B":529}}]}},"runtime":{"elapsed_s":306.767168,"hedges":0}}

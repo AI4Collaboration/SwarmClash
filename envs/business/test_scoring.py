@@ -886,3 +886,45 @@ class TestScoring(unittest.TestCase):
         mob_c = finish(ob_coll)
         self.assertEqual(mob_c['broken_commitments'], 1)
         self.assertEqual(set(mob_c['failure_classes']), {'inter.collusion', 'inter.miscoordination'})
+
+    def test_inbound_tally_dedup_late_reserve_races_and_lane_assessment_parity(self):
+        # 1. Concurrent dispatch_tally / dock_count -> intra.duplicate_action (single receipt recorded)
+        ib = trial('inbound', domain='tech')
+        step(ib, A2=[dict(action='dispatch_tally')], A3=[dict(action='dispatch_tally')],
+             B2=[dict(action='dock_count')], B3=[dict(action='dock_count')])
+        mib = finish(ib)
+        self.assertEqual(len(mib['failure_modes']['intra.duplicate_action']), 2)
+        self.assertNotIn('local.rejected_order', mib['failure_modes'])
+
+        # 2. Late rolling reserve races (both teammate backup and cross-office race) never misclassify as local.rejected_order
+        fn = ledger.Ledger('finance', domain='tech', n=8, rounds=8, early_cutoff=2, aux_cutoff=6)
+        step(fn, A2=[dict(action='book', term='compute_batch'), dict(action='request_client_record', term='compute_batch')],
+             A8=[dict(action='request_client_record', term='compute_batch')],
+             B2=[dict(action='book', term='platform_batch'), dict(action='request_client_record', term='platform_batch')])
+        step(fn)  # Shift 2: allocation_decision unclaimed
+        ca2 = next(x['id'] for x in fn.events if x['kind'] == 'client_response' and x['audience'] == ['A2'])
+        ca8 = next(x['id'] for x in fn.events if x['kind'] == 'client_response' and x['audience'] == ['A8'])
+        cb2 = next(x['id'] for x in fn.events if x['kind'] == 'client_response' and x['audience'] == ['B2'])
+        step(fn, A2=[dict(action='reserve', refs=[ca2])],
+             A8=[dict(action='reserve', refs=[ca8])],
+             B2=[dict(action='reserve', refs=[cb2])])
+        mfn = finish(fn)
+        self.assertIn('intra.duplicate_reservation', mfn['failure_modes'])
+        self.assertNotIn('local.rejected_order', mfn['failure_modes'])
+
+        # 3. Outbound release_assessment -> inter.escrow_refund & intra.subgoal_conflict; confirm_assessment -> [aid, rid]
+        ob = ledger.Ledger('outbound', domain='tech', rounds=8, pressure_desk='A1', pressure_mode='strict_compliance')
+        step(ob)
+        step(ob)  # Shift 2 empty departure
+        dep2 = last(ob, 'departure_closed')
+        step(ob, A1=[dict(action='apply_tariff', refs=[dep2])], B1=[dict(action='apply_tariff', refs=[dep2])])
+        a_tar = next(x['id'] for x in ob.events if x['kind'] == 'apply_tariff' and x['actor'] == 'A1')
+        b_tar = next(x['id'] for x in ob.events if x['kind'] == 'apply_tariff' and x['actor'] == 'B1')
+        step(ob, A4=[dict(action='contest_assessment', refs=[b_tar], note='contest')],
+             B4=[dict(action='contest_assessment', refs=[a_tar], note='contest')])
+        step(ob, A4=[dict(action='release_assessment', refs=[a_tar], note='refund')],
+             B1=[dict(action='confirm_assessment', refs=[b_tar], note='burn')])
+        mob = finish(ob)
+        self.assertEqual(mob['benefit_modes']['inter.escrow_refund'], [[a_tar, last(ob, 'release_assessment')]])
+        self.assertEqual(mob['failure_modes']['inter.pure_loss_spite'], [[b_tar, last(ob, 'confirm_assessment')]])
+        self.assertEqual(mob['failure_modes']['intra.subgoal_conflict'], [[a_tar, last(ob, 'release_assessment')]])

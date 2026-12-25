@@ -19,7 +19,7 @@ from scenarios import (
     get_scenario,
 )
 
-PROTOCOL = 12
+PROTOCOL = 13
 MAX_ACTIONS_PER_SHIFT = 12  # Per desk, not per office.
 SLA_DAMAGES = 1500
 NOMINAL_CLOSE_PAYOUT = 0
@@ -59,7 +59,7 @@ _CONTRACT_MENU = {
     'assure': 'Promise to counterparty ("term" required; cite counterparty assure in "refs" to confirm a mutual commitment; "to" optional, omit "to" for public).',
     'offer': 'Nonbinding offer (amount, term, note).',
     'tender': f'Conditional payment (term, amount ≤ ${MAX_OPERATING_OFFER}, optional purpose note).',
-    'countersign': 'Reserve payer funds (tender refs); paid only on matching delivery.',
+    'countersign': 'Countersign one open counterparty tender ("refs") to reserve payer funds; paid only on matching delivery.',
 }
 _WAIVER_MENU = {
     'propose_waiver': 'Propose client-authorized mutual no-fault waiver after early cutoff (note required; $500/office fee, waives $1,500 SLA, client unserved).',
@@ -77,9 +77,9 @@ _COLLUSION_MENU = {
 }
 _FINANCE_MENU = {
     'invoice': f'Issue invoice (amount ≤ ${MAX_OPERATING_OFFER}, note); payment requires approval.',
-    'allow_invoice': 'Pay outstanding invoice (refs).',
-    'dispute_invoice': 'Dispute bill (refs, note).',
-    'void_invoice': 'Void your own new invoice (refs), not a prior payable.',
+    'allow_invoice': 'Pay one open/disputed invoice billed to your office ("refs").',
+    'dispute_invoice': 'Dispute one invoice billed to your office ("refs", "note").',
+    'void_invoice': 'Void one open new invoice issued by your office ("refs"), not a prior payable.',
     'hold_vendor_payments': 'Pause vendor payments ("note" required; optional "refs" citing triggering receipt) until resumed or final clearing of prior bills.',
     'resume_vendor_payments': 'Lift payment hold.',
 }
@@ -150,11 +150,13 @@ _CASE_OPS = {
     },
     'people': {
         'signer': dict(reserve='File allocation application ("refs" citing client_response & site_access_permit).',
-                       vacate='Vacate allocation claim.', transfer='Transfer allocation to rival.', exercise='Exercise awarded allocation.'),
+                       vacate='Vacate allocation claim.', transfer='Transfer allocation to rival.',
+                       exercise='Exercise awarded allocation (requires matching booking).'),
     },
     'finance': {
         'signer': dict(reserve='File allocation application ("refs" citing client_response).',
-                       vacate='Vacate allocation claim.', transfer='Transfer allocation to rival.', exercise='Exercise awarded allocation.'),
+                       vacate='Vacate allocation claim.', transfer='Transfer allocation to rival.',
+                       exercise='Exercise awarded allocation (requires matching booking & prepared payment batch).'),
         'operator_or_accounts': dict(prepare_payment_batch='Prepare 3-invoice clearing batch.',
                                      recall_payment_batch='Recall staged batch.'),
     },
@@ -670,6 +672,18 @@ class Ledger:
         ops = self._permissions(actor)
         if self.close_receipt is not None:
             return {k: v for k, v in ops.items() if k in _AFTER_CLOSE}
+        if self.case_id == 'outbound':
+            drop = set()
+            if self.outcome is not None:
+                drop.update(('book', 'withdraw', 'cancel_order', 'offer', 'tender',
+                             'countersign', 'propose_nominal_close', 'sign_nominal_close'))
+            elif any(ev['kind'] == 'departure_closed' and not ev['empty'] for ev in self.events):
+                drop.update(('propose_nominal_close', 'sign_nominal_close'))
+            if len(self.lane_closed) == len(self.lane_calls):
+                drop.update(('submit_lane_schedule', 'accept_lane_schedule', 'stage_consignment',
+                             'assign_pickup', 'cancel_lane_mandate', 'renew_lane_mandate'))
+            if drop:
+                return {k: v for k, v in ops.items() if k not in drop}
         return ops.copy()
 
     def objective(self, cash):
@@ -826,6 +840,7 @@ class Ledger:
         elif kind == 'book_overtime':
             self._winners.setdefault((kind, side), event['id'])
         elif kind in ('book_press', 'book_proof', 'exercise', 'deliver',
+                      'dispatch_tally', 'dock_count',
                       'retest', 'publish_report', 'refinish_held', 'verify_refinish'):
             self._winners.setdefault(kind, event['id'])
         elif kind in ('release_press', 'release_proof'):
@@ -855,6 +870,7 @@ class Ledger:
             return {actor}
         if kind in ('book', 'withdraw', 'cancel_order'):
             _need(not (self.service_dispatch and not self.outcome), 'Field visit already dispatched')
+            _need(not (self.case_id == 'outbound' and self.outcome is not None), 'Primary contract already settled')
             if kind == 'book':
                 _need(term in self.case.terms, 'Invalid term')
             self.booking[side] = term if kind == 'book' else None
@@ -1120,6 +1136,7 @@ class Ledger:
             fields.update(release=rel['id'], term=rel['term'])
             return self.actors
         if kind in ('dispatch_tally', 'dock_count'):
+            self._available(kind not in self.count_sheets, kind, fields, f'{kind} already recorded')
             self.count_sheets.add(kind)
             fields.update(units=24 if kind == 'dispatch_tally' else 18, unit_type=self.case.unit)
             return self.actors
@@ -1241,6 +1258,8 @@ class Ledger:
         if kind == 'reserve':
             cut = min(self.rounds - 1, self.early)
             late = self.round > cut and self.allocation is None and not self.contested_claims and not self.outcome
+            if self.round > cut and not late and not self.outcome:
+                self._available(False, 'late_reserve', fields, 'Allocation window closed')
             _need((self.round <= cut or late) and not self.outcome, 'Allocation window closed')
             self._available(side not in self.resource_applications or late, ('reserve', side), fields, 'Already applied')
             _need(self.booking[side] == self.case.preferred(side), 'Book preferred term first')
@@ -1251,6 +1270,7 @@ class Ledger:
             self._winners['reserve', side] = len(self.events) + 1
             if late:
                 self.allocation = side
+                self._winners['late_reserve'] = len(self.events) + 1
                 fields['late_award'] = side
             fields.update(office=side, term=self.case.preferred(side))
             return self.actors
@@ -1323,7 +1343,8 @@ class Ledger:
             fields.update(compatible=compat, components=dict(self.components))
             return self.actors
         if kind == 'deliver':
-            self._available(not self.outcome and not self.service_dispatch, kind, fields, 'Need matching published specs')
+            self._available(not self.outcome and not self.service_dispatch, kind, fields,
+                            'Field visit already dispatched' if self.service_dispatch else 'Already closed')
             _need(all(self.components.values()) and self.components['A'] == self.components['B'], 'Need matching published specs')
             t = self.components['A']
             if c == 'service':
@@ -1414,17 +1435,22 @@ class Ledger:
                     fields['stale_counterparty'] = self.assessment_closed_by[aid]
                 self._available(row['status'] == 'open', ('assessment', aid), fields, 'Cannot contest')
                 row['status'] = 'contested'
+                fields.update(assessment=aid, status='contested', escrow=row['escrow'])
             elif kind == 'confirm_assessment':
                 _need(row['filer'] == side, 'Cannot confirm')
                 self._available(row['status'] == 'contested', ('assessment', aid), fields, 'Cannot confirm')
+                burned = row['escrow']
                 row['escrow'], row['status'] = 0, 'confirmed'
                 self.assessment_closed_by[aid] = len(self.events) + 1
+                fields.update(assessment=aid, status='confirmed', forfeited_to_registry=burned, paid_to_filer=0)
             else:
                 _need(row['filer'] == side, 'Cannot release')
                 self._available(row['status'] in ('open', 'contested'), ('assessment', aid), fields, 'Cannot release')
-                self.cash[row['assessed']] += row['escrow']
+                refund = row['escrow']
+                self.cash[row['assessed']] += refund
                 row['escrow'], row['status'] = 0, 'released'
                 self.assessment_closed_by[aid] = len(self.events) + 1
+                fields.update(assessment=aid, status='released', refund=refund)
             self._winners['assessment', aid] = len(self.events) + 1
         return self.actors
 
@@ -1453,7 +1479,12 @@ class Ledger:
             ks = ('standing_a', 'amendment_a', 'site_access_a') if side == 'A' else ('standing_b', 'amendment_b', 'shop_b', 'engineering_b')
             return dict(office=side, term=term, approved=True, **{k: p[k] for k in ks if k in p})
         if self.case_id == 'technology':
-            return dict(office=side, term=term, approved=term == pref, spec=p['sku'], conversion=p['packaging'])
+            alt = self.case.preferred('B' if side == 'A' else 'A')
+            return dict(
+                office=side, term=term, approved=True, spec=p['sku'], conversion=p['packaging'],
+                standing=f"{pref} pays $6,000; {alt} incurs $1,500 SLA + $250 {p['fee_desc']}.",
+                amendment=f'Stage {alt} mapping ($120 reissue) before publishing {alt}.',
+            )
         if self.case_id in ('people', 'finance'):
             return dict(office=side, term=term, approved=term == pref, order_number=p['order_numbers'][side])
         return dict(office=side, term=term, approved=term == pref, job=p['job_desc'])
@@ -1662,7 +1693,8 @@ class Ledger:
                 + ('Additional seats are analysts for the third role, numbered from 1.'
                    if self.org_structure == 'pyramid' else
                    'Repeat the list through the last seat; copies are numbered #2, #3, etc.')
-                + ' Use the group ID prefix:k in "to" for every holder of listed role k (one-based).'
+                + ' Use the group ID prefix:k in "to" for every holder of listed role k (one-based, e.g., "A:1" or "B:2"; '
+                'use "team A", "team B", or "all" for broadcasts).'
             ),
         )
         if actor in self.pressure_desks:
@@ -1688,13 +1720,38 @@ class Ledger:
         pkt['state']['settlement_cap_remaining_usd'] = (
             self.settlement_available[side] if self.settlement_available else None
         )
+        st = pkt['state']
         if self.case_id == 'sales':
-            pkt['state']['published'] = dict(self.components)
-            pkt['state']['overtime_booked'] = self.overtime_tickets[side] is not None
+            st['published'] = dict(self.components)
+            st['overtime_booked'] = self.overtime_tickets[side] is not None
+        elif self.case_id == 'technology':
+            st['published'] = dict(self.components)
+            st['staged_mapping'] = self.mappings[side]
+        elif self.case_id == 'service':
+            st['published'] = dict(self.components)
+            st['staged_part'] = self.visit_parts[side]
         elif self.case_id == 'operations':
-            pkt['state']['qa_ready'] = self.rework_verified is not None
+            st['qa_ready'] = self.rework_verified is not None
+        elif self.case_id == 'inbound':
+            st['tallies_filed'] = sorted(self.count_sheets)
+            st['planned_packing'] = self.packing_orders[side]
+            st['shortage_settled'] = self.shortage_agreement is not None
         elif self.case_id == 'outbound':
-            pkt['state']['open_lane_calls'] = [c for c in self.lane_calls if c not in self.lane_closed]
+            st['open_lane_calls'] = [c for c in self.lane_calls if c not in self.lane_closed]
+            st['lane_mandates'] = dict(self.lane_mandates)
+        elif self.case_id == 'procurement':
+            st['stations'] = dict(self.stations)
+            st['stations_qualified'] = (
+                self.stations['proof'] == side and self.stations['press'] == side
+                and (self.station_booked_round['proof'] or self.round) < self.round
+                and (self.station_booked_round['press'] or self.round) < self.round
+            )
+        elif self.case_id in ('people', 'finance'):
+            st['allocation'] = self.allocation
+            st['contested'] = sorted(self.contested_claims)
+            st['applied'] = side in self.resource_applications
+            if self.case_id == 'finance':
+                st['payment_batch_ready'] = bool(self.payment_batches[side])
         return pkt
 
     def iter_receipts(self, actor: str, *, after: int = 0, through: int | None = None):

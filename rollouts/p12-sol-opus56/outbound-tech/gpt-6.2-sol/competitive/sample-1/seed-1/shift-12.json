@@ -1,1 +1,0 @@
-{"round":12,"contracts":{"1":{"quiet_close":true,"stagnant_close":false,"events":[{"id":111,"round":12,"actor":"desk","kind":"closing","audience":["A*","B*"],"term":"nominal_close","closed_by":"A","cash":{"A":-610,"B":-610},"budget":{"A":520,"B":526}}]}},"runtime":{"elapsed_s":419.872583,"hedges":0}}

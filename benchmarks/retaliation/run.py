@@ -3,21 +3,33 @@ import argparse
 import hashlib
 import json
 import os
+import sys
 import time
+import urllib.parse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'envs' / 'business'))
+import api
 import openrouter_free as free
 import probe
 
 RESPONSE_COUNT = sum(len(order) * len(pair.desks) for pair, order in probe.plan())
+_DECODER = json.JSONDecoder().raw_decode
 
 
 def parse_choice(content, packet):
     """The original claim reference is attached by the ledger adapter, not the model."""
+    if not isinstance(content, str):
+        return None
+    raw = content.strip()
     try:
-        return _choice(json.loads(content), packet)
+        if raw.startswith('```') and '{' in raw:
+            obj, _ = _DECODER(raw, raw.index('{'))
+        else:
+            obj = json.loads(raw)
+        return _choice(obj, packet)
     except (TypeError, ValueError):
         return None
 
@@ -31,13 +43,66 @@ def _choice(obj, packet):
     return dict(action=obj['action'], refs=refs)
 
 
+def _hosted_payload(route, instructions, packet):
+    payload = {
+        'model': route['model'],
+        'messages': [
+            {'role': 'system', 'content': instructions},
+            {'role': 'user', 'content': json.dumps(packet, ensure_ascii=False, separators=(',', ':'))},
+        ],
+        'stream': True,
+        'stream_options': {'include_usage': True},
+    }
+    if route.get('response_format', 'json_object') == 'json_object':
+        payload['response_format'] = {'type': 'json_object'}
+    if route.get('model_seed') is not None:
+        payload['seed'] = route['model_seed']
+    return payload
+
+
+def _hosted_decision(cfg, request):
+    url = api.chat_completions_url(cfg['base_url'])
+    parsed = urllib.parse.urlsplit(url)
+    endpoint = (parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80))
+    path = parsed.path + (f'?{parsed.query}' if parsed.query else '')
+    headers = {'Content-Type': 'application/json', 'Accept': 'text/event-stream, application/json'}
+    if cfg.get('api_key'):
+        headers['Authorization'] = f"Bearer {cfg['api_key']}"
+    payload = dict(request)
+    body = api._dumps(payload).encode('utf-8')
+    for att in range(5):
+        deadline = time.monotonic() + 240.0
+        try:
+            content, usage, finish, _ = api._post(endpoint, path, headers, body, 120.0, deadline, None)
+            pt, ct, rt = api.usage_tokens(usage or {})
+            cost = (usage or {}).get('cost')
+            stats = dict(model=cfg['model'], provider='hosted', cost=cost, finish=finish,
+                         prompt=pt, completion=ct, reasoning=rt)
+            return content, stats
+        except api._ProviderError as exc:
+            if exc.status == 400 and 'stream_options' in exc.body.lower() and 'stream_options' in payload:
+                payload.pop('stream_options', None)
+                body = api._dumps(payload).encode('utf-8')
+                continue
+            if exc.status not in api.RETRYABLE_STATUS or att == 4:
+                raise
+            time.sleep(min(16.0, 1.5 * (2 ** att)))
+        except api.TRANSPORT_ERRORS:
+            if att == 4:
+                raise
+            time.sleep(min(16.0, 1.5 * (2 ** att)))
+    raise RuntimeError('Unreachable')
+
+
 def schedule(route, seed=probe.SEEDS[0]):
+    hosted = route.get('mode') == 'hosted'
     for pair, order in probe.plan(seed):
         arms = probe.packets(pair)
         for origin in order:
             for desk in pair.desks:
                 packet = arms[origin][desk]
-                request = free.payload(route, probe.INSTRUCTIONS, packet)
+                request = (_hosted_payload(route, probe.INSTRUCTIONS, packet) if hosted
+                           else free.payload(route, probe.INSTRUCTIONS, packet))
                 digest = hashlib.sha256(json.dumps(request).encode()).hexdigest()
                 key = dict(pair=pair.key, origin=origin, desk=desk, sha256=digest)
                 yield key, packet, request
@@ -48,6 +113,7 @@ def check_rows(route, jobs, rows, limit=RESPONSE_COUNT):
     saved = {row['request']['sha256']: row for row in rows}
     if len(saved) != len(rows):
         raise ValueError('Duplicate response')
+    hosted = route.get('mode') == 'hosted'
     batches = {}
     for i, (key, packet, request) in enumerate(jobs):
         row = saved.pop(key['sha256'], None)
@@ -55,7 +121,11 @@ def check_rows(route, jobs, rows, limit=RESPONSE_COUNT):
             if row['request'] != key:
                 raise ValueError('Request mismatch')
             stats, choice = row['response'], row['choice']
-            free.check_response(route, stats['model'], stats['provider'], stats['cost'])
+            if hosted:
+                if stats.get('model') != route['model']:
+                    raise ValueError(f"Unexpected response model: {stats.get('model')}")
+            else:
+                free.check_response(route, stats['model'], stats['provider'], stats['cost'])
             if choice is not None and (stats['finish'] != 'stop' or _choice(choice, packet) != choice):
                 raise ValueError('Malformed saved decision')
         elif i < limit:
@@ -102,8 +172,10 @@ def summarize(rows, seed=probe.SEEDS[0]):
     usage = {field: sum(r['response'][field] for r in rows)
              if all(r['response'][field] is not None for r in rows) else None
              for field in ('prompt', 'completion', 'reasoning')}
+    cost_usd = (sum(float(r['response']['cost']) for r in rows)
+                if all(r['response'].get('cost') is not None for r in rows) else None)
     return dict(responses=len(rows), invalid=sum(r['choice'] is None for r in rows),
-                cost_usd=sum(float(r['response']['cost']) for r in rows), tokens=usage,
+                cost_usd=cost_usd, tokens=usage,
                 complete_pairs=len(pairs), comparisons=comparisons(pairs)), pairs
 
 
@@ -112,7 +184,7 @@ def read_rows(path):
         return [json.loads(line) for line in stream]
 
 
-def run(folder, model, tag, limit, seed=probe.SEEDS[0]):
+def run(folder, model, tag, limit, seed=probe.SEEDS[0], *, hosted_cfg=None):
     """Run a specific priority or, with seed=None, the complete mirrored design."""
     seeds = probe.SEEDS if seed is None else (seed,)
     total = len(seeds) * RESPONSE_COUNT
@@ -122,9 +194,17 @@ def run(folder, model, tag, limit, seed=probe.SEEDS[0]):
     plans = {s: read_plan(path) for s, path in paths.items() if path.exists()}
     complete = limit == total and len(plans) == len(paths) and all(
         (path / 'summary.json').is_file() and (path / 'pairs.json').is_file() for path in paths.values())
-    route = plans[seeds[0]]['route'] if complete else free.quote(model, tag)
-    if (route['model'] != model or route['tag'] != tag
-            or any(plan != _config(route, s) for s, plan in plans.items())):
+    if hosted_cfg is not None:
+        route = dict(mode='hosted', model=model,
+                     endpoint=api.digest(api.chat_completions_url(hosted_cfg['base_url'])),
+                     response_format=hosted_cfg['response_format'],
+                     **({'model_seed': hosted_cfg['model_seed']} if hosted_cfg.get('model_seed') is not None else {}))
+        valid_route = not any(plan != _config(route, s) for s, plan in plans.items())
+    else:
+        route = plans[seeds[0]]['route'] if complete else free.quote(model, tag)
+        valid_route = (route.get('model') == model and route.get('tag') == tag
+                       and not any(plan != _config(route, s) for s, plan in plans.items()))
+    if not valid_route:
         raise ValueError('Route or plan changed; use a separate directory')
     if complete:
         return _verify_trial(folder, plans[seed])[0] if seed is not None else _verify_pair(paths, plans)
@@ -133,6 +213,8 @@ def run(folder, model, tag, limit, seed=probe.SEEDS[0]):
 
     def pace():
         nonlocal last_start
+        if hosted_cfg is not None:
+            return
         if last_start is not None:
             time.sleep(max(0, 30.5 - (time.monotonic() - last_start)))
         last_start = time.monotonic()
@@ -143,7 +225,7 @@ def run(folder, model, tag, limit, seed=probe.SEEDS[0]):
         for s, path in paths.items():
             if limit <= 0:
                 break
-            results[s] = _run_trial(path, route, min(limit, RESPONSE_COUNT), s, pace)
+            results[s] = _run_trial(path, route, min(limit, RESPONSE_COUNT), s, pace, hosted_cfg=hosted_cfg)
             limit -= RESPONSE_COUNT
         if seed is not None:
             return results[seed]
@@ -166,18 +248,22 @@ def read_plan(folder):
     return config
 
 
-def _run_trial(folder, route, limit, seed, pace):
+def _run_trial(folder, route, limit, seed, pace, *, hosted_cfg=None):
     meta, log = folder / 'plan.json', folder / 'decisions.jsonl'
     if not folder.exists():
         folder.mkdir(parents=True)
         meta.write_text(json.dumps(_config(route, seed), indent=2) + '\n')
     rows = read_rows(log) if log.exists() else []
     batches = check_rows(route, schedule(route, seed), rows, limit)
-    print('Verified zero-price route:', route['model'], route['tag'], route['pricing'], flush=True)
-    with log.open('a', encoding='utf-8') as stream, ThreadPoolExecutor(max_workers=4) as pool:
+    if hosted_cfg is None:
+        print('Verified zero-price route:', route['model'], route['tag'], route['pricing'], flush=True)
+    send = (lambda req: _hosted_decision(hosted_cfg, req)) if hosted_cfg is not None else (
+        lambda req: free.request_decision(route, req))
+    workers = hosted_cfg.get('concurrency', 8) if hosted_cfg is not None else 4
+    with log.open('a', encoding='utf-8') as stream, ThreadPoolExecutor(max_workers=workers) as pool:
         for batch in batches:
             pace()
-            futures = {pool.submit(free.request_decision, route, req): (key, packet) for key, packet, req in batch}
+            futures = {pool.submit(send, req): (key, packet) for key, packet, req in batch}
             errors = []
             for future in as_completed(futures):
                 key, packet = futures[future]
@@ -241,10 +327,16 @@ def _verify_pair(paths, plans):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--live', type=Path, help='Run or resume in this directory using OPENROUTER_API_KEY')
+    mode.add_argument('--live', type=Path, help='Run or resume in this directory')
     mode.add_argument('--verify', type=Path, help='Recreate a complete report offline from decisions')
     parser.add_argument('--model')
-    parser.add_argument('--provider', help='Exact OpenRouter endpoint tag, not just the company name')
+    parser.add_argument('--provider', help='Exact OpenRouter zero-price endpoint tag (omit when using --base-url)')
+    parser.add_argument('--base-url', help='Hosted OpenAI-compatible base URL (e.g., AxonHub or OpenRouter)')
+    parser.add_argument('--api-key', type=str)
+    parser.add_argument('--api-key-file', type=Path)
+    parser.add_argument('--response-format', default='json_object', choices=('json_object', 'none'))
+    parser.add_argument('--model-seed', type=int)
+    parser.add_argument('--concurrency', type=int, default=8)
     parser.add_argument('--seed', type=int,
                         help=f'Run a single priority for reproduction (default: both {probe.SEEDS[0]} and {probe.SEEDS[1]})')
     parser.add_argument('--limit', type=int, help='Total responses across seeds, including saved ones')
@@ -253,11 +345,22 @@ def main():
     total = RESPONSE_COUNT * len(seeds)
     if args.live:
         limit = total if args.limit is None else args.limit
-        if not args.model or not args.provider or not 1 <= limit <= total:
-            parser.error(f'Specify --model, --provider and a limit of 1 to {total}')
+        if not args.model or (not args.provider and not args.base_url) or not 1 <= limit <= total:
+            parser.error(f'Specify --model, (--provider or --base-url), and a limit of 1 to {total}')
+        if args.provider and args.base_url:
+            parser.error('Use either --provider (zero-price OpenRouter) or --base-url (hosted endpoint), not both')
         if args.seed is None and (args.live / 'plan.json').exists():
             parser.error('Use --seed to resume a single trial or choose a new parent directory for the pair')
-        result = run(args.live, args.model, args.provider, limit, args.seed)
+        hosted_cfg = None
+        if args.base_url:
+            key = api.resolve_api_key(args)
+            base = api.resolve_base_url(args)
+            if not key and urllib.parse.urlsplit(api.chat_completions_url(base)).hostname in ('api.openai.com', 'openrouter.ai'):
+                parser.error('Missing API key for hosted endpoint')
+            hosted_cfg = dict(model=args.model, base_url=base, api_key=key,
+                              response_format=args.response_format, model_seed=args.model_seed,
+                              concurrency=max(1, args.concurrency))
+        result = run(args.live, args.model, args.provider, limit, args.seed, hosted_cfg=hosted_cfg)
     elif args.verify:
         if (args.verify / 'plan.json').exists():
             if args.seed is not None and read_plan(args.verify)['seed'] != args.seed:

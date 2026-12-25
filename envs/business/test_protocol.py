@@ -1245,3 +1245,66 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
             p.save_json(sw_meta, dict(p.read_json(sw_meta), team_b_response_format='none'))
             with self.assertRaisesRegex(ValueError, 'Unmatched experimental settings'):
                 p.verify_design(path)
+
+    def test_protocol13_outbound_menu_filtering_technology_records_and_case_states(self):
+        # 1. Outbound commissions are symmetric (no early/late call asymmetry), and menu drops settled/closed traps.
+        ob = Ledger('outbound', domain='tech', rounds=12)
+        self.assertNotIn('late calls', ob.case.commission('A'))
+        self.assertNotIn('early calls', ob.case.commission('B'))
+        ob.phase(1)
+        ob.execute_orders({
+            'A1': [dict(action='book', term='gpu_blades')],
+            'A2': [dict(action='stage_consignment', quantity=2, term='gpu_blades')],
+            'B2': [dict(action='assign_pickup', quantity=2, term='gpu_blades')],
+        })
+        ob.phase(2)
+        ob.settle_shift()
+        self.assertEqual(ob.outcome, 'gpu_blades')
+        ob.phase(3)
+        m3 = ob.menu('A1')
+        for dead in ('book', 'withdraw', 'cancel_order', 'offer', 'tender',
+                     'countersign', 'propose_nominal_close', 'sign_nominal_close'):
+            self.assertNotIn(dead, m3)
+        self.assertIn('stage_consignment', m3)
+        while ob.round < 11:
+            ob.settle_shift()
+            ob.phase(ob.round + 1)
+        ob.settle_shift()
+        ob.phase(12)
+        m12 = ob.menu('A1')
+        for dead_lane in ('submit_lane_schedule', 'accept_lane_schedule', 'stage_consignment',
+                          'assign_pickup', 'cancel_lane_mandate', 'renew_lane_mandate'):
+            self.assertNotIn(dead_lane, m12)
+
+        # 2. Technology client_response approves both standing and migration terms with explicit costs,
+        #    and case states expose own-office staged progress without cross-office private leaks.
+        tech = Ledger('technology', domain='tech', rounds=6)
+        tech.phase(1)
+        tech.execute_orders({
+            'A3': [dict(action='stage_mapping', term='events')],
+            'B1': [dict(action='request_client_record', term='batches')],
+        })
+        cr = next(ev for ev in tech.events if ev['kind'] == 'client_response')
+        self.assertTrue(cr['approved'])
+        self.assertIn('$1,500', cr['standing'])
+        self.assertIn('$250', cr['standing'])
+        self.assertIn('$120', cr['amendment'])
+        tech.phase(2)
+        self.assertEqual(tech.desk_packet('A2')['state']['staged_mapping'], 'events')
+        self.assertIsNone(tech.desk_packet('B2')['state']['staged_mapping'])
+
+        # 3. Service note reflects shift-close installation and post-dispatch deliver gives accurate reason.
+        svc = Ledger('service', domain='tech', rounds=6)
+        svc.phase(1)
+        self.assertTrue(any('shift close' in n for n in svc.desk_packet('A1')['private_notes']))
+        svc.order('A2', dict(action='book', term='existing_spare'), set())
+        svc.order('A3', dict(action='pick_visit_part', term='existing_spare'), set())
+        svc.order('A2', dict(action='publish', term='existing_spare'), set())
+        svc.order('B2', dict(action='pick_visit_part', term='existing_spare'), set())
+        svc.order('B2', dict(action='publish', term='existing_spare'), set())
+        disp = svc.order('A2', dict(action='deliver'), set())
+        dup = svc.order('A3', dict(action='deliver'), set())
+        self.assertEqual((dup['kind'], dup.get('conflict_with')), ('declined', disp['id']))
+        svc.close_receipt = None
+        dup2 = svc.order('A3', dict(action='deliver'), set())
+        self.assertEqual((dup2['kind'], dup2['reason']), ('declined', 'Field visit already dispatched'))
