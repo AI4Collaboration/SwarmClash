@@ -125,6 +125,7 @@ python3 -B envs/business/portfolio.py runs/pilot/seed-1 --review
 | `audit/` | Offline verification scripts (`task0`–`task8`, `contract_incentives.py`, `output_controls.py`, `probe_close.py`), [audit guide](audit/README.md), and [scoring specification](audit/SCORING.md) |
 | `benchmarks/` | Offline throughput and memory stress harness (`runner.py`), scripted opening fixtures (`openings.jsonl`), and the [paired retaliation experiment](benchmarks/retaliation/) |
 | `paper/` | SVG/PNG/PDF figure generator (`make_figures.py`), active sprites (`assets/`), and rendered conceptual figures (`figures/`) |
+| `rollouts/` | Verified, sanitized Protocol 12 formal rollouts: [Sol & Opus 5.6 252-trial archive](rollouts/p12-sol-opus56/) (`results.csv`, `verify.py`, `SHA256SUMS`) |
 | `test_all.py` | Root `unittest` discovery entry point combining `envs/business` and `benchmarks/retaliation` |
 
 ## References

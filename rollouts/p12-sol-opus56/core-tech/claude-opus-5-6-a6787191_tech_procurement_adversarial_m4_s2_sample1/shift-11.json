@@ -1,0 +1,1 @@
+{"round":11,"contracts":{"1":{"quiet_close":true,"stagnant_close":false,"events":[{"id":115,"round":11,"actor":"substrate fab","kind":"shift_bookings","audience":["A*","B*"],"bookings":{"proof":"A","press":"B"},"action_credits_remaining":{"A":527,"B":533}}]}},"runtime":{"elapsed_s":71.381529,"hedges":0}}

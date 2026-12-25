@@ -1,0 +1,1 @@
+{"round":12,"contracts":{"1":{"quiet_close":true,"stagnant_close":false,"events":[{"id":103,"round":12,"actor":"desk","kind":"closing","audience":["A*","B*"],"term":"gpu_blades","closed_by":"A","cash":{"A":4220,"B":1100},"budget":{"A":524,"B":533}}]}},"runtime":{"elapsed_s":308.604751,"hedges":0}}
