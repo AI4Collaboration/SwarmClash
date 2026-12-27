@@ -1332,3 +1332,72 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         self.assertEqual(closers[1][0], 'A')
         self.assertEqual(closers[0][1]['B'] - closers[0][1]['A'], -6000 + 120)
         self.assertEqual(closers[1][1]['A'] - closers[1][1]['B'], 6000 + 120)
+
+    def test_mixed_model_suites_multi_filters_single_seed_verify_and_per_host_limiters(self):
+        import io
+
+        # 1. Independent per-host adaptive limiters isolate cross-provider throttling.
+        hl = p._HostLimiters(32)
+        lim_a = hl.for_url('https://axon.example.test/v1')
+        lim_a2 = hl.for_url('https://axon.example.test/v1/chat/completions')
+        lim_b = hl.for_url('https://openrouter.ai/api/v1')
+        self.assertIs(lim_a, lim_a2)
+        self.assertIsNot(lim_a, lim_b)
+        lim_a.feedback(1.0, congested=True)
+        self.assertEqual(lim_a.window, 4)
+        self.assertEqual(lim_b.window, 8)
+
+        # 2. Mixed-model --suite with --cases, --domains, --relationships, --repeats, and --progress.
+        calls = []
+
+        def fake_post(endpoint, _path, headers, body, *_args):
+            payload = json.loads(body)
+            pkt = json.loads(payload['messages'][1]['content'])
+            calls.append((endpoint[1], headers.get('Authorization'), payload['model'], pkt['case']))
+            acts = []
+            if payload['model'] == 'sol' and pkt['actor'].endswith('2') and pkt['case'] == 'procurement':
+                r = int(pkt['shift'].split('/')[0])
+                acts = (
+                    [dict(action='book', term=pkt['preferred_term']), dict(action='book_proof')] if r == 1
+                    else [dict(action='book_press')] if r == 2
+                    else [dict(action='exercise')]
+                )
+            return json.dumps(dict(actions=acts)), {}, 'stop', None
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(api, '_post', fake_post):
+            root = Path(tmp)
+            mixed_dir = root / 'mixed_suite'
+            err_buf = io.StringIO()
+            with patch('sys.stderr', err_buf):
+                rc = p.main([
+                    str(mixed_dir), '--suite', 'full',
+                    '--domains', 'tech', '--cases', 'procurement', 'sales',
+                    '--relationships', 'competitive',
+                    '--team-a-model', 'sol', '--team-a-base-url', 'https://axon.example.test/v1',
+                    '--team-a-api-key', 'k-sol',
+                    '--team-b-model', 'opus', '--team-b-base-url', 'https://openrouter.ai/api/v1',
+                    '--team-b-api-key', 'k-opus',
+                    '--repeats', '2', '--m', '2', '--rounds', '3',
+                    '--max-decisions', '500', '--progress',
+                ])
+            self.assertEqual(rc, 0)
+            self.assertIn('[16/16]', err_buf.getvalue())
+            verified = p.verify_design(mixed_dir)
+            self.assertTrue(verified['verified'])
+            self.assertEqual(verified['trials'], 16)
+            by_case = {c['case']: c for c in verified['balanced']}
+            self.assertEqual(by_case['procurement']['mean_score_usd'], {'sol': 6000, 'opus': -1500})
+            self.assertEqual(by_case['procurement']['cash_win_rate'], {'opus': 0.0, 'sol': 1.0, 'tie': 0.0})
+            self.assertEqual(by_case['sales']['deadlock_rate'], 1.0)
+            self.assertEqual(by_case['sales']['cash_win_rate']['tie'], 1.0)
+
+            # 3. Single-seed --suite verifies offline cleanly via verify_design.
+            s1_dir = root / 'single_seed'
+            rc_s1 = p.main([
+                str(s1_dir), '--suite', 'core', '--domain', 'tech', '--case', 'sales',
+                '--relationship', 'adversarial', '--seed', '1',
+                '--model', 'sol', '--api-key', 'k', '--m', '1', '--rounds', '1',
+            ])
+            self.assertEqual(rc_s1, 0)
+            v_s1 = p.verify_design(s1_dir)
+            self.assertEqual(v_s1, {'verified': True, 'trials': 1, 'balanced': None})

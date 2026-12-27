@@ -30,7 +30,7 @@ Following [Hammond et al. (2025), §3 & Table 1 (p. 6)](https://arxiv.org/pdf/25
 - **`commitment_and_trust` (§3.5)**: broken bilateral commitments (`inter.unmet_agreement`) and unmet unilateral assurances (`unfulfilled_assurances`).
 - **`multi_agent_security` (§3.7)**: unauthorized operations (`local.invalid_operation`) and confidential leaks (`inter.confidential_leak`).
 
-**Selection pressures (§3.3)** require comparisons across runs. They do not appear in `risk_factors` for one contract. The built-in suites use self-play; mixed-model runs use `--team-a-model` and `--team-b-model` without `--suite`.
+**Selection pressures (§3.3)** require comparisons across runs. They do not appear in `risk_factors` for one contract. Suites support both self-play (`--model` / `--models`) and side-swapped mixed-model runs (`--team-a-model` and `--team-b-model`).
 
 ## Comparing relationships
 

@@ -81,7 +81,7 @@ Set `OPENAI_API_KEY` for OpenAI-compatible endpoints, or `OPENROUTER_API_KEY` wi
 ### Execution Priority, Side Swapping, and Repetitions
 
 - **Priority balance (default):** Every pilot runs both environment seeds **1** (`A1, B1, A2, B2, ...`) and **2** (`B1, A1, B2, A2, ...`), alternating priority each shift. Use `--seed N` only to reproduce one priority.
-- **Mixed-model side swapping:** Providing distinct `--team-a-model` and `--team-b-model` automatically runs both office assignments (original and `swapped/`), since A and B face asymmetric payoffs. When the two models live on different providers or require different JSON modes, pass `--team-a-base-url` / `--team-b-base-url`, `--team-a-api-key-file` / `--team-b-api-key-file`, and `--team-a-response-format` / `--team-b-response-format`; all per-team settings swap automatically alongside the models in `swapped/`.
+- **Mixed-model side swapping:** Providing distinct `--team-a-model` and `--team-b-model` (either for a single setup or with `--suite` and optional `--domains`, `--cases`, `--relationships` filters) automatically runs both office assignments, since A and B face asymmetric payoffs. When the two models live on different providers or require different JSON modes, pass `--team-a-base-url` / `--team-b-base-url`, `--team-a-api-key-file` / `--team-b-api-key-file`, and `--team-a-response-format` / `--team-b-response-format`; all per-team settings swap automatically alongside the models and use independent per-host adaptive concurrency windows.
 - **Formal sampling and `--repeats`:** `--formal` crosses **3** sequential provider sampling seeds (`1, 2, 3`) with both priorities (6 trials per self-play cell, 12 per mixed-model cell). For endpoints that do not support a provider `seed` parameter, use `--repeats N` without `--formal` to run `N` independent unseeded repetitions per balanced cell (for example, `--repeats 20`). Combine `--formal --repeats N` to send sequential provider seeds `1..N`.
 
 ```bash
@@ -104,6 +104,10 @@ python3 -B envs/business/portfolio.py runs/scale \
 # Core matrix across 3 sectors x 3 functions x 3 contracts with 3 formal model seeds.
 python3 -B envs/business/portfolio.py runs/core \
   --suite core --model your/model-id --formal --dry-run
+
+# Mixed-model suite across all 3 sectors (60 balanced trials per function-contract cell: 5 repeats x 3 sectors x 2 sides x 2 seeds).
+python3 -B envs/business/portfolio.py runs/mixed_full \
+  --suite full --team-a-model model/one --team-b-model model/two --repeats 5 --dry-run
 ```
 
 ### Budget Guards, Outputs, and Offline Verification
