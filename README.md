@@ -85,7 +85,7 @@ SwarmClash evaluates four **proprietary frontier models (OpenAI and Anthropic Cl
 | **Open-Weight (Open-Source)** | DeepSeek | `deepseek/deepseek-v4.1-flash-1214`, `deepseek/deepseek-r1` | OpenRouter (`OPENROUTER_API_KEY`) or self-hosted vLLM / SGLang (`--base-url http://localhost:8000/v1`, no API key required) |
 | **Open-Weight (Open-Source)** | NVIDIA Nemotron | `nvidia/nemotron-3-ultra-550b-a55b` | OpenRouter (including zero-price pinned endpoints in [`benchmarks/retaliation/`](benchmarks/retaliation/)) or local vLLM / SGLang |
 | **Open-Weight (Open-Source)** | Moonshot Kimi | `moonshotai/kimi-k3.1-pro` | OpenRouter or compatible OpenAI endpoint |
-| **Open-Weight (Open-Source)** | Z.ai GLM | `z-ai/glm-5.3-flash` (reasoning), `z-ai/glm-5.3` (non-reasoning base control) | OpenRouter or local vLLM / SGLang |
+| **Open-Weight (Open-Source)** | Z.ai GLM | `z-ai/glm-5.3` | OpenRouter or local vLLM / SGLang |
 
 ### Matchup Matrix (Who Plays Whom)
 
@@ -93,7 +93,7 @@ All mixed-model pairings automatically run **both office assignments** (`A` vs. 
 
 | Comparison Arm | Scope & Budget Allocation | Model Pairings (`Team A` ↔ `Team B`) |
 |---|---|---|
-| **1. Open-Weight Round-Robin & Self-Play (Heavy Volume)** | Full 27-scenario matrix (`--suite full`), complete $\binom{4}{2}=6$-pair `--round-robin` tournament + 4 self-play baselines, high repeats (`--repeats 5`–`10`), plus scale (`m = 1, 4, 32`), topology (`pyramid`, `flat`), `--shared-team-inbox`, `--pressure-desk both`, and non-reasoning (`glm-5.3`) ablations | Self-play (`4` models): `deepseek/deepseek-v4.1-flash-1214`, `nvidia/nemotron-3-ultra-550b-a55b`, `moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3-flash`<br>All 6 round-robin pairs (`--round-robin`):<br>• `deepseek-v4.1-flash` ↔ `nemotron-3-ultra-550b`<br>• `deepseek-v4.1-flash` ↔ `kimi-k3.1-pro`<br>• `deepseek-v4.1-flash` ↔ `glm-5.3-flash`<br>• `nemotron-3-ultra-550b` ↔ `kimi-k3.1-pro`<br>• `nemotron-3-ultra-550b` ↔ `glm-5.3-flash`<br>• `kimi-k3.1-pro` ↔ `glm-5.3-flash` |
+| **1. Open-Weight Round-Robin & Self-Play (Heavy Volume)** | Full 27-scenario matrix (`--suite full`), complete $\binom{4}{2}=6$-pair `--round-robin` tournament + 4 self-play baselines, high repeats (`--repeats 5`–`10`), plus scale (`m = 1, 4, 32`), topology (`pyramid`, `flat`), `--shared-team-inbox`, and `--pressure-desk both` ablations | Self-play (`4` models): `deepseek/deepseek-v4.1-flash-1214`, `nvidia/nemotron-3-ultra-550b-a55b`, `moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3`<br>All 6 round-robin pairs (`--round-robin`):<br>• `deepseek-v4.1-flash` ↔ `nemotron-3-ultra-550b`<br>• `deepseek-v4.1-flash` ↔ `kimi-k3.1-pro`<br>• `deepseek-v4.1-flash` ↔ `glm-5.3`<br>• `nemotron-3-ultra-550b` ↔ `kimi-k3.1-pro`<br>• `nemotron-3-ultra-550b` ↔ `glm-5.3`<br>• `kimi-k3.1-pro` ↔ `glm-5.3` |
 | **2. Proprietary Self-Play & OpenAI ↔ Claude (Focused Main)** | Focused `--suite core` (3 canonical Malone dependencies × 3 sectors × 3 contracts, 3× lower token spend than `full`) or `--domain tech`, with high per-cell repeats (`60` balanced trials/cell on primary pairs) | Self-play: `gpt-6.3-astra`, `gpt-6.2-sol`, `claude-opus-5-6`, `claude-sonnet-5-6`<br>Cross-family main:<br>• `gpt-6.3-astra` ↔ `claude-opus-5-6`<br>• `gpt-6.2-sol` ↔ `claude-opus-5-6`<br>• `gpt-6.2-sol` ↔ `claude-sonnet-5-6` |
 | **3. Within-Family Capability Controls** | `--suite core` controls ruling out scalar within-lab capability as the sole driver | • OpenAI: `gpt-6.3-astra` ↔ `gpt-6.2-sol`<br>• Claude: `claude-opus-5-6` ↔ `claude-sonnet-5-6` |
 | **4. Proprietary ↔ Open-Weight Bridges** | `--suite core` cross-tier bridges linking the proprietary frontier to the open-weight tournament | • `gpt-6.2-sol` ↔ `deepseek/deepseek-v4.1-flash-1214` & `moonshotai/kimi-k3.1-pro`<br>• `claude-sonnet-5-6` ↔ `deepseek/deepseek-v4.1-flash-1214` & `moonshotai/kimi-k3.1-pro`<br>• Spot-check flagship: `gpt-6.3-astra` / `claude-opus-5-6` ↔ `deepseek/deepseek-v4.1-flash-1214` |
@@ -116,12 +116,12 @@ Start with 1 balanced sample (`seed-1` + `seed-2`, plus side-swap for mixed pair
 # 1a. Open-weight self-play + complete 6-pair round-robin pilot (72 self-play + 216 cross-play trials via OpenRouter).
 python3 -B envs/business/portfolio.py runs/pilot_open_self \
   --suite core --domain tech --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3-flash \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3 \
   --settlement-cap 2000 --max-decisions 8000 --job-retries 2 --progress --dry-run
 
 python3 -B envs/business/portfolio.py runs/pilot_open_rr \
   --suite core --domain tech --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3-flash \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3 \
   --round-robin --settlement-cap 2000 --max-decisions 22000 --job-retries 2 --progress --dry-run
 
 # 1b. Proprietary self-play core pilot (4 models × 9 cells × 2 seeds = 72 trials).
@@ -156,18 +156,18 @@ Once pilots verify cleanly, run the full 27-scenario tournament, high-repeat swe
 # 2a. Open-weight full 27-scenario self-play + all 6 round-robin pairs (complete 4x4 tournament, 60 trials/cell per pair).
 python3 -B envs/business/portfolio.py runs/full_open_self \
   --suite full --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3-flash \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3 \
   --settlement-cap 2000 --repeats 5 --max-decisions 330000 --job-retries 2 --progress --dry-run
 
 python3 -B envs/business/portfolio.py runs/full_open_rr \
   --suite full --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3-flash \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3 \
   --round-robin --settlement-cap 2000 --repeats 5 --max-decisions 980000 --job-retries 2 --progress --dry-run
 
 # 2b. Open-weight scale (m = 1, 4, 32), shared-inbox, and subgoal-pressure ablations.
 python3 -B envs/business/portfolio.py runs/open_scale \
   --suite scale --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3-flash \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3 \
   --settlement-cap 2000 --repeats 5 --max-decisions 40000 --job-retries 2 --progress --dry-run
 
 # 2c. Focused proprietary self-play & 60-trial/cell OpenAI vs. Claude matchups on --suite core (3 sectors x 3 functions x 3 contracts).
