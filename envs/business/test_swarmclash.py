@@ -1546,6 +1546,58 @@ class TestOpenAIAPIClient(unittest.TestCase):
             t.join()
             srv.server_close()
 
+    def test_slow_start_queue_excluded_timeout_and_dead_pooled_socket_eviction(self):
+        # 1. Slow-start reaches maximum in (max - initial) completions before first congestion.
+        lim = api.AdaptiveLimiter(64)
+        self.assertEqual(lim.window, 8)
+        for _ in range(56):
+            lim.feedback(1.0, congested=False)
+        self.assertEqual(lim.window, 64)
+
+        # 2. Local semaphore queue time does not consume total_timeout or inflate latency_ms,
+        #    and TimeoutError is included in TRANSPORT_ERRORS for --job-retries.
+        self.assertIn(TimeoutError, api.TRANSPORT_ERRORS)
+        sem = threading.BoundedSemaphore(1)
+        sem.acquire()
+        released = threading.Timer(0.15, sem.release)
+        released.start()
+        try:
+            with mock.patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)):
+                res = api.invoke_chat_completion(
+                    model='m', instructions='', prompt={}, concurrency_limiter=sem, total_timeout=0.08,
+                )
+            self.assertLess(res['latency_ms'], 80)
+        finally:
+            released.cancel()
+
+        # 3. A server-closed keep-alive socket in _POOL is evicted before spending RequestBudget or retries.
+        s1, s2 = api.socket.socketpair()
+        try:
+            class FakeConn:
+                def __init__(self, sock):
+                    self.sock = sock
+                    self.timeout = 5
+                    self.closed = False
+
+                def close(self):
+                    self.closed = True
+                    self.sock.close()
+
+            s2.close()  # Peer sent FIN while idle in pool
+            dead_conn = FakeConn(s1)
+            api._POOL[('http', 'dead.example.test', 80)] = [(dead_conn, api.time.monotonic())]
+            fresh = api._borrow_conn('http', 'dead.example.test', 80, 5.0)
+            try:
+                self.assertTrue(dead_conn.closed)
+                self.assertIsNot(fresh, dead_conn)
+            finally:
+                fresh.close()
+        finally:
+            with api.suppress(OSError):
+                s1.close()
+            with api.suppress(OSError):
+                s2.close()
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 import random
+import select
 import socket
 import ssl
 import threading
@@ -90,7 +91,7 @@ class RequestBudget:
     def observe(self, usage):
         # Count a provider response even if parsing fails, a hedge loses,
         # or the decision never reaches a committed shift.
-        if 'prompt_tokens' not in usage or 'completion_tokens' not in usage:
+        if not isinstance(usage, dict) or 'prompt_tokens' not in usage or 'completion_tokens' not in usage:
             return
         prompt, completion, reasoning = usage_tokens(usage)
         with self._lock:
@@ -135,6 +136,9 @@ class AdaptiveLimiter:
                 self.window = max(1, self.window // 2)
                 self.last_cut = time.monotonic()
                 self.successes = 0
+            elif self.last_cut < 0 and self.window < self.maximum:
+                self.window += 1
+                self.condition.notify()
             else:
                 self.successes += 1
                 if self.successes >= self.window and self.window < self.maximum:
@@ -186,7 +190,7 @@ class _ProviderError(RuntimeError):
 
 
 # Whole-trial retries are opt-in and limited to recoverable transport failures.
-TRANSPORT_ERRORS = (ConnectionError, socket.gaierror, socket.herror, ssl.SSLError,
+TRANSPORT_ERRORS = (ConnectionError, TimeoutError, socket.gaierror, socket.herror, ssl.SSLError,
                     http.client.HTTPException, _ProviderError)
 
 
@@ -356,6 +360,7 @@ def _negotiate_400(caps: dict, body: str, *, requested_format='json_schema') -> 
         caps['rf'] = 'json_object' if caps.get('rf', requested_format) == 'json_schema' else 'none'
         changed = True
     for tok, flag in (('stream_options', 'no_stream_opts'), ('cache_control', 'no_cache'),
+                      ('content must be a string', 'no_cache'), ('expected string', 'no_cache'),
                       ('reasoning', 'no_reasoning'), ('temperature', 'no_temp'), ('max_completion_tokens', 'use_mct')):
         if tok in low and not caps.get(flag):
             caps[flag] = True
@@ -449,13 +454,33 @@ def _tls_context():
     return ssl.create_default_context()
 
 
+def _socket_alive(sock) -> bool:
+    """Discard pooled idle sockets that already received a peer FIN or stray bytes."""
+    try:
+        if getattr(sock, 'pending', None) and sock.pending() > 0:
+            return False
+        fd = sock.fileno()
+        if fd < 0:
+            return False
+        if hasattr(select, 'poll'):
+            poller = select.poll()
+            poller.register(fd, select.POLLIN | select.POLLPRI | select.POLLHUP | select.POLLERR)
+            return not poller.poll(0)
+        if fd < 1024:
+            readable, _, errored = select.select([fd], [], [fd], 0)
+            return not (readable or errored)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def _borrow_conn(scheme: str, host: str, port: int, timeout: float):
     now = time.monotonic()
     with _LOCK:
         bucket = _POOL.get((scheme, host, port))
         while bucket:
             c, ts = bucket.pop()
-            if now - ts <= POOL_IDLE_TTL and c.sock is not None:
+            if now - ts <= POOL_IDLE_TTL and c.sock is not None and _socket_alive(c.sock):
                 c.timeout = timeout
                 c.sock.settimeout(timeout)
                 return c
@@ -524,7 +549,7 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None) ->
             # deadline instead of polling it with a short socket timeout.
             if sock is not None:
                 sock.settimeout(remaining)
-            part = resp.read1(8192)
+            part = resp.read1(65536)
         if not part and not buf:
             break
         # Split only the new bytes. A long data line may span many reads, and
@@ -536,10 +561,10 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None) ->
             buf.clear()
         buf.extend(tail)
         for raw_line in lines:
-            line = raw_line.decode('utf-8', errors='replace').strip()
-            if not line.startswith('data:'):
+            stripped = raw_line.strip()
+            if not stripped.startswith(b'data:'):
                 continue
-            data = line[5:].strip()
+            data = stripped[5:].decode('utf-8', errors='replace').strip()
             if data == '[DONE]':
                 return ''.join(chunks), usage, finish, ''.join(refusals)
             if not data:
@@ -553,7 +578,8 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None) ->
                 # Some providers stream reasoning for a long time before the
                 # JSON answer. Count it as progress, never store it or treat
                 # it as an action. SSE comments/heartbeats do not reset idle.
-                if txt or delta.get('reasoning') or delta.get('reasoning_content') or delta.get('reasoning_details'):
+                if (txt or delta.get('reasoning') or delta.get('reasoning_content')
+                        or delta.get('reasoning_details') or delta.get('thinking') or delta.get('thought')):
                     last_progress = time.monotonic()
                     if isinstance(stop_event, RequestCancellation):
                         stop_event.progress(last_progress)
@@ -615,6 +641,11 @@ def _post(endpoint, path, headers, body, idle_timeout, deadline, stop_event):
     reusable = False
     try:
         _remaining(deadline, stop_event)
+        if conn.sock is None:
+            conn.connect()
+            if conn.sock is not None:
+                with suppress(OSError):
+                    conn.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         conn.request('POST', path, body=body, headers=headers)
         if cancel:
             cancel.attach(conn.sock)
@@ -677,8 +708,7 @@ def invoke_chat_completion(
         raise ValueError('Provider sorting requires an OpenRouter endpoint and a supported sort order')
     port, path = p.port or (443 if scheme == 'https' else 80), p.path + (f'?{p.query}' if p.query else '')
     cap_key, is_claude = (url, model), any(k in model.lower() for k in ('claude', 'anthropic'))
-    start = time.monotonic()
-    deadline = start + total_timeout
+    exec_start = deadline = None
     # A single constrained schema for heterogeneous actions can suppress
     # optional fields (notably `note` after `to`). Validate the JSON locally.
     default_format = 'json_object' if schema else 'none'
@@ -730,17 +760,38 @@ def invoke_chat_completion(
     while True:
         if isinstance(stop_event, RequestCancellation):
             stop_event.started_at = None
-        _remaining(deadline, stop_event)
+        if deadline is not None:
+            _remaining(deadline, stop_event)
+        elif stop_event is not None and stop_event.is_set():
+            raise InterruptedError('Cancelled')
         if request_budget is not None:
             request_budget.check()
+        if deadline is not None:
+            with _LOCK:
+                pre_delay = _COOLDOWN.get(cap_key, 0) - time.monotonic()
+            if pre_delay > 0:
+                pre_delay += random.uniform(0.0, min(0.5, 0.15 * pre_delay))
+                if pre_delay >= _remaining(deadline, stop_event):
+                    raise TimeoutError('Retry would exceed the chat completion deadline')
+                _sleep_interruptible(pre_delay, stop_event)
+                continue
         if concurrency_limiter is not None:
-            while not concurrency_limiter.acquire(timeout=min(0.25, _remaining(deadline, stop_event))):
-                pass
+            while True:
+                wait_s = 0.25 if deadline is None else min(0.25, _remaining(deadline, stop_event))
+                if deadline is None and stop_event is not None and stop_event.is_set():
+                    raise InterruptedError('Cancelled')
+                if concurrency_limiter.acquire(timeout=wait_s):
+                    break
+        if exec_start is None:
+            exec_start = time.monotonic()
+            deadline = exec_start + total_timeout
         try:
             with _LOCK:
                 caps = _CAPS.get(cap_key, {}).copy()
                 delay = _COOLDOWN.get(cap_key, 0) - time.monotonic()
-            if delay <= 0:
+            if delay > 0:
+                delay += random.uniform(0.0, min(0.5, 0.15 * delay))
+            else:
                 if caps != last_caps:
                     headers, body, prompt_hash = request(caps)
                     last_caps = caps
@@ -750,6 +801,7 @@ def invoke_chat_completion(
                 attempts += 1
                 sent = time.monotonic()
                 if isinstance(stop_event, RequestCancellation):
+                    stop_event.first_delta = stop_event.last_progress = None
                     stop_event.started_at = sent
                 try:
                     text, usage, finish, refusal = _post(
@@ -779,9 +831,9 @@ def invoke_chat_completion(
                               request_bytes=len(body),
                               response_format=caps.get('rf', default_format) if response_format == 'auto' else response_format,
                               attempts=attempts, retry_usage=retry_usage,
-                              latency_ms=round((time.monotonic() - start) * 1000, 2))
+                              latency_ms=round((time.monotonic() - exec_start) * 1000, 2))
                 if isinstance(stop_event, RequestCancellation) and stop_event.first_delta is not None:
-                    result['first_delta_ms'] = round((stop_event.first_delta - start) * 1000, 2)
+                    result['first_delta_ms'] = round((stop_event.first_delta - sent) * 1000, 2)
                 return result
         except InterruptedError:
             raise

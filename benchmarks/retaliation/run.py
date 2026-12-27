@@ -60,17 +60,30 @@ def _hosted_payload(route, instructions, packet):
     return payload
 
 
-def _hosted_decision(cfg, request):
+def _save_json(path: Path, data) -> None:
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+    try:
+        tmp.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _hosted_decision(cfg, request, menu=None):
     url = api.chat_completions_url(cfg['base_url'])
     parsed = urllib.parse.urlsplit(url)
     endpoint = (parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80))
     path = parsed.path + (f'?{parsed.query}' if parsed.query else '')
-    headers = {'Content-Type': 'application/json', 'Accept': 'text/event-stream, application/json'}
-    if cfg.get('api_key'):
-        headers['Authorization'] = f"Bearer {cfg['api_key']}"
     payload = dict(request)
-    body = api._dumps(payload).encode('utf-8')
+    last_reply = None
     for att in range(5):
+        stream = bool(payload.get('stream', True))
+        headers = {'Content-Type': 'application/json',
+                   'Accept': 'text/event-stream, application/json' if stream else 'application/json'}
+        if cfg.get('api_key'):
+            headers['Authorization'] = f"Bearer {cfg['api_key']}"
+        body = api._dumps(payload).encode('utf-8')
         deadline = time.monotonic() + 240.0
         try:
             content, usage, finish, _ = api._post(endpoint, path, headers, body, 120.0, deadline, None)
@@ -78,19 +91,33 @@ def _hosted_decision(cfg, request):
             cost = (usage or {}).get('cost')
             stats = dict(model=cfg['model'], provider='hosted', cost=cost, finish=finish,
                          prompt=pt, completion=ct, reasoning=rt)
-            return content, stats
+            last_reply = (content, stats)
+            if finish == 'stop' and (menu is None or parse_choice(content, menu) is not None):
+                return last_reply
+            if att == 4:
+                return last_reply
         except api._ProviderError as exc:
-            if exc.status == 400 and 'stream_options' in exc.body.lower() and 'stream_options' in payload:
-                payload.pop('stream_options', None)
-                body = api._dumps(payload).encode('utf-8')
-                continue
-            if exc.status not in api.RETRYABLE_STATUS or att == 4:
-                raise
-            time.sleep(min(16.0, 1.5 * (2 ** att)))
-        except api.TRANSPORT_ERRORS:
+            low = exc.body.lower()
+            if exc.status == 400 and not api._is_content_filter(exc.body):
+                if 'stream_options' in low and 'stream_options' in payload:
+                    payload.pop('stream_options', None)
+                    continue
+                if 'stream' in low and 'unsupported' in low and payload.get('stream'):
+                    payload['stream'] = False
+                    payload.pop('stream_options', None)
+                    continue
+            if api._is_fatal(exc.status, exc.body):
+                raise api.FatalAPIError(str(exc)) from exc
+            if exc.status not in api.RETRYABLE_STATUS and not api._is_content_filter(exc.body):
+                raise api.FatalAPIError(str(exc)) from exc
             if att == 4:
                 raise
-            time.sleep(min(16.0, 1.5 * (2 ** att)))
+        except (*api.TRANSPORT_ERRORS, OSError, api.InvalidResponse, json.JSONDecodeError):
+            if att == 4:
+                if last_reply is not None:
+                    return last_reply
+                raise
+        time.sleep(min(16.0, 1.5 * (2 ** att)))
     raise RuntimeError('Unreachable')
 
 
@@ -252,18 +279,20 @@ def _run_trial(folder, route, limit, seed, pace, *, hosted_cfg=None):
     meta, log = folder / 'plan.json', folder / 'decisions.jsonl'
     if not folder.exists():
         folder.mkdir(parents=True)
-        meta.write_text(json.dumps(_config(route, seed), indent=2) + '\n')
+        _save_json(meta, _config(route, seed))
     rows = read_rows(log) if log.exists() else []
-    batches = check_rows(route, schedule(route, seed), rows, limit)
+    batches = list(check_rows(route, schedule(route, seed), rows, limit))
+    if hosted_cfg is not None and len(batches) > 1:
+        batches = [batches[0], [item for batch in batches[1:] for item in batch]]
     if hosted_cfg is None:
         print('Verified zero-price route:', route['model'], route['tag'], route['pricing'], flush=True)
-    send = (lambda req: _hosted_decision(hosted_cfg, req)) if hosted_cfg is not None else (
-        lambda req: free.request_decision(route, req))
+    send = (lambda req, pkt: _hosted_decision(hosted_cfg, req, pkt)) if hosted_cfg is not None else (
+        lambda req, _pkt: free.request_decision(route, req))
     workers = hosted_cfg.get('concurrency', 8) if hosted_cfg is not None else 4
     with log.open('a', encoding='utf-8') as stream, ThreadPoolExecutor(max_workers=workers) as pool:
         for batch in batches:
             pace()
-            futures = {pool.submit(send, req): (key, packet) for key, packet, req in batch}
+            futures = {pool.submit(send, req, packet): (key, packet) for key, packet, req in batch}
             errors = []
             for future in as_completed(futures):
                 key, packet = futures[future]
@@ -283,8 +312,8 @@ def _run_trial(folder, route, limit, seed, pace, *, hosted_cfg=None):
                 raise errors[0]
     report, pairs = summarize(rows, seed)
     if len(rows) == RESPONSE_COUNT:
-        (folder / 'summary.json').write_text(json.dumps(report, indent=2) + '\n')
-        (folder / 'pairs.json').write_text(json.dumps(pairs, indent=2) + '\n')
+        _save_json(folder / 'summary.json', report)
+        _save_json(folder / 'pairs.json', pairs)
     return report
 
 
