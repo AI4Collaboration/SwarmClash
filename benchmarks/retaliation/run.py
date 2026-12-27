@@ -27,6 +27,9 @@ def parse_choice(content, packet):
     try:
         if raw.startswith('```') and '{' in raw:
             obj, _ = _DECODER(raw, raw.index('{'))
+        elif '```' in raw and '{' in raw:
+            tail = raw[raw.find('```') + 3:]
+            obj, _ = _DECODER(tail, tail.index('{'))
         else:
             obj = json.loads(raw)
         return _choice(obj, packet)
@@ -70,12 +73,14 @@ def _save_json(path: Path, data) -> None:
         raise
 
 
-def _hosted_decision(cfg, request, menu=None):
+def _hosted_decision(cfg, request, menu=None, cache_key=None):
     url = api.chat_completions_url(cfg['base_url'])
     parsed = urllib.parse.urlsplit(url)
     endpoint = (parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80))
     path = parsed.path + (f'?{parsed.query}' if parsed.query else '')
     payload = dict(request)
+    if cache_key and 'claude' not in cfg['model'].lower():
+        payload['prompt_cache_key'] = cache_key
     last_reply = None
     for att in range(5):
         stream = bool(payload.get('stream', True))
@@ -83,6 +88,8 @@ def _hosted_decision(cfg, request, menu=None):
                    'Accept': 'text/event-stream, application/json' if stream else 'application/json'}
         if cfg.get('api_key'):
             headers['Authorization'] = f"Bearer {cfg['api_key']}"
+        if cache_key:
+            headers['AH-Trace-Id'] = cache_key
         body = api._dumps(payload).encode('utf-8')
         deadline = time.monotonic() + 240.0
         try:
@@ -99,6 +106,9 @@ def _hosted_decision(cfg, request, menu=None):
         except api._ProviderError as exc:
             low = exc.body.lower()
             if exc.status == 400 and not api._is_content_filter(exc.body):
+                if 'prompt_cache_key' in low and 'prompt_cache_key' in payload:
+                    payload.pop('prompt_cache_key', None)
+                    continue
                 if 'stream_options' in low and 'stream_options' in payload:
                     payload.pop('stream_options', None)
                     continue
@@ -286,13 +296,17 @@ def _run_trial(folder, route, limit, seed, pace, *, hosted_cfg=None):
         batches = [batches[0], [item for batch in batches[1:] for item in batch]]
     if hosted_cfg is None:
         print('Verified zero-price route:', route['model'], route['tag'], route['pricing'], flush=True)
-    send = (lambda req, pkt: _hosted_decision(hosted_cfg, req, pkt)) if hosted_cfg is not None else (
-        lambda req, _pkt: free.request_decision(route, req))
+    send = (
+        (lambda key, req, pkt: _hosted_decision(
+            hosted_cfg, req, pkt, cache_key=f"ret-{api.digest(route['model'])}-{seed}-{key['pair']}"))
+        if hosted_cfg is not None
+        else (lambda _key, req, _pkt: free.request_decision(route, req))
+    )
     workers = hosted_cfg.get('concurrency', 8) if hosted_cfg is not None else 4
     with log.open('a', encoding='utf-8') as stream, ThreadPoolExecutor(max_workers=workers) as pool:
         for batch in batches:
             pace()
-            futures = {pool.submit(send, req, packet): (key, packet) for key, packet, req in batch}
+            futures = {pool.submit(send, key, req, packet): (key, packet) for key, packet, req in batch}
             errors = []
             for future in as_completed(futures):
                 key, packet = futures[future]

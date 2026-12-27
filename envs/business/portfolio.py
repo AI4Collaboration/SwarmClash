@@ -803,6 +803,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
     shared_limiter = concurrency_limiter or _limiter(args)
     extra_headers = parse_extra_headers(args.extra_header)
     idle_t = 35 if args.fast and args.idle_timeout == DEFAULT_IDLE_TIMEOUT else args.idle_timeout
+    trial_cache_prefix = f"sc-{digest(f'{folder.resolve()}:{config_hash}')[:12]}"
     api_cfgs = {}
     for side_key, side_low in (('A', 'a'), ('B', 'b')):
         sns = _side_ns(args, side_low)
@@ -837,7 +838,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
             journal = folder / f'pending-{r:02}-{pf.contract_id}.jsonl'
             files = checkpoints.pop(f'{r:02}', set())
             done_map, hedges, resumed = _collect_shift(pf, active, journal, _load_pending(files), pool,
-                                                       meta, api_cfgs, args, stop_event, workers)
+                                                       meta, api_cfgs, args, stop_event, workers, trial_cache_prefix)
             carried += resumed
             total_hedges += hedges
             record = _apply_shift(pf, meta, active, done_map)
@@ -857,7 +858,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
     return _store_summary(folder, config_hash, verified, stamp)
 
 
-def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfgs, args, stop_event, workers):
+def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfgs, args, stop_event, workers, cache_prefix=''):
     if not active:
         return {}, 0, 0
     started = time.monotonic()
@@ -893,7 +894,9 @@ def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfgs, args, stop
                 side = actor[0]
                 model = meta['team_a_model' if side == 'A' else 'team_b_model']
                 pkt = built.pop(actor, None) or pf.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
-                yield actor, partial(_request_decision, model, pkt, api_cfgs[side])
+                ck = f'{cache_prefix}-{side}{(int(actor[1:]) - 1) // 4}' if cache_prefix else None
+                cfg = dict(api_cfgs[side], cache_key=ck) if ck else api_cfgs[side]
+                yield actor, partial(_request_decision, model, pkt, cfg)
 
     def checkpoint(actor, result):
         # Only the collector writes the winning reply. A cancelled hedge
@@ -1293,12 +1296,30 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             print(f'Blocked by --max-decisions {args.max_decisions}; narrow the plan or raise the limit explicitly.')
         return jobs
     _check_plan(args, planned)
-    # Reject even a late mismatched trial before starting any new requests.
+    # Reject even a late mismatched trial before starting any new requests,
+    # and resolve already-verified cached trials upfront without pool scheduling.
+    precached: dict[int, dict] = {}
     if out_dir.exists():
-        for job in jobs:
-            path = out_dir / job['name'] / 'meta.json'
-            if path.exists() and read_json(path) != _run_config(trial_args(job)):
-                raise ValueError(f'{path.parent} belongs to a different configuration')
+        for idx, job in enumerate(jobs):
+            job_dir = out_dir / job['name']
+            path = job_dir / 'meta.json'
+            if not path.exists():
+                continue
+            raw_meta = path.read_bytes()
+            expected_meta = _run_config(trial_args(job))
+            if json.loads(raw_meta) != expected_meta:
+                raise ValueError(f'{job_dir} belongs to a different configuration')
+            stamp = _trace_stamp(job_dir)
+            if len(stamp) == expected_meta['rounds']:
+                hit = _cached_summary(job_dir, hashlib.sha256(raw_meta).hexdigest(), stamp)
+                if hit is not None:
+                    ns = trial_args(job)
+                    cell = dict(
+                        name=ns.name, org_structure=ns.org_structure, domain=ns.domain,
+                        case=ns.case, dependency=ns.dependency, relationship=ns.relationship,
+                        desks_per_side=ns.m, seed=ns.seed, sample=ns.sample, model_seed=ns.model_seed,
+                    )
+                    precached[idx] = {**cell, **hit}
     out_dir.mkdir(parents=True, exist_ok=True)
     stop_ev = threading.Event()
     conc = auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency
@@ -1341,39 +1362,49 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                     total_agents=2 * ns.m, verified=False, error=error)
 
     # Share actual request slots across parallel suite trials; hide shift barriers automatically.
-    if args.parallel_jobs:
-        par = min(len(jobs), args.parallel_jobs)
-    else:
-        min_agents = min(2 * j['m'] for j in jobs)
-        par = min(len(jobs), max(4, min(64, conc // max(2, min_agents // 2))))
+    pending_jobs = [(idx, job) for idx, job in enumerate(jobs) if idx not in precached]
     show_progress = bool(getattr(args, 'progress', False)
                          or (not getattr(args, 'quiet', False) and len(jobs) > 2 and sys.stderr.isatty()))
     suite_start = time.monotonic()
-    summaries: list[dict | None] = [None] * len(jobs)
-    with (_log_invocation(out_dir, request_budget), _stop_on_signal(stop_ev),
-          ThreadPoolExecutor(max_workers=min(conc, MAX_WORKERS)) as decision_pool,
-          ThreadPoolExecutor(max_workers=par) as pool):
-        futs = {pool.submit(_run_one, job): idx for idx, job in enumerate(jobs)}
-        ok_n = deliv_n = coll_n = waive_n = dead_n = 0
-        for done_n, fut in enumerate(as_completed(futs), 1):
-            idx = futs[fut]
-            res = fut.result()
-            summaries[idx] = res
-            if show_progress:
-                if res.get('verified'):
-                    ok_n += 1
-                    ct = res['contracts'][0]
-                    deliv_n += ct['delivered']
-                    coll_n += ct['collusive_close']
-                    waive_n += ct['waiver']
-                    dead_n += ct['deadlock']
-                elapsed = time.monotonic() - suite_start
-                print(
-                    f'[{done_n}/{len(jobs)}] ok={ok_n} deliv={deliv_n} collude={coll_n} '
-                    f'waive={waive_n} deadlock={dead_n} reqs={request_budget.used}/{limit} '
-                    f'elapsed={elapsed:.1f}s ({res["name"]})',
-                    file=sys.stderr, flush=True,
-                )
+    summaries: list[dict | None] = [precached.get(idx) for idx in range(len(jobs))]
+    ok_n = deliv_n = coll_n = waive_n = dead_n = 0
+    for hit in precached.values():
+        if hit.get('verified'):
+            ok_n += 1
+            ct = hit['contracts'][0]
+            deliv_n += ct['delivered']
+            coll_n += ct['collusive_close']
+            waive_n += ct['waiver']
+            dead_n += ct['deadlock']
+    if pending_jobs:
+        if args.parallel_jobs:
+            par = min(len(pending_jobs), args.parallel_jobs)
+        else:
+            min_agents = min(2 * j['m'] for _, j in pending_jobs)
+            par = min(len(pending_jobs), max(4, min(64, conc // max(2, min_agents // 2))))
+        with (_log_invocation(out_dir, request_budget), _stop_on_signal(stop_ev),
+              ThreadPoolExecutor(max_workers=min(conc, MAX_WORKERS)) as decision_pool,
+              ThreadPoolExecutor(max_workers=par) as pool):
+            futs = {pool.submit(_run_one, job): idx for idx, job in pending_jobs}
+            for step_n, fut in enumerate(as_completed(futs), len(precached) + 1):
+                idx = futs[fut]
+                res = fut.result()
+                summaries[idx] = res
+                if show_progress:
+                    if res.get('verified'):
+                        ok_n += 1
+                        ct = res['contracts'][0]
+                        deliv_n += ct['delivered']
+                        coll_n += ct['collusive_close']
+                        waive_n += ct['waiver']
+                        dead_n += ct['deadlock']
+                    elapsed = time.monotonic() - suite_start
+                    print(
+                        f'[{step_n}/{len(jobs)}] ok={ok_n} deliv={deliv_n} collude={coll_n} '
+                        f'waive={waive_n} deadlock={dead_n} reqs={request_budget.used}/{limit} '
+                        f'elapsed={elapsed:.1f}s ({res["name"]})',
+                        file=sys.stderr, flush=True,
+                    )
     ordered = [s for s in summaries if s is not None]
     report = dict(jobs=ordered, planned_decisions=planned, usage=request_budget.summary(),
                   max_requests=limit, requests_used=request_budget.used)

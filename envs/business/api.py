@@ -226,8 +226,13 @@ def _sleep_interruptible(seconds: float, stop_event=None) -> None:
 
 
 def chat_completions_url(base_url: str | None) -> str:
-    base = (base_url or DEFAULT_BASE_URL).strip().rstrip('/')
+    base = (base_url or DEFAULT_BASE_URL).strip().rstrip('/').removesuffix('/messages')
     return base if base.endswith('/chat/completions') else f'{base}/chat/completions'
+
+
+def anthropic_messages_url(base_url: str | None) -> str:
+    base = (base_url or DEFAULT_BASE_URL).strip().rstrip('/').removesuffix('/chat/completions')
+    return base if base.endswith('/messages') else f'{base}/messages'
 
 
 def resolve_base_url(args=None) -> str:
@@ -306,8 +311,14 @@ def extract_decision(text: str) -> dict:
     raw = text.strip()
     if raw.startswith('['):
         raise InvalidResponse('Expected an actions object, not an array')
+    start = raw.index('{')
+    if not raw.startswith('{') and '```' in raw:
+        fence = raw.find('```')
+        brace = raw.find('{', fence)
+        if brace != -1:
+            start = brace
     try:
-        obj, _ = _raw_decode(raw, raw.index('{'))
+        obj, _ = _raw_decode(raw, start)
     except json.JSONDecodeError as exc:
         raise InvalidResponse('Incomplete or invalid decision JSON') from exc
     if 'actions' not in obj and 'action' in obj:
@@ -361,7 +372,9 @@ def _negotiate_400(caps: dict, body: str, *, requested_format='json_schema') -> 
         changed = True
     for tok, flag in (('stream_options', 'no_stream_opts'), ('cache_control', 'no_cache'),
                       ('content must be a string', 'no_cache'), ('expected string', 'no_cache'),
-                      ('reasoning', 'no_reasoning'), ('temperature', 'no_temp'), ('max_completion_tokens', 'use_mct')):
+                      ('prompt_cache_key', 'no_pck'),
+                      ('reasoning', 'no_reasoning'), ('thinking', 'no_reasoning'), ('output_config', 'no_reasoning'),
+                      ('temperature', 'no_temp'), ('max_completion_tokens', 'use_mct')):
         if tok in low and not caps.get(flag):
             caps[flag] = True
             changed = True
@@ -396,11 +409,11 @@ def _format_user_content(prompt, *, use_cache: bool):
     if not isinstance(prompt, dict):
         return _dumps(prompt)
 
-    volatile_keys = ('new_events', 'shift', 'action_credits_remaining', 'net_cash_usd', 'state')
+    volatile_keys = ('new_events', 'shift', 'action_credits_remaining', 'net_cash_usd', 'state', 'menu')
     static = prompt.copy()
     history = (static.pop('events', None) or []) + (static.pop('prev_shift_events', None) or [])
     live = {k: static.pop(k) for k in volatile_keys if k in static}
-    if 'new_events' in live and 'menu' in static:
+    if 'new_events' in live and 'menu' in live:
         static['event_columns'] = ['id', 'round', 'actor', 'kind', 'details (repeated enclosures by id)']
         seen = set()
         history = _pack_events(history, seen)
@@ -529,9 +542,35 @@ def _choices(data):
     return choices
 
 
-def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None) -> tuple[str, dict, str | None, str]:
+def _anthropic_stop(reason: str | None) -> str | None:
+    if reason in ('end_turn', 'stop_sequence'):
+        return 'stop'
+    if reason == 'max_tokens':
+        return 'length'
+    if reason == 'refusal':
+        return 'content_filter'
+    return reason
+
+
+def _anthropic_usage(raw: dict) -> dict:
+    if not raw:
+        return {}
+    read_tok = int(raw.get('cache_read_input_tokens') or 0)
+    write_tok = int(raw.get('cache_creation_input_tokens') or 0)
+    in_tok = int(raw.get('input_tokens') or 0)
+    out_tok = int(raw.get('output_tokens') or 0)
+    return {
+        'prompt_tokens': in_tok + write_tok + read_tok,
+        'completion_tokens': out_tok,
+        'prompt_tokens_details': {'cached_tokens': read_tok, 'write_cached_tokens': write_tok},
+    }
+
+
+def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
+              anthropic: bool = False) -> tuple[str, dict, str | None, str]:
     sock = getattr(getattr(resp.fp, 'raw', None), '_sock', None)
     buf, chunks, refusals, usage, finish = bytearray(), [], [], {}, None
+    anth_usage: dict = {}
     last_progress = time.monotonic()
     while True:
         if stop_event is not None and stop_event.is_set():
@@ -566,10 +605,49 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None) ->
                 continue
             data = stripped[5:].decode('utf-8', errors='replace').strip()
             if data == '[DONE]':
-                return ''.join(chunks), usage, finish, ''.join(refusals)
+                return ''.join(chunks), (_anthropic_usage(anth_usage) if anthropic else usage), finish, ''.join(refusals)
             if not data:
                 continue
             evt = json.loads(data)
+            if anthropic:
+                etype = evt.get('type')
+                if etype == 'error' or evt.get('error'):
+                    _raise_embedded_error(evt.get('error') or evt)
+                elif etype == 'message_start':
+                    u = (evt.get('message') or {}).get('usage')
+                    if isinstance(u, dict):
+                        anth_usage.update(u)
+                elif etype == 'content_block_start':
+                    cb = evt.get('content_block') or {}
+                    if cb.get('type') in ('thinking', 'redacted_thinking', 'text'):
+                        last_progress = time.monotonic()
+                        if isinstance(stop_event, RequestCancellation):
+                            stop_event.progress(last_progress)
+                    if cb.get('type') == 'text' and isinstance(cb.get('text'), str) and cb['text']:
+                        chunks.append(cb['text'])
+                elif etype == 'content_block_delta':
+                    d = evt.get('delta') or {}
+                    dt = d.get('type')
+                    if dt == 'text_delta':
+                        txt = d.get('text')
+                        if isinstance(txt, str) and txt:
+                            last_progress = time.monotonic()
+                            if isinstance(stop_event, RequestCancellation):
+                                stop_event.progress(last_progress)
+                            chunks.append(txt)
+                    elif dt in ('thinking_delta', 'signature_delta'):
+                        last_progress = time.monotonic()
+                        if isinstance(stop_event, RequestCancellation):
+                            stop_event.progress(last_progress)
+                elif etype == 'message_delta':
+                    d = evt.get('delta') or {}
+                    if d.get('stop_reason'):
+                        finish = _anthropic_stop(d['stop_reason'])
+                    if isinstance(evt.get('usage'), dict):
+                        anth_usage.update(evt['usage'])
+                elif etype == 'message_stop':
+                    return ''.join(chunks), _anthropic_usage(anth_usage), finish or 'stop', ''
+                continue
             for ch in _choices(evt):
                 delta = ch.get('delta') or {}
                 if not isinstance(delta, dict):
@@ -594,7 +672,7 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None) ->
                 usage = evt['usage']
     if not finish and not refusals:
         raise InvalidResponse('Stream ended before completion')
-    return ''.join(chunks), usage, finish, ''.join(refusals)
+    return ''.join(chunks), (_anthropic_usage(anth_usage) if anthropic else usage), finish, ''.join(refusals)
 
 
 def _remaining(deadline, stop_event):
@@ -638,6 +716,7 @@ def _post(endpoint, path, headers, body, idle_timeout, deadline, stop_event):
     timeout = min(idle_timeout, _remaining(deadline, stop_event))
     conn = _borrow_conn(*endpoint, timeout)
     cancel = stop_event if isinstance(stop_event, RequestCancellation) else None
+    anthropic = path.split('?', 1)[0].rstrip('/').endswith('/messages')
     reusable = False
     try:
         _remaining(deadline, stop_event)
@@ -654,7 +733,8 @@ def _post(endpoint, path, headers, body, idle_timeout, deadline, stop_event):
                 raw = _read_body(resp, idle_timeout, deadline, stop_event, 16384).decode('utf-8', errors='replace')
                 raise _ProviderError(resp.status, raw, resp.getheader('Retry-After'))
             if 'text/event-stream' in (resp.getheader('Content-Type') or '').lower():
-                result = _read_sse(resp, idle_timeout=idle_timeout, deadline=deadline, stop_event=stop_event)
+                result = _read_sse(resp, idle_timeout=idle_timeout, deadline=deadline,
+                                   stop_event=stop_event, anthropic=anthropic)
                 if not resp.isclosed() and conn.sock is not None:
                     # [DONE] can precede the final HTTP chunk. Never let a
                     # delayed terminator trigger a second, billable request.
@@ -665,12 +745,22 @@ def _post(endpoint, path, headers, body, idle_timeout, deadline, stop_event):
                         return result
             else:
                 data = json.loads(_read_body(resp, idle_timeout, deadline, stop_event))
-                choice = (_choices(data) or [{}])[0]
-                message = choice.get('message') or {}
-                if not isinstance(message, dict):
-                    raise InvalidResponse('Malformed completion message')
-                result = (message.get('content'), data.get('usage') if isinstance(data.get('usage'), dict) else {},
-                          choice.get('finish_reason'), message.get('refusal'))
+                if anthropic:
+                    if not isinstance(data, dict):
+                        raise InvalidResponse('Malformed provider response')
+                    if data.get('type') == 'error' or data.get('error'):
+                        _raise_embedded_error(data.get('error') or data)
+                    blocks = data.get('content') or []
+                    text = ''.join(b.get('text', '') for b in blocks if isinstance(b, dict) and b.get('type') == 'text')
+                    u = _anthropic_usage(data.get('usage') if isinstance(data.get('usage'), dict) else {})
+                    result = (text, u, _anthropic_stop(data.get('stop_reason')), None)
+                else:
+                    choice = (_choices(data) or [{}])[0]
+                    message = choice.get('message') or {}
+                    if not isinstance(message, dict):
+                        raise InvalidResponse('Malformed completion message')
+                    result = (message.get('content'), data.get('usage') if isinstance(data.get('usage'), dict) else {},
+                              choice.get('finish_reason'), message.get('refusal'))
             reusable = resp.isclosed() and not resp.will_close
             return result
     finally:
@@ -690,7 +780,10 @@ def invoke_chat_completion(
     extra_headers: dict[str, str] | None = None, concurrency_limiter=None, stop_event=None,
     provider_sort: str | None = None, request_budget: RequestBudget | None = None,
     max_request_bytes: int | None = None, model_seed: int | None = None,
+    cache_key: str | None = None,
 ) -> dict:
+    raw_base = (base_url or DEFAULT_BASE_URL).strip().rstrip('/')
+    explicit_messages = urllib.parse.urlsplit(raw_base).path.rstrip('/').endswith('/messages')
     url = chat_completions_url(base_url)
     p = urllib.parse.urlsplit(url)
     scheme, host = p.scheme, p.hostname
@@ -707,6 +800,8 @@ def invoke_chat_completion(
     if provider_sort and (host != 'openrouter.ai' or provider_sort not in ('latency', 'throughput', 'price')):
         raise ValueError('Provider sorting requires an OpenRouter endpoint and a supported sort order')
     port, path = p.port or (443 if scheme == 'https' else 80), p.path + (f'?{p.query}' if p.query else '')
+    mp = urllib.parse.urlsplit(anthropic_messages_url(base_url))
+    msg_path = mp.path + (f'?{mp.query}' if mp.query else '')
     cap_key, is_claude = (url, model), any(k in model.lower() for k in ('claude', 'anthropic'))
     exec_start = deadline = None
     # A single constrained schema for heterogeneous actions can suppress
@@ -715,9 +810,52 @@ def invoke_chat_completion(
 
     def request(caps):
         use_cache = is_claude and not caps.get('no_cache')
-        sys_msg = [{'type': 'text', 'text': instructions, 'cache_control': {'type': 'ephemeral'}}] if use_cache else instructions
+        use_messages = (
+            use_cache and model_seed is None and response_format in ('auto', 'none')
+            and not caps.get('no_messages_api')
+            and (explicit_messages or host == 'api.anthropic.com'
+                 or (api_key or '').startswith('ah-') or bool(caps.get('messages_api')))
+        )
         user_msg = _format_user_content(prompt, use_cache=use_cache)
+        stream = not caps.get('no_stream')
+        if use_messages:
+            payload = {
+                'model': model,
+                'max_tokens': max_tokens or 16384,
+                'system': instructions,
+                'messages': [{'role': 'user', 'content': user_msg}],
+            }
+            if effort == 'none':
+                pass
+            elif effort and effort != 'default':
+                if caps.get('no_reasoning'):
+                    raise FatalAPIError('Endpoint rejected the requested reasoning effort')
+                payload['thinking'] = {'type': 'adaptive'}
+                payload['output_config'] = {'effort': 'high' if effort == 'xhigh' else effort}
+            elif not caps.get('no_reasoning'):
+                payload['thinking'] = {'type': 'adaptive'}
+            if temperature is not None and not caps.get('no_temp') and 'thinking' not in payload:
+                payload['temperature'] = temperature
+            if stream:
+                payload['stream'] = True
+            headers = {
+                'Content-Type': 'application/json',
+                'Accept': 'text/event-stream' if stream else 'application/json',
+                'anthropic-version': '2023-06-01',
+                **(extra_headers or {}),
+            }
+            if api_key:
+                headers['Authorization'] = f'Bearer {api_key}'
+                headers['x-api-key'] = api_key
+            if cache_key:
+                headers.setdefault('AH-Trace-Id', cache_key)
+            body = _encode_request(payload, max_request_bytes)
+            return msg_path, True, headers, body, _message_hash(user_msg)
+
+        sys_msg = [{'type': 'text', 'text': instructions, 'cache_control': {'type': 'ephemeral'}}] if use_cache else instructions
         payload = {'model': model, 'messages': [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_msg}]}
+        if cache_key and not is_claude and not caps.get('no_pck') and host != 'openrouter.ai':
+            payload['prompt_cache_key'] = cache_key
         if provider_sort:
             payload['provider'] = {'sort': provider_sort}
         if model_seed is not None:
@@ -741,7 +879,6 @@ def invoke_chat_completion(
             payload['temperature'] = temperature
         if max_tokens is not None:
             payload['max_completion_tokens' if caps.get('use_mct') else 'max_tokens'] = max_tokens
-        stream = not caps.get('no_stream')
         if stream:
             payload['stream'] = True
             if not caps.get('no_stream_opts'):
@@ -750,13 +887,16 @@ def invoke_chat_completion(
         headers = {'Content-Type': 'application/json', 'Accept': 'text/event-stream' if stream else 'application/json', **(extra_headers or {})}
         if api_key:
             headers['Authorization'] = f'Bearer {api_key}'
+        if cache_key:
+            headers.setdefault('AH-Trace-Id', cache_key)
 
         body = _encode_request(payload, max_request_bytes)
-        return headers, body, _message_hash(user_msg)
+        return path, False, headers, body, _message_hash(user_msg)
 
     attempts, retries = 0, 0
     retry_usage = []
     last_caps = None
+    req_path, active_messages = path, False
     while True:
         if isinstance(stop_event, RequestCancellation):
             stop_event.started_at = None
@@ -793,7 +933,7 @@ def invoke_chat_completion(
                 delay += random.uniform(0.0, min(0.5, 0.15 * delay))
             else:
                 if caps != last_caps:
-                    headers, body, prompt_hash = request(caps)
+                    req_path, active_messages, headers, body, prompt_hash = request(caps)
                     last_caps = caps
                 _remaining(deadline, stop_event)
                 if request_budget is not None:
@@ -805,7 +945,7 @@ def invoke_chat_completion(
                     stop_event.started_at = sent
                 try:
                     text, usage, finish, refusal = _post(
-                        (scheme, host, port), path, headers, body, idle_timeout, deadline, stop_event)
+                        (scheme, host, port), req_path, headers, body, idle_timeout, deadline, stop_event)
                 except (_ProviderError, TimeoutError) as exc:
                     if isinstance(concurrency_limiter, AdaptiveLimiter) and (
                             isinstance(exc, TimeoutError) or exc.status in (429, 503, 529)):
@@ -813,6 +953,12 @@ def invoke_chat_completion(
                     raise
                 if isinstance(concurrency_limiter, AdaptiveLimiter):
                     concurrency_limiter.feedback(sent, congested=False)
+                if (is_claude and not active_messages and not caps.get('no_messages_api')
+                        and isinstance(usage, dict)):
+                    p_details = usage.get('prompt_tokens_details') or {}
+                    if p_details.get('write_cached_tokens', 0) > 0 and not p_details.get('cached_tokens'):
+                        with _LOCK:
+                            _CAPS.setdefault(cap_key, {})['messages_api'] = True
                 if request_budget is not None:
                     request_budget.observe(usage)
                 try:
@@ -827,9 +973,10 @@ def invoke_chat_completion(
                     if usage:
                         retry_usage.append(usage)
                     raise
+                used_rf = ('none' if active_messages
+                           else (caps.get('rf', default_format) if response_format == 'auto' else response_format))
                 result = dict(decision=decision, text=text, prompt_hash=prompt_hash, usage=usage, finish_reason=finish,
-                              request_bytes=len(body),
-                              response_format=caps.get('rf', default_format) if response_format == 'auto' else response_format,
+                              request_bytes=len(body), response_format=used_rf,
                               attempts=attempts, retry_usage=retry_usage,
                               latency_ms=round((time.monotonic() - exec_start) * 1000, 2))
                 if isinstance(stop_event, RequestCancellation) and stop_event.first_delta is not None:
@@ -840,6 +987,14 @@ def invoke_chat_completion(
         except _ProviderError as exc:
             if model_seed is not None and exc.status in (400, 422) and 'seed' in exc.body.lower():
                 raise FatalAPIError('Endpoint rejected the requested model sampling seed') from exc
+            if (active_messages and not explicit_messages and host != 'api.anthropic.com'
+                    and exc.status in (404, 405)):
+                with _LOCK:
+                    shared = _CAPS.setdefault(cap_key, {})
+                    shared['no_messages_api'] = True
+                    shared.pop('messages_api', None)
+                last_caps = None
+                continue
             if _is_fatal(exc.status, exc.body):
                 raise FatalAPIError(str(exc)) from exc
             filtered = _is_content_filter(exc.body)
@@ -849,13 +1004,13 @@ def invoke_chat_completion(
                 negotiated = caps.copy()
                 if _negotiate_400(negotiated, exc.body, requested_format=default_format):
                     candidate = request(negotiated)
-                    if candidate[:2] != (headers, body):
+                    if candidate[:4] != (req_path, active_messages, headers, body):
                         with _LOCK:
                             shared = _CAPS.setdefault(cap_key, {})
                             shared.update({k: v for k, v in negotiated.items()
                                            if caps.get(k) != v and shared.get(k) == caps.get(k)})
                         # Reuse this encoding unless a peer changed the shared capabilities.
-                        headers, body, prompt_hash = candidate
+                        req_path, active_messages, headers, body, prompt_hash = candidate
                         last_caps = negotiated
                         continue
             if exc.status not in RETRYABLE_STATUS and not filtered:

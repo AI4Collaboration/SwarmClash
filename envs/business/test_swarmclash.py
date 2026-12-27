@@ -1598,6 +1598,101 @@ class TestOpenAIAPIClient(unittest.TestCase):
             with api.suppress(OSError):
                 s2.close()
 
+    def test_cross_desk_prefix_prompt_cache_key_and_anthropic_messages_upgrade(self):
+        # 1. Teammates in the same office share a byte-identical leading JSON prefix before "actor",
+        #    and dynamic menu changes across shifts never mutate the cached static block or history prefix.
+        eng = Ledger('sales', domain='tech', n=4)
+        eng.phase(1)
+        p1 = eng.desk_packet('A1')
+        s_a1 = api._format_user_content(p1, use_cache=False)
+        s_a2 = api._format_user_content(eng.desk_packet('A2'), use_cache=False)
+        self.assertGreater(len(s_a1.split(',"actor":')[0]), 700)
+        self.assertEqual(s_a1.split(',"actor":')[0], s_a2.split(',"actor":')[0])
+        eng.execute_orders({'A1': [{'action': 'offer', 'term': 'S1', 'payment': 100}]})
+        eng.phase(2)
+        p2_b1 = eng.desk_packet('B1')
+        p1_b1 = dict(p2_b1, menu={'wait': 'idle'}, events=[], prev_shift_events=[])
+        self.assertEqual(api._format_user_content(p1_b1, use_cache=True)[0]['text'],
+                         api._format_user_content(p2_b1, use_cache=True)[0]['text'])
+
+        # 2. prompt_cache_key & AH-Trace-Id are sent for OpenAI models and negotiate off cleanly on 400.
+        seen_oai = []
+
+        def fake_oai(_ep, path, headers, body, *_args):
+            seen_oai.append((path, headers.get('AH-Trace-Id'), json.loads(body)))
+            if len(seen_oai) == 1:
+                raise api._ProviderError(400, 'Unknown parameter: prompt_cache_key')
+            return '{"actions":[]}', {'prompt_tokens': 100, 'completion_tokens': 5}, 'stop', None
+
+        with mock.patch.object(api, '_post', fake_oai):
+            r = api.invoke_chat_completion(
+                model='gpt-6.3-astra', instructions='sys', prompt={}, cache_key='sc-test-A0',
+                base_url='https://axon.example.test/v1', api_key='k',
+            )
+        self.assertEqual(r['attempts'], 2)
+        self.assertEqual(seen_oai[0][1], 'sc-test-A0')
+        self.assertEqual(seen_oai[0][2]['prompt_cache_key'], 'sc-test-A0')
+        self.assertNotIn('prompt_cache_key', seen_oai[1][2])
+
+        # 3. Claude auto-upgrades from /v1/chat/completions to /v1/messages when write_cached_tokens is observed,
+        #    and Anthropic SSE properly merges message_start + message_delta cache_read_input_tokens.
+        sse_payload = (
+            b'event: message_start\n'
+            b'data: {"type":"message_start","message":{"usage":{"input_tokens":20,"cache_read_input_tokens":4800,'
+            b'"cache_creation_input_tokens":0}}}\n\n'
+            b'event: content_block_delta\n'
+            b'data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"plan"}}\n\n'
+            b'event: content_block_delta\n'
+            b'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"```json\\n{\\"actions\\":[]}\\n```"}}\n\n'
+            b'event: message_delta\n'
+            b'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":42}}\n\n'
+            b'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+        )
+
+        class AnthStream(io.BytesIO):
+            fp = None
+
+            def isclosed(self):
+                return self.tell() == len(sse_payload)
+
+            def read1(self, n):
+                return super().read1(n)
+
+        text, u, fin, ref = api._read_sse(AnthStream(sse_payload), idle_timeout=5, deadline=float('inf'), anthropic=True)
+        self.assertEqual(api.extract_decision(text), {'actions': []})
+        self.assertEqual(fin, 'stop')
+        self.assertEqual(ref, '')
+        self.assertEqual(u['prompt_tokens'], 4820)
+        self.assertEqual(u['completion_tokens'], 42)
+        self.assertEqual(u['prompt_tokens_details']['cached_tokens'], 4800)
+
+        calls_cl = []
+
+        def fake_claude(_ep, path, headers, body, *_args):
+            calls_cl.append((path, headers.get('AH-Trace-Id'), json.loads(body)))
+            if len(calls_cl) == 1:
+                return ('{"actions":[]}', {'prompt_tokens': 2500, 'completion_tokens': 20,
+                                           'prompt_tokens_details': {'cached_tokens': 0, 'write_cached_tokens': 2490}},
+                        'stop', None)
+            return ('{"actions":[]}', {'prompt_tokens': 2520, 'completion_tokens': 20,
+                                       'prompt_tokens_details': {'cached_tokens': 2490, 'write_cached_tokens': 0}},
+                    'stop', None)
+
+        with mock.patch.object(api, '_post', fake_claude):
+            r1 = api.invoke_chat_completion(
+                model='claude-opus-5-6', instructions='sys', prompt={'actor': 'B1', 'shift': '1/12'},
+                cache_key='sc-test-B0', base_url='https://axon.example.test/v1', api_key='k',
+            )
+            r2 = api.invoke_chat_completion(
+                model='claude-opus-5-6', instructions='sys', prompt={'actor': 'B1', 'shift': '2/12'},
+                cache_key='sc-test-B0', base_url='https://axon.example.test/v1', api_key='k',
+            )
+        self.assertEqual(calls_cl[0][0], '/v1/chat/completions')
+        self.assertEqual(calls_cl[1][0], '/v1/messages')
+        self.assertEqual(calls_cl[1][1], 'sc-test-B0')
+        self.assertEqual(r1['prompt_hash'][:7], 'blocks:')
+        self.assertEqual(r2['usage']['prompt_tokens_details']['cached_tokens'], 2490)
+
 
 if __name__ == '__main__':
     unittest.main()

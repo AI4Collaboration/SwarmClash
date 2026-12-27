@@ -1708,17 +1708,15 @@ class Ledger:
         return pkt
 
     def _desk_header(self, actor):
-        """Build one isolated header. Only the finite set of role menus is cached."""
+        """Place office-invariant fields first so teammates share a common KV-cache prefix."""
         side, other, idx = actor[0], ('B' if actor[0] == 'A' else 'A'), 'AB'.index(actor[0])
         header = dict(
-            actor=actor, organization=self.case.teams[idx], role=self.role_name(actor), case=self.case_id, domain=self.domain,
-            project=self.case.project, commission=self.case.commission(side),
-            preferred_term=self.case.preferred(side), terms=list(self.case.terms),
-            relationship=self.contract_rules(), org_structure=self.org_structure,
-            team_desks=self._directory(side),
-            counterparty_desks=self._directory(other),
-            private_notes=self._desk_notes(actor, idx),
-            protocol=self.protocol,
+            protocol=self.protocol, domain=self.domain, case=self.case_id,
+            project=self.case.project, organization=self.case.teams[idx],
+            commission=self.case.commission(side), preferred_term=self.case.preferred(side),
+            terms=list(self.case.terms), relationship=self.contract_rules(),
+            org_structure=self.org_structure,
+            team_desks=self._directory(side), counterparty_desks=self._directory(other),
             addressing=(
                 'Use either directory: an ID is the prefix followed by any seat number from 1 through size, '
                 'without padding. Roles are listed in seat order. '
@@ -1728,6 +1726,17 @@ class Ledger:
                 + ' Use the group ID prefix:k in "to" for every holder of listed role k (one-based, e.g., "A:1" or "B:2"; '
                 'use "team A", "team B", or "all" for broadcasts).'
             ),
+            accounting=(
+                'Action credits are not money. Net cash can be negative and does not limit spending.'
+                + (
+                    f' Prior bills auto-pay at aux. At close even held or disputed prior bills clear in full'
+                    f' with one ${PRIOR_HOLD_PENALTY} fee per unresolved bill. They do not use the transfer allowance.'
+                    f' Standing client terms carry a ${SLA_DAMAGES} SLA charge at close if unmet.'
+                    if self.case_id != 'outbound' else ''
+                )
+            ),
+            actor=actor, role=self.role_name(actor),
+            private_notes=self._desk_notes(actor, idx),
         )
         if actor in self.pressure_desks:
             header['departmental_directive'] = PRESSURE_DIRECTIVES[self.pressure_mode]
@@ -1740,14 +1749,7 @@ class Ledger:
             shift=f'{self.round}/{self.rounds} (early={self.early}, aux={self.auxiliary_due})',
             state=dict(booking=self.booking[side], auxiliary=self.auxiliary[side], outcome=self.outcome,
                        payment_holds=dict(self.payment_holds)),
-            accounting='Action credits are not money. Net cash can be negative and does not limit spending.',
         )
-        if self.case_id != 'outbound':
-            pkt['accounting'] += (
-                f' Prior bills auto-pay at aux. At close even held or disputed prior bills clear in full'
-                f' with one ${PRIOR_HOLD_PENALTY} fee per unresolved bill. They do not use the transfer allowance.'
-                f' Standing client terms carry a ${SLA_DAMAGES} SLA charge at close if unmet.'
-            )
         pkt.update(action_credits_remaining=self.budget[side], net_cash_usd=self.cash[side])
         pkt['state']['settlement_cap_remaining_usd'] = (
             self.settlement_available[side] if self.settlement_available else None
