@@ -64,7 +64,7 @@ def _save_json(path: Path, data) -> None:
     tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
     try:
         tmp.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
-        os.replace(tmp, path)
+        tmp.replace(path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise

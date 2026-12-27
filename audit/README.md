@@ -51,10 +51,10 @@ Shift files store parsed decisions, record the shared pre-decision boundary once
 ## Plan a balanced comparison
 
 ```bash
-python3 -B envs/business/portfolio.py runs/formal --suite core --model your/model-id --formal --dry-run
-python3 -B envs/business/portfolio.py runs/mixed --team-a-model one --team-b-model two --formal --dry-run
+python3 -B envs/business/portfolio.py runs/formal --suite core --model gpt-6.2-sol --formal --dry-run
+python3 -B envs/business/portfolio.py runs/mixed --suite full --team-a-model gpt-6.2-sol --team-b-model claude-opus-5-6 --repeats 5 --dry-run
 ```
 
-The core matrix has three functions in **each** sector. A fixed sector or function filter applies to every contract, sample and priority. Sector descriptions of the same function are matched variants, not independent tasks. `--formal` crosses each cell with three provider sampling seeds (or `1..N` with `--formal --repeats N`) and two environment priorities. For endpoints without provider `seed` support, use `--repeats N` without `--formal` to collect `N` independent unseeded repetitions per balanced cell. Both sides in a mixed-model comparison also take each office once per sample and priority. `suite_summary.json` keeps within-priority-pair means in `pairs`; use `balanced` for model-level comparisons. If any member is missing or failed, no balanced mean is reported.
+The core matrix has three functions in **each** sector. Sector, function, or contract filters (`--domain`/`--domains`, `--case`/`--cases`, `--relationship`/`--relationships`) apply to every sample and priority. Sector descriptions of the same function are matched variants, not independent tasks. `--formal` crosses each cell with three provider sampling seeds (or `1..N` with `--formal --repeats N`) and two environment priorities. For endpoints without provider `seed` support, use `--repeats N` without `--formal` to collect `N` independent unseeded repetitions per balanced cell. Both sides in a mixed-model comparison also take each office once per sample and priority. `suite_summary.json` keeps within-priority-pair means in `pairs`; use `balanced` for model-level comparisons. If any member is missing or failed, no balanced mean is reported.
 
 The `seed` column controls the environment; `sample` indexes independent repetitions; `model_seed` is the optional provider request parameter. Provider support is required for `--formal` or `--model-seed`, but not for unseeded `--repeats`. A normal pilot leaves provider sampling unseeded. No estimate of sampling uncertainty follows just from switching office priority.

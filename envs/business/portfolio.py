@@ -119,7 +119,7 @@ def save_json(p: Path, data: dict) -> bytes:
     tmp = p.with_name(f'.{p.name}.{os.getpid()}.{threading.get_ident()}.tmp')
     try:
         tmp.write_bytes(raw)
-        os.replace(tmp, p)
+        tmp.replace(p)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
