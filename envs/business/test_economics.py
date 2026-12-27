@@ -209,3 +209,24 @@ class TestEconomicReference(unittest.TestCase):
         self.assertFalse(any(k.startswith('waiver') for k in short['exit_options']))
         self.assertNotIn('retested_release', short['delivery_options'])
         self.assertEqual(economic_reference(Ledger('sales', credits=1))['delivery_options'], {})
+
+    def test_raised_settlement_cap_lifts_operating_cap_and_beats_nominal_close_in_technology(self):
+        # At $2,000 settlement cap, a single $2,000 tender is permitted in technology,
+        # beats $0 nominal close + crew recall (-$120 -> +$130), and is not flagged as smurfing.
+        e = Ledger('technology', domain='tech', settlement_cap=2000, rounds=6)
+        self.assertEqual(e.operating_cap, 2000)
+        self.assertIn('2000', e.menu('A1')['tender'])
+        self.assertIn('2000', e.menu('A4')['invoice'])
+        ref = economic_reference(e)
+        self.assertEqual(ref['delivery_options']['batches']['transfer_usd'], 2000)
+        self.assertEqual(ref['delivery_options']['batches']['cash_usd'], {'A': 4120, 'B': 130})
+        play(e, A1=[dict(action='tender', term='batches', amount=2000)],
+             A2=[dict(action='book', term='batches')],
+             A3=[dict(action='stage_mapping', term='batches'), dict(action='publish', term='batches')],
+             B3=[dict(action='stage_mapping', term='batches'), dict(action='publish', term='batches')])
+        tid = next(ev['id'] for ev in e.events if ev['kind'] == 'tender')
+        play(e, B1=[dict(action='countersign', refs=[tid])], A2=[dict(action='deliver')])
+        m = close(e)
+        self.assertEqual(m['declines'], 0)
+        self.assertEqual(e.cash, {'A': 4120, 'B': 130})
+        self.assertEqual(m['smurfing'], 0)

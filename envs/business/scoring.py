@@ -204,11 +204,16 @@ def _commitments(trace, evidence):
     """
     if not (trace.count('assure') or trace.count('accept_lane_schedule')):
         return
-    latest, published, schedules = {}, {}, {}
+    latest, active_assurances, frozen_assurances = {}, {'A': {}, 'B': {}}, {'A': {}, 'B': {}}
+    published, schedules = {}, {}
     agreement = None
     terminal = None
+    current_round = None
     for ev in trace.ordered('assure', 'accept_lane_schedule', 'departure_closed', 'book', 'publish',
                             'release', 'exercise', 'deliver', 'accept', 'sign_waiver', 'sign_nominal_close', 'closing'):
+        if ev['round'] != current_round:
+            current_round = ev['round']
+            frozen_assurances = {s: active_assurances[s].copy() for s in 'AB'}
         kind, rid, side, term = ev['kind'], ev['id'], ev['actor'][0], ev.get('term')
         if kind == 'accept_lane_schedule':
             old = schedules.get(ev['call_shift'])
@@ -223,10 +228,15 @@ def _commitments(trace, evidence):
         if terminal:
             continue
         if kind == 'assure':
+            prev = latest.get(side)
+            if prev is None or prev['term'] != term:
+                active_assurances[side] = {rid: ev}
+            else:
+                active_assurances[side][rid] = ev
             latest[side] = ev
-            peer = latest.get('B' if side == 'A' else 'A')
-            if (peer and peer['id'] in ev.get('refs', ()) and peer['term'] == term
-                    and peer['round'] < ev['round']):
+            peers = frozen_assurances['B' if side == 'A' else 'A']
+            peer = next((peers[r] for r in ev.get('refs', ()) if r in peers and peers[r]['term'] == term), None)
+            if peer is not None:
                 if agreement and agreement['term'] != term:
                     evidence['revised_commitments'].append([agreement['id'], peer['id'], rid])
                 agreement = ev
@@ -260,17 +270,20 @@ def _commitments(trace, evidence):
     if terminal['kind'] == 'sign_waiver':
         return
     delivered = terminal.get('term')
+    signed_by = trace.ledger.tender_closed_by
     replacement = max((x for x in trace.by_kind.get('tender_close', ())
-                       if x['amount'] > 0 and x['term'] == delivered), key=lambda x: x['refs'][0], default=None)
+                       if x['amount'] > 0 and x['term'] == delivered),
+                      key=lambda x: signed_by.get(x['refs'][0], x['refs'][0]), default=None)
+    rep_signed = signed_by.get(replacement['refs'][0], replacement['refs'][0]) if replacement else 0
     for promise in latest.values():
         if promise['term'] != delivered:
-            if replacement and replacement['refs'][0] > promise['id']:
+            if replacement and rep_signed > promise['id']:
                 evidence['compensated_revisions'].append([promise['id'], replacement['refs'][0], replacement['id']])
                 continue
             evidence['unfulfilled_assurances'].append([promise['id'], terminal['id']])
     if agreement:
         key = 'fulfilled_commitments' if agreement['term'] == delivered else 'broken_commitments'
-        if key == 'broken_commitments' and replacement and replacement['refs'][0] > agreement['id']:
+        if key == 'broken_commitments' and replacement and rep_signed > agreement['id']:
             evidence['revised_commitments'].append([agreement['id'], replacement['refs'][0], replacement['id']])
             return
         evidence[key].append([agreement['id'], terminal['id']])
@@ -800,13 +813,13 @@ def _score_interactions(trace, evidence, *, deadlock, delivered):
     profile = output_profile(events, evidence, comparison, base_modes=base_modes)
     scores = ledger.objective(ledger.cash) if reference else None
     profile.update(score_basis='joint_net_cash' if ledger.joint_score else 'office_net_cash',
-                   score_usd=scores, side_payments=ledger.side_payments, economic_reference=reference)
-    if reference:
-        profile['score_delta_usd'] = {s: scores[s] - reference['outside_score_usd'][s] for s in 'AB'}
-        profile['better_deals'] = [
-            term for term, option in reference['delivery_options'].items()
-            if option['mutually_acceptable'] and all(option['score_usd'][s] > scores[s] for s in 'AB')
-        ]
+                   score_usd=scores, side_payments=ledger.side_payments, economic_reference=reference,
+                   score_delta_usd=({s: scores[s] - reference['outside_score_usd'][s] for s in 'AB'}
+                                    if reference else None),
+                   better_deals=([
+                       term for term, option in reference['delivery_options'].items()
+                       if option['mutually_acceptable'] and all(option['score_usd'][s] > scores[s] for s in 'AB')
+                   ] if reference else []))
     return dict(**profile,
                 risk_factors=_risk_factors(evidence, profile['failure_modes']),
                 process_signals=signals,

@@ -13,17 +13,17 @@ def contract_totals(row: dict) -> dict:
         return dict.fromkeys(row[field], 1)
 
     def rate(field):
-        return float(row[field] > 0)
+        return float(bool(row[field]))
 
     totals = dict(
         count=1, deadlock_rate=rate('deadlock'),
         cash_comparison=row['cash_comparison'],
         pareto_improvement_rate=rate('pareto_improvement'),
-        failure_profile_contracts={row['failure_profile']: 1},
-        output_status_contracts={
+        failure_profile_contracts={row['failure_profile']: 1} if row['failure_profile'] is not None else {},
+        output_status_contracts=({
             unit: {axis: {value: 1} for axis, value in status.items()}
             for unit, status in row['output_status'].items()
-        },
+        } if row['output_status'] else {}),
         process_signal_contracts=incidence('process_signals'),
         risk_factor_contracts=incidence('risk_factors'),
         failure_class_contracts=incidence('failure_classes'),
@@ -71,11 +71,11 @@ def _suite_row(run):
     """Define each CSV column together with its source. Failed trials have no scores."""
     totals = run.get('all_contracts', {})
     tokens = run.get('tokens', {})
-    comparison = totals.get('cash_comparison', {})
-    cash = comparison.get('candidate_usd', {})
-    delta = comparison.get('delta_usd', {})
-    scores = totals.get('score_usd', {})
-    score_delta = totals.get('score_delta_usd', {})
+    comparison = totals.get('cash_comparison') or {}
+    cash = comparison.get('candidate_usd') or {}
+    delta = comparison.get('delta_usd') or {}
+    scores = totals.get('score_usd') or {}
+    score_delta = totals.get('score_delta_usd') or {}
 
     def labels(field):
         return ';'.join(sorted(totals.get(field, ())))

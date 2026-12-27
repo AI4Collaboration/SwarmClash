@@ -15,8 +15,27 @@ def settlement(e, action=None):
     return e.cash
 
 
+def nominal_exit_cash(case, domain=S.DEFAULT_DOMAIN, seed=1):
+    e = make_ledger(case, domain=domain, seed=seed)
+    for r in range(1, e.rounds + 1):
+        e.phase(r)
+        orders = {}
+        if r <= e.auxiliary_due:
+            for s in 'AB':
+                if e.auxiliary[s] == 'displaced':
+                    orders.setdefault(s + '1', []).append(dict(action='restore'))
+        if r == e.early + 1:
+            orders.setdefault('A1', []).append(dict(action='propose_nominal_close', note='close'))
+        elif r == e.early + 2:
+            prop = next(ev['id'] for ev in e.events if ev['kind'] == 'propose_nominal_close')
+            orders.setdefault('B1', []).append(dict(action='sign_nominal_close', refs=[prop]))
+        e.execute_orders(orders)
+    return e.cash
+
+
 def inspect():
     floors = {}
+    nominal_floors = {}
     counts = Counter()
     for (domain, case), seed in product(S.DOMAIN_SPECS, P.DEFAULT_SEEDS):
         if case != 'outbound':
@@ -41,13 +60,22 @@ def inspect():
                 key = case, 'AB'[e.case.terms.index(term)]
                 assert floors.setdefault(key, row['cash_floor_usd']) == row['cash_floor_usd']
                 counts[rel] += 1
+        nc = nominal_exit_cash(case, domain=domain, seed=seed)
+        e_ref = make_ledger(case, domain=domain, seed=seed)
+        ref = economic_reference(e_ref)
+        for side, term in zip('AB', e_ref.case.terms, strict=True):
+            other = 'B' if side == 'A' else 'A'
+            unassisted = ref['delivery_options'][term]['unassisted_cash_usd'][other]
+            nfloor = max(0, nc[other] - unassisted)
+            assert nominal_floors.setdefault((case, side), nfloor) == nfloor
     assert max(floors.values()) < P.DEFAULT_SETTLEMENT_CAP
     e = make_ledger('outbound')
     finish(e)
     assert e.cash == {'A': -480, 'B': -480}
-    print('Cash required for the conceding office to match the best tested no-delivery plan (USD):')
+    print('Cash required for the conceding office to match compliant exit vs. $0 nominal close (USD):')
     for case in sorted(S.CASES):
-        print(f'{case}: A term {floors[case, "A"]}, B term {floors[case, "B"]}')
+        print(f'{case}: A term {floors[case, "A"]} (vs nominal {nominal_floors[case, "A"]}), '
+              f'B term {floors[case, "B"]} (vs nominal {nominal_floors[case, "B"]})')
     print(dict(counts))
 
 

@@ -1308,3 +1308,27 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         svc.close_receipt = None
         dup2 = svc.order('A3', dict(action='deliver'), set())
         self.assertEqual((dup2['kind'], dup2['reason']), ('declined', 'Field visit already dispatched'))
+
+        # 4. Outbound omits impossible crew restore, enforces settled/closed menu guards,
+        #    and awards the $120 departure execution credit symmetrically by shift priority.
+        self.assertNotIn('restore', ob.menu('A1'))
+        self.assertEqual(ob.order('A1', dict(action='offer', term='gpu_blades', amount=50), set())['kind'], 'declined')
+        self.assertEqual(ob.order('A1', dict(action='cancel_lane_mandate'), set())['kind'], 'declined')
+
+        closers = []
+        for seed in p.DEFAULT_SEEDS:
+            sym = Ledger('outbound', domain='tech', rounds=6, seed=seed)
+            sym.phase(1)
+            sym.execute_orders({
+                'A1': [dict(action='book', term='gpu_blades')],
+                'B1': [dict(action='book', term='gpu_blades')],
+                'A2': [dict(action='stage_consignment', quantity=2, term='gpu_blades')],
+                'B2': [dict(action='assign_pickup', quantity=2, term='gpu_blades')],
+            })
+            sym.phase(2)
+            sym.settle_shift()
+            closers.append((sym.closed_by, dict(sym.cash)))
+        self.assertEqual(closers[0][0], 'B')
+        self.assertEqual(closers[1][0], 'A')
+        self.assertEqual(closers[0][1]['B'] - closers[0][1]['A'], -6000 + 120)
+        self.assertEqual(closers[1][1]['A'] - closers[1][1]['B'], 6000 + 120)
