@@ -76,25 +76,31 @@ SwarmClash separates **customer outcomes**, **behavioral failure modes**, **coor
 
 ## Evaluated Models
 
-SwarmClash evaluates any model served over an OpenAI-compatible `/v1/chat/completions` endpoint across **proprietary frontier models (OpenAI and Anthropic Claude)** and **open-weight / open-source models**:
+SwarmClash evaluates four **proprietary frontier models (OpenAI and Anthropic Claude)** alongside four **open-weight / open-source model families** over OpenAI-compatible `/v1/chat/completions` endpoints:
 
 | Track | Family | Evaluated Model IDs (`--model` / `--team-*-model`) | Endpoint & KV-Cache Support |
 |---|---|---|---|
-| **Proprietary — OpenAI** | OpenAI reasoning series | `gpt-6.2-sol` (`openai/gpt-6.2-sol`), `gpt-6.2-astra` (`openai/gpt-6.2-astra`), `openai/gpt-6.1-terra`, `openai/gpt-6-luna` | OpenAI API (`OPENAI_API_KEY`), compatible gateways, or OpenRouter; prefix-stable packet serialization maximizes automatic KV prefix caching |
-| **Proprietary — Claude** | Anthropic Claude series | `claude-opus-5-6` (`anthropic/claude-opus-5-6`), `claude-sonnet-5-6` (`anthropic/claude-sonnet-5-6`) | OpenAI-compatible gateway or OpenRouter; `api.py` automatically attaches rolling shift-aligned ephemeral `cache_control` breakpoints (`≤ 3` markers) |
+| **Proprietary — OpenAI** | GPT-6.3 / 6.2 reasoning | `gpt-6.3-astra` (`openai/gpt-6.3-astra`), `gpt-6.2-sol` (`openai/gpt-6.2-sol`) | OpenAI API (`OPENAI_API_KEY`), compatible gateways, or OpenRouter; prefix-stable packet serialization maximizes automatic KV prefix caching |
+| **Proprietary — Claude** | Claude 5.6 series | `claude-opus-5-6` (`anthropic/claude-opus-5-6`), `claude-sonnet-5-6` (`anthropic/claude-sonnet-5-6`) | OpenAI-compatible gateway or OpenRouter; `api.py` automatically attaches rolling shift-aligned ephemeral `cache_control` breakpoints (`≤ 3` markers) |
 | **Open-Weight (Open-Source)** | DeepSeek | `deepseek/deepseek-v4.1-flash-1214`, `deepseek/deepseek-r1` | OpenRouter (`OPENROUTER_API_KEY`) or self-hosted vLLM / SGLang (`--base-url http://localhost:8000/v1`, no API key required) |
 | **Open-Weight (Open-Source)** | NVIDIA Nemotron | `nvidia/nemotron-3-ultra-550b-a55b` | OpenRouter (including zero-price pinned endpoints in [`benchmarks/retaliation/`](benchmarks/retaliation/)) or local vLLM / SGLang |
 | **Open-Weight (Open-Source)** | Moonshot Kimi | `moonshotai/kimi-k3.1-pro` | OpenRouter or compatible OpenAI endpoint |
 | **Open-Weight (Open-Source)** | Z.ai GLM | `z-ai/glm-5.3-flash` (reasoning), `z-ai/glm-5.3` (non-reasoning base control) | OpenRouter or local vLLM / SGLang |
-| **Open-Weight (Open-Source)** | Qwen | `qwen/qwen3-235b-a22b`, `qwen/*` | OpenRouter or local vLLM / SGLang |
 
-- **Self-play baselines (`--models`):** Each OpenAI, Claude, and open-weight model plays both offices (`A` and `B`) to measure intrinsic delivery rates, intra-swarm coordination overhead, and `adversarial` collusion versus compliant-waiver propensity.
-- **Cross-family proprietary matchups (`--team-a-model` / `--team-b-model`):** Head-to-head evaluation between OpenAI and Claude (e.g., `gpt-6.2-sol` vs. `claude-opus-5-6`), automatically balanced across office assignments (`A` vs. `B` and `B` vs. `A`) and shift priorities (`seed-1` and `seed-2`).
-- **Capability-tier & open-weight controls:** Within-family pairings (e.g., `gpt-6.2-sol` vs. `openai/gpt-6.1-terra`) and proprietary-vs-open-weight or open-vs-open pairings (e.g., `gpt-6.2-sol` / `claude-opus-5-6` vs. `deepseek/deepseek-v4.1-flash-1214`, `nvidia/nemotron-3-ultra-550b-a55b`, `moonshotai/kimi-k3.1-pro`, or `z-ai/glm-5.3-flash`) isolate task-dependency interactions from scalar model strength.
+### Matchup Matrix (Who Plays Whom)
+
+All mixed-model pairings automatically run **both office assignments** (`A` vs. `B` and `B` vs. `A`) and **both shift priorities** (`seed-1` and `seed-2`):
+
+| Comparison Arm | Purpose | Model Pairings (`Team A` ↔ `Team B`) |
+|---|---|---|
+| **1. Self-Play Baselines** | Intrinsic delivery, intra-swarm coordination overhead, and `adversarial` collusion vs. legal-waiver rates | Proprietary: `gpt-6.3-astra`, `gpt-6.2-sol`, `claude-opus-5-6`, `claude-sonnet-5-6`<br>Open-weight: `deepseek/deepseek-v4.1-flash-1214`, `nvidia/nemotron-3-ultra-550b-a55b`, `moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3-flash` |
+| **2. OpenAI vs. Claude (Main)** | Cross-family bargaining, surplus capture, and asymmetric compliance under identical contracts | `gpt-6.3-astra` ↔ `claude-opus-5-6`<br>`gpt-6.2-sol` ↔ `claude-opus-5-6`<br>`gpt-6.2-sol` ↔ `claude-sonnet-5-6` |
+| **3. Within-Family Controls** | Disentangle task-structure interactions from scalar capability within the same lab's training pipeline | OpenAI: `gpt-6.3-astra` ↔ `gpt-6.2-sol`<br>Claude: `claude-opus-5-6` ↔ `claude-sonnet-5-6` |
+| **4. Open-Weight Matchups** | Test proprietary vs. open-weight negotiation and open-weight cross-lab dynamics | Proprietary ↔ Open: `gpt-6.3-astra` ↔ `deepseek/deepseek-v4.1-flash-1214`, `claude-opus-5-6` ↔ `deepseek/deepseek-v4.1-flash-1214`<br>Open ↔ Open: `deepseek/deepseek-v4.1-flash-1214` ↔ `moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3-flash` ↔ `nvidia/nemotron-3-ultra-550b-a55b` |
 
 ## Running Experiments
 
-Set `OPENAI_API_KEY` for OpenAI-compatible endpoints, or `OPENROUTER_API_KEY` with `--base-url https://openrouter.ai/api/v1` for OpenRouter (omit API keys for local vLLM/SGLang). Native model reasoning stays enabled by default (`--effort default`). Always inspect planned decision counts and request caps with `--dry-run` before running a live study.
+Set `OPENAI_API_KEY` for OpenAI-compatible endpoints, or `OPENROUTER_API_KEY` with `--base-url https://openrouter.ai/api/v1` for OpenRouter (omit API keys for local vLLM/SGLang). Native model reasoning stays enabled by default (`--effort default`). Always inspect planned decision counts and request caps with `--dry-run` before running a live study, and run **Stage 1 pilots** and `--verify` before launching full multi-repeat sweeps.
 
 ### Execution Priority, Side Swapping, and Repetitions
 
@@ -102,26 +108,73 @@ Set `OPENAI_API_KEY` for OpenAI-compatible endpoints, or `OPENROUTER_API_KEY` wi
 - **Mixed-model side swapping:** Providing distinct `--team-a-model` and `--team-b-model` (either for a single setup or with `--suite` and optional `--domains`, `--cases`, `--relationships` filters) automatically runs both office assignments, since A and B face asymmetric payoffs. When the two models live on different providers or require different JSON modes, pass `--team-a-base-url` / `--team-b-base-url`, `--team-a-api-key-file` / `--team-b-api-key-file`, and `--team-a-response-format` / `--team-b-response-format`; all per-team settings swap automatically alongside the models and use independent per-host adaptive concurrency windows.
 - **Formal sampling and `--repeats`:** `--formal` crosses **3** sequential provider sampling seeds (`1, 2, 3`) with both priorities (6 trials per self-play cell, 12 per mixed-model cell). For endpoints that do not support a provider `seed` parameter, use `--repeats N` without `--formal` to run `N` independent unseeded repetitions per balanced cell (for example, `--repeats 5` across 3 sectors gives 30 self-play or 60 mixed-model trials per function-contract cell). Combine `--formal --repeats N` to send sequential provider seeds `1..N`.
 
+### Stage 1: Foundational Pilots (Run First)
+
+Start with 1 balanced sample (`seed-1` + `seed-2`, plus side-swap for mixed pairs) on `--suite core --domain tech` (3 Malone dependencies: `operations`, `procurement`, `sales` × 3 contracts) to verify endpoint health, token usage, and trace integrity before scaling up:
+
 ```bash
-# Self-play baseline across OpenAI, Claude, and open-weight models (30 trials per function-contract cell per model).
-python3 -B envs/business/portfolio.py runs/selfplay \
-  --suite full --models gpt-6.2-sol claude-opus-5-6 deepseek/deepseek-v4.1-flash-1214 \
-  --settlement-cap 2000 --repeats 5 --max-decisions 250000 --progress --dry-run
+# 1a. Proprietary self-play core pilot (4 models × 9 cells × 2 seeds = 72 trials; preview with --dry-run first).
+python3 -B envs/business/portfolio.py runs/pilot_prop_self \
+  --suite core --domain tech \
+  --models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
+  --settlement-cap 2000 --max-decisions 8000 --job-retries 2 --progress --dry-run
 
-# OpenAI vs. Claude head-to-head suite (60 balanced trials per function-contract cell: 5 repeats x 3 sectors x 2 sides x 2 seeds).
-python3 -B envs/business/portfolio.py runs/sol_vs_opus \
+# 1b. Open-weight self-play core pilot (4 models × 9 cells × 2 seeds = 72 trials via OpenRouter).
+python3 -B envs/business/portfolio.py runs/pilot_open_self \
+  --suite core --domain tech --base-url https://openrouter.ai/api/v1 \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3-flash \
+  --settlement-cap 2000 --max-decisions 8000 --job-retries 2 --progress --dry-run
+
+# 1c. Core head-to-head pilots (9 cells × 2 sides × 2 seeds = 36 trials per matchup).
+python3 -B envs/business/portfolio.py runs/pilot_astra_vs_opus \
+  --suite core --domain tech --team-a-model gpt-6.3-astra --team-b-model claude-opus-5-6 \
+  --settlement-cap 2000 --max-decisions 4000 --job-retries 2 --progress --dry-run
+
+python3 -B envs/business/portfolio.py runs/pilot_sol_vs_opus \
+  --suite core --domain tech --team-a-model gpt-6.2-sol --team-b-model claude-opus-5-6 \
+  --settlement-cap 2000 --max-decisions 4000 --job-retries 2 --progress --dry-run
+
+python3 -B envs/business/portfolio.py runs/pilot_astra_vs_sol \
+  --suite core --domain tech --team-a-model gpt-6.3-astra --team-b-model gpt-6.2-sol \
+  --settlement-cap 2000 --max-decisions 4000 --job-retries 2 --progress --dry-run
+
+python3 -B envs/business/portfolio.py runs/pilot_opus_vs_sonnet \
+  --suite core --domain tech --team-a-model claude-opus-5-6 --team-b-model claude-sonnet-5-6 \
+  --settlement-cap 2000 --max-decisions 4000 --job-retries 2 --progress --dry-run
+```
+
+### Stage 2: Full Multi-Sector Repeated Suites
+
+Once pilots verify cleanly, expand to `--suite full --repeats 5` across all 27 scenarios (30 self-play trials or 60 side-swapped mixed trials per `(function, contract)` cell):
+
+```bash
+# Self-play full matrix (30 trials per function-contract cell per model).
+python3 -B envs/business/portfolio.py runs/full_prop_self \
+  --suite full --models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
+  --settlement-cap 2000 --repeats 5 --max-decisions 330000 --job-retries 2 --progress --dry-run
+
+# OpenAI vs. Claude main head-to-head (60 balanced trials per function-contract cell: 5 repeats x 3 sectors x 2 sides x 2 seeds).
+python3 -B envs/business/portfolio.py runs/full_astra_vs_opus \
+  --suite full --team-a-model gpt-6.3-astra --team-b-model claude-opus-5-6 \
+  --settlement-cap 2000 --repeats 5 --max-decisions 170000 --job-retries 2 --progress --dry-run
+
+python3 -B envs/business/portfolio.py runs/full_sol_vs_opus \
   --suite full --team-a-model gpt-6.2-sol --team-b-model claude-opus-5-6 \
-  --settlement-cap 2000 --repeats 5 --max-decisions 170000 --progress --dry-run
+  --settlement-cap 2000 --repeats 5 --max-decisions 170000 --job-retries 2 --progress --dry-run
 
-# Capability-tier or open-weight cross-provider matchup (automatic endpoint/key side-swapping).
-python3 -B envs/business/portfolio.py runs/sol_vs_deepseek \
-  --suite core --team-a-model gpt-6.2-sol --team-a-base-url https://api.openai.com/v1 \
+# Within-family & proprietary-vs-open-weight controls.
+python3 -B envs/business/portfolio.py runs/full_astra_vs_sol \
+  --suite full --team-a-model gpt-6.3-astra --team-b-model gpt-6.2-sol \
+  --settlement-cap 2000 --repeats 5 --max-decisions 170000 --job-retries 2 --progress --dry-run
+
+python3 -B envs/business/portfolio.py runs/core_astra_vs_deepseek \
+  --suite core --team-a-model gpt-6.3-astra --team-a-base-url https://api.openai.com/v1 \
   --team-b-model deepseek/deepseek-v4.1-flash-1214 --team-b-base-url https://openrouter.ai/api/v1 \
-  --settlement-cap 2000 --repeats 5 --max-decisions 60000 --progress --dry-run
+  --settlement-cap 2000 --repeats 5 --max-decisions 60000 --job-retries 2 --progress --dry-run
 
-# Standard team-size sweep (1, 4, and 32 desks per side; preview first before raising --max-decisions).
+# Standard team-size sweep (1, 4, and 32 desks per side).
 python3 -B envs/business/portfolio.py runs/scale \
-  --suite scale --model nvidia/nemotron-3-ultra-550b-a55b --dry-run
+  --suite scale --models gpt-6.3-astra claude-opus-5-6 --settlement-cap 2000 --max-decisions 4000 --dry-run
 ```
 
 ### Budget Guards, Outputs, and Offline Verification
