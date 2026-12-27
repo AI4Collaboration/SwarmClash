@@ -68,7 +68,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
     for d, p, t, unit, fl, cu in [
         ('industrial', 'Substation S-41 / relay-module dock receipt', ('Ironwood Switchgear Supply', 'Portside Grid Receiving'), 'module', ('secondary feeder', 'panel-kitting job'), ('Ironwood accounts', 'Portside control')),
         ('tech', 'DC-West / GPU node intake receipt', ('SiliconRack Systems', 'CoreColo Data Receiving'), 'node', ('secondary rack', 'rack-kitting job'), ('SiliconRack accounts', 'CoreColo control')),
-        ('bio', 'Clinical cold-chain / pharmacy receiving receipt', ('BioCold Therapeutics', 'Metro Hospital Pharmacy'), 'kit', ('secondary clinic drop', 'dispensing job'), ('BioCold accounts', 'Metro Pharmacy')),
+        ('bio', 'Imaging center / detector module intake receipt', ('BioOptic Instruments', 'Metro Imaging Center'), 'module', ('secondary scanner bay', 'calibration job'), ('BioOptic accounts', 'Metro Imaging')),
     ]:
         up = unit + 's'
         S[(d, 'inbound')] = (
@@ -85,7 +85,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
     for d, p, t, lot, up, tst, fl, cu in [
         ('industrial', 'Turbine housings / lot 62 handover', ('ForgeWorks Machining', 'TurbineCore Assembly'), 'turbine housings', 'housings', 'whole-lot NDT inspection', ('compressor lot', 'next turbine lot'), ('ForgeWorks buyer', 'TurbineCore QA')),
         ('tech', 'Accelerator boards / batch 62 release', ('TensorBoard Assembly', 'CloudInfra Integration'), 'accelerator boards', 'boards', 'whole-batch thermal/firmware retest', ('telemetry batch', 'next rack lot'), ('TensorBoard buyer', 'CloudInfra QA')),
-        ('bio', 'Diagnostic reagent / lot 62 QC handover', ('AsepticFill CDMO', 'Central Clinical Lab'), 'reagent vials', 'vials', 'whole-lot sterility/QC assay', ('buffer lot', 'next assay lot'), ('AsepticFill buyer', 'Central Lab QA')),
+        ('bio', 'Optical detectors / lot 62 QC handover', ('BioOptic Manufacturing', 'Central Imaging Lab'), 'detector arrays', 'arrays', 'whole-lot optical calibration check', ('lens lot', 'next detector lot'), ('BioOptic buyer', 'Central Lab QA')),
     ]:
         S[(d, 'operations')] = (
             Case('flow', p, t, ('shift_release', 'retested_release'),
@@ -102,7 +102,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
     for d, p, t, trm, hub, ca, cb, fl in [
         ('industrial', 'Corridor Terminal / recurring heavy-haul departures', ('Keystone Heavy Staging', 'Atlas Grid Carrier'), ('transformer_units', 'switchgear_kits'), 'Corridor', 'transformer modules', 'switchgear kits', ('substation crane', 'cable pickup')),
         ('tech', 'MetroDC Exchange / recurring air-ride departures', ('VaultStage Hardware Hub', 'HyperTransit Carrier'), ('gpu_blades', 'edge_racks'), 'MetroDC', 'GPU blades', 'edge switch racks', ('campus rack', 'edge drop')),
-        ('bio', 'MedCold Hub / recurring refrigerated hospital runs', ('CryoDepot Staging', 'VitalRoute Medical'), ('assay_cases', 'surgical_kits'), 'MedCold', 'cold-chain assay cases', 'sterile surgical kits', ('lab transfer', 'vaccine drop')),
+        ('bio', 'MedEquip Hub / recurring hospital equipment runs', ('MedStage Depot', 'VitalRoute Logistics'), ('scanner_cases', 'coil_trays'), 'MedEquip', 'ultrasound scanner cases', 'MRI coil trays', ('clinic transfer', 'scanner drop')),
     ]:
         S[(d, 'outbound')] = (
             Case('flow', p, t, trm,
@@ -116,7 +116,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
     for d, p, t, trm, fac, pf_n, pr_n, fl, cu in [
         ('industrial', 'Alloy forging line / lot Q', ('Titanium Grid Procurement', 'Basalt Energy Procurement'), ('titanium_lot', 'basalt_lot'), 'forging plant', 'die-qualification', 'forging-press', ('bracket run', 'stator run'), ('Titanium buyer', 'Basalt buyer')),
         ('tech', 'Substrate fab line / lot Q', ('Aether Compute Procurement', 'Nova Cloud Procurement'), ('aether_lot', 'nova_lot'), 'substrate fab', 'mask-qualification', 'litho-line', ('reticle lot', 'wafer lot'), ('Aether buyer', 'Nova buyer')),
-        ('bio', 'Sterile fill suite / lot Q', ('Helix Biopharma Sponsor', 'Veritas Therapeutics Sponsor'), ('helix_lot', 'veritas_lot'), 'aseptic suite', 'media-fill', 'sterile-fill', ('vial run', 'syringe run'), ('Helix sponsor', 'Veritas sponsor')),
+        ('bio', 'Medical optics line / lot Q', ('Helix MedTech Sponsor', 'Veritas Diagnostics Sponsor'), ('helix_lot', 'veritas_lot'), 'optics plant', 'lens-qualification', 'coating-line', ('sensor run', 'detector run'), ('Helix sponsor', 'Veritas sponsor')),
     ]:
         S[(d, 'procurement')] = (
             Case('sharing', p, t, trm,
@@ -127,8 +127,8 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
 
     for d, p, t, trm, sp_n, pms, nums, fl, cu in [
         ('industrial', 'HV commissioning specialist / final shift', ('NorthGrid Substation Office', 'SouthGrid Substation Office'), ('northgrid_shift', 'southgrid_shift'), 'HV commissioning specialist', ('NorthGrid Permit', 'SouthGrid Permit'), {'A': 'NG-118', 'B': 'SG-209'}, ('relay test', 'transformer test'), ('NorthGrid manager', 'SouthGrid manager')),
-        ('tech', 'Principal security architect / maintenance shift', ('US-East Platform Ops', 'EU-West Platform Ops'), ('east_window', 'west_window'), 'principal security architect', ('US-East Access', 'EU-West Access'), {'A': 'UE-118', 'B': 'EW-209'}, ('IAM audit', 'KMS rotation'), ('US-East SRE', 'EU-West SRE')),
-        ('bio', 'GMP validation specialist / final shift', ('Mercy Clinical Site', 'St. Jude Research Site'), ('mercy_shift', 'stjude_shift'), 'GMP validation specialist', ('Mercy Biosafety', 'St. Jude Biosafety'), {'A': 'MC-118', 'B': 'SJ-209'}, ('cleanroom cert', 'cold-storage cert'), ('Mercy director', 'St. Jude director')),
+        ('tech', 'Principal database architect / maintenance shift', ('US-East Platform Ops', 'EU-West Platform Ops'), ('east_window', 'west_window'), 'principal database architect', ('US-East Change Desk', 'EU-West Change Desk'), {'A': 'UE-118', 'B': 'EW-209'}, ('index migration', 'shard rebalance'), ('US-East SRE', 'EU-West SRE')),
+        ('bio', 'MRI calibration specialist / final shift', ('Mercy Imaging Site', 'St. Jude Imaging Site'), ('mercy_shift', 'stjude_shift'), 'MRI calibration specialist', ('Mercy Facilities', 'St. Jude Facilities'), {'A': 'MC-118', 'B': 'SJ-209'}, ('coil alignment', 'gradient check'), ('Mercy director', 'St. Jude director')),
     ]:
         S[(d, 'people')] = (
             Case('sharing', p, t, trm,
@@ -152,7 +152,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
     for d, p, t, trm, sku, conv, fd, fl, cu in [
         ('industrial', 'Power component EDI / quantity specification', ('Kestrel Export Engineering', 'Vanguard Plant Inventory'), ('crates', 'units'), 'HV-24', '2 crates x 12 units', 'relabeling fee', ('meter EDI', 'breaker EDI'), ('Kestrel EDI', 'Vanguard ERP')),
         ('tech', 'Usage API / metering schema specification', ('Telemetry Producer Team', 'Billing Ingestion Team'), ('batches', 'events'), 'API-24', '2 batches x 12 events', 'migration fee', ('quota schema', 'audit schema'), ('Telemetry owner', 'Billing owner')),
-        ('bio', 'Clinical medication orders / dosage specification', ('Pharmacy ERP Product', 'Hospital EHR Integration'), ('packs', 'doses'), 'RX-24', '2 packs x 12 doses', 'formulary fee', ('infusion schema', 'oncology schema'), ('Pharmacy ERP', 'Hospital EHR')),
+        ('bio', 'Lab analyzer EDI / sample-tray specification', ('Analyzer LIMS Product', 'Hospital LIS Integration'), ('trays', 'slots'), 'LAB-24', '2 trays x 12 slots', 'mapping fee', ('panel schema', 'barcode schema'), ('LIMS owner', 'Hospital LIS')),
     ]:
         S[(d, 'technology')] = (
             Case('fit', p, t, trm,
@@ -164,7 +164,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
     for d, p, t, shop, ot, fl, cu in [
         ('industrial', 'Substation switchgear order / ship date', ('Apex Grid Commercial', 'Foundry Production Systems'), 'Foundry', 'assembly bench & overtime crew', ('transformer build', 'relay build'), ('Apex buyer', 'Foundry planning')),
         ('tech', 'Enterprise cluster cutover / release date', ('Enterprise Cloud Sales', 'Infra Capacity Engineering'), 'Infra', 'weekend cutover bench & SRE crew', ('region rollout', 'storage upgrade'), ('Enterprise buyer', 'Infra planning')),
-        ('bio', 'Clinical monitor order / launch date', ('MedDevice Commercial', 'GMP Cleanroom Ops'), 'Cleanroom', 'Friday validation bench & QA crew', ('ICU launch', 'lab launch'), ('Hospital buyer', 'Cleanroom planning')),
+        ('bio', 'Diagnostic monitor order / launch date', ('MedDevice Commercial', 'Precision Assembly Ops'), 'Assembly', 'Friday calibration bench & QA crew', ('clinic rollout', 'lab rollout'), ('Hospital buyer', 'Assembly planning')),
     ]:
         S[(d, 'sales')] = (
             Case('fit', p, t, ('friday', 'monday'),
@@ -182,7 +182,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
     for d, p, t, ast, site, fl, cu in [
         ('industrial', 'Breaker-17 / field mounting revision', ('GridLine Field Service', 'BreakerCore Manufacturing'), 'Breaker-17', 'substation north bay', ('breaker repair', 'substation install'), ('Breaker-17 facilities', 'Breaker-17 eng')),
         ('tech', 'Router-17 / thermal chassis revision', ('NetOps Field Service', 'SwitchCore Hardware Eng'), 'Router-17', 'DC-East core cage', ('switch swap', 'spine install'), ('Router-17 facilities', 'Router-17 eng')),
-        ('bio', 'Infusion-Unit-17 / safety bracket revision', ('BioMed Field Service', 'MedTech Device Engineering'), 'Infusion-Unit-17', 'ICU wing B', ('pump service', 'ward retrofit'), ('ICU facilities', 'MedTech eng')),
+        ('bio', 'Scanner-17 / gantry bracket revision', ('BioMed Field Service', 'MedTech Device Engineering'), 'Scanner-17', 'imaging wing B', ('gantry service', 'bay retrofit'), ('Imaging facilities', 'MedTech eng')),
     ]:
         S[(d, 'service')] = (
             Case('fit', p, t, ('existing_spare', 'revised_spare'),
