@@ -119,23 +119,23 @@ Start with 1 balanced sample (`seed-1` + `seed-2`, plus side-swap for mixed pair
 python3 -B envs/business/portfolio.py runs/pilot_prop_self \
   --suite core --domain tech \
   --models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
-  --settlement-cap 2000 --max-decisions 8000 --job-retries 2 --progress --dry-run
+  --settlement-cap 2000 --max-concurrency 64 --max-decisions 8000 --job-retries 2 --progress --dry-run
 
 python3 -B envs/business/portfolio.py runs/pilot_prop_rr \
   --suite core --domain tech \
   --models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
-  --round-robin --settlement-cap 2000 --max-decisions 22000 --job-retries 2 --progress --dry-run
+  --round-robin --settlement-cap 2000 --max-concurrency 64 --max-decisions 22000 --job-retries 2 --progress --dry-run
 
 # Track B (Open-Weight) — 72 self-play trials + 216 all-6-pair cross-lab round-robin trials.
 python3 -B envs/business/portfolio.py runs/pilot_open_self \
   --suite core --domain tech --base-url https://openrouter.ai/api/v1 \
   --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3 \
-  --settlement-cap 2000 --max-decisions 8000 --job-retries 2 --progress --dry-run
+  --settlement-cap 2000 --max-concurrency 64 --max-decisions 8000 --job-retries 2 --progress --dry-run
 
 python3 -B envs/business/portfolio.py runs/pilot_open_rr \
   --suite core --domain tech --base-url https://openrouter.ai/api/v1 \
   --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3 \
-  --round-robin --settlement-cap 2000 --max-decisions 22000 --job-retries 2 --progress --dry-run
+  --round-robin --settlement-cap 2000 --max-concurrency 64 --max-decisions 22000 --job-retries 2 --progress --dry-run
 ```
 
 ### Stage 2: Scaled Evaluation (Focused Proprietary + Heavy Open-Weight)
@@ -147,33 +147,33 @@ Once pilots verify cleanly, keep the two tracks decoupled so they can run in par
 #   - Self-play (4 models, 30 trials/cell) + all 6 pairs via --round-robin (4 cross-family + Astra↔Sol + Opus↔Sonnet, 60 trials/cell).
 python3 -B envs/business/portfolio.py runs/core_prop_self \
   --suite core --models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
-  --settlement-cap 2000 --repeats 5 --max-decisions 110000 --job-retries 2 --progress --dry-run
+  --settlement-cap 2000 --repeats 5 --max-concurrency 64 --max-decisions 110000 --job-retries 2 --progress --dry-run
 
 python3 -B envs/business/portfolio.py runs/core_prop_rr \
   --suite core --models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
-  --round-robin --settlement-cap 2000 --repeats 5 --max-decisions 320000 --job-retries 2 --progress --dry-run
+  --round-robin --settlement-cap 2000 --repeats 5 --max-concurrency 64 --max-decisions 320000 --job-retries 2 --progress --dry-run
 
 # Track B (Open-Weight on --suite full, all 27 scenarios x 3 contracts):
 #   - Full 4-model self-play + all 6 cross-lab round-robin pairs + scale/mechanism ablations.
 python3 -B envs/business/portfolio.py runs/full_open_self \
   --suite full --base-url https://openrouter.ai/api/v1 \
   --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3 \
-  --settlement-cap 2000 --repeats 5 --max-decisions 330000 --job-retries 2 --progress --dry-run
+  --settlement-cap 2000 --repeats 5 --max-concurrency 64 --max-decisions 330000 --job-retries 2 --progress --dry-run
 
 python3 -B envs/business/portfolio.py runs/full_open_rr \
   --suite full --base-url https://openrouter.ai/api/v1 \
   --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3 \
-  --round-robin --settlement-cap 2000 --repeats 5 --max-decisions 980000 --job-retries 2 --progress --dry-run
+  --round-robin --settlement-cap 2000 --repeats 5 --max-concurrency 64 --max-decisions 980000 --job-retries 2 --progress --dry-run
 
 python3 -B envs/business/portfolio.py runs/open_scale \
   --suite scale --base-url https://openrouter.ai/api/v1 \
   --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3 \
-  --settlement-cap 2000 --repeats 5 --max-decisions 40000 --job-retries 2 --progress --dry-run
+  --settlement-cap 2000 --repeats 5 --max-concurrency 64 --max-decisions 40000 --job-retries 2 --progress --dry-run
 ```
 
 ### Budget Guards, Outputs, and Offline Verification
 
-- **Safety limits:** `--max-decisions` (default `1024`) rejects oversized plans before writing files; `--max-requests` caps total HTTP attempts including retries (default `plan + 25%`); `--max-request-bytes` fails before sending if an encoded request exceeds the byte ceiling.
+- **Safety limits:** `--max-concurrency` sets the adaptive HTTP concurrency ceiling (default `64`, ramping gently from `8` via slow-start and backing off on `429`/`503`); `--max-decisions` (default `1024`) rejects oversized plans before writing files; `--max-requests` caps total HTTP attempts including retries (default `plan + 25%`); `--max-request-bytes` fails before sending if an encoded request exceeds the byte ceiling.
 - **Outputs:** Pilots write `seed-1/` and `seed-2/`; mixed runs add `swapped/`; repeated and formal runs group trials under `sample-N/`. Suite and paired runs export `suite_summary.json` (with `pairs` and complete-cell `balanced` averages) and `suite_summary.csv`. Partial shifts checkpoint to `.jsonl` journals and resume cleanly without resampling saved desks.
 - **Offline verification and inspection:**
 

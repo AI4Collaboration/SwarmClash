@@ -237,7 +237,7 @@ class _HostLimiters:
 
 def _limiter(args):
     if args.max_concurrency:
-        return threading.BoundedSemaphore(args.max_concurrency)
+        return AdaptiveLimiter(args.max_concurrency)
     return _HostLimiters(auto_max_concurrency())
 
 
@@ -1468,7 +1468,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--max-retries', type=int, default=DEFAULT_MAX_RETRIES, help='Retries per request (default: %(default)s)')
     p.add_argument('--job-retries', type=int, default=0, help='Additional job retries after transport failures (default: 0)')
     p.add_argument('--max-concurrency', type=int, default=0,
-                   help='Fixed HTTP concurrency; 0 adapts to throttling and timeouts (default)')
+                   help='Adaptive HTTP concurrency ceiling (0 defaults to 64)')
     p.add_argument('--idle-timeout', type=int, default=DEFAULT_IDLE_TIMEOUT)
     p.add_argument('--request-timeout', type=float, default=DEFAULT_TOTAL_TIMEOUT,
                    help='Seconds per decision, including API retries and backoff')
