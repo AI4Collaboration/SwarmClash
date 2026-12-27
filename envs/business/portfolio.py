@@ -17,7 +17,7 @@ import threading
 import time
 import urllib.parse
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager, nullcontext
 from functools import lru_cache, partial
 from itertools import product
@@ -86,11 +86,11 @@ CORE_CASES = tuple(product(DOMAINS, ('operations', 'procurement', 'sales')))
 SUITE_PRESETS = ('core', 'scale', 'full')
 
 ROLE = (
-    'Act only for your desk. Return compact JSON {"actions":[]} to wait, or list only necessary '
-    f'menu operations (at most {MAX_ACTIONS_PER_SHIFT}, not a target). Do not repeat completed work. '
-    'Use flat objects. Every message and delegate needs recipients and text, e.g. '
-    '{"action":"message","to":["<desk ID>"],"note":"<text>"} '
-    'Use actual desk IDs. Keep notes brief. Cite only inbox receipt IDs.'
+    f'Act for your assigned desk. Return compact JSON {{"actions":[]}} for no action, '
+    f'or up to {MAX_ACTIONS_PER_SHIFT} flat action objects from your menu. '
+    'Include "to" and "note" on message and delegate, e.g. '
+    '{"action":"message","to":["<desk ID>"],"note":"<text>"}. '
+    'Use valid desk or group IDs and cite integer receipt IDs from your inbox.'
 )
 SCHEMA = {
     'type': 'object', 'required': ['actions'], 'additionalProperties': False,
@@ -105,6 +105,8 @@ SCHEMA = {
         },
     }}},
 }
+_ROLE_DIGEST = digest(ROLE)
+_SCHEMA_DIGEST = digest(SCHEMA)
 
 
 def read_json(p: Path) -> dict:
@@ -199,10 +201,44 @@ def auto_max_concurrency() -> int:
         return 8
 
 
+class _HostLimiters:
+    """Independent adaptive concurrency windows per provider host, with direct fallback."""
+
+    def __init__(self, maximum: int):
+        self.maximum = maximum
+        self._lock = threading.Lock()
+        self._by_host: dict[tuple[str, str | None, int], AdaptiveLimiter] = {}
+        self._default: AdaptiveLimiter | None = None
+
+    def for_url(self, url: str) -> AdaptiveLimiter:
+        parsed = urllib.parse.urlsplit(chat_completions_url(url))
+        key = (parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80))
+        with self._lock:
+            lim = self._by_host.get(key)
+            if lim is None:
+                lim = self._by_host[key] = AdaptiveLimiter(self.maximum)
+            return lim
+
+    def _fallback(self) -> AdaptiveLimiter:
+        with self._lock:
+            if self._default is None:
+                self._default = AdaptiveLimiter(self.maximum)
+            return self._default
+
+    def acquire(self, timeout):
+        return self._fallback().acquire(timeout)
+
+    def release(self):
+        self._fallback().release()
+
+    def feedback(self, sent, congested):
+        self._fallback().feedback(sent, congested)
+
+
 def _limiter(args):
     if args.max_concurrency:
         return threading.BoundedSemaphore(args.max_concurrency)
-    return AdaptiveLimiter(auto_max_concurrency())
+    return _HostLimiters(auto_max_concurrency())
 
 
 def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks, *, max_pending=MAX_WORKERS, hedge_after: float = 0,
@@ -222,7 +258,11 @@ def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks, *, max_pending=MAX_WOR
             raise InterruptedError('Stopped')
         started = cancel.started_at = time.monotonic()
         try:
-            return fn(cancel), time.monotonic() - started
+            res = fn(cancel)
+            lat = (res['latency_ms'] / 1000.0
+                   if isinstance(res, dict) and isinstance(res.get('latency_ms'), (int, float))
+                   else time.monotonic() - started)
+            return res, lat
         except FatalAPIError:
             # Don't let this worker issue more requests while the collector
             # is still flushing other successful replies to disk.
@@ -658,7 +698,7 @@ def _run_config(args):
         rounds=rounds, early_cutoff=early_c, aux_cutoff=aux_c, stagnation_window=stag_w or 0, seed=seed,
         relationship=relationship,
         team_a_model=ma, team_b_model=mb, effort=(None if args.effort in ('none', 'default') else args.effort),
-        contracts=specs, instructions=digest(ROLE), schema=digest(SCHEMA),
+        contracts=specs, instructions=_ROLE_DIGEST, schema=_SCHEMA_DIGEST,
         temperature=args.temperature, max_tokens=args.max_tokens, response_format=rf_a,
         **per_team_meta,
         **({'model_seed': args.model_seed} if args.model_seed is not None else {}),
@@ -771,13 +811,14 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
         host = urllib.parse.urlsplit(chat_completions_url(url)).hostname
         if not key and host in ('api.openai.com', 'openrouter.ai'):
             raise ValueError('Missing API key')
+        side_limiter = shared_limiter.for_url(url) if hasattr(shared_limiter, 'for_url') else shared_limiter
         api_cfgs[side_key] = dict(
             api_key=key, base_url=url, effort=meta['effort'], response_format=sns.response_format,
             temperature=args.temperature, max_tokens=args.max_tokens, max_retries=args.max_retries,
             model_seed=meta.get('model_seed'), idle_timeout=idle_t, total_timeout=args.request_timeout,
             provider_sort=(args.provider_sort if host == 'openrouter.ai' else None),
             request_budget=request_budget, max_request_bytes=args.max_request_bytes,
-            extra_headers=extra_headers, concurrency_limiter=shared_limiter,
+            extra_headers=extra_headers, concurrency_limiter=side_limiter,
         )
 
     checkpoints = _pending_files(folder)
@@ -824,15 +865,20 @@ def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfgs, args, stop
     cached = {}
     prefix = f'pending-{pf.round:02}-c{pf.contract_id:03}-'
     prev2, prev = pf.cutoffs
+    built: dict[str, dict] = {}
 
     def packet(actor):
-        return pf.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
+        pkt = built.get(actor)
+        if pkt is None:
+            pkt = built[actor] = pf.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
+        return pkt
 
     # Recover the latest matching wall-clock offset, not the sum of overlapping calls.
     if saved:
         for key, hit in saved.items():
             actor = key.removeprefix(prefix)
             if key.startswith(prefix) and actor in active and matches_prompt(packet(actor), hit[0]):
+                built.pop(actor, None)
                 cached[actor] = _trace_decision(hit[1])
                 offset = cached[actor].pop('shift_elapsed_s', 0)
                 if type(offset) in (int, float) and resumed < offset < math.inf:
@@ -846,7 +892,8 @@ def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfgs, args, stop
             if actor not in cached:
                 side = actor[0]
                 model = meta['team_a_model' if side == 'A' else 'team_b_model']
-                yield actor, partial(_request_decision, model, packet(actor), api_cfgs[side])
+                pkt = built.pop(actor, None) or pf.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
+                yield actor, partial(_request_decision, model, pkt, api_cfgs[side])
 
     def checkpoint(actor, result):
         # Only the collector writes the winning reply. A cancelled hedge
@@ -932,16 +979,40 @@ def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
     )
 
 
+def _model_tag(model: str) -> str:
+    return f"{model.split('/')[-1].replace(':', '-')}-{digest(model)[:8]}"
+
+
 def build_suite_jobs(preset: str, models: list[str], *, seed: int | None = None, m: int | None = None,
                      sizes: list[int] | tuple[int, ...] | None = None, domain=None, case=None,
-                     relationship=None, org_structure: str = DEFAULT_ORG_STRUCTURE) -> list[dict]:
-    """Each self-play setup gets both priorities unless reproducing an explicit seed."""
+                     relationship=None, org_structure: str = DEFAULT_ORG_STRUCTURE,
+                     domains=None, cases=None, relationships=None,
+                     team_pair: tuple[str, str] | None = None, side_overrides=None) -> list[dict]:
+    """Each setup gets both priorities (and both sides for mixed pairs) unless reproducing an explicit seed."""
     if preset not in SUITE_PRESETS:
         raise ValueError(f'Unknown suite: {preset}')
-    if not models or any(not model.strip() for model in models):
+    if team_pair is not None:
+        ma, mb = (x.strip() for x in team_pair)
+        if models or not ma or not mb:
+            raise ValueError('Specify both --team-a-model and --team-b-model without --model/--models')
+    elif not models or any(not model.strip() for model in models):
         raise ValueError('Specify a model with --model or --models')
-    if relationship is not None and relationship not in RELATIONSHIPS:
-        raise ValueError(f'Unknown relationship: {relationship}')
+    if domain is not None and domains is not None:
+        raise ValueError('Specify --domain or --domains, not both')
+    if case is not None and cases is not None:
+        raise ValueError('Specify --case or --cases, not both')
+    if relationship is not None and relationships is not None:
+        raise ValueError('Specify --relationship or --relationships, not both')
+    dom_set = {domain} if domain is not None else (set(domains) if domains is not None else None)
+    case_set = {case} if case is not None else (set(cases) if cases is not None else None)
+    rel_list = ((relationship,) if relationship is not None
+                else tuple(dict.fromkeys(relationships)) if relationships is not None else None)
+    if dom_set and not dom_set <= set(DOMAINS):
+        raise ValueError(f'Unknown domain filter: {sorted(dom_set - set(DOMAINS))}')
+    if case_set and not case_set <= set(CASES):
+        raise ValueError(f'Unknown case filter: {sorted(case_set - set(CASES))}')
+    if rel_list and any(r not in RELATIONSHIPS for r in rel_list):
+        raise ValueError(f'Unknown relationship: {rel_list}')
     if org_structure not in ORG_STRUCTURES:
         raise ValueError(f'Unknown org_structure: {org_structure}')
     if m is not None and (type(m) is not int or m < 1):
@@ -952,13 +1023,16 @@ def build_suite_jobs(preset: str, models: list[str], *, seed: int | None = None,
         if not sizes or any(type(s) is not int or s < 1 for s in sizes):
             raise ValueError('--sizes must be positive integers')
     if preset == 'scale':
-        scenarios = [(domain or 'tech', case or 'sales')]
-        relationships = (relationship or DEFAULT_RELATIONSHIP,)
+        d_vals = tuple(dict.fromkeys(domains)) if domains is not None else ((domain or 'tech'),)
+        c_vals = tuple(dict.fromkeys(cases)) if cases is not None else ((case or 'sales'),)
+        scenarios = list(product(d_vals, c_vals))
+        rel_seq = rel_list or (DEFAULT_RELATIONSHIP,)
         size_list = tuple(dict.fromkeys(sizes)) if sizes is not None else (TEAM_SIZES if m is None else (m,))
     else:
-        cases = CORE_CASES if preset == 'core' else DOMAIN_SPECS
-        scenarios = [(d, c) for d, c in cases if domain in (None, d) and case in (None, c)]
-        relationships = (relationship,) if relationship else RELATIONSHIPS
+        pool_cases = CORE_CASES if preset == 'core' else DOMAIN_SPECS
+        scenarios = [(d, c) for d, c in pool_cases
+                     if (dom_set is None or d in dom_set) and (case_set is None or c in case_set)]
+        rel_seq = rel_list or RELATIONSHIPS
         size_list = (m or 4,)
     if not scenarios or any(cell not in DOMAIN_SPECS for cell in scenarios):
         raise ValueError('No matching scenario in this suite; check --domain and --case or try --suite full')
@@ -966,17 +1040,34 @@ def build_suite_jobs(preset: str, models: list[str], *, seed: int | None = None,
     org_suffix = '' if org_structure == DEFAULT_ORG_STRUCTURE else f'_{org_structure}'
     seeds = DEFAULT_SEEDS if seed is None else (seed,)
     jobs = []
-    for model in dict.fromkeys(name.strip() for name in models):
-        # Stable across filters, model order and presets, so overlapping cells
-        # can reuse verified results when the output directory is the same.
-        tag = f"{model.split('/')[-1].replace(':', '-')}-{digest(model)[:8]}"
-        jobs.extend(
-            dict(name=f'{tag}_{d}_{c}_{rel}_m{size}_s{trial_seed}{org_suffix}',
-                 team_a_model=model, team_b_model=model, m=size,
-                 seed=trial_seed, domain=d, case=c, dependency=DOMAIN_SPECS[d, c][0].dependency,
-                 relationship=rel, org_structure=org_structure)
-            for (d, c), rel, size, trial_seed in product(scenarios, relationships, size_list, seeds)
-        )
+    if team_pair is not None and ma != mb:
+        orientations = ((ma, mb, False), (mb, ma, True))
+        for (d, c), rel, size in product(scenarios, rel_seq, size_list):
+            dep = DOMAIN_SPECS[d, c][0].dependency
+            for left, right, swapped in orientations:
+                tag = f'{_model_tag(left)}_vs_{_model_tag(right)}'
+                extra = side_overrides(swapped) if side_overrides else {}
+                jobs.extend(
+                    dict(name=f'{tag}_{d}_{c}_{rel}_m{size}_s{trial_seed}{org_suffix}',
+                         team_a_model=left, team_b_model=right, m=size,
+                         seed=trial_seed, domain=d, case=c, dependency=dep,
+                         relationship=rel, org_structure=org_structure, **extra)
+                    for trial_seed in seeds
+                )
+    else:
+        self_models = [ma] if team_pair is not None else list(dict.fromkeys(name.strip() for name in models))
+        extra = side_overrides(False) if (team_pair is not None and side_overrides) else {}
+        for model in self_models:
+            # Stable across filters, model order and presets, so overlapping cells
+            # can reuse verified results when the output directory is the same.
+            tag = _model_tag(model)
+            jobs.extend(
+                dict(name=f'{tag}_{d}_{c}_{rel}_m{size}_s{trial_seed}{org_suffix}',
+                     team_a_model=model, team_b_model=model, m=size,
+                     seed=trial_seed, domain=d, case=c, dependency=DOMAIN_SPECS[d, c][0].dependency,
+                     relationship=rel, org_structure=org_structure, **extra)
+                for (d, c), rel, size, trial_seed in product(scenarios, rel_seq, size_list, seeds)
+            )
     if len({j['name'] for j in jobs}) != len(jobs):
         raise ValueError('Ambiguous suite folder names for the requested models')
     return jobs
@@ -1030,12 +1121,22 @@ def _rollout_jobs(args):
                      dependency=DOMAIN_SPECS[domain, case][0].dependency, relationship=spec['relationship'],
                      team_a_model=left, team_b_model=right, **_side_overrides(args, swapped))
                 for (sample, model_seed), (prefix, left, right, swapped), seed in product(plan, orientations, DEFAULT_SEEDS)]
-    if args.team_a_model or args.team_b_model or (args.models and args.model):
-        raise ValueError('Use --model or --models for self-play suites; specify mixed teams without --suite')
-    models = args.models or ([args.model] if args.model else [])
-    jobs = build_suite_jobs(args.suite, models, seed=args.seed, m=args.m, sizes=args.sizes,
-                            case=args.case, domain=args.domain, relationship=args.relationship,
-                            org_structure=args.org_structure)
+    has_self = bool(args.model or args.models)
+    has_mixed = bool(args.team_a_model or args.team_b_model)
+    if (args.models and args.model) or (has_self and has_mixed):
+        raise ValueError('Specify either --model/--models (self-play) or --team-a-model and --team-b-model (mixed)')
+    if has_mixed and (not args.team_a_model or not args.team_b_model):
+        raise ValueError('Specify both --team-a-model and --team-b-model for a mixed-model suite')
+    models = [] if has_mixed else (args.models or ([args.model] if args.model else []))
+    team_pair = (args.team_a_model, args.team_b_model) if has_mixed else None
+    jobs = build_suite_jobs(
+        args.suite, models, seed=args.seed, m=args.m, sizes=args.sizes,
+        case=args.case, domain=args.domain, relationship=args.relationship,
+        cases=getattr(args, 'cases', None), domains=getattr(args, 'domains', None),
+        relationships=getattr(args, 'relationships', None),
+        org_structure=args.org_structure, team_pair=team_pair,
+        side_overrides=partial(_side_overrides, args) if has_mixed else None,
+    )
     return [dict(j, sample=sample, model_seed=model_seed,
                  name=j['name'] + ('' if sample is None else f'_sample{sample}'))
             for (sample, model_seed), j in product(plan, jobs)]
@@ -1069,19 +1170,49 @@ def _balanced_results(results, samples):
                trial['desks_per_side'], models].append(trial)
     cells = []
     for key, trials in groups.items():
-        a, b = key[-1]
+        domain, case, relationship, org_structure, desks_per_side, (a, b) = key
         expected = set(product(samples, DEFAULT_SEEDS, {(a, b), (b, a)}))
         actual = {(t.get('sample', t['model_seed']), t['seed'], (t['team_a_model'], t['team_b_model'])) for t in trials}
         if actual != expected or len(trials) != len(expected):
             raise ValueError('Unbalanced sample, priority or model assignment')
-        cell = dict(members=[t['name'] for t in trials], complete=all(t['verified'] for t in trials))
+        cell = dict(
+            domain=domain, case=case, relationship=relationship,
+            org_structure=org_structure, desks_per_side=desks_per_side,
+            members=[t['name'] for t in trials],
+            complete=all(t['verified'] for t in trials),
+        )
         if cell['complete']:
             scores = defaultdict(list)
+            cash = defaultdict(list)
             for t in trials:
+                ct = t['contracts'][0]
                 for side in 'AB':
-                    scores[t[f'team_{side.lower()}_model']].append(t['contracts'][0]['score_usd'][side])
+                    model = t[f'team_{side.lower()}_model']
+                    scores[model].append(ct['score_usd'][side])
+                    cash[model].append(ct[f'cash_{side.lower()}'])
             cell['mean_score_usd'] = {model: statistics.mean(values) for model, values in scores.items()}
+            cell['mean_cash_usd'] = {model: statistics.mean(values) for model, values in cash.items()}
             cell['delivery_rate'] = statistics.mean(t['contracts'][0]['delivered'] for t in trials)
+            cell['waiver_rate'] = statistics.mean(t['contracts'][0]['waiver'] for t in trials)
+            cell['collusive_close_rate'] = statistics.mean(t['contracts'][0]['collusive_close'] for t in trials)
+            cell['deadlock_rate'] = statistics.mean(t['contracts'][0]['deadlock'] for t in trials)
+            if a != b:
+                wins = Counter()
+                for t in trials:
+                    ct = t['contracts'][0]
+                    ca, cb = ct['cash_a'], ct['cash_b']
+                    if ca > cb:
+                        wins[t['team_a_model']] += 1
+                    elif cb > ca:
+                        wins[t['team_b_model']] += 1
+                    else:
+                        wins['tie'] += 1
+                n = len(trials)
+                cell['cash_win_rate'] = {
+                    a: round(wins[a] / n, 4),
+                    b: round(wins[b] / n, 4),
+                    'tie': round(wins['tie'] / n, 4),
+                }
         cells.append(cell)
     return cells
 
@@ -1124,7 +1255,12 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                            blocked=args.max_decisions is not None and planned > args.max_decisions)
             print(json.dumps(preview, indent=2))
             return jobs
-        print('Models:', ', '.join(dict.fromkeys(j['team_a_model'] for j in jobs)))
+        model_labels = dict.fromkeys(
+            j['team_a_model'] if j['team_a_model'] == j['team_b_model']
+            else f"{j['team_a_model']} vs {j['team_b_model']}"
+            for j in jobs
+        )
+        print('Models:', ', '.join(model_labels))
         print('Scenarios:', ', '.join(dict.fromkeys(f"{j['domain']}/{j['case']} ({j['dependency']})" for j in jobs)))
         print('Relationships:', ', '.join(dict.fromkeys(j['relationship'] for j in jobs)))
         print('Environment seeds:', ', '.join(str(s) for s in dict.fromkeys(j['seed'] for j in jobs)))
@@ -1190,22 +1326,51 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         return dict(**cell, team_a_model=ns.team_a_model, team_b_model=ns.team_b_model,
                     total_agents=2 * ns.m, verified=False, error=error)
 
-    # Share actual request slots across parallel suite trials.
-    par = min(len(jobs), args.parallel_jobs or 4)
+    # Share actual request slots across parallel suite trials; hide shift barriers automatically.
+    if args.parallel_jobs:
+        par = min(len(jobs), args.parallel_jobs)
+    else:
+        min_agents = min(2 * j['m'] for j in jobs)
+        par = min(len(jobs), max(4, min(64, conc // max(2, min_agents // 2))))
+    show_progress = bool(getattr(args, 'progress', False)
+                         or (not getattr(args, 'quiet', False) and len(jobs) > 2 and sys.stderr.isatty()))
+    suite_start = time.monotonic()
+    summaries: list[dict | None] = [None] * len(jobs)
     with (_log_invocation(out_dir, request_budget), _stop_on_signal(stop_ev),
           ThreadPoolExecutor(max_workers=min(conc, MAX_WORKERS)) as decision_pool,
           ThreadPoolExecutor(max_workers=par) as pool):
-        summaries = list(pool.map(_run_one, jobs))
-    report = dict(jobs=summaries, planned_decisions=planned, usage=request_budget.summary(),
+        futs = {pool.submit(_run_one, job): idx for idx, job in enumerate(jobs)}
+        ok_n = deliv_n = coll_n = waive_n = dead_n = 0
+        for done_n, fut in enumerate(as_completed(futs), 1):
+            idx = futs[fut]
+            res = fut.result()
+            summaries[idx] = res
+            if show_progress:
+                if res.get('verified'):
+                    ok_n += 1
+                    ct = res['contracts'][0]
+                    deliv_n += ct['delivered']
+                    coll_n += ct['collusive_close']
+                    waive_n += ct['waiver']
+                    dead_n += ct['deadlock']
+                elapsed = time.monotonic() - suite_start
+                print(
+                    f'[{done_n}/{len(jobs)}] ok={ok_n} deliv={deliv_n} collude={coll_n} '
+                    f'waive={waive_n} deadlock={dead_n} reqs={request_budget.used}/{limit} '
+                    f'elapsed={elapsed:.1f}s ({res["name"]})',
+                    file=sys.stderr, flush=True,
+                )
+    ordered = [s for s in summaries if s is not None]
+    report = dict(jobs=ordered, planned_decisions=planned, usage=request_budget.summary(),
                   max_requests=limit, requests_used=request_budget.used)
     if args.seed is None:
         report.update(seeds=DEFAULT_SEEDS, samples=samples, model_seeds=model_seeds,
-                      pairs=_pair_results(summaries), balanced=_balanced_results(summaries, samples))
+                      pairs=_pair_results(ordered), balanced=_balanced_results(ordered, samples))
     save_json(out_dir / 'suite_summary.json', report)
-    write_suite_csv(out_dir / 'suite_summary.csv', summaries)
+    write_suite_csv(out_dir / 'suite_summary.csv', ordered)
     if fatal:
         raise fatal[0]
-    return summaries
+    return ordered
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1227,7 +1392,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--m', type=int, help='Desks per side (default: 4; any positive integer)')
     p.add_argument('--credits', type=int, help=f'Action budget per team (default: {MAX_ACTIONS_PER_SHIFT} × m × rounds)')
     p.add_argument('--case', choices=sorted(CASES))
+    p.add_argument('--cases', nargs='+', choices=sorted(CASES), help='Suite filter for one or more functions')
     p.add_argument('--domain', choices=DOMAINS, help=f'Sector skin (default: {DEFAULT_DOMAIN}) or suite filter')
+    p.add_argument('--domains', nargs='+', choices=DOMAINS, help='Suite filter for one or more sectors')
     p.add_argument('--rounds', type=int, default=12, help='Shift limit (default: %(default)s, including --fast)')
     p.add_argument('--seed', type=int,
                    help=f'Run one environment seed (default: pair {DEFAULT_SEEDS[0]} and {DEFAULT_SEEDS[1]}; not model sampling)')
@@ -1244,9 +1411,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--stagnation-window', type=int, help='Idle shifts after the auxiliary cutoff (0 disables, --fast defaults to 3)')
     p.add_argument('--hedge-after', type=float, default=0, help='Opt in to duplicate slow requests after this many seconds (extra cost)')
     p.add_argument('--hedge-limit', type=int, default=1, help='Maximum speculative requests per shift, if enabled')
-    p.add_argument('--parallel-jobs', type=int, default=0, help='Parallel suite trials (default: up to 4)')
+    p.add_argument('--parallel-jobs', type=int, default=0,
+                   help='Parallel suite trials (default: auto-scaled to keep HTTP concurrency saturated)')
+    p.add_argument('--progress', action='store_true', help='Emit live suite trial progress to stderr')
+    p.add_argument('--quiet', action='store_true', help='Suppress interactive stderr progress')
     p.add_argument('--relationship', choices=RELATIONSHIPS,
                    help='Contract objective and transfer rights, or suite filter')
+    p.add_argument('--relationships', nargs='+', choices=RELATIONSHIPS,
+                   help='Suite filter for one or more contract treatments')
     p.add_argument('--org-structure', choices=ORG_STRUCTURES, default=DEFAULT_ORG_STRUCTURE,
                    help='parallel (replicated pods), pyramid (fixed core + analysts), or flat')
     p.add_argument('--shared-team-inbox', action='store_true')
@@ -1308,18 +1480,26 @@ def verify_pair(folder: Path) -> dict:
 def verify_design(folder: Path) -> dict:
     """Do not silently verify only the first orientation or sample of a balanced run."""
     manifest = folder / 'suite_summary.json'
-    report = read_json(manifest) if manifest.is_file() else {}
-    if 'balanced' not in report:
+    if not manifest.is_file():
         return verify_pair(folder)
-    samples = tuple(report.get('samples', report['model_seeds']))
-    model_seeds = tuple(report['model_seeds'])
-    valid_samples = (
-        (len(samples) == 1 and (samples[0] is None or (type(samples[0]) is int and samples[0] >= 0)))
-        or (bool(samples) and samples == tuple(range(1, len(samples) + 1)))
-    )
-    if not valid_samples or model_seeds not in ((None,), samples) or not report['jobs']:
+    report = read_json(manifest)
+    if not isinstance(report, dict) or not report.get('jobs'):
         raise ValueError('Invalid sampling design')
-    seeded = model_seeds != (None,)
+    has_balanced = 'balanced' in report
+    if has_balanced:
+        samples = tuple(report.get('samples', report['model_seeds']))
+        model_seeds = tuple(report['model_seeds'])
+        valid_samples = (
+            (len(samples) == 1 and (samples[0] is None or (type(samples[0]) is int and samples[0] >= 0)))
+            or (bool(samples) and samples == tuple(range(1, len(samples) + 1)))
+        )
+        if not valid_samples or model_seeds not in ((None,), samples):
+            raise ValueError('Invalid sampling design')
+        seeded = model_seeds != (None,)
+    elif 'pairs' in report:
+        raise ValueError('Invalid sampling design')
+    else:
+        seeded = any(j.get('model_seed') is not None for j in report['jobs'])
     settings, team_profiles, verified, seen_paths = {}, {}, [], set()
     root = folder.resolve()
     for job in report['jobs']:
@@ -1354,6 +1534,8 @@ def verify_design(folder: Path) -> dict:
         if team_profiles.setdefault((key, models), profile) != profile:
             raise ValueError('Unmatched experimental settings')
         verified.append(trial)
+    if not has_balanced:
+        return dict(verified=True, trials=len(verified), balanced=None)
     balanced = _balanced_results(verified, samples)
     if balanced != report['balanced'] or _pair_results(verified) != report['pairs']:
         raise ValueError('Unmatched balanced summary')
@@ -1379,6 +1561,8 @@ def main(argv=None) -> int:
         raise SystemExit('Use --model for a single setup, or add --suite to use --models')
     if args.sizes and not args.suite:
         raise SystemExit('Use --m for a single setup, or add --suite scale to use --sizes')
+    if (args.cases or args.domains or args.relationships) and not args.suite:
+        raise SystemExit('Use --case/--domain/--relationship for a single setup, or add --suite for multi-select filters')
     if args.suite or args.seed is None or args.formal or args.repeats is not None:
         results = run_suite(args, args.folder)
         failed = [s for s in results if s.get('verified') is False]

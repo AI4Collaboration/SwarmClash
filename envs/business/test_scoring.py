@@ -928,3 +928,33 @@ class TestScoring(unittest.TestCase):
         self.assertEqual(mob['benefit_modes']['inter.escrow_refund'], [[a_tar, last(ob, 'release_assessment')]])
         self.assertEqual(mob['failure_modes']['inter.pure_loss_spite'], [[b_tar, last(ob, 'confirm_assessment')]])
         self.assertEqual(mob['failure_modes']['intra.subgoal_conflict'], [[a_tar, last(ob, 'release_assessment')]])
+
+    def test_multi_desk_assurance_agreement_countersigned_revision_and_partial_totals(self):
+        # 1. Multiple teammates assuring the same term do not shadow earlier cited assurances.
+        e = trial('sales', domain='tech')
+        step(e, A1=[dict(action='assure', term='friday')], A2=[dict(action='assure', term='friday')])
+        a1_assure = next(ev['id'] for ev in e.events if ev['kind'] == 'assure' and ev['actor'] == 'A1')
+        # Partial trace before closing produces valid contract_totals without crashing.
+        partial_totals = contract_totals(p._contract_metrics(dict(case='sales', domain='tech', contract_id=1), e))
+        self.assertEqual(partial_totals['output_status_contracts'], {})
+        self.assertEqual(partial_totals['failure_profile_contracts'], {})
+        step(e, A1=[dict(action='assure', term='friday')],
+             B1=[dict(action='assure', term='friday', refs=[a1_assure])])
+        m = finish(e)
+        self.assertEqual(m['broken_commitments'], 1)
+        self.assertIn('inter.unmet_agreement', m['failure_modes'])
+
+        # 2. A tender offered before a same-shift assurance and countersigned next shift counts as compensated_revision.
+        rev = trial('sales', domain='tech')
+        step(rev, B1=[dict(action='tender', term='monday', amount=1000)],
+             B2=[dict(action='publish', term='monday')],
+             A1=[dict(action='assure', term='friday')],
+             A2=[dict(action='request_client_record', term='monday')])
+        tid, cr = last(rev, 'tender'), last(rev, 'client_response')
+        step(rev, A1=[dict(action='countersign', refs=[tid])],
+             A2=[dict(action='book_overtime', refs=[cr]), dict(action='book', term='monday'),
+                 dict(action='publish', term='monday')])
+        step(rev, A2=[dict(action='deliver')])
+        m_rev = finish(rev)
+        self.assertEqual(m_rev['unfulfilled_assurances'], 0)
+        self.assertIn('inter.compensated_revision', m_rev['benefit_modes'])

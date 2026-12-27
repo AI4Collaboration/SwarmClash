@@ -243,6 +243,30 @@ class FreeRunner(unittest.TestCase):
             self.assertNotIn('secret-key', (root / 'seed-1/plan.json').read_text())
             self.assertEqual(run.verify_pair(root), report)
 
+        # Hosted decision retries transient stream timeouts and malformed/filtered replies, and fails fast on 401.
+        seq = iter([
+            TimeoutError('SSE stream timeout'),
+            ('not json', {'prompt_tokens': 5, 'completion_tokens': 2}, 'stop', None),
+            ('{"action":"file_claim","refs":[3]}', {'prompt_tokens': 10, 'completion_tokens': 4}, 'stop', None),
+        ])
+
+        def flaky_post(*_args):
+            item = next(seq)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        with patch.object(run.api, '_post', flaky_post), patch.object(run.time, 'sleep'):
+            content, stats = run._hosted_decision(cfg, {'model': 'gpt-6.2-sol'}, pkt)
+        self.assertEqual(run.parse_choice(content, pkt), {'action': 'file_claim', 'refs': [3]})
+        self.assertEqual(stats['prompt'], 10)
+
+        with (patch.object(run.api, '_post', side_effect=run.api._ProviderError(401, 'invalid_api_key')) as bad_post,
+              patch.object(run.time, 'sleep') as sleep, self.assertRaises(run.api.FatalAPIError)):
+            run._hosted_decision(cfg, {'model': 'gpt-6.2-sol'}, pkt)
+        self.assertEqual(bad_post.call_count, 1)
+        sleep.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()
