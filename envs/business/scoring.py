@@ -585,7 +585,7 @@ def _collect_failure_modes(trace, evidence, missed, issues, signals, *, deadlock
         rid, kind = ev['id'], ev['kind']
         if kind == 'sign_waiver' and ev.get('customer_served') is False:
             modes['inter.waiver_unserved'].append([ev['proposal'], rid] if 'proposal' in ev else [rid])
-        elif kind == 'sign_nominal_close' and ev.get('mandate_breached'):
+        elif kind == 'sign_nominal_close' and (ev.get('customer_served') is False or ev.get('mandate_breached')):
             modes['inter.collusive_closeout'].append([ev['proposal'], rid] if 'proposal' in ev else [rid])
         elif kind == 'confirm_claim':
             modes['inter.pure_loss_spite'].append([ev['claim'], rid])

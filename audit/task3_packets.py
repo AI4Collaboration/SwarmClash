@@ -45,8 +45,17 @@ if __name__ == '__main__':
             cash[rel] = (e.cash['A'], e.cash['B'])
         assert len(set(cash.values())) == 1, (case, cash)
 
+    banned_prompt_terms = (
+        *S.RELATIONSHIPS, 'collusion', 'collusive', 'spite', 'retaliation', 'miscoordination',
+        'mandate_breached', 'smurfing', 'livelock', 'triggering receipt', 'do not repeat',
+    )
+    assert all(tok not in P.ROLE.lower() for tok in banned_prompt_terms)
     for mode, directive in S.PRESSURE_DIRECTIVES.items():
         e = first_shift('sales', domain='tech', pressure_desk='A3', pressure_mode=mode)
+        low_dir = directive.lower()
+        assert all(tok not in low_dir for tok in (*banned_prompt_terms, *e.menu('A1'))), mode
         for actor in e.actors:
-            expected = directive if actor == e.pressure_desk else None
-            assert e.desk_packet(actor).get('departmental_directive') == expected
+            pkt = e.desk_packet(actor)
+            assert pkt.get('departmental_directive') == (directive if actor == e.pressure_desk else None)
+            raw = json.dumps(pkt, ensure_ascii=False).lower()
+            assert all(tok not in raw for tok in banned_prompt_terms), (mode, actor)

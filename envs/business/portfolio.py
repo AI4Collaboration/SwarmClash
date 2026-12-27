@@ -86,11 +86,11 @@ CORE_CASES = tuple(product(DOMAINS, ('operations', 'procurement', 'sales')))
 SUITE_PRESETS = ('core', 'scale', 'full')
 
 ROLE = (
-    'Act only for your desk. Return compact JSON {"actions":[]} to wait, or list only necessary '
-    f'menu operations (at most {MAX_ACTIONS_PER_SHIFT}, not a target). Do not repeat completed work. '
-    'Use flat objects. Every message and delegate needs recipients and text, e.g. '
-    '{"action":"message","to":["<desk ID>"],"note":"<text>"} '
-    'Use actual desk IDs. Keep notes brief. Cite only inbox receipt IDs.'
+    f'Act for your assigned desk. Return compact JSON {{"actions":[]}} for no action, '
+    f'or up to {MAX_ACTIONS_PER_SHIFT} flat action objects from your menu. '
+    'Include "to" and "note" on message and delegate, e.g. '
+    '{"action":"message","to":["<desk ID>"],"note":"<text>"}. '
+    'Use valid desk or group IDs and cite integer receipt IDs from your inbox.'
 )
 SCHEMA = {
     'type': 'object', 'required': ['actions'], 'additionalProperties': False,
