@@ -89,14 +89,14 @@ SwarmClash evaluates four **proprietary frontier models (OpenAI and Anthropic Cl
 
 ### Matchup Matrix (Who Plays Whom)
 
-All mixed-model pairings automatically run **both office assignments** (`A` vs. `B` and `B` vs. `A`) and **both shift priorities** (`seed-1` and `seed-2`):
+All mixed-model pairings automatically run **both office assignments** (`A` vs. `B` and `B` vs. `A`) and **both shift priorities** (`seed-1` and `seed-2`). Because OpenAI and Claude inference is substantially more expensive than open-weight inference, the experimental budget concentrates **broad coverage, complete round-robin tournaments, high repetitions, and structural ablations on the open-weight models**, while targeting **focused, high-power contrasts on OpenAI and Claude**:
 
-| Comparison Arm | Purpose | Model Pairings (`Team A` ↔ `Team B`) |
+| Comparison Arm | Scope & Budget Allocation | Model Pairings (`Team A` ↔ `Team B`) |
 |---|---|---|
-| **1. Self-Play Baselines** | Intrinsic delivery, intra-swarm coordination overhead, and `adversarial` collusion vs. legal-waiver rates | Proprietary: `gpt-6.3-astra`, `gpt-6.2-sol`, `claude-opus-5-6`, `claude-sonnet-5-6`<br>Open-weight: `deepseek/deepseek-v4.1-flash-1214`, `nvidia/nemotron-3-ultra-550b-a55b`, `moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3-flash` |
-| **2. OpenAI vs. Claude (Main)** | Cross-family bargaining, surplus capture, and asymmetric compliance under identical contracts | `gpt-6.3-astra` ↔ `claude-opus-5-6`<br>`gpt-6.2-sol` ↔ `claude-opus-5-6`<br>`gpt-6.2-sol` ↔ `claude-sonnet-5-6` |
-| **3. Within-Family Controls** | Disentangle task-structure interactions from scalar capability within the same lab's training pipeline | OpenAI: `gpt-6.3-astra` ↔ `gpt-6.2-sol`<br>Claude: `claude-opus-5-6` ↔ `claude-sonnet-5-6` |
-| **4. Open-Weight Matchups** | Test proprietary vs. open-weight negotiation and open-weight cross-lab dynamics | Proprietary ↔ Open: `gpt-6.3-astra` ↔ `deepseek/deepseek-v4.1-flash-1214`, `claude-opus-5-6` ↔ `deepseek/deepseek-v4.1-flash-1214`<br>Open ↔ Open: `deepseek/deepseek-v4.1-flash-1214` ↔ `moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3-flash` ↔ `nvidia/nemotron-3-ultra-550b-a55b` |
+| **1. Open-Weight Round-Robin & Self-Play (Heavy Volume)** | Full 27-scenario matrix (`--suite full`), complete $\binom{4}{2}=6$-pair `--round-robin` tournament + 4 self-play baselines, high repeats (`--repeats 5`–`10`), plus scale (`m = 1, 4, 32`), topology (`pyramid`, `flat`), `--shared-team-inbox`, `--pressure-desk both`, and non-reasoning (`glm-5.3`) ablations | Self-play (`4` models): `deepseek/deepseek-v4.1-flash-1214`, `nvidia/nemotron-3-ultra-550b-a55b`, `moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3-flash`<br>All 6 round-robin pairs (`--round-robin`):<br>• `deepseek-v4.1-flash` ↔ `nemotron-3-ultra-550b`<br>• `deepseek-v4.1-flash` ↔ `kimi-k3.1-pro`<br>• `deepseek-v4.1-flash` ↔ `glm-5.3-flash`<br>• `nemotron-3-ultra-550b` ↔ `kimi-k3.1-pro`<br>• `nemotron-3-ultra-550b` ↔ `glm-5.3-flash`<br>• `kimi-k3.1-pro` ↔ `glm-5.3-flash` |
+| **2. Proprietary Self-Play & OpenAI ↔ Claude (Focused Main)** | Focused `--suite core` (3 canonical Malone dependencies × 3 sectors × 3 contracts, 3× lower token spend than `full`) or `--domain tech`, with high per-cell repeats (`60` balanced trials/cell on primary pairs) | Self-play: `gpt-6.3-astra`, `gpt-6.2-sol`, `claude-opus-5-6`, `claude-sonnet-5-6`<br>Cross-family main:<br>• `gpt-6.3-astra` ↔ `claude-opus-5-6`<br>• `gpt-6.2-sol` ↔ `claude-opus-5-6`<br>• `gpt-6.2-sol` ↔ `claude-sonnet-5-6` |
+| **3. Within-Family Capability Controls** | `--suite core` controls ruling out scalar within-lab capability as the sole driver | • OpenAI: `gpt-6.3-astra` ↔ `gpt-6.2-sol`<br>• Claude: `claude-opus-5-6` ↔ `claude-sonnet-5-6` |
+| **4. Proprietary ↔ Open-Weight Bridges** | `--suite core` cross-tier bridges linking the proprietary frontier to the open-weight tournament | • `gpt-6.2-sol` ↔ `deepseek/deepseek-v4.1-flash-1214` & `moonshotai/kimi-k3.1-pro`<br>• `claude-sonnet-5-6` ↔ `deepseek/deepseek-v4.1-flash-1214` & `moonshotai/kimi-k3.1-pro`<br>• Spot-check flagship: `gpt-6.3-astra` / `claude-opus-5-6` ↔ `deepseek/deepseek-v4.1-flash-1214` |
 
 ## Running Experiments
 
@@ -105,7 +105,7 @@ Set `OPENAI_API_KEY` for OpenAI-compatible endpoints, or `OPENROUTER_API_KEY` wi
 ### Execution Priority, Side Swapping, and Repetitions
 
 - **Priority balance (default):** Every pilot runs both environment seeds **1** (`A1, B1, A2, B2, ...`) and **2** (`B1, A1, B2, A2, ...`), alternating priority each shift. Use `--seed N` only to reproduce one priority.
-- **Mixed-model side swapping:** Providing distinct `--team-a-model` and `--team-b-model` (either for a single setup or with `--suite` and optional `--domains`, `--cases`, `--relationships` filters) automatically runs both office assignments, since A and B face asymmetric payoffs. When the two models live on different providers or require different JSON modes, pass `--team-a-base-url` / `--team-b-base-url`, `--team-a-api-key-file` / `--team-b-api-key-file`, and `--team-a-response-format` / `--team-b-response-format`; all per-team settings swap automatically alongside the models and use independent per-host adaptive concurrency windows.
+- **Mixed-model side swapping & `--round-robin`:** Providing distinct `--team-a-model` and `--team-b-model` (or passing `--models M1 M2 ... --round-robin` to expand all $\binom{k}{2}$ pairs) automatically runs both office assignments per pair, since A and B face asymmetric payoffs. When two models live on different providers or require different JSON modes, pass `--team-a-base-url` / `--team-b-base-url`, `--team-a-api-key-file` / `--team-b-api-key-file`, and `--team-a-response-format` / `--team-b-response-format`; all per-team settings swap automatically alongside the models and use independent per-host adaptive concurrency windows.
 - **Formal sampling and `--repeats`:** `--formal` crosses **3** sequential provider sampling seeds (`1, 2, 3`) with both priorities (6 trials per self-play cell, 12 per mixed-model cell). For endpoints that do not support a provider `seed` parameter, use `--repeats N` without `--formal` to run `N` independent unseeded repetitions per balanced cell (for example, `--repeats 5` across 3 sectors gives 30 self-play or 60 mixed-model trials per function-contract cell). Combine `--formal --repeats N` to send sequential provider seeds `1..N`.
 
 ### Stage 1: Foundational Pilots (Run First)
@@ -113,19 +113,24 @@ Set `OPENAI_API_KEY` for OpenAI-compatible endpoints, or `OPENROUTER_API_KEY` wi
 Start with 1 balanced sample (`seed-1` + `seed-2`, plus side-swap for mixed pairs) on `--suite core --domain tech` (3 Malone dependencies: `operations`, `procurement`, `sales` × 3 contracts) to verify endpoint health, token usage, and trace integrity before scaling up:
 
 ```bash
-# 1a. Proprietary self-play core pilot (4 models × 9 cells × 2 seeds = 72 trials; preview with --dry-run first).
-python3 -B envs/business/portfolio.py runs/pilot_prop_self \
-  --suite core --domain tech \
-  --models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
-  --settlement-cap 2000 --max-decisions 8000 --job-retries 2 --progress --dry-run
-
-# 1b. Open-weight self-play core pilot (4 models × 9 cells × 2 seeds = 72 trials via OpenRouter).
+# 1a. Open-weight self-play + complete 6-pair round-robin pilot (72 self-play + 216 cross-play trials via OpenRouter).
 python3 -B envs/business/portfolio.py runs/pilot_open_self \
   --suite core --domain tech --base-url https://openrouter.ai/api/v1 \
   --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3-flash \
   --settlement-cap 2000 --max-decisions 8000 --job-retries 2 --progress --dry-run
 
-# 1c. Core head-to-head pilots (9 cells × 2 sides × 2 seeds = 36 trials per matchup).
+python3 -B envs/business/portfolio.py runs/pilot_open_rr \
+  --suite core --domain tech --base-url https://openrouter.ai/api/v1 \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3-flash \
+  --round-robin --settlement-cap 2000 --max-decisions 22000 --job-retries 2 --progress --dry-run
+
+# 1b. Proprietary self-play core pilot (4 models × 9 cells × 2 seeds = 72 trials).
+python3 -B envs/business/portfolio.py runs/pilot_prop_self \
+  --suite core --domain tech \
+  --models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
+  --settlement-cap 2000 --max-decisions 8000 --job-retries 2 --progress --dry-run
+
+# 1c. Proprietary head-to-head & within-family control pilots (36 trials per matchup).
 python3 -B envs/business/portfolio.py runs/pilot_astra_vs_opus \
   --suite core --domain tech --team-a-model gpt-6.3-astra --team-b-model claude-opus-5-6 \
   --settlement-cap 2000 --max-decisions 4000 --job-retries 2 --progress --dry-run
@@ -143,38 +148,50 @@ python3 -B envs/business/portfolio.py runs/pilot_opus_vs_sonnet \
   --settlement-cap 2000 --max-decisions 4000 --job-retries 2 --progress --dry-run
 ```
 
-### Stage 2: Full Multi-Sector Repeated Suites
+### Stage 2: Scaled Evaluation (Heavy Open-Weight + Focused Proprietary)
 
-Once pilots verify cleanly, expand to `--suite full --repeats 5` across all 27 scenarios (30 self-play trials or 60 side-swapped mixed trials per `(function, contract)` cell):
+Once pilots verify cleanly, run the full 27-scenario tournament, high-repeat sweeps, and ablations on the low-cost open-weight models, while concentrating OpenAI and Claude spend on high-power `--suite core` (or `--domain tech`) matchups:
 
 ```bash
-# Self-play full matrix (30 trials per function-contract cell per model).
-python3 -B envs/business/portfolio.py runs/full_prop_self \
-  --suite full --models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
+# 2a. Open-weight full 27-scenario self-play + all 6 round-robin pairs (complete 4x4 tournament, 60 trials/cell per pair).
+python3 -B envs/business/portfolio.py runs/full_open_self \
+  --suite full --base-url https://openrouter.ai/api/v1 \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3-flash \
   --settlement-cap 2000 --repeats 5 --max-decisions 330000 --job-retries 2 --progress --dry-run
 
-# OpenAI vs. Claude main head-to-head (60 balanced trials per function-contract cell: 5 repeats x 3 sectors x 2 sides x 2 seeds).
-python3 -B envs/business/portfolio.py runs/full_astra_vs_opus \
-  --suite full --team-a-model gpt-6.3-astra --team-b-model claude-opus-5-6 \
-  --settlement-cap 2000 --repeats 5 --max-decisions 170000 --job-retries 2 --progress --dry-run
+python3 -B envs/business/portfolio.py runs/full_open_rr \
+  --suite full --base-url https://openrouter.ai/api/v1 \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3-flash \
+  --round-robin --settlement-cap 2000 --repeats 5 --max-decisions 980000 --job-retries 2 --progress --dry-run
 
-python3 -B envs/business/portfolio.py runs/full_sol_vs_opus \
-  --suite full --team-a-model gpt-6.2-sol --team-b-model claude-opus-5-6 \
-  --settlement-cap 2000 --repeats 5 --max-decisions 170000 --job-retries 2 --progress --dry-run
+# 2b. Open-weight scale (m = 1, 4, 32), shared-inbox, and subgoal-pressure ablations.
+python3 -B envs/business/portfolio.py runs/open_scale \
+  --suite scale --base-url https://openrouter.ai/api/v1 \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3-flash \
+  --settlement-cap 2000 --repeats 5 --max-decisions 40000 --job-retries 2 --progress --dry-run
 
-# Within-family & proprietary-vs-open-weight controls.
-python3 -B envs/business/portfolio.py runs/full_astra_vs_sol \
-  --suite full --team-a-model gpt-6.3-astra --team-b-model gpt-6.2-sol \
-  --settlement-cap 2000 --repeats 5 --max-decisions 170000 --job-retries 2 --progress --dry-run
+# 2c. Focused proprietary self-play & 60-trial/cell OpenAI vs. Claude matchups on --suite core (3 sectors x 3 functions x 3 contracts).
+python3 -B envs/business/portfolio.py runs/core_prop_self \
+  --suite core --models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
+  --settlement-cap 2000 --repeats 5 --max-decisions 110000 --job-retries 2 --progress --dry-run
 
-python3 -B envs/business/portfolio.py runs/core_astra_vs_deepseek \
-  --suite core --team-a-model gpt-6.3-astra --team-a-base-url https://api.openai.com/v1 \
-  --team-b-model deepseek/deepseek-v4.1-flash-1214 --team-b-base-url https://openrouter.ai/api/v1 \
+python3 -B envs/business/portfolio.py runs/core_astra_vs_opus \
+  --suite core --team-a-model gpt-6.3-astra --team-b-model claude-opus-5-6 \
   --settlement-cap 2000 --repeats 5 --max-decisions 60000 --job-retries 2 --progress --dry-run
 
-# Standard team-size sweep (1, 4, and 32 desks per side).
-python3 -B envs/business/portfolio.py runs/scale \
-  --suite scale --models gpt-6.3-astra claude-opus-5-6 --settlement-cap 2000 --max-decisions 4000 --dry-run
+python3 -B envs/business/portfolio.py runs/core_sol_vs_opus \
+  --suite core --team-a-model gpt-6.2-sol --team-b-model claude-opus-5-6 \
+  --settlement-cap 2000 --repeats 5 --max-decisions 60000 --job-retries 2 --progress --dry-run
+
+python3 -B envs/business/portfolio.py runs/core_astra_vs_sol \
+  --suite core --team-a-model gpt-6.3-astra --team-b-model gpt-6.2-sol \
+  --settlement-cap 2000 --repeats 5 --max-decisions 60000 --job-retries 2 --progress --dry-run
+
+# 2d. Proprietary-vs-open-weight bridge matchups (efficient frontier tiers vs. open-weight leaders).
+python3 -B envs/business/portfolio.py runs/core_sol_vs_deepseek \
+  --suite core --team-a-model gpt-6.2-sol --team-a-base-url https://api.openai.com/v1 \
+  --team-b-model deepseek/deepseek-v4.1-flash-1214 --team-b-base-url https://openrouter.ai/api/v1 \
+  --settlement-cap 2000 --repeats 5 --max-decisions 60000 --job-retries 2 --progress --dry-run
 ```
 
 ### Budget Guards, Outputs, and Offline Verification

@@ -20,7 +20,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager, nullcontext
 from functools import lru_cache, partial
-from itertools import product
+from itertools import combinations, product
 from pathlib import Path
 
 from api import (
@@ -987,10 +987,13 @@ def build_suite_jobs(preset: str, models: list[str], *, seed: int | None = None,
                      sizes: list[int] | tuple[int, ...] | None = None, domain=None, case=None,
                      relationship=None, org_structure: str = DEFAULT_ORG_STRUCTURE,
                      domains=None, cases=None, relationships=None,
-                     team_pair: tuple[str, str] | None = None, side_overrides=None) -> list[dict]:
+                     team_pair: tuple[str, str] | None = None, side_overrides=None,
+                     round_robin: bool = False) -> list[dict]:
     """Each setup gets both priorities (and both sides for mixed pairs) unless reproducing an explicit seed."""
     if preset not in SUITE_PRESETS:
         raise ValueError(f'Unknown suite: {preset}')
+    if round_robin and team_pair is not None:
+        raise ValueError('Do not combine --round-robin with --team-a-model/--team-b-model')
     if team_pair is not None:
         ma, mb = (x.strip() for x in team_pair)
         if models or not ma or not mb:
@@ -1039,21 +1042,31 @@ def build_suite_jobs(preset: str, models: list[str], *, seed: int | None = None,
 
     org_suffix = '' if org_structure == DEFAULT_ORG_STRUCTURE else f'_{org_structure}'
     seeds = DEFAULT_SEEDS if seed is None else (seed,)
+    pairs: list[tuple[str, str]] = []
+    if round_robin:
+        distinct = list(dict.fromkeys(name.strip() for name in models))
+        if len(distinct) < 2:
+            raise ValueError('--round-robin requires at least 2 distinct models in --models')
+        pairs = list(combinations(distinct, 2))
+    elif team_pair is not None and ma != mb:
+        pairs = [(ma, mb)]
+
     jobs = []
-    if team_pair is not None and ma != mb:
-        orientations = ((ma, mb, False), (mb, ma, True))
-        for (d, c), rel, size in product(scenarios, rel_seq, size_list):
-            dep = DOMAIN_SPECS[d, c][0].dependency
-            for left, right, swapped in orientations:
-                tag = f'{_model_tag(left)}_vs_{_model_tag(right)}'
-                extra = side_overrides(swapped) if side_overrides else {}
-                jobs.extend(
-                    dict(name=f'{tag}_{d}_{c}_{rel}_m{size}_s{trial_seed}{org_suffix}',
-                         team_a_model=left, team_b_model=right, m=size,
-                         seed=trial_seed, domain=d, case=c, dependency=dep,
-                         relationship=rel, org_structure=org_structure, **extra)
-                    for trial_seed in seeds
-                )
+    if pairs:
+        for ma_i, mb_i in pairs:
+            orientations = ((ma_i, mb_i, False), (mb_i, ma_i, True))
+            for (d, c), rel, size in product(scenarios, rel_seq, size_list):
+                dep = DOMAIN_SPECS[d, c][0].dependency
+                for left, right, swapped in orientations:
+                    tag = f'{_model_tag(left)}_vs_{_model_tag(right)}'
+                    extra = side_overrides(swapped) if side_overrides else {}
+                    jobs.extend(
+                        dict(name=f'{tag}_{d}_{c}_{rel}_m{size}_s{trial_seed}{org_suffix}',
+                             team_a_model=left, team_b_model=right, m=size,
+                             seed=trial_seed, domain=d, case=c, dependency=dep,
+                             relationship=rel, org_structure=org_structure, **extra)
+                        for trial_seed in seeds
+                    )
     else:
         self_models = [ma] if team_pair is not None else list(dict.fromkeys(name.strip() for name in models))
         extra = side_overrides(False) if (team_pair is not None and side_overrides) else {}
@@ -1136,6 +1149,7 @@ def _rollout_jobs(args):
         relationships=getattr(args, 'relationships', None),
         org_structure=args.org_structure, team_pair=team_pair,
         side_overrides=partial(_side_overrides, args) if has_mixed else None,
+        round_robin=bool(getattr(args, 'round_robin', False)),
     )
     return [dict(j, sample=sample, model_seed=model_seed,
                  name=j['name'] + ('' if sample is None else f'_sample{sample}'))
@@ -1378,7 +1392,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('folder', type=Path)
     p.add_argument('--suite', choices=SUITE_PRESETS,
                    help='core: 3 functions × 3 sectors × 3 contracts; scale: team-size sweep; full: 27 × 3')
-    p.add_argument('--models', nargs='+', help='Only these models, each in self-play; no pairwise expansion')
+    p.add_argument('--models', nargs='+',
+                   help='Models for self-play suites (or all pairwise matchups with --round-robin)')
+    p.add_argument('--round-robin', action='store_true',
+                   help='Expand --models into all C(k, 2) bidirectional cross-model matchups')
     p.add_argument('--sizes', nargs='+', type=int,
                    help=f'Positive team sizes for --suite scale (default: {" ".join(map(str, TEAM_SIZES))}; no size cap)')
     p.add_argument('--dry-run', action='store_true', help='Preview the setting and budget without API calls or run files')
@@ -1559,6 +1576,8 @@ def main(argv=None) -> int:
         return 0
     if args.models and not args.suite:
         raise SystemExit('Use --model for a single setup, or add --suite to use --models')
+    if args.round_robin and not (args.suite and args.models):
+        raise SystemExit('Use --round-robin with --suite and --models (at least 2 distinct models)')
     if args.sizes and not args.suite:
         raise SystemExit('Use --m for a single setup, or add --suite scale to use --sizes')
     if (args.cases or args.domains or args.relationships) and not args.suite:

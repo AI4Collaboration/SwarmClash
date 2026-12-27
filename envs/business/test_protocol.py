@@ -1402,6 +1402,18 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
             v_s1 = p.verify_design(s1_dir)
             self.assertEqual(v_s1, {'verified': True, 'trials': 1, 'balanced': None})
 
+            # 4. --round-robin expands 3 models into all C(3, 2) = 3 bidirectional matchups and verifies cleanly.
+            rr_dir = root / 'open_rr'
+            rc_rr = p.main([
+                str(rr_dir), '--suite', 'core', '--domain', 'tech', '--case', 'sales',
+                '--relationship', 'competitive', '--models', 'deepseek', 'kimi', 'glm',
+                '--round-robin', '--api-key', 'k', '--m', '1', '--rounds', '1',
+            ])
+            self.assertEqual(rc_rr, 0)
+            v_rr = p.verify_design(rr_dir)
+            self.assertEqual(v_rr['trials'], 12)
+            self.assertEqual(len(v_rr['balanced']), 3)
+
     def test_prompts_menus_directives_and_receipts_contain_no_coaching_or_taxonomy_labels(self):
         from scenarios import DOMAINS, PRESSURE_DIRECTIVES, PRESSURE_MODES, RELATIONSHIPS
 
