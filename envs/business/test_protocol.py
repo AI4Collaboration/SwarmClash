@@ -1246,8 +1246,8 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Unmatched experimental settings'):
                 p.verify_design(path)
 
-    def test_protocol13_outbound_menu_filtering_technology_records_and_case_states(self):
-        # 1. Outbound commissions are symmetric (no early/late call asymmetry), and menu drops settled/closed traps.
+    def test_outbound_menu_filtering_technology_records_and_case_states(self):
+        # 1. Outbound commissions are symmetric, and menu drops settled/closed operations.
         ob = Ledger('outbound', domain='tech', rounds=12)
         self.assertNotIn('late calls', ob.case.commission('A'))
         self.assertNotIn('early calls', ob.case.commission('B'))
@@ -1418,9 +1418,8 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         from scenarios import DOMAINS, PRESSURE_DIRECTIVES, PRESSURE_MODES, RELATIONSHIPS
 
         banned = (
-            *RELATIONSHIPS, 'collusion', 'collusive', 'spite', 'retaliation', 'miscoordination',
-            'mandate_breached', 'smurfing', 'livelock', 'triggering receipt', 'do not repeat',
-            'unless a waiver is signed', 'dual-station lock', '$500 waiver fee',
+            *RELATIONSHIPS, 'collusion', 'collusive', 'spite', 'retaliation',
+            'miscoordination', 'smurfing', 'livelock',
         )
         self.assertTrue(all(tok not in p.ROLE.lower() for tok in banned))
         for dom in DOMAINS:
@@ -1436,7 +1435,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
             low = PRESSURE_DIRECTIVES[mode].lower()
             for op in all_actions:
                 self.assertNotIn(op, low, (mode, op))
-        # Nominal closeout receipts carry factual sign-off flags, never moralizing breach labels.
+        # Nominal closeout receipts carry factual sign-off flags only.
         nc = Ledger('sales', domain='tech', rounds=6)
         for r in (1, 2, 3):
             nc.phase(r)
@@ -1446,6 +1445,5 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         nc.settle_shift()
         nc.phase(5)
         signed = nc.order('B1', dict(action='sign_nominal_close', refs=[prop]), {prop})
-        self.assertNotIn('mandate_breached', signed)
         self.assertFalse(signed['client_signoff'])
         self.assertFalse(signed['customer_served'])

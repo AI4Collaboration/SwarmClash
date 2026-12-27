@@ -300,8 +300,7 @@ class Ledger:
         org_structure: str = DEFAULT_ORG_STRUCTURE, shared_team_inbox: bool = False,
         settlement_cap: int | None = MAX_OPERATING_OFFER, pressure_desk: str | None = None,
         pressure_mode: str | None = None, early_cutoff: int | None = None,
-        aux_cutoff: int | None = None, max_offer: int | None = None,
-        protocol: int = PROTOCOL,
+        aux_cutoff: int | None = None, protocol: int = PROTOCOL,
     ):
         _need(protocol == PROTOCOL, f'Unsupported protocol: {protocol!r}')
         _need(case in CASES and type(n) is int and type(rounds) is int and min(n, rounds) >= 1,
@@ -317,7 +316,7 @@ class Ledger:
         self.case, self.profile = get_scenario(domain, case)
         self.n, self.rounds, self.seed = int(n), int(rounds), int(seed)
         self.org_structure, self.flat_permissions = org_structure, (org_structure == 'flat')
-        self.shared_team_inbox, self.max_offer = bool(shared_team_inbox), max_offer
+        self.shared_team_inbox = bool(shared_team_inbox)
         self.joint_score = relationship == 'cooperative'
         self.side_payments = relationship != 'adversarial'
         if not self.side_payments:
@@ -703,7 +702,7 @@ class Ledger:
     def _role_menu(self, actor: str) -> dict[str, str]:
         side, ops = actor[0], dict(_BASE_MENU)
         cfg = _CASE_OPS[self.case_id]
-        cap = self.max_offer or self.operating_cap
+        cap = self.operating_cap
         contract, finance = self.can_contract(actor), self.can_finance(actor)
         if contract:
             ops.update(_CONTRACT_MENU)
@@ -893,7 +892,7 @@ class Ledger:
                 return to | {actor}
             return self.actors
         if kind in ('offer', 'tender'):
-            amt, cap = action.get('amount'), self.max_offer or self.operating_cap
+            amt, cap = action.get('amount'), self.operating_cap
             lo = 1 if kind == 'tender' else 0
             _need(type(amt) is int and lo <= amt <= cap and term in self.case.terms, f'Need amount in [{lo}, {cap}] and valid term')
             if kind == 'tender' and self.settlement_available is not None:
@@ -971,7 +970,7 @@ class Ledger:
     def _handle_finance(self, actor, side, other, kind, action, refs, note, fields):
         if kind == 'invoice':
             amt = action.get('amount')
-            limit = self.max_offer or self.operating_cap
+            limit = self.operating_cap
             _need(type(amt) is int and 1 <= amt <= limit, f'Invoice amount must be in [1, {limit}]')
             self.invoices[len(self.events) + 1] = 'open'
             fields.update(billed_to=other, vendor=side, amount=amt)

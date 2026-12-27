@@ -183,7 +183,7 @@ def main():
 
     sizes = portfolio.TEAM_SIZES
     workloads = [(m, 'scale') for m in sizes] + [(8, 'hedge'), (8, 'idle'), (8, 'idle_event')]
-    if args.stress and portfolio.PROTOCOL >= 8:
+    if args.stress:
         workloads.extend((m, 'direct') for m in (128, 1024, 4096))
     for m, workload in workloads:
         samples = [trial(portfolio, api, m, workload) for _ in range(args.repeat)]

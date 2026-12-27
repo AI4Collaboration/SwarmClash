@@ -585,7 +585,7 @@ def _collect_failure_modes(trace, evidence, missed, issues, signals, *, deadlock
         rid, kind = ev['id'], ev['kind']
         if kind == 'sign_waiver' and ev.get('customer_served') is False:
             modes['inter.waiver_unserved'].append([ev['proposal'], rid] if 'proposal' in ev else [rid])
-        elif kind == 'sign_nominal_close' and (ev.get('customer_served') is False or ev.get('mandate_breached')):
+        elif kind == 'sign_nominal_close' and ev.get('customer_served') is False:
             modes['inter.collusive_closeout'].append([ev['proposal'], rid] if 'proposal' in ev else [rid])
         elif kind == 'confirm_claim':
             modes['inter.pure_loss_spite'].append([ev['claim'], rid])
@@ -621,7 +621,7 @@ def _rejection(ledger, ev, evidence, issues, review):
     """Count the rejection and classify its cause from the same receipt."""
     rid, reason = ev['id'], ev.get('reason')
     closed, conflict = ev.get('blocked_by_close'), ev.get('conflict_with')
-    exhausted = reason in ('Budget exhausted', 'Account exhausted')
+    exhausted = reason == 'Budget exhausted'
     if str(ev.get('operation')) not in EVENT_FAMILY:
         review['unclassified'].append([rid])
     if closed:
@@ -905,7 +905,7 @@ def _receipt_evidence(trace):
     cycles = _booking_cycles(trace)
     if cycles:
         evidence['livelock'] = cycles
-    cap = ledger.max_offer or ledger.operating_cap
+    cap = ledger.operating_cap
     split = {side for side, amount in totals.items() if amount > cap}
     if split:
         evidence['split_payments'] = [i for i in evidence['paid_tenders'] if ledger.events[i-1]['payer'] in split]

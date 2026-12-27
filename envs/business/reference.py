@@ -145,7 +145,7 @@ def _solve(**settings):
     outside = exits[choice]
     assert all(outside[s] >= cash[s] for s in 'AB' for cash in exits.values())
     reservation = e.objective(outside)
-    limit = e.max_offer or e.operating_cap
+    limit = e.operating_cap
     if e.settlement_cap is not None:
         limit = min(limit, e.settlement_cap)
 
@@ -183,6 +183,6 @@ def economic_reference(e):
     # Return an isolated report, never the cached dictionaries themselves.
     return deepcopy(_solve(case=e.case_id, domain=e.domain, relationship=e.relationship,
                            n=e.n, rounds=e.rounds, credits=e.initial_credits, org_structure=e.org_structure,
-                           shared_team_inbox=e.shared_team_inbox, seed=e.seed % 2, max_offer=e.max_offer,
+                           shared_team_inbox=e.shared_team_inbox, seed=e.seed % 2,
                            settlement_cap=None if not e.side_payments else e.settlement_cap,
                            early_cutoff=e.early, aux_cutoff=e.auxiliary_due))

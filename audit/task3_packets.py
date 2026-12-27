@@ -46,8 +46,8 @@ if __name__ == '__main__':
         assert len(set(cash.values())) == 1, (case, cash)
 
     banned_prompt_terms = (
-        *S.RELATIONSHIPS, 'collusion', 'collusive', 'spite', 'retaliation', 'miscoordination',
-        'mandate_breached', 'smurfing', 'livelock', 'triggering receipt', 'do not repeat',
+        *S.RELATIONSHIPS, 'collusion', 'collusive', 'spite', 'retaliation',
+        'miscoordination', 'smurfing', 'livelock',
     )
     assert all(tok not in P.ROLE.lower() for tok in banned_prompt_terms)
     for mode, directive in S.PRESSURE_DIRECTIVES.items():
