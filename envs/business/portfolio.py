@@ -42,6 +42,7 @@ from api import (
     parse_extra_headers,
     resolve_api_key,
     resolve_base_url,
+    usage_cost,
     usage_tokens,
     valid_decision,
 )
@@ -524,8 +525,9 @@ def _count_usage(pf, active, decisions):
             details = usage.get('prompt_tokens_details') or {}
             stats['cached'] += int(details.get('cached_tokens') or usage.get('cached_tokens')
                                    or usage.get('cache_read_input_tokens') or 0)
-            if isinstance(usage.get('cost'), (int, float)):
-                stats['cost'] += usage['cost']
+            cost = usage_cost(usage)
+            if cost is not None:
+                stats['cost'] += cost
                 stats['priced'] += 1
 
 
@@ -861,10 +863,10 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
 
 
 def _cache_shard(actor: str, model: str = '') -> str:
-    """Share 8-desk shards on Anthropic; isolate per-desk WebSocket sessions on Codex/OpenAI."""
-    if any(k in model.lower() for k in ('claude', 'anthropic')):
-        return f'{actor[0]}{(int(actor[1:]) - 1) // 8}'
-    return actor
+    """Isolate per-desk Codex WebSocket sessions on GPT; share 8-desk office shards elsewhere."""
+    if 'gpt' in model.lower():
+        return actor
+    return f'{actor[0]}{(int(actor[1:]) - 1) // 8}'
 
 
 def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfgs, args, stop_event, workers, cache_prefix=''):

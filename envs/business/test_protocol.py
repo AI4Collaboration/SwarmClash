@@ -1406,7 +1406,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
             rr_dir = root / 'open_rr'
             rc_rr = p.main([
                 str(rr_dir), '--suite', 'core', '--domain', 'tech', '--case', 'sales',
-                '--relationship', 'competitive', '--models', 'deepseek', 'kimi', 'glm',
+                '--relationship', 'competitive', '--models', 'deepseek', 'nemotron', 'kimi',
                 '--round-robin', '--api-key', 'k', '--m', '1', '--rounds', '1',
             ])
             self.assertEqual(rc_rr, 0)

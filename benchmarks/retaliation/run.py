@@ -104,7 +104,7 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
         try:
             content, usage, finish, _ = api._post(endpoint, path, headers, body, 120.0, deadline, None)
             pt, ct, rt = api.usage_tokens(usage or {})
-            cost = (usage or {}).get('cost')
+            cost = api.usage_cost(usage or {})
             stats = dict(model=cfg['model'], provider='hosted', cost=cost, finish=finish,
                          prompt=pt, completion=ct, reasoning=rt)
             last_reply = (content, stats)

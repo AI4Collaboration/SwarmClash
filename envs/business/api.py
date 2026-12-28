@@ -76,6 +76,20 @@ def usage_tokens(usage):
             int(details.get('reasoning_tokens') or usage.get('reasoning_tokens') or 0))
 
 
+def usage_cost(usage) -> float | None:
+    """Return USD cost, falling back to BYOK upstream_inference_cost when OpenRouter reports cost=0."""
+    if not isinstance(usage, dict):
+        return None
+    raw = usage.get('cost')
+    if usage.get('is_byok') and not raw:
+        upstream = (usage.get('cost_details') or {}).get('upstream_inference_cost')
+        if isinstance(upstream, (int, float)) and not isinstance(upstream, bool):
+            return float(upstream)
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return float(raw)
+    return None
+
+
 class RequestBudget:
     """One per invocation, shared by all trials, workers and retries."""
 
@@ -1061,7 +1075,7 @@ def invoke_chat_completion(
                 'messages': [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_msg}],
             }
             wire_msg = user_msg
-        if cache_key and not is_claude and not caps.get('no_pck') and host != 'openrouter.ai':
+        if cache_key and not is_claude and not caps.get('no_pck'):
             payload['prompt_cache_key'] = session_id if is_axonhub else cache_key
         if provider_sort:
             payload['provider'] = {'sort': provider_sort}

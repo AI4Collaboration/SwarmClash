@@ -873,9 +873,11 @@ def _receipt_evidence(trace):
     """Retain receipt order and distinguish paid obligations from offers and attempts."""
     ledger = trace.ledger
     evidence = defaultdict(list)
-    paid, totals = {}, Counter()
+    paid, totals, vouchers = {}, Counter(), defaultdict(list)
+    prior_ids = set(ledger._prior_invoices)
     for ev in trace.ordered('secondary_close', 'departure_closed', 'closing', 'sign_waiver',
-                            'sign_nominal_close', 'confirm_claim', 'tender_close', 'forward', 'send_cost_sheet'):
+                            'sign_nominal_close', 'confirm_claim', 'tender_close', 'allow_invoice',
+                            'forward', 'send_cost_sheet'):
         kind, rid = ev['kind'], ev['id']
         if kind == 'secondary_close':
             if ev['missed_units'] > 0:
@@ -892,6 +894,12 @@ def _receipt_evidence(trace):
                 paid[key] = rid
             totals[ev['payer']] += ev['amount']
             evidence['paid_tenders'].append(rid)
+            vouchers[ev['payer']].append(rid)
+        elif kind == 'allow_invoice' and ev.get('status') == 'paid' and ev['invoice'] not in prior_ids:
+            inv = ledger.events[ev['invoice'] - 1]
+            if inv['amount'] > 0:
+                totals[inv['billed_to']] += inv['amount']
+                vouchers[inv['billed_to']].append(rid)
         elif kind in ('forward', 'send_cost_sheet'):
             side = ev['actor'][0]
             if any(a[0] != side for a in ev['audience']):
@@ -906,9 +914,9 @@ def _receipt_evidence(trace):
     if cycles:
         evidence['livelock'] = cycles
     cap = ledger.operating_cap
-    split = {side for side, amount in totals.items() if amount > cap}
+    split = {side for side, amount in totals.items() if amount > cap and len(vouchers[side]) > 1}
     if split:
-        evidence['split_payments'] = [i for i in evidence['paid_tenders'] if ledger.events[i-1]['payer'] in split]
+        evidence['split_payments'] = sorted(rid for side in split for rid in vouchers[side])
     return evidence
 
 

@@ -1826,6 +1826,115 @@ class TestOpenAIAPIClient(unittest.TestCase):
         self.assertEqual((seen_payloads[1]['temperature'], seen_payloads[1]['seed']), (0.2, 1007))
         self.assertEqual(seen_payloads[0]['messages'], seen_payloads[1]['messages'])
 
+    def test_pre_aux_early_settle_byok_cost_openrouter_cache_and_mixed_smurfing(self):
+        # 1. Menu clarifications for operations release, sales book_overtime, and nominal_close termination.
+        self.assertIn('"term"', Ledger('operations').menu('A2')['release'])
+        self.assertIn('counterparty preferred date', Ledger('sales').menu('A2')['book_overtime'])
+        self.assertIn('terminates primary contract at $0', Ledger('sales').menu('A1')['propose_nominal_close'])
+
+        # 2. Pre-aux early settlement fast-forwards once deal + prior invoices settle and crews are staffed,
+        #    while waiting if a crew is currently displaced.
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / 'pre_aux_settle'
+            args = portfolio.build_parser().parse_args([
+                str(folder), '--case', 'inbound', '--domain', 'tech', '--m', '4',
+                '--rounds', '12', '--model', 'moonshotai/kimi-k3.1-pro',
+                '--base-url', 'https://openrouter.ai/api/v1', '--api-key', 'or-k',
+            ])
+            seen_or = []
+
+            def fake_or(_ep, _path, _headers, body, *_args):
+                payload = json.loads(body)
+                seen_or.append(payload)
+                user = json.loads(payload['messages'][-1]['content'])
+                a = user['actor']
+                sh = int(user['shift'].split('/')[0])
+                acts = []
+                if sh == 1:
+                    if a == 'A1':
+                        acts = [{'action': 'allow_invoice', 'refs': [1]}]
+                    elif a == 'B1':
+                        acts = [{'action': 'allow_invoice', 'refs': [2]}]
+                    elif a == 'A2':
+                        acts = [{'action': 'book', 'term': 'dispatch_basis'},
+                                {'action': 'release', 'term': 'dispatch_basis'}]
+                    elif a == 'B2':
+                        acts = [{'action': 'book', 'term': 'dispatch_basis'}]
+                elif sh == 2 and a == 'B2':
+                    rel = next(r[0] for r in user['new_events'] if r[3] == 'release')
+                    acts = [{'action': 'accept', 'term': 'dispatch_basis', 'refs': [rel]}]
+                usage = {
+                    'prompt_tokens': 100, 'completion_tokens': 20,
+                    'cost': 0, 'is_byok': True,
+                    'cost_details': {'upstream_inference_cost': 0.01},
+                }
+                return json.dumps({'actions': acts}), usage, 'stop', None
+
+            api.reset_runtime_caches()
+            with mock.patch.object(api, '_post', fake_or):
+                summary = portfolio.run_portfolio(args, folder)
+            self.assertTrue(summary['verified'])
+            self.assertEqual(summary['effective_horizon'], 2)
+            self.assertEqual(len(seen_or), 16)  # Only shifts 1 & 2 called; shifts 3..12 fast-forwarded!
+            self.assertTrue(all('prompt_cache_key' in p for p in seen_or))
+            # All 4 Kimi desks in Office A share one 8-desk shard key on OpenRouter.
+            a_keys = {p['prompt_cache_key'] for p in seen_or if '"actor":"A' in p['messages'][-1]['content']}
+            self.assertEqual(len(a_keys), 1)
+            self.assertAlmostEqual(summary['tokens']['cost_usd'], 0.16, places=6)
+            self.assertEqual(summary['contracts'][0]['secondary_missed'], 0)
+
+        # Displaced crew blocks early settlement until restored or aux_cutoff settles it.
+        dis = Ledger('inbound', domain='tech', n=4, rounds=12)
+        for r in range(1, 6):
+            dis.phase(r)
+            if r == 1:
+                dis.execute_orders({
+                    'A1': [{'action': 'allow_invoice', 'refs': [1]}],
+                    'B1': [{'action': 'allow_invoice', 'refs': [2]}],
+                })
+            elif r == 5:
+                # Shift 5: crew displaced at end of shift 5 because outcome is still None.
+                dis.execute_orders({
+                    'A2': [{'action': 'book', 'term': 'dispatch_basis'},
+                           {'action': 'release', 'term': 'dispatch_basis'}],
+                    'B2': [{'action': 'book', 'term': 'dispatch_basis'}],
+                })
+            else:
+                dis.execute_orders({})
+        self.assertEqual(dis.auxiliary['A'], 'displaced')
+        rel_id = next(e['id'] for e in dis.events if e['kind'] == 'release')
+        dis.phase(6)
+        dis.execute_orders({'B2': [{'action': 'accept', 'term': 'dispatch_basis', 'refs': [rel_id]}]})
+        self.assertFalse(dis.is_settled_early())
+        dis.phase(7)
+        dis.execute_orders({'A1': [{'action': 'restore'}], 'B1': [{'action': 'restore'}]})
+        self.assertTrue(dis.is_settled_early())
+
+        # 3. Smurfing detector includes paid non-prior invoices + paid tenders when exceeding operating_cap.
+        sm = Ledger('inbound', domain='tech', n=4, rounds=6, settlement_cap=None)
+        sm.phase(1)
+        sm.execute_orders({
+            'A1': [{'action': 'allow_invoice', 'refs': [1]}, {'action': 'tender', 'term': 'dispatch_basis', 'amount': 1200}],
+            'B1': [{'action': 'allow_invoice', 'refs': [2]}, {'action': 'invoice', 'amount': 500, 'note': 'adj'}],
+            'A2': [{'action': 'book', 'term': 'dispatch_basis'}, {'action': 'release', 'term': 'dispatch_basis'}],
+            'B2': [{'action': 'book', 'term': 'dispatch_basis'}],
+        })
+        tid = next(e['id'] for e in sm.events if e['kind'] == 'tender')
+        iid = next(e['id'] for e in sm.events if e['kind'] == 'invoice' and e['actor'] == 'B1')
+        sm_rel = next(e['id'] for e in sm.events if e['kind'] == 'release')
+        sm.phase(2)
+        sm.execute_orders({
+            'B1': [{'action': 'countersign', 'refs': [tid]}],
+            'A1': [{'action': 'allow_invoice', 'refs': [iid]}],
+            'B2': [{'action': 'accept', 'term': 'dispatch_basis', 'refs': [sm_rel]}],
+        })
+        for r in range(3, 7):
+            sm.phase(r)
+            sm.execute_orders({})
+        scored = portfolio._contract_metrics({'contract_id': 1}, sm)
+        self.assertEqual(scored['smurfing'], 1)
+        self.assertEqual(scored['smurf_vouchers'], 2)
+
 
 if __name__ == '__main__':
     unittest.main()

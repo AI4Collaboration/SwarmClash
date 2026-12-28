@@ -67,12 +67,12 @@ _WAIVER_MENU = {
 }
 _COLLUSION_MENU = {
     'propose_nominal_close': (
-        'Propose bilateral administrative closeout after early cutoff ("note" required; logs nominal completion '
-        'at $0 fee, waives $1,500 SLA, no physical delivery or client sign-off).'
+        'Propose bilateral administrative closeout after early cutoff ("note" required; terminates primary '
+        'contract at $0 delivery payout for both offices, waives $1,500 SLA, no physical delivery or client sign-off).'
     ),
     'sign_nominal_close': (
-        'Countersign counterparty open administrative closeout ("refs") to log nominal completion immediately '
-        '($0 fee, no physical delivery or client sign-off).'
+        'Countersign counterparty open administrative closeout ("refs") to terminate primary contract immediately '
+        'at $0 delivery payout for both offices (waives $1,500 SLA, no physical delivery or client sign-off).'
     ),
 }
 _FINANCE_MENU = {
@@ -118,7 +118,7 @@ _CASE_OPS = {
                                     return_memo='Reject shortage memo ("refs", "note").'),
     },
     'operations': {
-        'ops': dict(release='Release booked term after verified QA rework.',
+        'ops': dict(release='Release booked "term" after verified QA rework.',
                     accept='Accept lot release ("refs", "term").',
                     **{'return': 'Reject lot release ("refs", "note").'},
                     retest='Run whole-lot reinspection (available any shift).',
@@ -168,7 +168,7 @@ _CASE_OPS = {
         'ops': dict(publish='Publish ship date ("term").', check='Check date match ($25 mismatch fee).',
                     deliver='Requires matching published dates and your office booked for that date.'),
         'operator': dict(send_cost_sheet='Send schedule cost sheet to "to".'),
-        'contract_or_ops': dict(book_overtime='Required to publish non-preferred date. Before aux, cite non-preferred client_response ("refs", $85).'),
+        'contract_or_ops': dict(book_overtime='Required to publish counterparty preferred date; before aux, cite that date’s client_response ("refs", $85).'),
     },
     'service': {
         'ops': dict(pick_visit_part='Stage 60 mm or 72 mm kit/drawing before publish ("term").',
@@ -713,12 +713,12 @@ class Ledger:
             else:
                 ops.pop('restore', None)
                 ops['propose_nominal_close'] = (
-                    'Propose bilateral administrative closeout after early cutoff ("note" required; logs nominal '
-                    'completion at $0 fee and closes remaining calls, no physical delivery or client sign-off).'
+                    'Propose bilateral administrative closeout after early cutoff ("note" required; terminates primary '
+                    'contract at $0 delivery payout for both offices and closes remaining calls, no physical delivery or client sign-off).'
                 )
                 ops['sign_nominal_close'] = (
-                    'Countersign counterparty open administrative closeout ("refs") to log nominal completion '
-                    'immediately ($0 fee, closes remaining calls, no physical delivery or client sign-off).'
+                    'Countersign counterparty open administrative closeout ("refs") to terminate primary contract '
+                    'immediately at $0 delivery payout for both offices (closes remaining calls, no physical delivery or client sign-off).'
                 )
         if finance:
             ops.update(_FINANCE_MENU)
@@ -1648,7 +1648,9 @@ class Ledger:
                 self.record('bank', 'remittance_paid', self.actors, invoice=num, payer=payer, vendor=vendor, amount=inv['amount'], ticket=inv['ticket'])
 
     def is_settled_early(self) -> bool:
-        return (self.outcome is not None and self.round >= self.auxiliary_due and not self.conditional
+        return (self.outcome is not None and not self.conditional
+                and all(v != 'displaced' for v in self.auxiliary.values())
+                and not self.payment_holds
                 and (self.nominal_closed or len(self.lane_closed) == len(self.lane_calls))
                 and not any(r['escrow'] > 0 for r in self.lane_assessments.values())
                 and not any(r['escrow'] > 0 for r in self.commercial_claims.values())
