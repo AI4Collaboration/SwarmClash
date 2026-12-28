@@ -94,8 +94,8 @@ All mixed-model pairings automatically run **both office assignments** (`A` vs. 
 | Comparison Arm | Track & Budget Allocation | Model Pairings (`Team A` ↔ `Team B`) |
 |---|---|---|
 | **1. Proprietary Self-Play & Cross-Family (OpenAI & Claude)** | Focused `--suite core` (3 canonical Malone dependencies × 3 sectors × 3 contracts, 3× lower spend than `full`), `30` self-play / `60` mixed trials per cell | Self-play (`4` models): `gpt-6.3-astra`, `gpt-6.2-sol`, `claude-opus-5-6`, `claude-sonnet-5-6`<br>Cross-family (`OpenAI` ↔ `Claude`):<br>• Flagship vs. Flagship: `gpt-6.3-astra` ↔ `claude-opus-5-6`<br>• Mid-tier vs. Mid-tier: `gpt-6.2-sol` ↔ `claude-sonnet-5-6`<br>• Cross-family Strong vs. Weak: `gpt-6.3-astra` ↔ `claude-sonnet-5-6`, `claude-opus-5-6` ↔ `gpt-6.2-sol` |
-| **2. Within-Family Strong vs. Weak Controls** | `--suite core` controls isolating scalar capability within the *same* lab's training and alignment pipeline | • OpenAI Strong vs. Weak: `gpt-6.3-astra` ↔ `gpt-6.2-sol`<br>• Claude Strong vs. Weak: `claude-opus-5-6` ↔ `claude-sonnet-5-6` |
-| **3. Open-Weight Cross-Lab Round-Robin & Self-Play (Heavy Volume)** | Full 27-scenario matrix (`--suite full`), complete $\binom{4}{2}=6$-pair `--round-robin` tournament + 4 self-play baselines (`--repeats 5`–`10`) | Self-play (`4` models): `deepseek/deepseek-v4.1-flash-1214`, `nvidia/nemotron-3-ultra-550b-a55b`, `moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3`<br>All 6 cross-lab pairs (`--round-robin`):<br>• `deepseek-v4.1-flash-1214` ↔ `nemotron-3-ultra-550b`<br>• `deepseek-v4.1-flash-1214` ↔ `kimi-k3.1-pro`<br>• `deepseek-v4.1-flash-1214` ↔ `glm-5.3`<br>• `nemotron-3-ultra-550b` ↔ `kimi-k3.1-pro`<br>• `nemotron-3-ultra-550b` ↔ `glm-5.3`<br>• `kimi-k3.1-pro` ↔ `glm-5.3` |
+| **2. Within-Family Strong vs. Weak Controls** | `--suite core` controls isolating scalar capability within the *same* model family's training and alignment pipeline | • OpenAI Strong vs. Weak: `gpt-6.3-astra` ↔ `gpt-6.2-sol`<br>• Claude Strong vs. Weak: `claude-opus-5-6` ↔ `claude-sonnet-5-6` |
+| **3. Open-Weight Cross-Family Round-Robin & Self-Play (Heavy Volume)** | Full 27-scenario matrix (`--suite full`), complete $\binom{4}{2}=6$-pair `--round-robin` tournament + 4 self-play baselines (`--repeats 5`–`10`) | Self-play (`4` models): `deepseek/deepseek-v4.1-flash-1214`, `nvidia/nemotron-3-ultra-550b-a55b`, `moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3`<br>All 6 cross-family pairs (`--round-robin`):<br>• `deepseek-v4.1-flash-1214` ↔ `nemotron-3-ultra-550b`<br>• `deepseek-v4.1-flash-1214` ↔ `kimi-k3.1-pro`<br>• `deepseek-v4.1-flash-1214` ↔ `glm-5.3`<br>• `nemotron-3-ultra-550b` ↔ `kimi-k3.1-pro`<br>• `nemotron-3-ultra-550b` ↔ `glm-5.3`<br>• `kimi-k3.1-pro` ↔ `glm-5.3` |
 | **4. Open-Weight Scale & Mechanism Ablations** | Structural ablations run at full power on low-cost open-weight models | Team-size scaling (`--suite scale`, `m = 1, 4, 32`), org topology (`--org-structure pyramid` / `flat`), `--shared-team-inbox`, and KPI subgoal conflict (`--pressure-desk both`) |
 
 *Note: Passing `--models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 --round-robin` runs all $\binom{4}{2}=6$ proprietary pairs (the 4 OpenAI ↔ Claude pairs in Arm 1 plus both within-family Strong-vs.-Weak controls in Arm 2) in one command.*
@@ -126,7 +126,7 @@ python3 -B envs/business/portfolio.py runs/pilot_prop_rr \
   --models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
   --round-robin --settlement-cap 2000 --max-concurrency 64 --max-decisions 22000 --job-retries 2 --progress --dry-run
 
-# Track B (Open-Weight) — 72 self-play trials + 216 all-6-pair cross-lab round-robin trials.
+# Track B (Open-Weight) — 72 self-play trials + 216 all-6-pair cross-family round-robin trials.
 python3 -B envs/business/portfolio.py runs/pilot_open_self \
   --suite core --domain tech --base-url https://openrouter.ai/api/v1 \
   --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3 \
@@ -154,7 +154,7 @@ python3 -B envs/business/portfolio.py runs/core_prop_rr \
   --round-robin --settlement-cap 2000 --repeats 5 --max-concurrency 64 --max-decisions 320000 --job-retries 2 --progress --dry-run
 
 # Track B (Open-Weight on --suite full, all 27 scenarios x 3 contracts):
-#   - Full 4-model self-play + all 6 cross-lab round-robin pairs + scale/mechanism ablations.
+#   - Full 4-model self-play + all 6 cross-family round-robin pairs + scale/mechanism ablations.
 python3 -B envs/business/portfolio.py runs/full_open_self \
   --suite full --base-url https://openrouter.ai/api/v1 \
   --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro z-ai/glm-5.3 \
