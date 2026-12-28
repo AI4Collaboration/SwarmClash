@@ -807,7 +807,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
 
     shared_limiter = concurrency_limiter or _limiter(args)
     extra_headers = parse_extra_headers(args.extra_header)
-    idle_t = 35 if args.fast and args.idle_timeout == DEFAULT_IDLE_TIMEOUT else args.idle_timeout
+    idle_t = 60 if args.fast and args.idle_timeout == DEFAULT_IDLE_TIMEOUT else args.idle_timeout
     trial_cache_prefix = f"sc-{digest(f'{folder.resolve()}:{config_hash}')[:12]}"
     api_cfgs = {}
     for side_key, side_low in (('A', 'a'), ('B', 'b')):

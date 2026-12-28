@@ -20,8 +20,8 @@ from itertools import groupby
 from pathlib import Path
 
 DEFAULT_BASE_URL = 'https://api.openai.com/v1'
-DEFAULT_IDLE_TIMEOUT = 45
-DEFAULT_TOTAL_TIMEOUT = 600
+DEFAULT_IDLE_TIMEOUT = 180
+DEFAULT_TOTAL_TIMEOUT = 900
 DEFAULT_MAX_RETRIES = 4
 MAX_DECISION_ACTIONS = 12
 EFFORTS = ('default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
@@ -53,6 +53,7 @@ _LOCK = threading.Lock()
 _CAPS: dict[tuple[str, str], dict] = {}
 _POOL: dict[tuple[str, str, int], list[tuple[object, float]]] = {}
 _COOLDOWN: dict[tuple[str, str], float] = {}
+_PACE_UNTIL: dict[tuple[str, str], float] = {}
 _INFLIGHT_PREFIX: dict[tuple, threading.Event] = {}
 _WARMED_PREFIXES: set[tuple] = set()
 
@@ -155,7 +156,8 @@ class AdaptiveLimiter:
             if sent <= self.last_cut:
                 return
             if congested:
-                self.window = max(1, self.window // 2)
+                floor = min(4, self.maximum)
+                self.window = max(floor, self.window // 2)
                 self.last_cut = time.monotonic()
                 self.successes = 0
             elif self.last_cut < 0 and self.window < self.maximum:
@@ -163,7 +165,7 @@ class AdaptiveLimiter:
                 self.condition.notify()
             else:
                 self.successes += 1
-                if self.successes >= self.window and self.window < self.maximum:
+                if self.successes >= max(1, self.window // 2) and self.window < self.maximum:
                     self.window += 1
                     self.successes = 0
                     self.condition.notify()
@@ -222,6 +224,7 @@ def reset_runtime_caches() -> None:
     with _LOCK:
         _CAPS.clear()
         _COOLDOWN.clear()
+        _PACE_UNTIL.clear()
         _INFLIGHT_PREFIX.clear()
         _WARMED_PREFIXES.clear()
         for bucket in _POOL.values():
@@ -886,7 +889,7 @@ def _remaining(deadline, stop_event):
     return left
 
 
-def _retry_delay(header, attempt):
+def _retry_delay(header, attempt, *, rate_limited: bool = False):
     if header:
         try:
             return max(0, float(header))
@@ -895,6 +898,8 @@ def _retry_delay(header, attempt):
                 return max(0, parsedate_to_datetime(header).timestamp() - time.time())
             except (ValueError, TypeError, OverflowError):
                 pass
+    if rate_limited:
+        return min(65.0, 5.0 * (2.0 ** attempt) + random.uniform(0.5, 2.5))
     return min(30.0, 1.5 ** attempt + random.uniform(0.2, 1.2))
 
 
@@ -1126,6 +1131,7 @@ def invoke_chat_completion(
     req_path, active_messages, pkey = path, False, None
     while True:
         format_err = False
+        own_until = None
         if isinstance(stop_event, RequestCancellation):
             stop_event.started_at = None
         if deadline is not None:
@@ -1173,11 +1179,23 @@ def invoke_chat_completion(
         post_ok = False
         try:
             with _LOCK:
+                now_m = time.monotonic()
                 caps = _CAPS.get(cap_key, {}).copy()
-                delay = _COOLDOWN.get(cap_key, 0) - time.monotonic()
+                delay = _COOLDOWN.get(cap_key, 0) - now_m
+                pace_wait = 0.0
+                if delay <= 0 and cap_key in _PACE_UNTIL:
+                    slot = _PACE_UNTIL[cap_key]
+                    if slot > now_m - 30.0:
+                        target = max(now_m, slot)
+                        pace_wait = target - now_m
+                        _PACE_UNTIL[cap_key] = target + 0.45
+                    else:
+                        _PACE_UNTIL.pop(cap_key, None)
             if delay > 0:
-                delay += random.uniform(0.0, min(0.5, 0.15 * delay))
+                delay += random.uniform(0.0, min(1.0, 0.15 * delay))
             else:
+                if pace_wait > 0:
+                    _sleep_interruptible(min(pace_wait, _remaining(deadline, stop_event)), stop_event)
                 if caps != last_caps:
                     req_path, active_messages, headers, body, prompt_hash, pkey = request(caps, format_retries)
                     last_caps = caps
@@ -1201,9 +1219,8 @@ def invoke_chat_completion(
                     text, usage, finish, refusal = _post(
                         (scheme, host, port), req_path, headers, body, idle_timeout, deadline, call_stop)
                     post_ok = True
-                except (_ProviderError, TimeoutError) as exc:
-                    if isinstance(concurrency_limiter, AdaptiveLimiter) and (
-                            isinstance(exc, TimeoutError) or exc.status in (429, 503, 529)):
+                except _ProviderError as exc:
+                    if isinstance(concurrency_limiter, AdaptiveLimiter) and exc.status in (429, 503, 529):
                         concurrency_limiter.feedback(sent, congested=True)
                     raise
                 if isinstance(concurrency_limiter, AdaptiveLimiter):
@@ -1274,11 +1291,15 @@ def invoke_chat_completion(
                         continue
             if exc.status not in RETRYABLE_STATUS and not filtered:
                 raise FatalAPIError(str(exc)) from exc
-            delay = _retry_delay(exc.retry_after, retries)
-            if exc.status == 429:
+            is_rl = exc.status in (429, 529)
+            delay = _retry_delay(exc.retry_after, retries, rate_limited=is_rl)
+            if is_rl:
                 with _LOCK:
-                    _COOLDOWN[cap_key] = max(_COOLDOWN.get(cap_key, 0), time.monotonic() + delay)
-            if retries >= max_retries:
+                    own_until = max(_COOLDOWN.get(cap_key, 0), time.monotonic() + delay)
+                    _COOLDOWN[cap_key] = own_until
+                    _PACE_UNTIL[cap_key] = max(_PACE_UNTIL.get(cap_key, 0), own_until)
+            eff_max = max(max_retries, 6) if (is_rl and max_retries > 0) else max_retries
+            if retries >= eff_max:
                 if filtered:
                     raise InvalidResponse('Provider content filter') from exc
                 raise
@@ -1317,3 +1338,8 @@ def invoke_chat_completion(
         if request_budget is not None:
             request_budget.check()
         _sleep_interruptible(delay, stop_event)
+        if own_until is not None and time.monotonic() < own_until:
+            with _LOCK:
+                if _COOLDOWN.get(cap_key) == own_until:
+                    _COOLDOWN.pop(cap_key, None)
+                _PACE_UNTIL.pop(cap_key, None)

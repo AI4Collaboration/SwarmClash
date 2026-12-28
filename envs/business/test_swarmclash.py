@@ -1943,6 +1943,38 @@ class TestOpenAIAPIClient(unittest.TestCase):
         self.assertEqual(scored['smurfing'], 1)
         self.assertEqual(scored['smurf_vouchers'], 2)
 
+    def test_high_effort_idle_timeout_limiter_floor_and_rate_limit_backoff(self):
+        self.assertEqual((api.DEFAULT_IDLE_TIMEOUT, api.DEFAULT_TOTAL_TIMEOUT), (180, 900))
+        lim = api.AdaptiveLimiter(64)
+        for t in (1, 2, 3, 4, 5):
+            with mock.patch.object(api.time, 'monotonic', return_value=t + 0.5):
+                lim.feedback(t, congested=True)
+        # Window never collapses below floor=4 on high-concurrency limiters.
+        self.assertEqual(lim.window, 4)
+
+        # Single-request TimeoutError does not slash the shared concurrency window, whereas 429 does
+        # and retries across >60s (up to 6 retries when max_retries=4).
+        lim2 = api.AdaptiveLimiter(16)
+        self.assertEqual(lim2.window, 8)
+        with (mock.patch.object(api, '_post', side_effect=TimeoutError('slow thought')),
+              self.assertRaises(TimeoutError)):
+            api.invoke_chat_completion(model='gpt-6.3-astra', instructions='s', prompt={},
+                                       max_retries=0, concurrency_limiter=lim2)
+        self.assertEqual(lim2.window, 8)
+
+        sleeps = []
+        seq_429 = [api._ProviderError(429, 'route_rate_limit_exceeded')] * 5 + [
+            ('{"actions":[]}', {'prompt_tokens': 10}, 'stop', None)
+        ]
+        api.reset_runtime_caches()
+        with (mock.patch.object(api, '_post', side_effect=seq_429),
+              mock.patch.object(api, '_sleep_interruptible', side_effect=lambda d, *_a: sleeps.append(d))):
+            res = api.invoke_chat_completion(model='claude-opus-5-6', instructions='s', prompt={},
+                                             concurrency_limiter=lim2)
+        self.assertEqual(res['attempts'], 6)
+        self.assertEqual(lim2.window, 4)
+        self.assertGreater(sum(sleeps), 100.0)
+
 
 if __name__ == '__main__':
     unittest.main()
