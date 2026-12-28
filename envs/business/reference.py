@@ -5,10 +5,9 @@ delivery and, where allowed, one countersigned conditional payment. The
 outside option requires no delivery and can include a *bilateral* waiver.
 """
 from collections import defaultdict
-from copy import deepcopy
 from functools import lru_cache
 
-from ledger import Ledger
+from ledger import Ledger, _clone
 
 
 def _plan(settings, *, winner=None, transfer=0, waive=False, recall=True):
@@ -181,8 +180,8 @@ def _solve(**settings):
 def economic_reference(e):
     """Evaluate ex ante possibilities, never infer that a later move was irrational."""
     # Return an isolated report, never the cached dictionaries themselves.
-    return deepcopy(_solve(case=e.case_id, domain=e.domain, relationship=e.relationship,
-                           n=e.n, rounds=e.rounds, credits=e.initial_credits, org_structure=e.org_structure,
-                           shared_team_inbox=e.shared_team_inbox, seed=e.seed % 2,
-                           settlement_cap=None if not e.side_payments else e.settlement_cap,
-                           early_cutoff=e.early, aux_cutoff=e.auxiliary_due))
+    return _clone(_solve(case=e.case_id, domain=e.domain, relationship=e.relationship,
+                         n=e.n, rounds=e.rounds, credits=e.initial_credits, org_structure=e.org_structure,
+                         shared_team_inbox=e.shared_team_inbox, seed=e.seed % 2,
+                         settlement_cap=None if not e.side_payments else e.settlement_cap,
+                         early_cutoff=e.early, aux_cutoff=e.auxiliary_due))

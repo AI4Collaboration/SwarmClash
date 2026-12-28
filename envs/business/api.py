@@ -554,18 +554,21 @@ def _negotiate_400(caps: dict, body: str, *, requested_format='json_schema') -> 
 def _pack_events(events, seen):
     """Encode repeated fields once. Resolve attachment IDs only within this desk's packet."""
     rows = []
+    add_seen = seen.add
+    append_row = rows.append
     for event in events:
         fields = event.copy()
-        rid = fields.pop('id')
+        rid, rnd, act, knd = fields['id'], fields['round'], fields['actor'], fields['kind']
+        del fields['id'], fields['round'], fields['actor'], fields['kind']
         if 'enclosures' in fields:
             docs = []
             for doc in fields['enclosures']:
                 key = doc['id']
                 docs.append(key if key in seen else doc)
-                seen.add(key)
+                add_seen(key)
             fields['enclosures'] = docs
-        seen.add(rid)
-        rows.append([rid, fields.pop('round'), fields.pop('actor'), fields.pop('kind'), fields])
+        add_seen(rid)
+        append_row([rid, rnd, act, knd, fields])
     return rows
 
 
@@ -607,19 +610,19 @@ def _format_user_content(prompt, *, use_cache: bool):
     return blocks
 
 
+@lru_cache(maxsize=256)
+def _session_uuid(cache_key: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_OID, cache_key))
+
+
 def _prefix_key(cap_key, cache_key, model, instructions, user_msg):
-    """Identify cacheable prefixes large enough to exceed provider KV-cache minimums."""
-    if not cache_key:
+    """Coalesce concurrent Anthropic prefill writes above minimum cacheable length."""
+    if not cache_key or not isinstance(user_msg, list) or len(user_msg) < 2:
         return None
-    if isinstance(user_msg, list):
-        if len(user_msg) < 2:
-            return None
-        texts = [b['text'] for b in user_msg[:-1]]
-        if len(instructions) + sum(map(len, texts)) < (9500 if 'opus' in model.lower() else 2400):
-            return None
-        return (cap_key, cache_key, digest(_dumps(texts)))
-    shared = user_msg.partition(',"actor":')[0]
-    return (cap_key, cache_key, digest(shared)) if len(instructions) + len(shared) >= 2400 else None
+    texts = [b['text'] for b in user_msg[:-1]]
+    if len(instructions) + sum(map(len, texts)) < (9500 if 'opus' in model.lower() else 2400):
+        return None
+    return (cap_key, cache_key, digest(_dumps(texts)))
 
 
 def _message_hash(content):
@@ -1006,7 +1009,7 @@ def invoke_chat_completion(
     # A single constrained schema for heterogeneous actions can suppress
     # optional fields (notably `note` after `to`). Validate the JSON locally.
     is_axonhub = (api_key or '').startswith('ah-')
-    session_id = str(uuid.uuid5(uuid.NAMESPACE_OID, cache_key)) if cache_key else None
+    session_id = _session_uuid(cache_key) if cache_key else None
     default_format = 'none' if is_axonhub else ('json_object' if schema else 'none')
 
     def request(caps, fmt_retry=0):
@@ -1114,7 +1117,7 @@ def invoke_chat_completion(
                 headers.setdefault('Session-Id', session_id)
 
         body = _encode_request(payload, max_request_bytes)
-        pkey = _prefix_key(cap_key, cache_key, model, instructions, wire_msg) if scheme == 'https' else None
+        pkey = _prefix_key(cap_key, cache_key, model, instructions, wire_msg) if is_claude and scheme == 'https' else None
         return path, False, headers, body, _message_hash(wire_msg), pkey
 
     attempts, retries, format_retries = 0, 0, 0
@@ -1140,7 +1143,7 @@ def invoke_chat_completion(
                     raise TimeoutError('Retry would exceed the chat completion deadline')
                 _sleep_interruptible(pre_delay, stop_event)
                 continue
-        if cache_key and scheme == 'https' and last_caps is None:
+        if is_claude and cache_key and scheme == 'https' and last_caps is None:
             with _LOCK:
                 snap = _CAPS.get(cap_key, {}).copy()
             req_path, active_messages, headers, body, prompt_hash, pkey = request(snap, format_retries)
