@@ -860,6 +860,13 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
     return _store_summary(folder, config_hash, verified, stamp)
 
 
+def _cache_shard(actor: str, model: str = '') -> str:
+    """Share 8-desk shards on Anthropic; isolate per-desk WebSocket sessions on Codex/OpenAI."""
+    if any(k in model.lower() for k in ('claude', 'anthropic')):
+        return f'{actor[0]}{(int(actor[1:]) - 1) // 8}'
+    return actor
+
+
 def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfgs, args, stop_event, workers, cache_prefix=''):
     if not active:
         return {}, 0, 0
@@ -896,7 +903,7 @@ def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfgs, args, stop
                 side = actor[0]
                 model = meta['team_a_model' if side == 'A' else 'team_b_model']
                 pkt = built.pop(actor, None) or pf.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
-                ck = f'{cache_prefix}-{side}{(int(actor[1:]) - 1) // 4}' if cache_prefix else None
+                ck = f'{cache_prefix}-{_cache_shard(actor, model)}' if cache_prefix else None
                 cfg = dict(api_cfgs[side], cache_key=ck) if ck else api_cfgs[side]
                 yield actor, partial(_request_decision, model, pkt, cfg)
 

@@ -6,6 +6,7 @@ import os
 import sys
 import time
 import urllib.parse
+import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -81,8 +82,12 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
     endpoint = (parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80))
     path = parsed.path + (f'?{parsed.query}' if parsed.query else '')
     payload = dict(request)
+    is_axon = (cfg.get('api_key') or '').startswith('ah-')
+    sid = str(uuid.uuid5(uuid.NAMESPACE_OID, cache_key)) if cache_key else None
+    if is_axon and cfg.get('response_format', 'json_object') == 'json_object':
+        payload.pop('response_format', None)
     if cache_key and 'claude' not in cfg['model'].lower():
-        payload['prompt_cache_key'] = cache_key
+        payload['prompt_cache_key'] = sid if is_axon else cache_key
     last_reply = None
     for att in range(5):
         stream = bool(payload.get('stream', True))
@@ -92,6 +97,8 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
             headers['Authorization'] = f"Bearer {cfg['api_key']}"
         if cache_key:
             headers['AH-Trace-Id'] = cache_key
+            if sid and 'claude' not in cfg['model'].lower():
+                headers['Session-Id'] = sid
         body = api._dumps(payload).encode('utf-8')
         deadline = time.monotonic() + 240.0
         try:

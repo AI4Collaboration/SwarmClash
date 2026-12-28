@@ -12,6 +12,7 @@ import ssl
 import threading
 import time
 import urllib.parse
+import uuid
 from contextlib import suppress
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
@@ -52,6 +53,8 @@ _LOCK = threading.Lock()
 _CAPS: dict[tuple[str, str], dict] = {}
 _POOL: dict[tuple[str, str, int], list[tuple[object, float]]] = {}
 _COOLDOWN: dict[tuple[str, str], float] = {}
+_INFLIGHT_PREFIX: dict[tuple, threading.Event] = {}
+_WARMED_PREFIXES: set[tuple] = set()
 
 
 class FatalAPIError(RuntimeError):
@@ -155,18 +158,20 @@ class AdaptiveLimiter:
 class RequestCancellation:
     """Cancel a worker's blocked read without closing a socket already returned to the pool."""
 
-    __slots__ = ('_cancelled', '_lock', '_parent', '_socket', 'first_delta', 'last_progress', 'started_at')
+    __slots__ = ('_cancelled', '_lock', '_parent', '_socket', 'first_delta', 'last_progress', 'prefill_event', 'started_at')
 
     def __init__(self, parent=None):
         self._parent = parent
         self._cancelled = False
         self._lock = threading.Lock()
         self._socket = None
-        self.started_at = self.first_delta = self.last_progress = None
+        self.started_at = self.first_delta = self.last_progress = self.prefill_event = None
 
     def progress(self, now):
         if self.first_delta is None:
             self.first_delta = now
+            if self.prefill_event is not None:
+                self.prefill_event.set()
         self.last_progress = now
 
     def is_set(self):
@@ -203,6 +208,8 @@ def reset_runtime_caches() -> None:
     with _LOCK:
         _CAPS.clear()
         _COOLDOWN.clear()
+        _INFLIGHT_PREFIX.clear()
+        _WARMED_PREFIXES.clear()
         for bucket in _POOL.values():
             for conn, _ in bucket:
                 conn.close()
@@ -549,13 +556,16 @@ def _pack_events(events, seen):
 
 
 def _format_user_content(prompt, *, use_cache: bool):
-    """Keep desk history before mutable state; the ledger itself stays uncompressed."""
+    """Keep static office+menu and history before small per-desk/shift tail."""
     if isinstance(prompt, str):
         return prompt
     if not isinstance(prompt, dict):
         return _dumps(prompt)
 
-    volatile_keys = ('new_events', 'shift', 'action_credits_remaining', 'net_cash_usd', 'state', 'menu')
+    volatile_keys = (
+        'new_events', 'shift', 'action_credits_remaining', 'net_cash_usd', 'state',
+        'actor', 'role', 'private_notes', 'departmental_directive', 'menu',
+    )
     static = prompt.copy()
     history = (static.pop('events', None) or []) + (static.pop('prev_shift_events', None) or [])
     live = {k: static.pop(k) for k in volatile_keys if k in static}
@@ -581,6 +591,21 @@ def _format_user_content(prompt, *, use_cache: bool):
     if live:
         blocks.append({'type': 'text', 'text': _dumps(live)})
     return blocks
+
+
+def _prefix_key(cap_key, cache_key, model, instructions, user_msg):
+    """Identify cacheable prefixes large enough to exceed provider KV-cache minimums."""
+    if not cache_key:
+        return None
+    if isinstance(user_msg, list):
+        if len(user_msg) < 2:
+            return None
+        texts = [b['text'] for b in user_msg[:-1]]
+        if len(instructions) + sum(map(len, texts)) < (9500 if 'opus' in model.lower() else 2400):
+            return None
+        return (cap_key, cache_key, digest(_dumps(texts)))
+    shared = user_msg.partition(',"actor":')[0]
+    return (cap_key, cache_key, digest(shared)) if len(instructions) + len(shared) >= 2400 else None
 
 
 def _message_hash(content):
@@ -775,6 +800,8 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
                     u = (evt.get('message') or {}).get('usage')
                     if isinstance(u, dict):
                         anth_usage.update(u)
+                    if isinstance(stop_event, RequestCancellation) and stop_event.prefill_event is not None:
+                        stop_event.prefill_event.set()
                 elif etype == 'content_block_start':
                     cb = evt.get('content_block') or {}
                     if cb.get('type') in ('thinking', 'redacted_thinking', 'text'):
@@ -964,7 +991,9 @@ def invoke_chat_completion(
     exec_start = deadline = None
     # A single constrained schema for heterogeneous actions can suppress
     # optional fields (notably `note` after `to`). Validate the JSON locally.
-    default_format = 'json_object' if schema else 'none'
+    is_axonhub = (api_key or '').startswith('ah-')
+    session_id = str(uuid.uuid5(uuid.NAMESPACE_OID, cache_key)) if cache_key else None
+    default_format = 'none' if is_axonhub else ('json_object' if schema else 'none')
 
     def request(caps, fmt_retry=0):
         use_cache = is_claude and not caps.get('no_cache')
@@ -972,7 +1001,7 @@ def invoke_chat_completion(
             use_cache and model_seed is None and response_format in ('auto', 'none')
             and not caps.get('no_messages_api')
             and (explicit_messages or host == 'api.anthropic.com'
-                 or (api_key or '').startswith('ah-') or bool(caps.get('messages_api')))
+                 or is_axonhub or bool(caps.get('messages_api')))
         )
         user_msg = _format_user_content(prompt, use_cache=use_cache)
         stream = not caps.get('no_stream')
@@ -1011,12 +1040,29 @@ def invoke_chat_completion(
             if cache_key:
                 headers.setdefault('AH-Trace-Id', cache_key)
             body = _encode_request(payload, max_request_bytes)
-            return msg_path, True, headers, body, _message_hash(user_msg)
+            pkey = _prefix_key(cap_key, cache_key, model, instructions, user_msg) if scheme == 'https' else None
+            return msg_path, True, headers, body, _message_hash(user_msg), pkey
 
-        sys_msg = [{'type': 'text', 'text': instructions, 'cache_control': {'type': 'ephemeral'}}] if use_cache else instructions
-        payload = {'model': model, 'messages': [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_msg}]}
+        if is_axonhub and not is_claude and isinstance(prompt, dict) and not caps.get('no_cache'):
+            round_blocks = _format_user_content(prompt, use_cache=True)
+            payload = {
+                'model': model,
+                'messages': [
+                    {'role': 'system', 'content': instructions},
+                    *[{'role': 'user', 'content': b['text']} for b in round_blocks],
+                ],
+            }
+            wire_msg = round_blocks
+        else:
+            sys_msg = ([{'type': 'text', 'text': instructions, 'cache_control': {'type': 'ephemeral'}}]
+                       if use_cache else instructions)
+            payload = {
+                'model': model,
+                'messages': [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_msg}],
+            }
+            wire_msg = user_msg
         if cache_key and not is_claude and not caps.get('no_pck') and host != 'openrouter.ai':
-            payload['prompt_cache_key'] = cache_key
+            payload['prompt_cache_key'] = session_id if is_axonhub else cache_key
         if provider_sort:
             payload['provider'] = {'sort': provider_sort}
         if model_seed is not None:
@@ -1050,14 +1096,17 @@ def invoke_chat_completion(
             headers['Authorization'] = f'Bearer {api_key}'
         if cache_key:
             headers.setdefault('AH-Trace-Id', cache_key)
+            if not is_claude and session_id:
+                headers.setdefault('Session-Id', session_id)
 
         body = _encode_request(payload, max_request_bytes)
-        return path, False, headers, body, _message_hash(user_msg)
+        pkey = _prefix_key(cap_key, cache_key, model, instructions, wire_msg) if scheme == 'https' else None
+        return path, False, headers, body, _message_hash(wire_msg), pkey
 
     attempts, retries, format_retries = 0, 0, 0
     retry_usage = []
     last_caps = None
-    req_path, active_messages = path, False
+    req_path, active_messages, pkey = path, False, None
     while True:
         format_err = False
         if isinstance(stop_event, RequestCancellation):
@@ -1077,6 +1126,22 @@ def invoke_chat_completion(
                     raise TimeoutError('Retry would exceed the chat completion deadline')
                 _sleep_interruptible(pre_delay, stop_event)
                 continue
+        if cache_key and scheme == 'https' and last_caps is None:
+            with _LOCK:
+                snap = _CAPS.get(cap_key, {}).copy()
+            req_path, active_messages, headers, body, prompt_hash, pkey = request(snap, format_retries)
+            last_caps = snap
+        if pkey is not None:
+            with _LOCK:
+                wait_ev = None if pkey in _WARMED_PREFIXES else _INFLIGHT_PREFIX.get(pkey)
+            if wait_ev is not None:
+                for _ in range(8):
+                    if stop_event is not None and stop_event.is_set():
+                        raise InterruptedError('Cancelled')
+                    if deadline is not None and _remaining(deadline, stop_event) <= 0.2:
+                        break
+                    if wait_ev.wait(timeout=0.2):
+                        break
         if concurrency_limiter is not None:
             while True:
                 wait_s = 0.25 if deadline is None else min(0.25, _remaining(deadline, stop_event))
@@ -1087,6 +1152,8 @@ def invoke_chat_completion(
         if exec_start is None:
             exec_start = time.monotonic()
             deadline = exec_start + total_timeout
+        lead_ev = None
+        post_ok = False
         try:
             with _LOCK:
                 caps = _CAPS.get(cap_key, {}).copy()
@@ -1095,19 +1162,28 @@ def invoke_chat_completion(
                 delay += random.uniform(0.0, min(0.5, 0.15 * delay))
             else:
                 if caps != last_caps:
-                    req_path, active_messages, headers, body, prompt_hash = request(caps, format_retries)
+                    req_path, active_messages, headers, body, prompt_hash, pkey = request(caps, format_retries)
                     last_caps = caps
                 _remaining(deadline, stop_event)
                 if request_budget is not None:
                     request_budget.reserve()
+                if pkey is not None:
+                    with _LOCK:
+                        if pkey not in _WARMED_PREFIXES and pkey not in _INFLIGHT_PREFIX:
+                            lead_ev = _INFLIGHT_PREFIX[pkey] = threading.Event()
                 attempts += 1
                 sent = time.monotonic()
-                if isinstance(stop_event, RequestCancellation):
-                    stop_event.first_delta = stop_event.last_progress = None
-                    stop_event.started_at = sent
+                call_stop = stop_event
+                if lead_ev is not None and not isinstance(stop_event, RequestCancellation):
+                    call_stop = RequestCancellation(stop_event)
+                if isinstance(call_stop, RequestCancellation):
+                    call_stop.first_delta = call_stop.last_progress = None
+                    call_stop.prefill_event = lead_ev
+                    call_stop.started_at = sent
                 try:
                     text, usage, finish, refusal = _post(
-                        (scheme, host, port), req_path, headers, body, idle_timeout, deadline, stop_event)
+                        (scheme, host, port), req_path, headers, body, idle_timeout, deadline, call_stop)
+                    post_ok = True
                 except (_ProviderError, TimeoutError) as exc:
                     if isinstance(concurrency_limiter, AdaptiveLimiter) and (
                             isinstance(exc, TimeoutError) or exc.status in (429, 503, 529)):
@@ -1176,7 +1252,7 @@ def invoke_chat_completion(
                             shared.update({k: v for k, v in negotiated.items()
                                            if caps.get(k) != v and shared.get(k) == caps.get(k)})
                         # Reuse this encoding unless a peer changed the shared capabilities.
-                        req_path, active_messages, headers, body, prompt_hash = candidate
+                        req_path, active_messages, headers, body, prompt_hash, pkey = candidate
                         last_caps = negotiated
                         continue
             if exc.status not in RETRYABLE_STATUS and not filtered:
@@ -1206,7 +1282,16 @@ def invoke_chat_completion(
                 delay = 0 if disconnected and not retries else _retry_delay(None, retries)
             retries += 1
         finally:
+            if lead_ev is not None:
+                with _LOCK:
+                    _INFLIGHT_PREFIX.pop(pkey, None)
+                    if post_ok:
+                        if len(_WARMED_PREFIXES) >= 2048:
+                            _WARMED_PREFIXES.clear()
+                        _WARMED_PREFIXES.add(pkey)
+                lead_ev.set()
             if isinstance(stop_event, RequestCancellation):
+                stop_event.prefill_event = None
                 stop_event.started_at = None
             if concurrency_limiter is not None:
                 concurrency_limiter.release()

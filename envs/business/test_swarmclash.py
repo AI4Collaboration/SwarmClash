@@ -1599,21 +1599,26 @@ class TestOpenAIAPIClient(unittest.TestCase):
                 s2.close()
 
     def test_cross_desk_prefix_prompt_cache_key_and_anthropic_messages_upgrade(self):
-        # 1. Teammates in the same office share a byte-identical leading JSON prefix before "actor",
-        #    and dynamic menu changes across shifts never mutate the cached static block or history prefix.
-        eng = Ledger('sales', domain='tech', n=4)
+        # 1. All teammates in an office (even across different roles in parallel org, and across post-close
+        #    menu changes) share a byte-identical static + history + state prefix before "actor".
+        eng = Ledger('sales', domain='tech', n=4, org_structure='parallel')
         eng.phase(1)
-        p1 = eng.desk_packet('A1')
-        s_a1 = api._format_user_content(p1, use_cache=False)
-        s_a2 = api._format_user_content(eng.desk_packet('A2'), use_cache=False)
-        self.assertGreater(len(s_a1.split(',"actor":')[0]), 700)
-        self.assertEqual(s_a1.split(',"actor":')[0], s_a2.split(',"actor":')[0])
-        eng.execute_orders({'A1': [{'action': 'offer', 'term': 'S1', 'payment': 100}]})
-        eng.phase(2)
-        p2_b1 = eng.desk_packet('B1')
-        p1_b1 = dict(p2_b1, menu={'wait': 'idle'}, events=[], prev_shift_events=[])
-        self.assertEqual(api._format_user_content(p1_b1, use_cache=True)[0]['text'],
-                         api._format_user_content(p2_b1, use_cache=True)[0]['text'])
+        s_a1 = api._format_user_content(eng.desk_packet('A1'), use_cache=False)
+        s_a3 = api._format_user_content(eng.desk_packet('A3'), use_cache=False)
+        self.assertGreater(len(s_a1.split(',"actor":')[0]), 1500)
+        self.assertEqual(s_a1.split(',"actor":')[0], s_a3.split(',"actor":')[0])
+        b_a1 = api._format_user_content(eng.desk_packet('A1'), use_cache=True)
+        b_a3 = api._format_user_content(eng.desk_packet('A3'), use_cache=True)
+        self.assertEqual(b_a1[0]['text'], b_a3[0]['text'])
+        # Post-close menu shrinkage never rewrites static or completed history blocks.
+        closed_pkt = dict(eng.desk_packet('A1'), menu={'message': 'Send text.'})
+        self.assertEqual(api._format_user_content(closed_pkt, use_cache=True)[0]['text'], b_a1[0]['text'])
+        self.assertEqual(portfolio._cache_shard('B1', 'claude-opus-5-6'),
+                         portfolio._cache_shard('B8', 'claude-opus-5-6'))
+        self.assertNotEqual(portfolio._cache_shard('B1', 'claude-opus-5-6'),
+                            portfolio._cache_shard('B9', 'claude-opus-5-6'))
+        self.assertNotEqual(portfolio._cache_shard('A1', 'gpt-6.3-astra'),
+                            portfolio._cache_shard('A2', 'gpt-6.3-astra'))
 
         # 2. prompt_cache_key & AH-Trace-Id are sent for OpenAI models and negotiate off cleanly on 400.
         seen_oai = []
@@ -1633,6 +1638,28 @@ class TestOpenAIAPIClient(unittest.TestCase):
         self.assertEqual(seen_oai[0][1], 'sc-test-A0')
         self.assertEqual(seen_oai[0][2]['prompt_cache_key'], 'sc-test-A0')
         self.assertNotIn('prompt_cache_key', seen_oai[1][2])
+
+        # 2b. AxonHub Codex/Responses path splits completed rounds into immutable user message items,
+        #     attaches UUID Session-Id, omits cache-busting json_object, and round-trips matches_prompt.
+        api.reset_runtime_caches()
+        seen_axon = []
+
+        def fake_axon(_ep, _path, headers, body, *_args):
+            seen_axon.append((headers.get('Session-Id'), json.loads(body)))
+            return '{"actions":[]}', {'prompt_tokens': 500, 'completion_tokens': 8}, 'stop', None
+
+        pkt_s2 = eng.desk_packet('A1')
+        with mock.patch.object(api, '_post', fake_axon):
+            r_ax = api.invoke_chat_completion(
+                model='gpt-6.3-astra', instructions='sys', prompt=pkt_s2, schema=portfolio.SCHEMA,
+                cache_key='sc-test-A1', base_url='https://axon.example.test/v1', api_key='ah-test-key',
+            )
+        sid, ax_payload = seen_axon[0]
+        self.assertEqual(len(sid), 36)
+        self.assertEqual(ax_payload['prompt_cache_key'], sid)
+        self.assertNotIn('response_format', ax_payload)
+        self.assertGreaterEqual(len(ax_payload['messages']), 3)
+        self.assertTrue(api.matches_prompt(pkt_s2, r_ax['prompt_hash']))
 
         # 3. Claude auto-upgrades from /v1/chat/completions to /v1/messages when write_cached_tokens is observed,
         #    and Anthropic SSE properly merges message_start + message_delta cache_read_input_tokens.
