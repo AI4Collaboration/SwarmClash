@@ -59,6 +59,9 @@ def _hosted_payload(route, instructions, packet):
         'stream': True,
         'stream_options': {'include_usage': True},
     }
+    effort = route.get('effort', 'high')
+    if effort and effort not in ('default', 'none'):
+        payload['reasoning_effort'] = effort
     if route.get('response_format', 'json_object') == 'json_object':
         payload['response_format'] = {'type': 'json_object'}
     if route.get('model_seed') is not None:
@@ -241,9 +244,11 @@ def run(folder, model, tag, limit, seed=probe.SEEDS[0], *, hosted_cfg=None):
     complete = limit == total and len(plans) == len(paths) and all(
         (path / 'summary.json').is_file() and (path / 'pairs.json').is_file() for path in paths.values())
     if hosted_cfg is not None:
+        eff = hosted_cfg.get('effort', 'high')
         route = dict(mode='hosted', model=model,
                      endpoint=api.digest(api.chat_completions_url(hosted_cfg['base_url'])),
                      response_format=hosted_cfg['response_format'],
+                     **({'effort': eff} if eff not in (None, 'default', 'none') else {}),
                      **({'model_seed': hosted_cfg['model_seed']} if hosted_cfg.get('model_seed') is not None else {}))
         valid_route = not any(plan != _config(route, s) for s, plan in plans.items())
     else:
@@ -387,6 +392,7 @@ def main():
     parser.add_argument('--api-key', type=str)
     parser.add_argument('--api-key-file', type=Path)
     parser.add_argument('--response-format', default='json_object', choices=('json_object', 'none'))
+    parser.add_argument('--effort', default='high', choices=api.EFFORTS)
     parser.add_argument('--model-seed', type=int)
     parser.add_argument('--concurrency', type=int, default=8)
     parser.add_argument('--seed', type=int,
@@ -410,8 +416,8 @@ def main():
             if not key and urllib.parse.urlsplit(api.chat_completions_url(base)).hostname in ('api.openai.com', 'openrouter.ai'):
                 parser.error('Missing API key for hosted endpoint')
             hosted_cfg = dict(model=args.model, base_url=base, api_key=key,
-                              response_format=args.response_format, model_seed=args.model_seed,
-                              concurrency=max(1, args.concurrency))
+                              response_format=args.response_format, effort=args.effort,
+                              model_seed=args.model_seed, concurrency=max(1, args.concurrency))
         result = run(args.live, args.model, args.provider, limit, args.seed, hosted_cfg=hosted_cfg)
     elif args.verify:
         if (args.verify / 'plan.json').exists():

@@ -78,6 +78,7 @@ __all__ = [
 ]
 
 DEFAULT_SETTLEMENT_CAP = MAX_OPERATING_OFFER
+DEFAULT_EFFORT = 'high'
 DEFAULT_SEEDS = (1, 2)  # Odd starts with A, even with B. This is not a model sampling seed.
 MODEL_SEEDS = (1, 2, 3)  # Formal samples are crossed with both priorities.
 DEFAULT_MAX_DECISIONS = 1024
@@ -1499,8 +1500,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--api-key-file', type=Path)
     p.add_argument('--team-a-api-key-file', type=Path)
     p.add_argument('--team-b-api-key-file', type=Path)
-    p.add_argument('--effort', choices=EFFORTS, default='default',
-                   help='Both default and none leave the provider reasoning setting unchanged')
+    p.add_argument('--effort', choices=EFFORTS, default=DEFAULT_EFFORT,
+                   help='Reasoning effort (default: %(default)s; default/none leave provider setting unchanged)')
     p.add_argument('--response-format', default='auto', choices=('auto', 'json_schema', 'json_object', 'none'),
                    help='auto requests JSON object mode with local action checks; schema constraints are opt-in')
     p.add_argument('--team-a-response-format', choices=('auto', 'json_schema', 'json_object', 'none'))

@@ -311,7 +311,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         plan = portfolio.run_portfolio(args, self.path)
         self.assertEqual((plan['desks_per_side'], plan['agents']), (4, 8))
         self.assertEqual((plan['rounds'], plan['max_decisions'], plan['max_requests']), (12, 96, 120))
-        self.assertIsNone(portfolio._run_config(args)['effort'])
+        self.assertEqual(portfolio._run_config(args)['effort'], 'high')
         args.fast = True
         self.assertEqual(portfolio.run_portfolio(args, self.path)['max_decisions'], 96)
         self.assertFalse(self.path.exists())
@@ -820,7 +820,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                 self.assertEqual((job['domain'], job['case'], job['relationship']), ('tech', 'sales', 'competitive'))
                 self.assertEqual(job['dependency'], 'fit')
             self.assertEqual(post.call_count, 16)
-            self.assertTrue(all('reasoning_effort' not in json.loads(c.args[3]) for c in post.call_args_list))
+            self.assertTrue(all(json.loads(c.args[3]).get('reasoning_effort') == 'high' for c in post.call_args_list))
         with (self.path / 'suite_summary.csv').open() as fh:
             row, partner = csv.DictReader(fh)
         self.assertEqual((row['seed'], partner['seed']), ('1', '2'))

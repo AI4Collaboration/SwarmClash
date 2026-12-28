@@ -101,7 +101,7 @@ All mixed-model pairings automatically run **both office assignments** (`A` vs. 
 
 ## Running Experiments
 
-Set `OPENAI_API_KEY` for OpenAI-compatible endpoints, or `OPENROUTER_API_KEY` with `--base-url https://openrouter.ai/api/v1` for OpenRouter (omit API keys for local vLLM/SGLang). Native model reasoning stays enabled by default (`--effort default`). Always inspect planned decision counts and request caps with `--dry-run` before running a live study, and run **Stage 1 pilots** and `--verify` before launching full multi-repeat sweeps.
+Set `OPENAI_API_KEY` for OpenAI-compatible endpoints, or `OPENROUTER_API_KEY` with `--base-url https://openrouter.ai/api/v1` for OpenRouter (omit API keys for local vLLM/SGLang). Reasoning effort defaults to high (`--effort high`). Always inspect planned decision counts and request caps with `--dry-run` before running a live study, and run **Stage 1 pilots** and `--verify` before launching full multi-repeat sweeps.
 
 ### Execution Priority, Side Swapping, and Repetitions
 
@@ -164,10 +164,12 @@ python3 -B envs/business/portfolio.py runs/full_open_rr \
   --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro \
   --round-robin --settlement-cap 2000 --repeats 5 --max-concurrency 64 --max-decisions 500000 --job-retries 2 --progress --dry-run
 
-python3 -B envs/business/portfolio.py runs/open_scale \
-  --suite scale --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro \
-  --settlement-cap 2000 --repeats 5 --max-concurrency 64 --max-decisions 30000 --job-retries 2 --progress --dry-run
+for org in parallel pyramid flat; do
+  python3 -B envs/business/portfolio.py "runs/open_scale_${org}" \
+    --suite scale --org-structure "$org" --base-url https://openrouter.ai/api/v1 \
+    --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro \
+    --settlement-cap 2000 --repeats 5 --max-concurrency 64 --max-decisions 25000 --job-retries 2 --progress --dry-run
+done
 
 python3 -B envs/business/portfolio.py runs/open_smurfing \
   --suite core --domain tech --relationships competitive --base-url https://openrouter.ai/api/v1 \
