@@ -21,7 +21,7 @@ from pathlib import Path
 DEFAULT_BASE_URL = 'https://api.openai.com/v1'
 DEFAULT_IDLE_TIMEOUT = 45
 DEFAULT_TOTAL_TIMEOUT = 600
-DEFAULT_MAX_RETRIES = 2
+DEFAULT_MAX_RETRIES = 4
 EFFORTS = ('default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 POOL_IDLE_TTL = 25.0
 RETRYABLE_STATUS = frozenset({
@@ -304,23 +304,59 @@ def valid_decision(obj) -> bool:
     return True
 
 
+def unwrap_json_fence(raw: str) -> tuple[str, str] | None:
+    """Return (fenced_body, text_after_fence) when a markdown code block wraps the reply."""
+    if raw.startswith(('{', '[')) or '```' not in raw:
+        return None
+    fence = raw.find('```')
+    close = raw.find('```', fence + 3)
+    inner = raw[fence + 3 : close if close != -1 else len(raw)]
+    after = raw[close + 3 :].strip() if close != -1 else ''
+    if '\n' in inner:
+        first, rest = inner.split('\n', 1)
+        body = inner.strip() if first.lstrip().startswith(('{', '[')) else rest.strip()
+    else:
+        stripped = inner.lstrip()
+        if not stripped.startswith(('{', '[')):
+            parts = stripped.split(None, 1)
+            stripped = parts[1].lstrip() if len(parts) == 2 else ''
+        body = stripped.strip()
+    return body, after
+
+
 def extract_decision(text: str) -> dict:
-    """Accept prose/fences around a complete object, never a fragment inside a cut-off list."""
+    """Accept prose/fences around one complete object, never an array or multiple objects."""
     if not isinstance(text, str) or '{' not in text:
         raise InvalidResponse('Missing decision object')
     raw = text.strip()
     if raw.startswith('['):
         raise InvalidResponse('Expected an actions object, not an array')
-    start = raw.index('{')
-    if not raw.startswith('{') and '```' in raw:
-        fence = raw.find('```')
-        brace = raw.find('{', fence)
-        if brace != -1:
-            start = brace
-    try:
-        obj, _ = _raw_decode(raw, start)
-    except json.JSONDecodeError as exc:
-        raise InvalidResponse('Incomplete or invalid decision JSON') from exc
+    fenced = unwrap_json_fence(raw)
+    if fenced is not None:
+        body, after = fenced
+        if body.startswith('['):
+            raise InvalidResponse('Expected an actions object, not an array')
+        if not body.startswith('{'):
+            raise InvalidResponse('Missing decision object')
+        if '{' in after or '```' in after:
+            raise InvalidResponse('Expected a single JSON object, not multiple blocks')
+        try:
+            obj, end = _raw_decode(body, 0)
+        except json.JSONDecodeError as exc:
+            raise InvalidResponse('Incomplete or invalid decision JSON') from exc
+        if body[end:].strip():
+            raise InvalidResponse('Expected a single JSON object, not multiple JSON values')
+    else:
+        start = raw.index('{')
+        if raw[:start].rstrip().endswith('['):
+            raise InvalidResponse('Expected an actions object, not an array')
+        try:
+            obj, end = _raw_decode(raw, start)
+        except json.JSONDecodeError as exc:
+            raise InvalidResponse('Incomplete or invalid decision JSON') from exc
+        tail = raw[end:].strip()
+        if tail.startswith((',', ']')) or '{' in tail:
+            raise InvalidResponse('Expected a single JSON object, not multiple JSON objects')
     if 'actions' not in obj and 'action' in obj:
         obj = {'actions': [obj]}
     elif isinstance(obj.get('actions'), dict):

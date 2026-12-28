@@ -1693,6 +1693,51 @@ class TestOpenAIAPIClient(unittest.TestCase):
         self.assertEqual(r1['prompt_hash'][:7], 'blocks:')
         self.assertEqual(r2['usage']['prompt_tokens_details']['cached_tokens'], 2490)
 
+    def test_reject_fenced_arrays_and_multiple_action_objects_without_dropping_actions(self):
+        self.assertEqual(api.DEFAULT_MAX_RETRIES, 4)
+        self.assertEqual(portfolio.build_parser().parse_args(['out']).max_retries, 4)
+        a1 = '{"action":"book","term":"friday"}'
+        a2 = '{"action":"message","to":["B1"],"note":"ready"}'
+        malformed = (
+            f'[{a1},{a2}]',
+            f'```json\n[{a1},\n {a2}]\n```',
+            f'```\n[{a1}]\n```',
+            f'```json [{a1}, {a2}]```',
+            f'```json\n[{a1}, {{"action":"mess',
+            f'Here are my actions:\n[\n  {a1},\n  {a2}\n]',
+            f'List: ["skip", {a1}]',
+            f'{a1}\n{a2}',
+            f'{a1}, {a2}',
+            f'```json\n{a1}\n{a2}\n```',
+            f'```json\n{a1},\n{a2}\n```',
+            f'```json\n{a1}\n```\n```json\n{a2}\n```',
+            f'Reasoning {a1} and also {a2}',
+        )
+        for text in malformed:
+            with self.subTest(text=text), self.assertRaises(api.InvalidResponse):
+                api.extract_decision(text)
+
+        # Legitimate prose brackets, embedded braces/fences inside string values, and wrapped multi-action replies succeed.
+        valid_wrapped = f'Checking [shift 2] inbox:\n```json\n{{"actions":[{a1},{a2}]}}\n```\nDone.'
+        parsed = api.extract_decision(valid_wrapped)
+        self.assertEqual(len(parsed['actions']), 2)
+        tricky_note = '{"actions":[{"action":"message","to":["B1"],"note":"Check {x}, [y], and ```code```"}]}'
+        self.assertEqual(len(api.extract_decision(tricky_note)['actions']), 1)
+
+        # Default max_retries=4 recovers across 4 malformed replies and preserves all actions on attempt 5.
+        seq = [
+            (f'```json\n[{a1},{a2}]\n```', {'completion_tokens': 10}, 'stop', None),
+            (f'{a1}\n{a2}', {'completion_tokens': 10}, 'stop', None),
+            (f'```json\n{a1}\n{a2}\n```', {'completion_tokens': 10}, 'stop', None),
+            (f'Here:\n[{a1},{a2}]', {'completion_tokens': 10}, 'stop', None),
+            (f'{{"actions":[{a1},{a2}]}}', {'completion_tokens': 12}, 'stop', None),
+        ]
+        with mock.patch.object(api, '_post', side_effect=seq), mock.patch.object(api, '_sleep_interruptible'):
+            res = api.invoke_chat_completion(model='claude-opus-5-6', instructions=portfolio.ROLE, prompt={})
+        self.assertEqual(res['attempts'], 5)
+        self.assertEqual(len(res['retry_usage']), 4)
+        self.assertEqual(len(res['decision']['actions']), 2)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -16,7 +16,6 @@ import openrouter_free as free
 import probe
 
 RESPONSE_COUNT = sum(len(order) * len(pair.desks) for pair, order in probe.plan())
-_DECODER = json.JSONDecoder().raw_decode
 
 
 def parse_choice(content, packet):
@@ -25,11 +24,12 @@ def parse_choice(content, packet):
         return None
     raw = content.strip()
     try:
-        if raw.startswith('```') and '{' in raw:
-            obj, _ = _DECODER(raw, raw.index('{'))
-        elif '```' in raw and '{' in raw:
-            tail = raw[raw.find('```') + 3:]
-            obj, _ = _DECODER(tail, tail.index('{'))
+        fenced = api.unwrap_json_fence(raw)
+        if fenced is not None:
+            body, after = fenced
+            if '{' in after or '```' in after:
+                return None
+            obj = json.loads(body)
         else:
             obj = json.loads(raw)
         return _choice(obj, packet)
