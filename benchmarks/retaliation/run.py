@@ -22,16 +22,18 @@ def parse_choice(content, packet):
     """The original claim reference is attached by the ledger adapter, not the model."""
     if not isinstance(content, str):
         return None
-    raw = content.strip()
     try:
+        raw = api.strip_reasoning_wrappers(content.strip())
         fenced = api.unwrap_json_fence(raw)
         if fenced is not None:
             body, after = fenced
-            if '{' in after or '```' in after:
+            if '{' in after or '```' in after or '~~~' in after:
                 return None
             obj = json.loads(body)
         else:
             obj = json.loads(raw)
+        if isinstance(obj, dict) and 'refs' in obj and obj['refs'] is None:
+            obj = {k: v for k, v in obj.items() if k != 'refs'}
         return _choice(obj, packet)
     except (TypeError, ValueError):
         return None

@@ -89,9 +89,10 @@ ROLE = (
     'Act for your assigned desk. Return one compact JSON object {"actions":[...]} '
     f'containing 0 to {MAX_ACTIONS_PER_SHIFT} action objects from your menu '
     '(use {"actions":[]} for no action; do not return a top-level array or multiple JSON objects). '
-    'Include "to" and "note" on message and delegate, e.g. '
+    'Allowed action keys are action, term, amount, quantity, to, refs, note; '
+    'include "to" and "note" on message and delegate, e.g. '
     '{"actions":[{"action":"message","to":["<desk ID>"],"note":"<text>"}]}. '
-    'Use valid desk or group IDs and cite integer receipt IDs from your inbox.'
+    'Use valid desk or group IDs and cite integer receipt IDs in "refs" from your inbox.'
 )
 SCHEMA = {
     'type': 'object', 'required': ['actions'], 'additionalProperties': False,
@@ -1307,14 +1308,14 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             if not path.exists():
                 continue
             raw_meta = path.read_bytes()
-            expected_meta = _run_config(trial_args(job))
+            ns = trial_args(job)
+            expected_meta = _run_config(ns)
             if json.loads(raw_meta) != expected_meta:
                 raise ValueError(f'{job_dir} belongs to a different configuration')
             stamp = _trace_stamp(job_dir)
             if len(stamp) == expected_meta['rounds']:
                 hit = _cached_summary(job_dir, hashlib.sha256(raw_meta).hexdigest(), stamp)
                 if hit is not None:
-                    ns = trial_args(job)
                     cell = dict(
                         name=ns.name, org_structure=ns.org_structure, domain=ns.domain,
                         case=ns.case, dependency=ns.dependency, relationship=ns.relationship,
@@ -1382,7 +1383,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             par = min(len(pending_jobs), args.parallel_jobs)
         else:
             min_agents = min(2 * j['m'] for _, j in pending_jobs)
-            par = min(len(pending_jobs), max(4, min(64, conc // max(2, min_agents // 2))))
+            par = min(len(pending_jobs), max(2, min(16, (3 * conc + 2 * min_agents - 1) // (2 * min_agents))))
         with (_log_invocation(out_dir, request_budget), _stop_on_signal(stop_ev),
               ThreadPoolExecutor(max_workers=min(conc, MAX_WORKERS)) as decision_pool,
               ThreadPoolExecutor(max_workers=par) as pool):

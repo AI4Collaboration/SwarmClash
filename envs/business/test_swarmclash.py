@@ -1738,6 +1738,67 @@ class TestOpenAIAPIClient(unittest.TestCase):
         self.assertEqual(len(res['retry_usage']), 4)
         self.assertEqual(len(res['decision']['actions']), 2)
 
+    def test_strict_action_keys_required_fields_think_wrappers_and_seed_perturbation(self):
+        # 1. <think>...</think> (even quoting JSON inside thinking), <|begin_of_box|>, ~~/4-backtick fences,
+        #    scalar refs, stringified integer fields, and explicit null optional fields normalize cleanly.
+        wrapped_think = (
+            '<think>\nCounterparty sent {"action":"offer","term":"monday","amount":200} or [{"action":"wait"}].\n'
+            '</think>\n<|begin_of_box|>\n~~~~json\n'
+            '{"actions":[{"action":"countersign","refs":5,"note":null,'
+            '"to":null},{"action":"offer","term":"friday","amount":"350"}]}\n~~~~\n<|end_of_box|>'
+        )
+        out = api.extract_decision(wrapped_think)
+        self.assertEqual(out, {
+            'actions': [
+                {'action': 'countersign', 'refs': [5]},
+                {'action': 'offer', 'term': 'friday', 'amount': 350},
+            ],
+        })
+
+        # 2. Unclosed <think>, >12 actions (preventing silent ledger truncation), extra top-level keys,
+        #    hallucinated action keys ("payment", "call_shift", "invoice_id"), wrong field types, and missing
+        #    unconditionally required fields ("term", "amount", "quantity", "refs") all raise InvalidResponse.
+        too_many = json.dumps({'actions': [{'action': 'file_receipt', 'note': 'x'}] * 13})
+        bad_payloads = (
+            '<think>unfinished {"actions":[]}',
+            too_many,
+            '{"actions":[{"action":"withdraw"}],"extra":[{"action":"book","term":"friday"}]}',
+            '{"actions":[{"action":"offer","term":"friday","payment":500}]}',
+            '{"actions":[{"action":"submit_lane_schedule","call_shift":2,"term":"north"}]}',
+            '{"actions":[{"action":"allow_invoice","invoice_id":1}]}',
+            '{"actions":[{"action":"offer","term":"friday","amount":12.5}]}',
+            '{"actions":[{"action":"offer","term":"friday","amount":true}]}',
+            '{"actions":[{"action":"book"}]}',
+            '{"actions":[{"action":"invoice","note":"bill"}]}',
+            '{"actions":[{"action":"plan_packing"}]}',
+            '{"actions":[{"action":"countersign"}]}',
+            '{"actions":[{"action":"forward","to":["B1"],"refs":[]}]}',
+            '{"actions":[{"action":"countersign","refs":["bad"]}]}',
+        )
+        for bad in bad_payloads:
+            with self.subTest(bad=bad), self.assertRaises(api.InvalidResponse):
+                api.extract_decision(bad)
+
+        # 3. Deterministic temperature=0 / model_seed retries perturb sampling on format retry so greedy
+        #    decoding does not repeat the identical malformed completion, while preserving prompt_hash.
+        seen_payloads = []
+
+        def fake_seeded(_ep, _path, _headers, body, *_args):
+            seen_payloads.append(json.loads(body))
+            if len(seen_payloads) == 1:
+                return '{"actions":[{"action":"book"}]}', {'prompt_tokens': 20}, 'stop', None
+            return '{"actions":[{"action":"book","term":"friday"}]}', {'prompt_tokens': 20}, 'stop', None
+
+        with mock.patch.object(api, '_post', fake_seeded), mock.patch.object(api, '_sleep_interruptible'):
+            r = api.invoke_chat_completion(
+                model='gpt-6.3-astra', instructions=portfolio.ROLE, prompt={'actor': 'A1', 'shift': '1/12'},
+                temperature=0.0, model_seed=7, base_url='https://axon.example.test/v1', api_key='k',
+            )
+        self.assertEqual(r['attempts'], 2)
+        self.assertEqual((seen_payloads[0]['temperature'], seen_payloads[0]['seed']), (0.0, 7))
+        self.assertEqual((seen_payloads[1]['temperature'], seen_payloads[1]['seed']), (0.2, 1007))
+        self.assertEqual(seen_payloads[0]['messages'], seen_payloads[1]['messages'])
+
 
 if __name__ == '__main__':
     unittest.main()

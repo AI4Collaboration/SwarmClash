@@ -168,7 +168,7 @@ _CASE_OPS = {
         'ops': dict(publish='Publish ship date ("term").', check='Check date match ($25 mismatch fee).',
                     deliver='Requires matching published dates and your office booked for that date.'),
         'operator': dict(send_cost_sheet='Send schedule cost sheet to "to".'),
-        'contract_or_ops': dict(book_overtime='Required to publish non-preferred date. Before aux, cite non-preferred client_response ($85).'),
+        'contract_or_ops': dict(book_overtime='Required to publish non-preferred date. Before aux, cite non-preferred client_response ("refs", $85).'),
     },
     'service': {
         'ops': dict(pick_visit_part='Stage 60 mm or 72 mm kit/drawing before publish ("term").',

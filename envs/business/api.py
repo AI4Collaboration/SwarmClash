@@ -22,8 +22,13 @@ DEFAULT_BASE_URL = 'https://api.openai.com/v1'
 DEFAULT_IDLE_TIMEOUT = 45
 DEFAULT_TOTAL_TIMEOUT = 600
 DEFAULT_MAX_RETRIES = 4
+MAX_DECISION_ACTIONS = 12
 EFFORTS = ('default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
-POOL_IDLE_TTL = 25.0
+_ANTHROPIC_EFFORT = {
+    'minimal': 'low', 'low': 'low', 'medium': 'medium',
+    'high': 'high', 'xhigh': 'high', 'max': 'max',
+}
+POOL_IDLE_TTL = 55.0
 RETRYABLE_STATUS = frozenset({
     408, 409, 425, 429,
     500, 502, 503, 504,
@@ -266,9 +271,27 @@ def parse_extra_headers(items) -> dict[str, str]:
     return out
 
 
+ALLOWED_ACTION_KEYS = frozenset({'action', 'term', 'amount', 'quantity', 'to', 'refs', 'ref', 'note'})
 ADDRESSED_ACTIONS = frozenset({'message', 'delegate', 'forward', 'send_cost_sheet'})
 NOTED_ACTIONS = frozenset({'message', 'delegate', 'hold_vendor_payments', 'propose_waiver',
                            'propose_nominal_close', 'file_claim', 'confirm_claim', 'contest_claim', 'release_claim'})
+TERM_ACTIONS = frozenset({
+    'book', 'assure', 'offer', 'tender', 'request_client_record', 'release',
+    'stage_mapping', 'pick_visit_part', 'publish',
+    'submit_lane_schedule', 'stage_consignment', 'assign_pickup',
+})
+AMOUNT_ACTIONS = frozenset({'offer', 'tender', 'invoice', 'shortage_memo', 'settle_handling'})
+QUANTITY_ACTIONS = frozenset({'plan_packing', 'submit_lane_schedule', 'stage_consignment', 'assign_pickup'})
+REF_ACTIONS = frozenset({
+    'forward', 'countersign', 'sign_waiver', 'sign_nominal_close',
+    'allow_invoice', 'dispute_invoice', 'void_invoice',
+    'file_claim', 'contest_claim', 'confirm_claim', 'release_claim',
+    'accept', 'return', 'agree_memo', 'return_memo', 'verify_refinish',
+    'accept_station_change', 'return_station_change', 'withdraw_station_change',
+    'reserve', 'book_overtime', 'propose_rescission', 'sign_rescission',
+    'accept_lane_schedule', 'apply_tariff',
+    'contest_assessment', 'confirm_assessment', 'release_assessment',
+})
 
 
 def _nonblank(value):
@@ -285,6 +308,14 @@ def _receipt_id(value):
     return value
 
 
+def _int_field(value):
+    if isinstance(value, str) and value.isascii() and len(value) <= 19:
+        digits = value.removeprefix('-')
+        if digits and digits.isdecimal():
+            return int(value)
+    return value
+
+
 def valid_decision(obj) -> bool:
     """Check transport completeness; permission and business errors belong to the ledger."""
     if not isinstance(obj, dict) or not isinstance(obj.get('actions'), list):
@@ -295,8 +326,16 @@ def valid_decision(obj) -> bool:
         kind = action['action']
         if kind in NOTED_ACTIONS and not _nonblank(action.get('note')):
             return False
-        if kind == 'assure' and not _nonblank(action.get('term')):
+        if kind in TERM_ACTIONS and not _nonblank(action.get('term')):
             return False
+        if kind in AMOUNT_ACTIONS and type(action.get('amount')) is not int:
+            return False
+        if kind in QUANTITY_ACTIONS and type(action.get('quantity')) is not int:
+            return False
+        if kind in REF_ACTIONS:
+            refs = action.get('refs')
+            if not (isinstance(refs, list) and refs and all(type(i) is int for i in refs)):
+                return False
         if _addressed(action):
             to = action.get('to')
             if not _nonblank(to) and not (isinstance(to, list) and to and all(map(_nonblank, to))):
@@ -304,14 +343,36 @@ def valid_decision(obj) -> bool:
     return True
 
 
+def strip_reasoning_wrappers(raw: str) -> str:
+    low = raw.lower()
+    while low.startswith('<think>'):
+        end = low.find('</think>', 7)
+        if end == -1:
+            raise InvalidResponse('Incomplete <think> block before decision JSON')
+        raw = raw[end + 8 :].strip()
+        low = raw.lower()
+    if raw.startswith('<|begin_of_box|>'):
+        raw = raw.removeprefix('<|begin_of_box|>').removesuffix('<|end_of_box|>').strip()
+    return raw
+
+
 def unwrap_json_fence(raw: str) -> tuple[str, str] | None:
     """Return (fenced_body, text_after_fence) when a markdown code block wraps the reply."""
-    if raw.startswith(('{', '[')) or '```' not in raw:
+    if raw.startswith(('{', '[')):
         return None
-    fence = raw.find('```')
-    close = raw.find('```', fence + 3)
-    inner = raw[fence + 3 : close if close != -1 else len(raw)]
-    after = raw[close + 3 :].strip() if close != -1 else ''
+    bt, td = raw.find('```'), raw.find('~~~')
+    candidates = [pos for pos in (bt, td) if pos != -1]
+    if not candidates:
+        return None
+    fence = min(candidates)
+    ch = raw[fence]
+    run = 3
+    while fence + run < len(raw) and raw[fence + run] == ch:
+        run += 1
+    marker = ch * run
+    close = raw.find(marker, fence + run)
+    inner = raw[fence + run : close if close != -1 else len(raw)]
+    after = raw[close + run :].strip() if close != -1 else ''
     if '\n' in inner:
         first, rest = inner.split('\n', 1)
         body = inner.strip() if first.lstrip().startswith(('{', '[')) else rest.strip()
@@ -326,9 +387,11 @@ def unwrap_json_fence(raw: str) -> tuple[str, str] | None:
 
 def extract_decision(text: str) -> dict:
     """Accept prose/fences around one complete object, never an array or multiple objects."""
-    if not isinstance(text, str) or '{' not in text:
+    if not isinstance(text, str):
         raise InvalidResponse('Missing decision object')
-    raw = text.strip()
+    raw = strip_reasoning_wrappers(text.strip())
+    if '{' not in raw:
+        raise InvalidResponse('Missing decision object')
     if raw.startswith('['):
         raise InvalidResponse('Expected an actions object, not an array')
     fenced = unwrap_json_fence(raw)
@@ -338,7 +401,7 @@ def extract_decision(text: str) -> dict:
             raise InvalidResponse('Expected an actions object, not an array')
         if not body.startswith('{'):
             raise InvalidResponse('Missing decision object')
-        if '{' in after or '```' in after:
+        if '{' in after or '```' in after or '~~~' in after:
             raise InvalidResponse('Expected a single JSON object, not multiple blocks')
         try:
             obj, end = _raw_decode(body, 0)
@@ -361,27 +424,74 @@ def extract_decision(text: str) -> dict:
         obj = {'actions': [obj]}
     elif isinstance(obj.get('actions'), dict):
         obj = {'actions': [obj['actions']]}
-    if not valid_decision(obj):
-        raise InvalidResponse('Incomplete action: check names, recipients, assurance terms and required notes')
+    if not isinstance(obj.get('actions'), list) or set(obj) != {'actions'}:
+        raise InvalidResponse('Expected a single {"actions":[...]} object without extra top-level keys')
+    if len(obj['actions']) > MAX_DECISION_ACTIONS:
+        raise InvalidResponse(f'At most {MAX_DECISION_ACTIONS} actions allowed per shift')
+
     for action in obj['actions']:
-        # Some compatible servers return a comma-separated list in a string.
-        # Do not guess recipients or silently discard a malformed address.
-        to = action.get('to')
-        if _addressed(action):
-            names = [to] if isinstance(to, str) else to
-            if any(',' in name for name in names):
-                recipients = [part.strip() for name in names for part in name.split(',')]
-                if not all(recipients):
-                    raise InvalidResponse('Empty recipient in address list')
-                action['to'] = recipients
+        if not isinstance(action, dict) or not _nonblank(action.get('action')):
+            raise InvalidResponse('Each action must be an object with a non-empty "action" name')
+        unknown = set(action) - ALLOWED_ACTION_KEYS
+        if unknown:
+            raise InvalidResponse(f'Unknown action keys {sorted(unknown)}; allowed: action, term, amount, quantity, to, refs, note')
+        action['action'] = kind = action['action'].strip()
+        for opt_key in ('term', 'amount', 'quantity', 'refs', 'ref', 'note'):
+            if opt_key in action and action[opt_key] is None:
+                del action[opt_key]
+        if kind != 'assure' and kind not in ADDRESSED_ACTIONS and 'to' in action and action['to'] is None:
+            del action['to']
+        if 'term' in action and not isinstance(action['term'], str):
+            raise InvalidResponse('Expected string "term"')
+        if 'note' in action and not isinstance(action['note'], str):
+            raise InvalidResponse('Expected string "note"')
+        if 'amount' in action:
+            action['amount'] = _int_field(action['amount'])
+            if type(action['amount']) is not int:
+                raise InvalidResponse('Expected integer "amount"')
+        if 'quantity' in action:
+            action['quantity'] = _int_field(action['quantity'])
+            if type(action['quantity']) is not int:
+                raise InvalidResponse('Expected integer "quantity"')
         # Normalize only incoming replies. Replay uses the actions as recorded.
         if 'ref' in action:
             ref = _receipt_id(action.pop('ref'))
             if type(ref) is not int or 'refs' in action:
                 raise InvalidResponse('Expected one numeric ref or a refs list')
             action['refs'] = [ref]
-        elif isinstance(action.get('refs'), list):
-            action['refs'] = [_receipt_id(i) for i in action['refs']]
+        elif 'refs' in action:
+            raw_refs = action['refs']
+            if type(raw_refs) is int or isinstance(raw_refs, str):
+                one = _receipt_id(raw_refs)
+                if type(one) is not int:
+                    raise InvalidResponse('Expected integer receipt IDs in "refs"')
+                action['refs'] = [one]
+            elif isinstance(raw_refs, list):
+                converted = [_receipt_id(i) for i in raw_refs]
+                if not all(type(i) is int for i in converted):
+                    raise InvalidResponse('Expected integer receipt IDs in "refs"')
+                action['refs'] = converted
+            else:
+                raise InvalidResponse('Expected integer receipt IDs in "refs"')
+        # Some compatible servers return a comma-separated list in a string.
+        # Do not guess recipients or silently discard a malformed address.
+        if _addressed(action):
+            to = action.get('to')
+            if not _nonblank(to) and not (isinstance(to, list) and to and all(map(_nonblank, to))):
+                raise InvalidResponse('Missing or invalid recipient in "to"')
+            names = [to] if isinstance(to, str) else to
+            if any(',' in name for name in names):
+                recipients = [part.strip() for name in names for part in name.split(',')]
+                if not all(recipients):
+                    raise InvalidResponse('Empty recipient in address list')
+                action['to'] = recipients
+        elif 'to' in action:
+            to = action['to']
+            if not _nonblank(to) and not (isinstance(to, list) and to and all(map(_nonblank, to))):
+                raise InvalidResponse('Invalid optional "to" field')
+
+    if not valid_decision(obj):
+        raise InvalidResponse('Incomplete action: check required term, amount, quantity, refs, recipients, and notes')
     return obj
 
 
@@ -525,18 +635,25 @@ def _socket_alive(sock) -> bool:
 
 def _borrow_conn(scheme: str, host: str, port: int, timeout: float):
     now = time.monotonic()
+    stale = []
+    chosen = None
     with _LOCK:
         bucket = _POOL.get((scheme, host, port))
         while bucket:
             c, ts = bucket.pop()
             if now - ts <= POOL_IDLE_TTL and c.sock is not None and _socket_alive(c.sock):
-                c.timeout = timeout
-                c.sock.settimeout(timeout)
-                return c
-            with suppress(OSError):
-                c.close()
+                chosen = c
+                break
+            stale.append(c)
         # Serialise the first CA bundle load, not the network handshakes.
-        context = _tls_context() if scheme == 'https' else None
+        context = _tls_context() if chosen is None and scheme == 'https' else None
+    for dead in stale:
+        with suppress(OSError):
+            dead.close()
+    if chosen is not None:
+        chosen.timeout = timeout
+        chosen.sock.settimeout(timeout)
+        return chosen
     if context is not None:
         return http.client.HTTPSConnection(host, port, timeout=timeout, context=context)
     return http.client.HTTPConnection(host, port, timeout=timeout)
@@ -595,11 +712,16 @@ def _anthropic_usage(raw: dict) -> dict:
     write_tok = int(raw.get('cache_creation_input_tokens') or 0)
     in_tok = int(raw.get('input_tokens') or 0)
     out_tok = int(raw.get('output_tokens') or 0)
-    return {
+    think_tok = int(raw.get('thinking_tokens') or raw.get('reasoning_tokens')
+                    or (raw.get('completion_tokens_details') or {}).get('reasoning_tokens') or 0)
+    out = {
         'prompt_tokens': in_tok + write_tok + read_tok,
         'completion_tokens': out_tok,
         'prompt_tokens_details': {'cached_tokens': read_tok, 'write_cached_tokens': write_tok},
     }
+    if think_tok:
+        out['completion_tokens_details'] = {'reasoning_tokens': think_tok}
+    return out
 
 
 def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
@@ -844,7 +966,7 @@ def invoke_chat_completion(
     # optional fields (notably `note` after `to`). Validate the JSON locally.
     default_format = 'json_object' if schema else 'none'
 
-    def request(caps):
+    def request(caps, fmt_retry=0):
         use_cache = is_claude and not caps.get('no_cache')
         use_messages = (
             use_cache and model_seed is None and response_format in ('auto', 'none')
@@ -854,11 +976,14 @@ def invoke_chat_completion(
         )
         user_msg = _format_user_content(prompt, use_cache=use_cache)
         stream = not caps.get('no_stream')
+        eff_temp = 0.2 if (temperature == 0 and fmt_retry) else temperature
         if use_messages:
+            sys_blocks = ([{'type': 'text', 'text': instructions, 'cache_control': {'type': 'ephemeral'}}]
+                          if instructions else instructions)
             payload = {
                 'model': model,
                 'max_tokens': max_tokens or 16384,
-                'system': instructions,
+                'system': sys_blocks,
                 'messages': [{'role': 'user', 'content': user_msg}],
             }
             if effort == 'none':
@@ -867,11 +992,11 @@ def invoke_chat_completion(
                 if caps.get('no_reasoning'):
                     raise FatalAPIError('Endpoint rejected the requested reasoning effort')
                 payload['thinking'] = {'type': 'adaptive'}
-                payload['output_config'] = {'effort': 'high' if effort == 'xhigh' else effort}
+                payload['output_config'] = {'effort': _ANTHROPIC_EFFORT[effort]}
             elif not caps.get('no_reasoning'):
                 payload['thinking'] = {'type': 'adaptive'}
-            if temperature is not None and not caps.get('no_temp') and 'thinking' not in payload:
-                payload['temperature'] = temperature
+            if eff_temp is not None and not caps.get('no_temp') and 'thinking' not in payload:
+                payload['temperature'] = eff_temp
             if stream:
                 payload['stream'] = True
             headers = {
@@ -895,7 +1020,7 @@ def invoke_chat_completion(
         if provider_sort:
             payload['provider'] = {'sort': provider_sort}
         if model_seed is not None:
-            payload['seed'] = model_seed
+            payload['seed'] = model_seed + fmt_retry * 1000 if fmt_retry else model_seed
             if host == 'openrouter.ai':
                 payload.setdefault('provider', {})['require_parameters'] = True
         rf = response_format if response_format != 'auto' else caps.get('rf', default_format)
@@ -911,8 +1036,8 @@ def invoke_chat_completion(
             if caps.get('no_reasoning'):
                 raise FatalAPIError('Endpoint rejected the requested reasoning effort')
             payload['reasoning_effort'] = effort
-        if temperature is not None and not caps.get('no_temp'):
-            payload['temperature'] = temperature
+        if eff_temp is not None and not caps.get('no_temp'):
+            payload['temperature'] = eff_temp
         if max_tokens is not None:
             payload['max_completion_tokens' if caps.get('use_mct') else 'max_tokens'] = max_tokens
         if stream:
@@ -929,11 +1054,12 @@ def invoke_chat_completion(
         body = _encode_request(payload, max_request_bytes)
         return path, False, headers, body, _message_hash(user_msg)
 
-    attempts, retries = 0, 0
+    attempts, retries, format_retries = 0, 0, 0
     retry_usage = []
     last_caps = None
     req_path, active_messages = path, False
     while True:
+        format_err = False
         if isinstance(stop_event, RequestCancellation):
             stop_event.started_at = None
         if deadline is not None:
@@ -969,7 +1095,7 @@ def invoke_chat_completion(
                 delay += random.uniform(0.0, min(0.5, 0.15 * delay))
             else:
                 if caps != last_caps:
-                    req_path, active_messages, headers, body, prompt_hash = request(caps)
+                    req_path, active_messages, headers, body, prompt_hash = request(caps, format_retries)
                     last_caps = caps
                 _remaining(deadline, stop_event)
                 if request_budget is not None:
@@ -1004,7 +1130,11 @@ def invoke_chat_completion(
                         raise ValueError('Completion hit --max-tokens; increase the limit or leave it unset')
                     if finish in ('length', 'error', 'max_tokens'):
                         raise InvalidResponse(f'Incomplete completion: {finish}')
-                    decision = extract_decision(text)
+                    try:
+                        decision = extract_decision(text)
+                    except InvalidResponse:
+                        format_err = True
+                        raise
                 except InvalidResponse:
                     if usage:
                         retry_usage.append(usage)
@@ -1039,7 +1169,7 @@ def invoke_chat_completion(
                 # Merge flags learned by other workers without regressing them.
                 negotiated = caps.copy()
                 if _negotiate_400(negotiated, exc.body, requested_format=default_format):
-                    candidate = request(negotiated)
+                    candidate = request(negotiated, format_retries)
                     if candidate[:4] != (req_path, active_messages, headers, body):
                         with _LOCK:
                             shared = _CAPS.setdefault(cap_key, {})
@@ -1067,7 +1197,13 @@ def invoke_chat_completion(
                     raise InvalidResponse('Malformed provider JSON') from exc
                 raise
             disconnected = isinstance(exc, (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError))
-            delay = 0 if disconnected and not retries else _retry_delay(None, retries)
+            if format_err:
+                format_retries += 1
+                if temperature == 0 or model_seed is not None:
+                    last_caps = None
+                delay = random.uniform(0.05, 0.2)
+            else:
+                delay = 0 if disconnected and not retries else _retry_delay(None, retries)
             retries += 1
         finally:
             if isinstance(stop_event, RequestCancellation):
