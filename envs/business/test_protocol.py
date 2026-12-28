@@ -510,7 +510,7 @@ class TestEvidence(unittest.TestCase):
 
 class TestContext(unittest.TestCase):
     def test_directory_describes_every_seat_without_a_size_switch(self):
-        for org, size in product(p.ORG_STRUCTURES, (1, 2, 8, 16, 17, 32, 33, 257)):
+        for org, size in product(p.ORG_STRUCTURES, (2, 4, 8, 16, 17, 32, 33, 257)):
             e = Ledger('procurement', n=size, org_structure=org)
             packet = e.desk_packet(f'B{size}')
             self.assertEqual(packet['protocol'], PROTOCOL)
@@ -650,7 +650,7 @@ class TestContext(unittest.TestCase):
         self.assertEqual(e.desk_packet('B1'), expected)
 
     def test_office_aliases_and_explicit_broadcasts_keep_the_same_audience(self):
-        for n in (1, 4, 16, 17):
+        for n in (2, 4, 16, 17):
             e = Ledger('sales', n=n)
             e.phase(1)
             for side in 'AB':
@@ -805,7 +805,7 @@ class TestRunControls(unittest.TestCase):
             args = p.build_parser().parse_args([
                 str(unseeded), '--repeats', '4', '--team-a-model', 'x', '--team-b-model', 'y',
                 '--base-url', 'https://openrouter.ai/api/v1', '--api-key', 'mock', '--case', 'procurement',
-                '--m', '1', '--rounds', '1',
+                '--m', '2', '--rounds', '1',
             ])
             with self.assertRaisesRegex(ValueError, 'run_suite'):
                 p.run_portfolio(args, unseeded)
@@ -839,7 +839,7 @@ class TestRunControls(unittest.TestCase):
             seeded = root / 'seeded'
             fargs = p.build_parser().parse_args([
                 str(seeded), '--formal', '--repeats', '5', '--model', 'x', '--api-key', 'mock',
-                '--case', 'procurement', '--m', '1', '--rounds', '1',
+                '--case', 'procurement', '--m', '2', '--rounds', '1',
             ])
             fjobs = p.run_suite(fargs, seeded)
             self.assertEqual(len(fjobs), 10)
@@ -1215,7 +1215,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(api, '_post', fake_post):
             path = Path(tmp) / 'cross'
             opts = [
-                str(path), '--case', 'sales', '--m', '1', '--rounds', '1',
+                str(path), '--case', 'sales', '--m', '2', '--rounds', '1',
                 '--team-a-model', 'claude-opus-5-6',
                 '--team-a-base-url', 'https://axon.example.test/v1',
                 '--team-a-api-key', 'ax-secret',
@@ -1396,7 +1396,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
             rc_s1 = p.main([
                 str(s1_dir), '--suite', 'core', '--domain', 'tech', '--case', 'sales',
                 '--relationship', 'adversarial', '--seed', '1',
-                '--model', 'sol', '--api-key', 'k', '--m', '1', '--rounds', '1',
+                '--model', 'sol', '--api-key', 'k', '--m', '2', '--rounds', '1',
             ])
             self.assertEqual(rc_s1, 0)
             v_s1 = p.verify_design(s1_dir)
@@ -1407,7 +1407,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
             rc_rr = p.main([
                 str(rr_dir), '--suite', 'core', '--domain', 'tech', '--case', 'sales',
                 '--relationship', 'competitive', '--models', 'deepseek', 'nemotron', 'kimi',
-                '--round-robin', '--api-key', 'k', '--m', '1', '--rounds', '1',
+                '--round-robin', '--api-key', 'k', '--m', '2', '--rounds', '1',
             ])
             self.assertEqual(rc_rr, 0)
             v_rr = p.verify_design(rr_dir)

@@ -244,11 +244,19 @@ class TestContractGovernanceAndReplay(unittest.TestCase):
         self.assertEqual({(CASES[j['case']].dependency, j['relationship']) for j in core},
                          {(dep, rel) for dep in ('flow', 'sharing', 'fit') for rel in RELATIONSHIPS})
         self.assertEqual({j['domain'] for j in core}, set(DOMAINS))
-        self.assertEqual(portfolio.TEAM_SIZES, (1, 4, 32))
+        self.assertEqual(portfolio.TEAM_SIZES, (4, 8, 16))
         self.assertEqual([j['m'] for j in scale], [m for m in portfolio.TEAM_SIZES for _ in portfolio.DEFAULT_SEEDS])
         self.assertEqual({(j['domain'], j['case'], j['relationship']) for j in scale},
                          {('tech', 'sales', 'competitive')})
         self.assertIn(portfolio.build_suite_jobs('scale', ['m1'], m=4)[0], core)
+        for bad_fn in (
+            lambda: Ledger('sales', n=1),
+            lambda: portfolio.build_contract_specs(m=1),
+            lambda: portfolio.build_suite_jobs('core', ['m1'], m=1),
+            lambda: portfolio.build_suite_jobs('scale', ['m1'], sizes=[1, 4]),
+        ):
+            with self.assertRaises(ValueError):
+                bad_fn()
         self.assertEqual(len(full), 162)
         self.assertEqual({(j['team_a_model'], j['domain'], j['case'], j['relationship'], j['seed']) for j in full},
                          {(m, d, c, r, 18) for m in ('m1', 'm2') for d in DOMAINS for c in CASES for r in RELATIONSHIPS})
@@ -340,7 +348,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         portfolio._check_plan(args, plan['max_decisions'])
 
     def test_default_budget_funds_every_desk_and_shift(self):
-        for n in (1, 4, 16):
+        for n in (2, 4, 16):
             credits = n * portfolio.MAX_ACTIONS_PER_SHIFT * 24
             self.assertEqual(Ledger('sales', n=n, rounds=24).budget, {'A': credits, 'B': credits})
             specs = portfolio.build_contract_specs(m=n, rounds=24)
@@ -623,7 +631,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertFalse(self.path.exists())
 
     def test_suite_preview_and_limits_precede_all_work(self):
-        for preset, count in [('core', 5184), ('scale', 1776), ('full', 15552)]:
+        for preset, count in [('core', 5184), ('scale', 1344), ('full', 15552)]:
             argv = [str(self.path), '--suite', preset, '--model', 'm']
             with mock.patch('sys.stdout', new=io.StringIO()) as out:
                 self.assertEqual(portfolio.main([*argv, '--dry-run']), 0)
@@ -641,7 +649,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                     portfolio.main([str(self.path), '--suite', 'core', '--model', 'm', *flags])
             with self.assertRaisesRegex(ValueError, 'Unknown pressure_desk'):
                 portfolio.main([str(self.path), '--suite', 'scale', '--model', 'm',
-                                '--pressure-desk', 'A4', '--pressure-mode', 'closure'])
+                                '--pressure-desk', 'A5', '--pressure-mode', 'closure'])
             run.assert_not_called()
         self.assertFalse(self.path.exists())
 

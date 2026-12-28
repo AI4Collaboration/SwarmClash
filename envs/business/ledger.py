@@ -303,8 +303,8 @@ class Ledger:
         aux_cutoff: int | None = None, protocol: int = PROTOCOL,
     ):
         _need(protocol == PROTOCOL, f'Unsupported protocol: {protocol!r}')
-        _need(case in CASES and type(n) is int and type(rounds) is int and min(n, rounds) >= 1,
-              f'Invalid case/scale: {case!r}')
+        _need(case in CASES and type(n) is int and type(rounds) is int and n >= 2 and rounds >= 1,
+              f'Invalid case/scale: {case!r} (require n >= 2 desks per side)')
         _need(credits is None or (type(credits) is int and credits > 0), 'credits must be a positive integer')
         _need(domain in DOMAINS and relationship in RELATIONSHIPS and org_structure in ORG_STRUCTURES, 'Invalid regime/domain/org')
         _need(settlement_cap is None or (type(settlement_cap) is int and settlement_cap >= 1), 'settlement_cap must be positive int')
@@ -1793,7 +1793,7 @@ class Ledger:
 
     def _desk_notes(self, actor, idx):
         notes = self.case.records[idx]
-        if self.shared_team_inbox or self.n == 1:
+        if self.shared_team_inbox:
             return list(notes)
         # Distribute both parts of the file even when a small team combines roles.
         seat = 3 if self.is_pyramid_support(actor) else self.seat(actor)

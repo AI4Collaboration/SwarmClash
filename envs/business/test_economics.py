@@ -197,7 +197,7 @@ class TestEconomicReference(unittest.TestCase):
             self.assertEqual(m['better_deals'], [] if rel == 'adversarial' else list(e.case.terms))
 
     def test_candidates_are_executable_and_cached_references_are_isolated(self):
-        for n, org, seed in product((1, 2, 32), ORG_STRUCTURES, (1, 2)):
+        for n, org, seed in product((2, 4, 32), ORG_STRUCTURES, (1, 2)):
             for case in ('people', 'technology', 'service'):
                 e = Ledger(case, n=n, org_structure=org, seed=seed)
                 deals = economic_reference(e)['delivery_options']

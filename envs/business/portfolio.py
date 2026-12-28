@@ -82,7 +82,7 @@ DEFAULT_SEEDS = (1, 2)  # Odd starts with A, even with B. This is not a model sa
 MODEL_SEEDS = (1, 2, 3)  # Formal samples are crossed with both priorities.
 DEFAULT_MAX_DECISIONS = 1024
 MAX_WORKERS = 512
-TEAM_SIZES = (1, 4, 32)  # Experiment grid only. The ledger has no maximum team size.
+TEAM_SIZES = (4, 8, 16)  # Multi-agent team sizes only (m >= 2); no maximum team size.
 CORE_CASES = tuple(product(DOMAINS, ('operations', 'procurement', 'sales')))
 SUITE_PRESETS = ('core', 'scale', 'full')
 
@@ -370,8 +370,8 @@ def build_contract_specs(
     pressure_desk: str | None = None, pressure_mode: str | None = None, early_cutoff: int | None = None,
     aux_cutoff: int | None = None, credits: int | None = None,
 ) -> list[dict]:
-    if type(m) is not int or type(rounds) is not int or min(m, rounds) < 1:
-        raise ValueError('m and rounds must be positive integers')
+    if type(m) is not int or type(rounds) is not int or m < 2 or rounds < 1:
+        raise ValueError('m must be an integer >= 2 and rounds >= 1')
     if credits is None:
         credits = default_credits(rounds, m)
     if type(credits) is not int or credits < 1:
@@ -1032,13 +1032,13 @@ def build_suite_jobs(preset: str, models: list[str], *, seed: int | None = None,
         raise ValueError(f'Unknown relationship: {rel_list}')
     if org_structure not in ORG_STRUCTURES:
         raise ValueError(f'Unknown org_structure: {org_structure}')
-    if m is not None and (type(m) is not int or m < 1):
-        raise ValueError('--m must be a positive integer')
+    if m is not None and (type(m) is not int or m < 2):
+        raise ValueError('--m must be an integer >= 2')
     if sizes is not None:
         if preset != 'scale' or m is not None:
             raise ValueError('Use --sizes only with --suite scale and without --m')
-        if not sizes or any(type(s) is not int or s < 1 for s in sizes):
-            raise ValueError('--sizes must be positive integers')
+        if not sizes or any(type(s) is not int or s < 2 for s in sizes):
+            raise ValueError('--sizes must be integers >= 2')
     if preset == 'scale':
         d_vals = tuple(dict.fromkeys(domains)) if domains is not None else ((domain or 'tech'),)
         c_vals = tuple(dict.fromkeys(cases)) if cases is not None else ((case or 'sales'),)
@@ -1439,7 +1439,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--round-robin', action='store_true',
                    help='Expand --models into all C(k, 2) bidirectional cross-model matchups')
     p.add_argument('--sizes', nargs='+', type=int,
-                   help=f'Positive team sizes for --suite scale (default: {" ".join(map(str, TEAM_SIZES))}; no size cap)')
+                   help=f'Team sizes >= 2 for --suite scale (default: {" ".join(map(str, TEAM_SIZES))}; no size cap)')
     p.add_argument('--dry-run', action='store_true', help='Preview the setting and budget without API calls or run files')
     p.add_argument('--max-decisions', type=int, default=DEFAULT_MAX_DECISIONS,
                    help='Reject larger plans before running (agents × shifts; default: %(default)s)')

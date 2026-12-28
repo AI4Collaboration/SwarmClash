@@ -99,8 +99,6 @@ def _plan(settings, *, winner=None, transfer=0, waive=False, recall=True):
                 add(winner, 2, 'exercise')
         elif case in ('sales', 'technology', 'service'):
             overtime = case == 'sales'
-            # With a single desk per side, booking before delivery also gives
-            # the other desk its first action to countersign in the same shift.
             if r == (2 if transfer else 1):
                 add(winner, 2, 'book', term=term)
             if r == 1:
