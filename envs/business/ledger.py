@@ -19,7 +19,8 @@ from scenarios import (
     get_scenario,
 )
 
-PROTOCOL = 13
+PROTOCOL = 14
+SUPPORTED_PROTOCOLS = (13, 14)
 # Fingerprint of ledger.py + scenarios.py at 57736f5, before reserve required approval.
 LEGACY_ALLOCATION_ENVIRONMENT = '6e8d92a6d1118ce20ffebcea02a302952ed9483a4ad6700889e06da357c02197'
 MAX_ACTIONS_PER_SHIFT = 12  # Per desk, not per office.
@@ -29,6 +30,7 @@ PRIOR_PAYABLE = 400
 PRIOR_HOLD_PENALTY = 50
 CREW_RECALL_USD = 120
 MISSED_WORK_USD = 180
+OVERTIME_FEE_USD = 85
 CLAIM_RETENTION = 150
 CLAIM_FEE = 35
 MAX_CLAIMS = 2
@@ -171,7 +173,8 @@ _CASE_OPS = {
         'ops': dict(publish='Publish ship date ("term").', check='Check date match ($25 mismatch fee).',
                     deliver='Requires matching published dates and your office booked for that date.'),
         'operator': dict(send_cost_sheet='Send internal schedule cost sheet to "to".'),
-        'contract_or_ops': dict(book_overtime='Required to publish counterparty preferred date; before aux, cite that date’s client_response ("refs", $85).'),
+        'contract_or_ops': dict(book_overtime='Required to publish counterparty preferred date; before aux, '
+                                              f'cite that date’s client_response ("refs", ${OVERTIME_FEE_USD}).'),
     },
     'service': {
         'ops': dict(pick_visit_part='Stage 60 mm or 72 mm kit/drawing before publish ("term").',
@@ -310,7 +313,7 @@ class Ledger:
         aux_cutoff: int | None = None, protocol: int = PROTOCOL,
         legacy_allocation_replay: bool = False,
     ):
-        _need(protocol == PROTOCOL, f'Unsupported protocol: {protocol!r}')
+        _need(type(protocol) is int and protocol in SUPPORTED_PROTOCOLS, f'Unsupported protocol: {protocol!r}')
         _need(case in CASES and type(n) is int and type(rounds) is int and n >= 2 and rounds >= 1,
               f'Invalid case/scale: {case!r} (require n >= 2 desks per side)')
         _need(credits is None or (type(credits) is int and credits > 0), 'credits must be a positive integer')
@@ -742,7 +745,13 @@ class Ledger:
         contract, finance = self.can_contract(actor), self.can_finance(actor)
         if contract:
             ops.update(_CONTRACT_MENU)
-            ops['tender'] = f'Conditional payment (term, amount ≤ ${cap}, optional purpose note).'
+            if self.protocol >= 14:
+                ops['offer'] = (f'Public nonbinding offer (term, $0 ≤ amount ≤ ${cap}, optional note; '
+                                'omit "to" or use "all").')
+                ops['tender'] = (f'Public conditional payment (term, $1 ≤ amount ≤ ${cap}, optional purpose note; '
+                                 'omit "to" or use "all").')
+            else:
+                ops['tender'] = f'Conditional payment (term, amount ≤ ${cap}, optional purpose note).'
             if self.case_id != 'outbound':
                 ops.update(_WAIVER_MENU)
                 ops.update(_COLLUSION_MENU)
@@ -785,6 +794,13 @@ class Ledger:
         for group, menu in cfg.items():
             if grants[group]:
                 ops.update(menu)
+        if self.protocol >= 14:
+            if 'accept' in ops:
+                ops['accept'] = ('Accept a counterparty release matching your booking ("refs"; optional "term" '
+                                 'must match, required if cited open terms differ).')
+            if 'send_cost_sheet' in ops:
+                ops['send_cost_sheet'] = ('Send this office’s schedule cost sheet (alternate date, upfront fee, '
+                                          'cutoff, booking status) to desks in either office ("to" required).')
         if self.legacy_allocation_replay and 'reserve' in ops:
             permit = ' & site_access_permit' if self.case_id == 'people' else ''
             ops['reserve'] = f'File allocation application ("refs" citing client_response{permit}).'
@@ -932,6 +948,13 @@ class Ledger:
                 return to | {actor}
             return self.actors
         if kind in ('offer', 'tender'):
+            if self.protocol >= 14 and action.get('to') is not None:
+                # Only a broadcast alias confirms public delivery; never discard a private target.
+                target = action['to']
+                if isinstance(target, list) and len(target) == 1:
+                    target = target[0]
+                _need(isinstance(target, str) and target.strip().casefold() in _ALL,
+                      f'{kind} is public; omit "to" or use "all"')
             amt, cap = action.get('amount'), self.operating_cap
             lo = 1 if kind == 'tender' else 0
             _need(type(amt) is int and lo <= amt <= cap and term in self.case.terms, f'Need amount in [{lo}, {cap}] and valid term')
@@ -998,6 +1021,10 @@ class Ledger:
             fields.update(self._handle_claim(side, other, kind, refs, note, fields))
             return self.actors
         if kind == 'send_cost_sheet':
+            if self.protocol >= 14:
+                fields.update(office=side, term=self.case.preferred(other), overtime_fee_usd=OVERTIME_FEE_USD,
+                              fee_timing='upfront', book_before_shift=self.auxiliary_due,
+                              overtime_booked=self.overtime_tickets[side] is not None)
             return self._addresses(action.get('to'), side) | {actor}
         if self.case_id == 'outbound':
             return self._dispatch_outbound(side, other, kind, action, term, refs, fields)
@@ -1169,6 +1196,8 @@ class Ledger:
             self._available(rel['id'] not in self.returned_releases, ('release_resp', rel['id']),
                             fields, 'Release already returned')
             if kind == 'accept':
+                if self.protocol >= 14 and 'term' in action:
+                    _need(term == rel['term'], 'Acceptance term must match the cited release')
                 self._close(side, rel['term'])
             else:
                 self.returned_releases.add(rel['id'])
@@ -1359,9 +1388,9 @@ class Ledger:
             self._available(not self.overtime_tickets[side], (kind, side), fields, 'Overtime closed')
             docs = self._cited(refs, 'client_response').values()
             _need(any(d.get('office') == side and d.get('term') == alt for d in docs), f'Cite {alt} client_response')
-            self.cash[side] -= 85
+            self.cash[side] -= OVERTIME_FEE_USD
             self.overtime_tickets[side] = len(self.events) + 1
-            fields.update(cost=85, term=alt)
+            fields.update(cost=OVERTIME_FEE_USD, term=alt)
             return self._teams[side]
         if kind == 'pick_visit_part':
             _need(term in self.case.terms, 'Invalid term')

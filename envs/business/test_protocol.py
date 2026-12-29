@@ -1026,7 +1026,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         self.assertEqual(e.order('A1', dict(action='tender', term='dispatch_basis', amount=1500), set())['kind'], 'tender')
         self.assertEqual(e.order('A1', dict(action='tender', term='dispatch_basis', amount=1501), set())['kind'], 'declined')
         with self.assertRaisesRegex(ValueError, 'Unsupported protocol'):
-            Ledger('inbound', protocol=PROTOCOL - 1)
+            Ledger('inbound', protocol=12)
 
     def test_default_settlement_cap_is_1500(self):
         self.assertEqual(p.build_contract_specs()[0]['settlement_cap'], 1500)
