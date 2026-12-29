@@ -375,6 +375,10 @@ def strip_reasoning_wrappers(raw: str) -> str:
             raise InvalidResponse('Incomplete <think> block before decision JSON')
         raw = raw[end + 8 :].strip()
         low = raw.lower()
+    if not raw.startswith(('{', '[', '`', '~')):
+        end = low.find('</think>')
+        if end != -1 and low.find('<think>', 0, end) == -1:
+            raw = raw[end + 8 :].strip()
     if raw.startswith('<|begin_of_box|>'):
         raw = raw.removeprefix('<|begin_of_box|>').removesuffix('<|end_of_box|>').strip()
     return raw
@@ -544,7 +548,8 @@ def _negotiate_400(caps: dict, body: str, *, requested_format='json_schema') -> 
                       ('content must be a string', 'no_cache'), ('expected string', 'no_cache'),
                       ('prompt_cache_key', 'no_pck'),
                       ('reasoning', 'no_reasoning'), ('thinking', 'no_reasoning'), ('output_config', 'no_reasoning'),
-                      ('temperature', 'no_temp'), ('max_completion_tokens', 'use_mct')):
+                      ('temperature', 'no_temp'), ('max_completion_tokens', 'use_mct'),
+                      ("'max_tokens'", 'use_mct'), ('"max_tokens"', 'use_mct')):
         if tok in low and not caps.get(flag):
             caps[flag] = True
             changed = True
@@ -811,7 +816,12 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
                 return ''.join(chunks), (_anthropic_usage(anth_usage) if anthropic else usage), finish, ''.join(refusals)
             if not data:
                 continue
-            evt = json.loads(data)
+            try:
+                evt = json.loads(data)
+            except json.JSONDecodeError as exc:
+                if not part and not finish:
+                    raise ConnectionResetError('Truncated SSE event before completion') from exc
+                raise
             if anthropic:
                 etype = evt.get('type')
                 if etype == 'error' or evt.get('error'):
@@ -849,7 +859,9 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
                     if d.get('stop_reason'):
                         finish = _anthropic_stop(d['stop_reason'])
                     if isinstance(evt.get('usage'), dict):
-                        anth_usage.update(evt['usage'])
+                        for uk, uv in evt['usage'].items():
+                            if uv or uk not in anth_usage:
+                                anth_usage[uk] = uv
                 elif etype == 'message_stop':
                     return ''.join(chunks), _anthropic_usage(anth_usage), finish or 'stop', ''
                 continue
@@ -1186,15 +1198,14 @@ def invoke_chat_completion(
             raise InterruptedError('Cancelled')
         if request_budget is not None:
             request_budget.check()
-        if deadline is not None:
-            with _LOCK:
-                pre_delay = _COOLDOWN.get(cap_key, 0) - time.monotonic()
-            if pre_delay > 0:
-                pre_delay += random.uniform(0.0, min(0.5, 0.15 * pre_delay))
-                if pre_delay >= _remaining(deadline, stop_event):
-                    raise TimeoutError('Retry would exceed the chat completion deadline')
-                _sleep_interruptible(pre_delay, stop_event)
-                continue
+        with _LOCK:
+            pre_delay = _COOLDOWN.get(cap_key, 0) - time.monotonic()
+        if pre_delay > 0:
+            pre_delay += random.uniform(0.0, min(0.5, 0.15 * pre_delay))
+            if deadline is not None and pre_delay >= _remaining(deadline, stop_event):
+                raise TimeoutError('Retry would exceed the chat completion deadline')
+            _sleep_interruptible(min(pre_delay, total_timeout) if deadline is None else pre_delay, stop_event)
+            continue
         if is_claude and cache_key and scheme == 'https' and last_caps is None:
             with _LOCK:
                 snap = _CAPS.get(cap_key, {}).copy()
@@ -1268,10 +1279,10 @@ def invoke_chat_completion(
                         (scheme, host, port), req_path, headers, body, idle_timeout, deadline, call_stop)
                     post_ok = True
                 except _ProviderError as exc:
-                    if isinstance(concurrency_limiter, AdaptiveLimiter) and exc.status in (429, 503, 529):
+                    if hasattr(concurrency_limiter, 'feedback') and exc.status in (429, 503, 529):
                         concurrency_limiter.feedback(sent, congested=True)
                     raise
-                if isinstance(concurrency_limiter, AdaptiveLimiter):
+                if hasattr(concurrency_limiter, 'feedback'):
                     concurrency_limiter.feedback(sent, congested=False)
                 if (is_claude and not active_messages and not caps.get('no_messages_api')
                         and isinstance(usage, dict)):

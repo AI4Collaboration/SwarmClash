@@ -818,16 +818,18 @@ class Ledger:
         if not isinstance(note, str) or not isinstance(refs, list) or (refs and not all(type(i) is int for i in refs)):
             return self.record(actor, 'declined', [actor], operation=kind, reason='Invalid note/refs', charged=1)
         if refs:
+            top = len(self.events)
             vis = visible if isinstance(visible, set) else set(visible)
-            if not vis.issuperset(refs):
+            in_bounds = all(0 < i <= top for i in refs)
+            if not (in_bounds and vis.issuperset(refs)):
                 # Direct callers may supply only the IDs of the visible envelopes.
-                forwards = [self.events[i-1] for i in vis if 0 < i <= len(self.events)
+                forwards = [self.events[i-1] for i in vis if type(i) is int and 0 < i <= top
                             and self.events[i-1]['kind'] == 'forward']
                 if forwards:
                     vis = vis.union(self.enclosed_records(forwards))
                 if kind in ('message', 'delegate', 'file_receipt'):
-                    refs = [i for i in refs if i in vis]
-                elif not vis.issuperset(refs):
+                    refs = [i for i in refs if 0 < i <= top and i in vis]
+                elif not (in_bounds and vis.issuperset(refs)):
                     return self.record(actor, 'declined', [actor], operation=kind, reason='Cited receipt not in inbox', charged=1)
         fields = {'term': term} if term in self.case.terms else {}
         if note:

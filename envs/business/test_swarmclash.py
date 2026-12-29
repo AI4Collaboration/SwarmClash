@@ -2126,6 +2126,57 @@ class TestOpenAIAPIClient(unittest.TestCase):
                 srv.shutdown()
                 th.join()
 
+    def test_prefilled_think_zero_delta_anthropic_sse_and_out_of_bounds_refs(self):
+        # 1. Prompt-prefilled </think> (without opening <think>, e.g. vLLM/Nemotron/DeepSeek chat templates)
+        #    strips reasoning even when it quotes JSON, while preserving literal "</think>" inside JSON notes.
+        prefilled = 'Considering {"action":"offer","term":"friday","amount":100}...\n</think>\n{"actions":[{"action":"withdraw"}]}'
+        self.assertEqual(api.extract_decision(prefilled), {'actions': [{'action': 'withdraw'}]})
+        literal_note = '{"actions":[{"action":"message","to":["B1"],"note":"Check </think> token"}]}'
+        self.assertEqual(api.extract_decision(literal_note)['actions'][0]['note'], 'Check </think> token')
+
+        # 2. Anthropic SSE proxies sending 0-initialized input_tokens/cache_read_input_tokens on message_delta
+        #    never overwrite the nonzero counts captured on message_start.
+        anth_zero_delta = (
+            b'data: {"type":"message_start","message":{"usage":{"input_tokens":150,"cache_read_input_tokens":3200,'
+            b'"cache_creation_input_tokens":0,"output_tokens":1}}}\n\n'
+            b'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"{\\"actions\\":[]}"}}\n\n'
+            b'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},'
+            b'"usage":{"input_tokens":0,"cache_read_input_tokens":0,"output_tokens":28}}\n\n'
+            b'data: {"type":"message_stop"}\n\n'
+        )
+
+        class MemStream(io.BytesIO):
+            fp = None
+
+            def isclosed(self):
+                return self.tell() == len(self.getvalue())
+
+            def read1(self, n):
+                return super().read1(n)
+
+        txt, u, fin, _ = api._read_sse(MemStream(anth_zero_delta), idle_timeout=5, deadline=float('inf'), anthropic=True)
+        self.assertEqual((txt, fin), ('{"actions":[]}', 'stop'))
+        self.assertEqual((u['prompt_tokens'], u['completion_tokens']), (3350, 28))
+        self.assertEqual(u['prompt_tokens_details']['cached_tokens'], 3200)
+
+        # 3. Mid-line truncated SSE stream before finish raises ConnectionResetError (TRANSPORT_ERRORS).
+        with self.assertRaises(ConnectionResetError):
+            api._read_sse(MemStream(b'data: {"choices":[{"delta":{"content":"cut'), idle_timeout=5, deadline=float('inf'))
+
+        # 4. _negotiate_400 switches to max_completion_tokens even when error only names 'max_tokens'.
+        caps_mct: dict = {}
+        self.assertTrue(api._negotiate_400(caps_mct, "Unsupported parameter: 'max_tokens'"))
+        self.assertTrue(caps_mct['use_mct'])
+
+        # 5. Direct Ledger.order callers passing out-of-bounds visible IDs (0, -1, 999) decline cleanly without IndexError.
+        out_led = Ledger('outbound', domain='tech')
+        out_led.phase(1)
+        decl = out_led.order('A1', {'action': 'apply_tariff', 'refs': [1]}, {0, -1, 1, 999})
+        self.assertEqual((decl['kind'], decl['reason']), ('declined', 'Cited receipt not in inbox'))
+        msg_ev = out_led.order('A1', {'action': 'message', 'to': ['B1'], 'note': 'hi', 'refs': [0, 99]}, {0, 99})
+        self.assertEqual(msg_ev['kind'], 'message')
+        self.assertNotIn('refs', msg_ev)
+
 
 if __name__ == '__main__':
     unittest.main()
