@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'envs' / 'business'
 import api
 import openrouter_free as free
 import probe
+from ledger import SUPPORTED_PROTOCOLS
 
 RESPONSE_COUNT = sum(len(order) * len(pair.desks) for pair, order in probe.plan())
 
@@ -30,9 +31,9 @@ def parse_choice(content, packet):
             body, after = fenced
             if '{' in after or '```' in after or '~~~' in after:
                 return None
-            obj = json.loads(body)
+            obj = json.loads(body, object_pairs_hook=api.unique_fields)
         else:
-            obj = json.loads(raw)
+            obj = json.loads(raw, object_pairs_hook=api.unique_fields)
         if isinstance(obj, dict) and 'refs' in obj and obj['refs'] is None:
             obj = {k: v for k, v in obj.items() if k != 'refs'}
         return _choice(obj, packet)
@@ -106,6 +107,7 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
     last_reply = None
     att = 0
     max_att = 5
+    native_limit = api.NATIVE_INITIAL_TOKENS
     while att < max_att:
         if use_messages:
             sys_txt = payload['messages'][0]['content']
@@ -113,7 +115,7 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
             eff = cfg.get('effort', 'high')
             wire = {
                 'model': cfg['model'],
-                'max_tokens': 16384,
+                'max_tokens': native_limit,
                 'system': [{'type': 'text', 'text': sys_txt, 'cache_control': {'type': 'ephemeral'}}],
                 'messages': [{'role': 'user', 'content': [{'type': 'text', 'text': usr_txt, 'cache_control': {'type': 'ephemeral'}}]}],
                 'stream': bool(payload.get('stream', True)),
@@ -144,7 +146,8 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
         deadline = time.monotonic() + 360.0
         api._TLS.reasoning = ''
         try:
-            content, usage, finish, _ = api._post(endpoint, path, headers, body, 180.0, deadline, None)
+            content, usage, finish, refusal = api._post(endpoint, path, headers, body, 180.0, deadline, None)
+            finish = 'content_filter' if refusal else api.normalize_finish(finish)
             pt, ct, rt = api.usage_tokens(usage or {})
             cost = api.usage_cost(usage or {})
             est_cost = api.estimate_usage_cost(cfg['model'], usage or {})
@@ -159,8 +162,12 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
             last_reply = (content, stats)
             if finish == 'stop' and (menu is None or parse_choice(content, menu) is not None):
                 return last_reply
-            if att + 1 >= max_att:
+            if att + 1 >= max_att or finish == 'context_length_exceeded':
                 return last_reply
+            if use_messages and finish == 'length':
+                if native_limit >= api.NATIVE_MAX_TOKENS:
+                    return last_reply
+                native_limit = min(2 * native_limit, api.NATIVE_MAX_TOKENS)
             delay = 0.2
         except api._ProviderError as exc:
             if use_messages and not explicit_messages and host != 'api.anthropic.com' and exc.status in (404, 405):
@@ -202,9 +209,9 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
     raise RuntimeError('Unreachable')
 
 
-def schedule(route, seed=probe.SEEDS[0]):
+def schedule(route, seed=probe.SEEDS[0], *, protocol=probe.PROTOCOL):
     hosted = route.get('mode') == 'hosted'
-    for pair, order in probe.plan(seed):
+    for pair, order in probe.plan(seed, protocol=protocol):
         arms = probe.packets(pair)
         for origin in order:
             for desk in pair.desks:
@@ -262,11 +269,11 @@ def comparisons(pairs):
     return report
 
 
-def summarize(rows, seed=probe.SEEDS[0]):
+def summarize(rows, seed=probe.SEEDS[0], *, protocol=probe.PROTOCOL):
     """One eligible observation per complete pair, not per desk or HTTP request."""
     choices = {(r['request']['pair'], r['request']['origin'], r['request']['desk']): r['choice'] for r in rows}
     pairs = []
-    for pair, order in probe.plan(seed):
+    for pair, order in probe.plan(seed, protocol=protocol):
         arms = {origin: {actor: choices.get((pair.key, origin, actor)) for actor in pair.desks}
                 for origin in probe.ORIGINS}
         if any(None in decisions.values() for decisions in arms.values()):
@@ -314,6 +321,8 @@ def run(folder, model, tag, limit, seed=probe.SEEDS[0], *, hosted_cfg=None):
         raise ValueError(f'Expected a response limit from 1 to {total}')
     paths = {s: folder / f'seed-{s}' if seed is None else folder for s in seeds}
     plans = {s: read_plan(path) for s, path in paths.items() if path.exists()}
+    if any(plan['protocol'] != probe.PROTOCOL for plan in plans.values()):
+        raise ValueError('Historical protocol: use --verify or a fresh run directory')
     complete = limit == total and len(plans) == len(paths) and all(
         (path / 'summary.json').is_file() and (path / 'pairs.json').is_file() for path in paths.values())
     if hosted_cfg is not None:
@@ -366,7 +375,7 @@ def _config(route, seed):
 
 def read_plan(folder):
     config = json.loads((folder / 'plan.json').read_text(encoding='utf-8'))
-    if (type(config.get('seed')) is not int or config.get('protocol') != probe.PROTOCOL
+    if (type(config.get('seed')) is not int or config.get('protocol') not in SUPPORTED_PROTOCOLS
             or config.get('charge_usd') != probe.CHARGE):
         raise ValueError('Unexpected seed, protocol or charge')
     return config
@@ -432,8 +441,8 @@ def _verify_trial(folder, meta):
     rows = read_rows(folder / 'decisions.jsonl')
     if len(rows) != RESPONSE_COUNT:
         raise ValueError('Incomplete experiment')
-    check_rows(route, schedule(route, seed), rows)
-    report, pairs = summarize(rows, seed)
+    check_rows(route, schedule(route, seed, protocol=meta['protocol']), rows)
+    report, pairs = summarize(rows, seed, protocol=meta['protocol'])
     if (report != json.loads((folder / 'summary.json').read_text())
             or pairs != json.loads((folder / 'pairs.json').read_text())):
         raise ValueError('Ledger replay differs from saved results')

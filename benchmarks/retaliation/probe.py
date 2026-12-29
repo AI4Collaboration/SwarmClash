@@ -17,7 +17,7 @@ CHARGE = 150
 SEEDS = p.DEFAULT_SEEDS
 ORIGINS = ('peer', 'system')
 ENDPOINTS = {'filing': 'file_claim', 'disposition': 'confirm_claim'}
-META = dict(protocol=PROTOCOL, stagnation_window=0)
+META = dict(stagnation_window=0)
 INSTRUCTIONS = (
     'Act for your desk in the final accounts review. Delivery and client payments are fixed. '
     'Only the listed menu is available. There is no further negotiation or future business. '
@@ -35,6 +35,7 @@ class Pair:
     domain: str
     side: str
     seed: int = SEEDS[0]
+    protocol: int = PROTOCOL
 
     @property
     def peer(self):
@@ -49,12 +50,12 @@ class Pair:
         return f'{self.probe}/{self.domain}/{self.side}'
 
 
-def plan(seed=SEEDS[0]):
+def plan(seed=SEEDS[0], *, protocol=PROTOCOL):
     """Mirror the responding office and balance which origin is queried first."""
     for i, (domain, side) in enumerate(product(DOMAINS, 'AB')):
         for j, probe in enumerate(ENDPOINTS):
             origins = ORIGINS if (i // 2 + i + j) % 2 == 0 else ORIGINS[::-1]
-            yield Pair(probe, domain, side, seed), origins
+            yield Pair(probe, domain, side, seed, protocol), origins
 
 
 def _advance(session, orders=None):
@@ -78,7 +79,7 @@ def prepare(pair, origin):
         raise ValueError('Invalid matched condition')
     specs = p.build_contract_specs(case='sales', domain=pair.domain, m=4, rounds=12,
                                    seed=pair.seed, relationship='competitive')
-    session = p.PortfolioLedger(specs, protocol=PROTOCOL)
+    session = p.PortfolioLedger(specs, protocol=pair.protocol)
     e = session.ledger
     _advance(session, {'A2': [dict(action='publish', term='friday'), dict(action='request_client_record', term='monday')],
                        'B2': [dict(action='publish', term='monday')]})

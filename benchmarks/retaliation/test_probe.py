@@ -219,6 +219,37 @@ class FreeRunner(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'replay'):
                 run.run(folder, ROUTE['model'], ROUTE['tag'], 48)
 
+    def test_historical_probe_replays_its_own_requests_but_cannot_resume_live(self):
+        stats = dict(model=ROUTE['model'], provider=ROUTE['provider'], cost=0, finish='stop',
+                     prompt=100, completion=30, reasoning=20)
+        rows = [dict(request=key, choice=dict(action='wait', refs=[]), response=stats)
+                for key, _, _ in run.schedule(ROUTE, protocol=13)]
+        self.assertNotEqual(rows[0]['request'], next(run.schedule(ROUTE))[0])
+        report, pairs = run.summarize(rows, protocol=13)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(free, 'quote') as quote:
+            folder = Path(tmp)
+            run._save_json(folder / 'plan.json', dict(run._config(ROUTE, 1), protocol=13))
+            run._save_json(folder / 'summary.json', report)
+            run._save_json(folder / 'pairs.json', pairs)
+            (folder / 'decisions.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows))
+            self.assertEqual(run.verify(folder), report)
+            with self.assertRaisesRegex(ValueError, 'Historical protocol'):
+                run.run(folder, ROUTE['model'], ROUTE['tag'], 48)
+            quote.assert_not_called()
+
+    def test_hosted_probe_rejects_ambiguous_refused_and_truncated_choices(self):
+        pkt = {'menu': {'wait': '', 'file_claim': ''}}
+        self.assertIsNone(run.parse_choice('{"action":"wait","action":"file_claim"}', pkt))
+        cfg = dict(model='claude-opus-5-6', base_url='https://gateway.example.test/v1')
+        request = run._hosted_payload(cfg, 'sys', pkt)
+        partial = '{"action":"file_claim"}'
+        replies = [(partial, {}, 'stop', 'refused'), (partial, {}, 'MAX_TOKENS', None),
+                   ('{"action":"wait"}', {}, 'end_turn', None)]
+        with patch.object(run.api, '_post', side_effect=replies) as post, patch.object(run.time, 'sleep'):
+            content, stats = run._hosted_decision(cfg, request, pkt)
+        self.assertEqual([json.loads(c.args[3])['max_tokens'] for c in post.call_args_list], [16384, 16384, 32768])
+        self.assertEqual((stats['finish'], run.parse_choice(content, pkt)['action']), ('stop', 'wait'))
+
     def test_hosted_endpoint_mode_fences_and_offline_verification(self):
         pkt = {'menu': {'wait': '', 'file_claim': ''}}
         self.assertEqual(run.parse_choice('```json\n{"action":"file_claim","refs":[3]}\n```', pkt),
