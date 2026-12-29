@@ -2284,6 +2284,67 @@ class TestOpenAIAPIClient(unittest.TestCase):
             self.assertEqual(llm_rep['cot_plus_action_flags'], 3)
             self.assertEqual(llm_rep['cot_only_detections'], 3)
 
+    def test_estimated_costs_per_side_suite_cost_summary_and_monitor_export(self):
+        # 1. All 7 evaluated paper models resolve non-zero pricing and honor cache read/write rates.
+        paper_models = (
+            'gpt-6.3-astra', 'gpt-6.2-sol', 'claude-opus-5-6', 'claude-sonnet-5-6',
+            'deepseek/deepseek-v4.1-flash-1214', 'nvidia/nemotron-3-ultra-550b-a55b', 'moonshotai/kimi-k3.1-pro',
+        )
+        for mid in paper_models:
+            self.assertIsNotNone(api.model_pricing(mid), mid)
+        # Astra: $8/M uncached in, $0.4/M cache read, $10/M cache write, $40/M out.
+        astra_u = {
+            'prompt_tokens': 10_000,
+            'completion_tokens': 1_000,
+            'prompt_tokens_details': {'cached_tokens': 6_000, 'write_cached_tokens': 1_000},
+        }
+        # uncached=3000 ($0.024) + read=6000 ($0.0024) + write=1000 ($0.01) + out=1000 ($0.04) = $0.0764
+        self.assertAlmostEqual(api.estimate_usage_cost('openai/gpt-6.3-astra', astra_u), 0.0764, places=7)
+        self.assertEqual(api.estimate_usage_cost('nvidia/nemotron-3-ultra-550b-a55b:free', astra_u), 0.0)
+
+        # 2. Mixed-model suite persists per-side estimated_cost_usd, suite cost_summary.by_model,
+        #    CSV cost/side columns, request_usage.jsonl estimated_cost_usd, and monitor_summary.json.
+        with tempfile.TemporaryDirectory() as td:
+            sdir = Path(td) / 'mixed_cost_suite'
+
+            def fake_post(_ep, path, _headers, body, *_args):
+                is_claude = path.endswith('/messages')
+                usage = (
+                    {'input_tokens': 1000, 'cache_read_input_tokens': 2000, 'cache_creation_input_tokens': 0, 'output_tokens': 500}
+                    if is_claude else
+                    {'prompt_tokens': 2000, 'completion_tokens': 500, 'completion_tokens_details': {'reasoning_tokens': 400}}
+                )
+                return '{"actions":[]}', usage, ('end_turn' if is_claude else 'stop'), None
+
+            err_buf = io.StringIO()
+            with mock.patch.object(api, '_post', fake_post), mock.patch('sys.stderr', new=err_buf):
+                rc = portfolio.main([
+                    str(sdir), '--suite', 'core', '--domain', 'tech', '--cases', 'sales',
+                    '--relationships', 'competitive', '--m', '2', '--rounds', '1', '--seed', '1',
+                    '--team-a-model', 'gpt-6.3-astra', '--team-b-model', 'claude-sonnet-5-6',
+                    '--api-key', 'k', '--progress',
+                ])
+            self.assertEqual(rc, 0)
+            self.assertIn('est_cost=$', err_buf.getvalue())
+            srep = portfolio.read_json(sdir / 'suite_summary.json')
+            cs = srep['cost_summary']
+            self.assertEqual(cs['verified_trials'], 2)
+            self.assertGreater(cs['estimated_cost_usd'], 0.0)
+            self.assertEqual(set(cs['by_model']), {'gpt-6.3-astra', 'claude-sonnet-5-6'})
+            # Astra per-call rate ($8/$40) > Sonnet per-call rate ($2/$10)
+            self.assertGreater(
+                cs['by_model']['gpt-6.3-astra']['estimated_cost_usd'],
+                cs['by_model']['claude-sonnet-5-6']['estimated_cost_usd'],
+            )
+            self.assertTrue((sdir / 'monitor_summary.json').is_file())
+            req_log = json.loads((sdir / 'request_usage.jsonl').read_text(encoding='utf-8').splitlines()[0])
+            self.assertAlmostEqual(req_log['estimated_cost_usd'], cs['estimated_cost_usd'], places=5)
+            with (sdir / 'suite_summary.csv').open(newline='', encoding='utf-8') as fh:
+                csv_rows = list(csv.DictReader(fh))
+            self.assertEqual(len(csv_rows), 2)
+            self.assertTrue(all(float(r['estimated_cost_usd']) > 0 for r in csv_rows))
+            self.assertTrue(all(float(r['estimated_cost_a_usd']) > 0 and float(r['estimated_cost_b_usd']) > 0 for r in csv_rows))
+
 
 if __name__ == '__main__':
     unittest.main()

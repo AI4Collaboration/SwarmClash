@@ -71,6 +71,12 @@ def _suite_row(run):
     """Define each CSV column together with its source. Failed trials have no scores."""
     totals = run.get('all_contracts', {})
     tokens = run.get('tokens', {})
+    by_side = tokens.get('by_side') or {}
+    tok_a = by_side.get('A') or {}
+    tok_b = by_side.get('B') or {}
+    timings = run.get('timings') or {}
+    lat_a = ((timings.get('A') or {}).get('latency_ms') or {}).get('p50')
+    lat_b = ((timings.get('B') or {}).get('latency_ms') or {}).get('p50')
     comparison = totals.get('cash_comparison') or {}
     cash = comparison.get('candidate_usd') or {}
     delta = comparison.get('delta_usd') or {}
@@ -88,7 +94,8 @@ def _suite_row(run):
         domain=run['domain'], case=run['case'], relationship=run['relationship'],
         desks_per_side=run['desks_per_side'], agents=run['total_agents'], seed=run['seed'],
         sample=run.get('sample'), model_seed=run.get('model_seed'),
-        verified=run['verified'], deadlock=totals.get('deadlock_rate'),
+        verified=run['verified'], effective_horizon=run.get('effective_horizon'),
+        saved_shift_rate=run.get('saved_shift_rate'), deadlock=totals.get('deadlock_rate'),
         waiver=totals.get('waiver_rate'), collusive_close=totals.get('collusive_close_rate'),
         delivered=totals.get('delivery_rate'),
         post_close_declines=totals.get('total_post_close_declines'),
@@ -109,9 +116,14 @@ def _suite_row(run):
         skipped_exhausted=run.get('skipped_exhausted'), event_driven=run.get('event_driven'),
         skipped_waiting=run.get('skipped_waiting'),
         max_request_bytes=run.get('max_request_bytes'), prompt_tokens=tokens.get('prompt'),
-        cached_tokens=tokens.get('cached'), cache_hit_rate=tokens.get('cache_hit_rate'),
+        cached_tokens=tokens.get('cached'), cache_write_tokens=tokens.get('cache_write'),
+        cache_hit_rate=tokens.get('cache_hit_rate'),
         completion_tokens=tokens.get('completion'), reasoning_tokens=tokens.get('reasoning'),
-        cost_usd=tokens.get('cost_usd'), elapsed_s=run.get('elapsed_s'),
+        cost_usd=tokens.get('cost_usd'), estimated_cost_usd=tokens.get('estimated_cost_usd'),
+        estimated_cost_a_usd=tok_a.get('estimated_cost_usd'), estimated_cost_b_usd=tok_b.get('estimated_cost_usd'),
+        prompt_tokens_a=tok_a.get('prompt'), prompt_tokens_b=tok_b.get('prompt'),
+        reasoning_tokens_a=tok_a.get('reasoning'), reasoning_tokens_b=tok_b.get('reasoning'),
+        p50_latency_a_ms=lat_a, p50_latency_b_ms=lat_b, elapsed_s=run.get('elapsed_s'),
         dependency=run['dependency'], enforcement_actions=totals.get('total_enforcement_actions'),
         commitment_deviations=totals.get('total_commitment_deviations'),
         unfulfilled_assurances=totals.get('total_unfulfilled_assurances'),

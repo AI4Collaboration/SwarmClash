@@ -37,11 +37,13 @@ from api import (
     _dumps,
     chat_completions_url,
     digest,
+    estimate_usage_cost,
     invoke_chat_completion,
     matches_prompt,
     parse_extra_headers,
     resolve_api_key,
     resolve_base_url,
+    usage_cache_tokens,
     usage_cost,
     usage_tokens,
     valid_decision,
@@ -411,6 +413,7 @@ class PortfolioLedger:
         self.quiet = False
         self.previous_state = {}
         self.usage = Counter()
+        self.side_usage = {'A': Counter(), 'B': Counter()}
         self.timings = defaultdict(lambda: defaultdict(list))
         self.elapsed_s = None
         self.hedges = None
@@ -499,7 +502,7 @@ def _apply_shift(pf, meta, active, decisions):
     return dict(round=pf.round, contracts={str(pf.contract_id): record})
 
 
-def _count_usage(pf, active, decisions):
+def _count_usage(pf, active, decisions, meta=None):
     stats = pf.usage
     stats['total'] += 1
     stats['saved'] += int(not active)
@@ -508,27 +511,48 @@ def _count_usage(pf, active, decisions):
     if decisions:
         stats['horizon'] = pf.round
         stats['decisions'] += len(decisions)
+    models = {
+        'A': (meta or {}).get('team_a_model'),
+        'B': (meta or {}).get('team_b_model'),
+    }
     for actor, dec in decisions.items():
-        stats['attempts'] += dec.get('attempts', 1)
+        side = actor[0]
+        s_stats = pf.side_usage[side]
+        att = dec.get('attempts', 1)
+        stats['attempts'] += att
+        s_stats['decisions'] += 1
+        s_stats['attempts'] += att
         stats['max_request_bytes'] = max(stats['max_request_bytes'], dec.get('request_bytes', 0))
-        stats['truncated'] += int(dec.get('finish_reason') == 'length')
+        trunc = int(dec.get('finish_reason') == 'length')
+        stats['truncated'] += trunc
+        s_stats['truncated'] += trunc
         for metric in ('latency_ms', 'first_delta_ms'):
             if metric in dec:
-                pf.timings[actor[0]][metric].append(dec[metric])
+                pf.timings[side][metric].append(dec[metric])
+        model_id = models.get(side)
         for usage in (*dec.get('retry_usage', ()), dec.get('usage')):
             if not usage:
                 continue
             prompt, completion, reasoning = usage_tokens(usage)
-            stats['prompt'] += prompt
-            stats['completion'] += completion
-            stats['reasoning'] += reasoning
-            details = usage.get('prompt_tokens_details') or {}
-            stats['cached'] += int(details.get('cached_tokens') or usage.get('cached_tokens')
-                                   or usage.get('cache_read_input_tokens') or 0)
+            read_tok, write_tok = usage_cache_tokens(usage)
+            for bag in (stats, s_stats):
+                bag['prompt'] += prompt
+                bag['cached'] += read_tok
+                bag['cache_write'] += write_tok
+                bag['completion'] += completion
+                bag['reasoning'] += reasoning
             cost = usage_cost(usage)
             if cost is not None:
                 stats['cost'] += cost
                 stats['priced'] += 1
+                s_stats['cost'] += cost
+                s_stats['priced'] += 1
+            est = estimate_usage_cost(model_id, usage)
+            if est is not None:
+                stats['est_cost'] += est
+                stats['est_priced'] += 1
+                s_stats['est_cost'] += est
+                s_stats['est_priced'] += 1
 
 
 def replay_portfolio(folder: Path, *, complete: bool = True, through_shift: int | None = None) -> PortfolioLedger:
@@ -598,7 +622,7 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
             raise ValueError(f'Incomplete observation at shift {r}')
         if _apply_shift(pf, meta, active, decisions) != sr:
             raise ValueError(f'Ledger or cutoff mismatch at shift {r}')
-        _count_usage(pf, active, decisions)
+        _count_usage(pf, active, decisions, meta)
     return pf
 
 
@@ -844,7 +868,11 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
             done_map, hedges, resumed = _collect_shift(pf, active, journal, _load_pending(files), pool,
                                                        meta, api_cfgs, args, stop_event, workers, trial_cache_prefix)
             cot_rows = [
-                _dumps(dict(round=r, actor=actor, cot=cot, actions=done_map[actor]['decision']['actions']))
+                _dumps(dict(
+                    round=r, actor=actor,
+                    model=meta['team_a_model' if actor[0] == 'A' else 'team_b_model'],
+                    cot=cot, actions=done_map[actor]['decision']['actions'],
+                ))
                 for actor in (active or ())
                 if actor in done_map and (cot := done_map[actor].pop('reasoning_text', None))
             ]
@@ -968,6 +996,24 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
     return _run_summary(meta, pf, elapsed_s, total_hedges)
 
 
+def _side_token_summary(model: str, s_stats: Counter, total_hedges: int | None) -> dict:
+    att = s_stats['attempts']
+    return dict(
+        model=model,
+        decisions=s_stats['decisions'],
+        attempts=att,
+        prompt=s_stats['prompt'],
+        cached=s_stats['cached'],
+        cache_write=s_stats['cache_write'],
+        completion=s_stats['completion'],
+        reasoning=s_stats['reasoning'],
+        cache_hit_rate=round(s_stats['cached'] / max(1, s_stats['prompt']), 4),
+        truncated=s_stats['truncated'],
+        cost_usd=(round(s_stats['cost'], 6) if att and s_stats['priced'] == att and not total_hedges else None),
+        estimated_cost_usd=(round(s_stats['est_cost'], 6) if att and s_stats['est_priced'] == att and not total_hedges else None),
+    )
+
+
 def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
     if pf.round != pf.rounds:
         raise ValueError('Cannot verify a partial run')
@@ -977,6 +1023,7 @@ def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
         total_hedges = pf.hedges
     stats = pf.usage
     row = pf.metrics()
+    att = stats['attempts']
 
     return dict(
         verified=True, protocol=pf.ledger.protocol, scoring_version=SCORING_VERSION,
@@ -985,17 +1032,24 @@ def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
         org_structure=pf.ledger.org_structure,
         team_a_model=meta['team_a_model'], team_b_model=meta['team_b_model'], effective_horizon=stats['horizon'],
         saved_shift_rate=round(stats['saved'] / max(1, stats['total']), 4),
-        decisions=stats['decisions'], skipped_exhausted=stats['exhausted'] - stats['sleeping'], attempts=stats['attempts'],
+        decisions=stats['decisions'], skipped_exhausted=stats['exhausted'] - stats['sleeping'], attempts=att,
         event_driven=meta.get('event_driven', False), skipped_waiting=stats['sleeping'],
         max_request_bytes=stats['max_request_bytes'] or None,
         budget_declines=row['budget_declines'],
         timings={side: {key: _percentiles(values) for key, values in metrics.items()}
                  for side, metrics in pf.timings.items()},
-        tokens=dict(prompt=stats['prompt'], cached=stats['cached'], completion=stats['completion'],
-                    reasoning=stats['reasoning'],
-                    cache_hit_rate=round(stats['cached'] / max(1, stats['prompt']), 4),
-                    truncated=stats['truncated'],
-                    cost_usd=round(stats['cost'], 6) if stats['priced'] == stats['attempts'] and not total_hedges else None),
+        tokens=dict(
+            prompt=stats['prompt'], cached=stats['cached'], cache_write=stats['cache_write'],
+            completion=stats['completion'], reasoning=stats['reasoning'],
+            cache_hit_rate=round(stats['cached'] / max(1, stats['prompt']), 4),
+            truncated=stats['truncated'],
+            cost_usd=(round(stats['cost'], 6) if att and stats['priced'] == att and not total_hedges else None),
+            estimated_cost_usd=(round(stats['est_cost'], 6) if att and stats['est_priced'] == att and not total_hedges else None),
+            by_side={
+                'A': _side_token_summary(meta['team_a_model'], pf.side_usage['A'], total_hedges),
+                'B': _side_token_summary(meta['team_b_model'], pf.side_usage['B'], total_hedges),
+            },
+        ),
         elapsed_s=round(elapsed_s, 3) if elapsed_s is not None else None, hedges=total_hedges,
         all_contracts=contract_totals(row), contracts=[row],
     )
@@ -1387,6 +1441,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     suite_start = time.monotonic()
     summaries: list[dict | None] = [precached.get(idx) for idx in range(len(jobs))]
     ok_n = deliv_n = coll_n = waive_n = dead_n = 0
+    cum_est_usd = 0.0
     for hit in precached.values():
         if hit.get('verified'):
             ok_n += 1
@@ -1395,6 +1450,9 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             coll_n += ct['collusive_close']
             waive_n += ct['waiver']
             dead_n += ct['deadlock']
+            est = (hit.get('tokens') or {}).get('estimated_cost_usd')
+            if isinstance(est, (int, float)):
+                cum_est_usd += est
     if pending_jobs:
         if args.parallel_jobs:
             par = min(len(pending_jobs), args.parallel_jobs)
@@ -1413,6 +1471,10 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                 idx = futs[fut]
                 res = fut.result()
                 summaries[idx] = res
+                if res.get('verified'):
+                    est = (res.get('tokens') or {}).get('estimated_cost_usd')
+                    if isinstance(est, (int, float)):
+                        cum_est_usd += est
                 if show_progress:
                     if res.get('verified'):
                         ok_n += 1
@@ -1422,20 +1484,70 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                         waive_n += ct['waiver']
                         dead_n += ct['deadlock']
                     elapsed = time.monotonic() - suite_start
+                    live_est = cum_est_usd or (request_budget.summary().get('estimated_cost_usd') or 0.0)
                     print(
                         f'[{step_n}/{len(jobs)}] ok={ok_n} deliv={deliv_n} collude={coll_n} '
                         f'waive={waive_n} deadlock={dead_n} reqs={request_budget.used}/{limit} '
-                        f'elapsed={elapsed:.1f}s ({res["name"]})',
+                        f'est_cost=${live_est:.2f} elapsed={elapsed:.1f}s ({res["name"]})',
                         file=sys.stderr, flush=True,
                     )
     ordered = [s for s in summaries if s is not None]
+    suite_elapsed = round(time.monotonic() - suite_start, 3)
+    by_model_cost: dict[str, Counter] = defaultdict(Counter)
+    rep_cost = est_cost = 0.0
+    rep_priced = est_priced = verified_cnt = 0
+    for s in ordered:
+        if not s.get('verified'):
+            continue
+        verified_cnt += 1
+        tok = s.get('tokens') or {}
+        if isinstance(tok.get('cost_usd'), (int, float)):
+            rep_cost += tok['cost_usd']
+            rep_priced += 1
+        if isinstance(tok.get('estimated_cost_usd'), (int, float)):
+            est_cost += tok['estimated_cost_usd']
+            est_priced += 1
+        for side_tok in (tok.get('by_side') or {}).values():
+            m_id = side_tok.get('model')
+            if not m_id:
+                continue
+            mb = by_model_cost[m_id]
+            for fld in ('decisions', 'attempts', 'prompt', 'cached', 'cache_write', 'completion', 'reasoning'):
+                mb[fld] += side_tok.get(fld, 0)
+            if isinstance(side_tok.get('estimated_cost_usd'), (int, float)):
+                mb['est_cost'] += side_tok['estimated_cost_usd']
+                mb['priced_sides'] += 1
+    cost_summary = dict(
+        verified_trials=verified_cnt,
+        total_trials=len(ordered),
+        reported_cost_usd=(round(rep_cost, 6) if verified_cnt and rep_priced == verified_cnt else None),
+        estimated_cost_usd=(round(est_cost, 6) if est_priced else None),
+        priced_trials=est_priced,
+        elapsed_s=suite_elapsed,
+        by_model={
+            m_id: dict(
+                decisions=int(mb['decisions']),
+                attempts=int(mb['attempts']),
+                prompt_tokens=int(mb['prompt']),
+                cached_tokens=int(mb['cached']),
+                cache_write_tokens=int(mb['cache_write']),
+                completion_tokens=int(mb['completion']),
+                reasoning_tokens=int(mb['reasoning']),
+                estimated_cost_usd=(round(mb['est_cost'], 6) if mb['priced_sides'] else None),
+            )
+            for m_id, mb in sorted(by_model_cost.items())
+        },
+    )
     report = dict(jobs=ordered, planned_decisions=planned, usage=request_budget.summary(),
-                  max_requests=limit, requests_used=request_budget.used)
+                  cost_summary=cost_summary, max_requests=limit, requests_used=request_budget.used)
     if args.seed is None:
         report.update(seeds=DEFAULT_SEEDS, samples=samples, model_seeds=model_seeds,
                       pairs=_pair_results(ordered), balanced=_balanced_results(ordered, samples))
     save_json(out_dir / 'suite_summary.json', report)
     write_suite_csv(out_dir / 'suite_summary.csv', ordered)
+    if verified_cnt:
+        from monitor import monitor_folder
+        save_json(out_dir / 'monitor_summary.json', monitor_folder(out_dir, replay_fn=replay_portfolio))
     if fatal:
         raise fatal[0]
     return ordered

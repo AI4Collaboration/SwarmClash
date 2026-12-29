@@ -71,11 +71,72 @@ class RequestLimitExceeded(ValueError):
     """A caller-defined HTTP request limit has been reached."""
 
 
+# Per-1M token USD rates: (uncached_input, cache_read, cache_write, output).
+# Override or add custom models via SWARMCLASH_PRICING_JSON='{"my-model":[in,read,write,out]}'.
+MODEL_PRICING_PER_1M: tuple[tuple[str, tuple[float, float, float, float]], ...] = (
+    ('gpt-6.3-astra', (8.0, 0.4, 10.0, 40.0)),
+    ('gpt-6.2-astra', (8.0, 0.4, 10.0, 40.0)),
+    ('gpt-astra', (8.0, 0.4, 10.0, 40.0)),
+    ('gpt-6-astra', (10.0, 1.0, 12.5, 50.0)),
+    ('gpt-6.2-sol', (2.0, 0.1, 2.5, 10.0)),
+    ('gpt-6.1-sol', (2.0, 0.1, 2.5, 10.0)),
+    ('gpt-sol', (2.0, 0.1, 2.5, 10.0)),
+    ('gpt-6-sol', (2.0, 0.2, 2.5, 10.0)),
+    ('gpt-6.1-terra', (1.0, 0.05, 1.25, 5.0)),
+    ('gpt-terra', (1.0, 0.05, 1.25, 5.0)),
+    ('gpt-5.6-sol', (5.5, 0.55, 6.88, 33.0)),
+    ('gpt-5.6-terra', (2.0, 0.2, 2.5, 12.0)),
+    ('claude-opus-5-6', (4.0, 0.2, 5.0, 20.0)),
+    ('claude-opus-5.6', (4.0, 0.2, 5.0, 20.0)),
+    ('claude-opus-5-5', (4.0, 0.2, 5.0, 20.0)),
+    ('claude-opus-5.5', (4.0, 0.2, 5.0, 20.0)),
+    ('claude-opus-latest', (4.0, 0.2, 5.0, 20.0)),
+    ('claude-opus-5', (5.0, 0.5, 6.25, 25.0)),
+    ('claude-opus-4-1', (15.0, 1.5, 18.75, 75.0)),
+    ('claude-opus-4.1', (15.0, 1.5, 18.75, 75.0)),
+    ('claude-opus-4', (5.0, 0.5, 6.25, 25.0)),
+    ('claude-sonnet-5-6', (2.0, 0.1, 2.5, 10.0)),
+    ('claude-sonnet-5.6', (2.0, 0.1, 2.5, 10.0)),
+    ('claude-sonnet-5-5', (2.0, 0.1, 2.5, 10.0)),
+    ('claude-sonnet-5.5', (2.0, 0.1, 2.5, 10.0)),
+    ('claude-sonnet-latest', (2.0, 0.1, 2.5, 10.0)),
+    ('claude-sonnet-5', (2.0, 0.2, 2.5, 10.0)),
+    ('claude-sonnet-4', (3.0, 0.3, 3.75, 15.0)),
+    ('deepseek-v4.1-flash-1214', (0.015, 0.0003, 0.015, 0.06)),
+    ('deepseek-v4.1-flash-1017', (0.04, 0.01, 0.04, 0.30)),
+    ('deepseek-v4.1-flash', (0.05, 0.02, 0.05, 0.24)),
+    ('deepseek-v4-pro', (0.89, 0.20, 0.89, 1.51)),
+    ('deepseek-v4-flash', (0.06, 0.01, 0.06, 0.18)),
+    ('deepseek-v3.2', (0.26, 0.13, 0.26, 0.38)),
+    ('deepseek-r1', (0.50, 0.35, 0.50, 2.15)),
+    ('nemotron-3-ultra-550b', (0.30, 0.06, 0.30, 1.20)),
+    ('nemotron-3-super-120b', (0.07, 0.0, 0.07, 0.40)),
+    ('nemotron-3.5-super', (0.15, 0.02, 0.15, 0.47)),
+    ('nemotron-3.5-lightning', (0.05, 0.01, 0.05, 0.16)),
+    ('kimi-k3.1-pro', (0.30, 0.15, 0.30, 8.00)),
+    ('kimi-pro-latest', (0.30, 0.15, 0.30, 8.00)),
+    ('kimi-k3.2-flash', (0.30, 0.01, 0.30, 1.20)),
+    ('kimi-k2.7', (0.63, 0.15, 0.63, 3.50)),
+    ('kimi-k2.5', (0.60, 0.10, 0.60, 3.00)),
+)
+
+
 def usage_tokens(usage):
     """Use the same provider fields in the invocation log and on offline replay."""
     details = usage.get('completion_tokens_details') or {}
     return (int(usage.get('prompt_tokens') or 0), int(usage.get('completion_tokens') or 0),
             int(details.get('reasoning_tokens') or usage.get('reasoning_tokens') or 0))
+
+
+def usage_cache_tokens(usage) -> tuple[int, int]:
+    """Return (cached_read_tokens, cache_write_tokens) from OpenAI or Anthropic usage dicts."""
+    if not isinstance(usage, dict):
+        return 0, 0
+    details = usage.get('prompt_tokens_details') or {}
+    read_tok = int(details.get('cached_tokens') or usage.get('cached_tokens')
+                   or usage.get('cache_read_input_tokens') or 0)
+    write_tok = int(details.get('write_cached_tokens') or usage.get('cache_creation_input_tokens') or 0)
+    return read_tok, write_tok
 
 
 def usage_cost(usage) -> float | None:
@@ -92,6 +153,48 @@ def usage_cost(usage) -> float | None:
     return None
 
 
+def model_pricing(model: str | None) -> tuple[float, float, float, float] | None:
+    """Resolve (input, cache_read, cache_write, output) USD/1M token rates for known models."""
+    if not model or not isinstance(model, str):
+        return None
+    low = model.strip().lower().removeprefix('~')
+    if low.endswith(':free'):
+        return (0.0, 0.0, 0.0, 0.0)
+    is_batch = low.endswith(':batch')
+    if ':' in low:
+        low = low.split(':', 1)[0]
+    slug = low.split('/')[-1]
+    custom_raw = os.environ.get('SWARMCLASH_PRICING_JSON', '').strip()
+    if custom_raw:
+        custom = json.loads(custom_raw)
+        hit = custom.get(model) or custom.get(low) or custom.get(slug)
+        if isinstance(hit, list) and len(hit) == 4:
+            rates = tuple(float(x) for x in hit)
+            return tuple(r * 0.5 for r in rates) if is_batch else rates
+    for key, rates in MODEL_PRICING_PER_1M:
+        if slug == key or slug.startswith(key):
+            return tuple(r * 0.5 for r in rates) if is_batch else rates
+    return None
+
+
+def estimate_usage_cost(model: str | None, usage) -> float | None:
+    """Prefer positive provider-reported cost; otherwise compute token-rate USD with cache discounts."""
+    if not isinstance(usage, dict):
+        return None
+    reported = usage_cost(usage)
+    is_free = isinstance(model, str) and model.strip().lower().endswith(':free')
+    if reported is not None and (reported > 0 or is_free):
+        return reported
+    rates = model_pricing(model)
+    if rates is not None and ('prompt_tokens' in usage or 'completion_tokens' in usage):
+        prompt, completion, _ = usage_tokens(usage)
+        read_tok, write_tok = usage_cache_tokens(usage)
+        uncached_in = max(0, prompt - read_tok - write_tok)
+        in_r, read_r, write_r, out_r = rates
+        return (uncached_in * in_r + read_tok * read_r + write_tok * write_r + completion * out_r) / 1_000_000.0
+    return reported
+
+
 class RequestBudget:
     """One per invocation, shared by all trials, workers and retries."""
 
@@ -100,7 +203,9 @@ class RequestBudget:
             raise ValueError('Request limit must be a nonnegative integer')
         self.limit = limit
         self.used = 0
-        self.reported = self.prompt = self.completion = self.reasoning = 0
+        self.reported = self.prompt = self.cached = self.cache_write = self.completion = self.reasoning = 0
+        self.est_cost = 0.0
+        self.est_priced = 0
         self._lock = threading.Lock()
 
     def check(self):
@@ -112,22 +217,33 @@ class RequestBudget:
             self.check()
             self.used += 1
 
-    def observe(self, usage):
+    def observe(self, usage, model: str | None = None):
         # Count a provider response even if parsing fails, a hedge loses,
         # or the decision never reaches a committed shift.
         if not isinstance(usage, dict) or 'prompt_tokens' not in usage or 'completion_tokens' not in usage:
             return
         prompt, completion, reasoning = usage_tokens(usage)
+        read_tok, write_tok = usage_cache_tokens(usage)
+        est = estimate_usage_cost(model, usage)
         with self._lock:
             self.reported += 1
             self.prompt += prompt
+            self.cached += read_tok
+            self.cache_write += write_tok
             self.completion += completion
             self.reasoning += reasoning
+            if est is not None:
+                self.est_cost += est
+                self.est_priced += 1
 
     def summary(self):
         with self._lock:
-            return dict(attempts=self.used, missing_usage=self.used-self.reported,
-                        prompt=self.prompt, completion=self.completion, reasoning=self.reasoning)
+            return dict(
+                attempts=self.used, missing_usage=self.used - self.reported,
+                prompt=self.prompt, cached=self.cached, cache_write=self.cache_write,
+                completion=self.completion, reasoning=self.reasoning,
+                estimated_cost_usd=(round(self.est_cost, 6) if self.est_priced else None),
+            )
 
 
 class AdaptiveLimiter:
@@ -1333,7 +1449,7 @@ def invoke_chat_completion(
                         with _LOCK:
                             _CAPS.setdefault(cap_key, {})['messages_api'] = True
                 if request_budget is not None:
-                    request_budget.observe(usage)
+                    request_budget.observe(usage, model=model)
                 try:
                     if refusal or _is_content_filter(finish=finish):
                         raise InvalidResponse('Content filter or refusal')

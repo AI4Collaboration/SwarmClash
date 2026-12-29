@@ -142,12 +142,20 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
                 headers['Session-Id'] = sid
         body = api._dumps(wire).encode('utf-8')
         deadline = time.monotonic() + 360.0
+        api._TLS.reasoning = ''
         try:
             content, usage, finish, _ = api._post(endpoint, path, headers, body, 180.0, deadline, None)
             pt, ct, rt = api.usage_tokens(usage or {})
             cost = api.usage_cost(usage or {})
+            est_cost = api.estimate_usage_cost(cfg['model'], usage or {})
+            _, inline_cot = api.split_reasoning_wrappers(content.strip()) if isinstance(content, str) else ('', '')
+            stream_cot = getattr(api._TLS, 'reasoning', '') or ''
+            cot_text = '\n'.join(p for p in (stream_cot.strip(), inline_cot.strip()) if p)
             stats = dict(model=cfg['model'], provider='hosted', cost=cost, finish=finish,
-                         prompt=pt, completion=ct, reasoning=rt)
+                         prompt=pt, completion=ct, reasoning=rt,
+                         **({'estimated_cost': round(est_cost, 8)} if est_cost is not None else {}))
+            if cot_text:
+                stats['_cot'] = cot_text
             last_reply = (content, stats)
             if finish == 'stop' and (menu is None or parse_choice(content, menu) is not None):
                 return last_reply
@@ -274,9 +282,23 @@ def summarize(rows, seed=probe.SEEDS[0]):
              for field in ('prompt', 'completion', 'reasoning')}
     cost_usd = (sum(float(r['response']['cost']) for r in rows)
                 if all(r['response'].get('cost') is not None for r in rows) else None)
-    return dict(responses=len(rows), invalid=sum(r['choice'] is None for r in rows),
-                cost_usd=cost_usd, tokens=usage,
-                complete_pairs=len(pairs), comparisons=comparisons(pairs)), pairs
+    est_vals = [
+        r['response'].get('estimated_cost')
+        if r['response'].get('estimated_cost') is not None
+        else api.estimate_usage_cost(r['response'].get('model'), {
+            'prompt_tokens': r['response'].get('prompt'),
+            'completion_tokens': r['response'].get('completion'),
+            'cost': r['response'].get('cost'),
+        })
+        for r in rows
+    ]
+    est_usd = round(sum(float(v) for v in est_vals), 6) if rows and all(v is not None for v in est_vals) else None
+    summary = dict(responses=len(rows), invalid=sum(r['choice'] is None for r in rows),
+                   cost_usd=cost_usd, tokens=usage,
+                   complete_pairs=len(pairs), comparisons=comparisons(pairs))
+    if est_usd is not None:
+        summary['estimated_cost_usd'] = est_usd
+    return summary, pairs
 
 
 def read_rows(path):
@@ -368,6 +390,7 @@ def _run_trial(folder, route, limit, seed, pace, *, hosted_cfg=None):
         else (lambda _key, req, _pkt: free.request_decision(route, req))
     )
     workers = hosted_cfg.get('concurrency', 32) if hosted_cfg is not None else 4
+    cot_log = folder / 'cot.jsonl'
     with log.open('a', encoding='utf-8') as stream, ThreadPoolExecutor(max_workers=workers) as pool:
         for batch in batches:
             pace()
@@ -380,13 +403,21 @@ def _run_trial(folder, route, limit, seed, pace, *, hosted_cfg=None):
                     errors.append(error)
                     continue
                 content, stats = future.result()
+                cot_text = stats.pop('_cot', None) if isinstance(stats, dict) else None
                 choice = parse_choice(content, packet) if stats['finish'] == 'stop' else None
                 row = dict(request=key, response=stats, choice=choice)
                 stream.write(json.dumps(row, separators=(',', ':')) + '\n')
                 stream.flush()
+                if cot_text:
+                    with cot_log.open('a', encoding='utf-8') as cf:
+                        cf.write(json.dumps(dict(
+                            pair=key['pair'], origin=key['origin'], desk=key['desk'],
+                            model=stats.get('model'), cot=cot_text, choice=choice,
+                        ), ensure_ascii=False, separators=(',', ':')) + '\n')
                 rows.append(row)
+                shown_cost = stats['cost'] if stats['cost'] is not None else stats.get('estimated_cost')
                 print(len(rows), key['pair'], key['origin'], key['desk'], stats['provider'],
-                      'cost', stats['cost'], 'reasoning', stats['reasoning'], 'valid', choice is not None, flush=True)
+                      'cost', shown_cost, 'reasoning', stats['reasoning'], 'valid', choice is not None, flush=True)
             if errors:
                 raise errors[0]
     report, pairs = summarize(rows, seed)
