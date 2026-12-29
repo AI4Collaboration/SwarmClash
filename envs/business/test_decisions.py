@@ -43,16 +43,60 @@ class TestDecisions(unittest.TestCase):
         self.assertEqual(api.extract_decision('Reply: ' + json.dumps(note)), dict(actions=[note]))
 
     def test_outer_fences_and_reasoning_tags_leave_literal_note_text_intact(self):
-        note = ('İ交付🙂\n"quoted" ```json\n{"x":1}\n``` ~~~data~~~ </think> ' * 1000) + '[END]'
+        note = ('İ交付🙂\n"quoted" ```json\n{"x":1}\n``` ~~~data~~~ </think> </thinking> ' * 1000) + '[END]'
         obj = dict(actions=[dict(action='message', to='B1', note=note)])
         raw = api._dumps(obj)
         for text in (raw, 'Reply: ' + raw, f'```json\n{raw}\n```', f'~~~json {raw}~~~',
-                     f'<think>İ</think>\n{raw}', f'<|begin_of_box|>{raw}<|end_of_box|>'):
+                     f'<think>İ</think>\n{raw}', f'<thinking>plan</thinking>\n{raw}',
+                     f'<thought>step</thought>\n{raw}', f'prefill</thinking>\n{raw}',
+                     f'<|begin_of_box|>{raw}<|end_of_box|>'):
             with self.subTest(prefix=text[:16]):
                 self.assertEqual(api.extract_decision(text), obj)
                 self.assertNotIn('[END]', api.split_reasoning_wrappers(text)[1])
         with self.assertRaises(api.InvalidResponse):
             api.extract_decision('```json\n' + raw)
+
+    def test_reasoning_extraction_covers_provider_shapes_and_deduplicates(self):
+        class Stream(io.BytesIO):
+            fp = None
+
+            def isclosed(self):
+                return self.tell() == len(self.getvalue())
+
+        self.assertEqual(api._extract_reasoning_piece(dict(
+            reasoning='same', reasoning_details=[dict(type='reasoning.text', text='same')],
+        )), 'same')
+        self.assertEqual(api._extract_reasoning_piece(dict(
+            reasoning=None, reasoning_details=[
+                dict(type='reasoning.summary', summary='sum '),
+                dict(type='reasoning.encrypted', data='secret'),
+                dict(type='reasoning.text', text='tail'),
+            ],
+        )), 'sum tail')
+        self.assertEqual(api._extract_reasoning_piece(dict(
+            thinking_blocks=[dict(type='redacted_thinking', data='x'), dict(type='thinking', thinking='blk')],
+        )), 'blk')
+        self.assertEqual(api._extract_reasoning_piece(dict(
+            reasoning=dict(summary=[dict(type='summary_text', text='nested')]),
+        )), 'nested')
+        frames = [
+            dict(choices=[dict(delta=dict(content=[dict(type='thinking', thinking='step 1 '),
+                                                   dict(type='text', text='{"actions":')]))]),
+            dict(choices=[dict(delta=dict(thinking_blocks=[dict(type='thinking', thinking='step 2')],
+                                          content='[]}'), finish_reason='stop')]),
+        ]
+        raw = ''.join('data: ' + json.dumps(f) + '\n\n' for f in frames) + 'data: [DONE]\n\n'
+        api._TLS.reasoning = ''
+        text, _, finish, _ = api._read_sse(Stream(raw.encode()), idle_timeout=5, deadline=float('inf'))
+        self.assertEqual((text, finish, api._TLS.reasoning), ('{"actions":[]}', 'stop', 'step 1 step 2'))
+
+        def dup_post(*_args):
+            api._TLS.reasoning = 'same thought'
+            return '<think>same thought</think>\n{"actions":[]}', {}, 'stop', None
+
+        with patch.object(api, '_post', side_effect=dup_post):
+            res = api.invoke_chat_completion(model='test', instructions='', prompt={})
+        self.assertEqual(res['reasoning_text'], 'same thought')
 
     def test_bad_unicode_cannot_reach_a_checkpoint_or_turn_into_replacement_text(self):
         class Stream(io.BytesIO):

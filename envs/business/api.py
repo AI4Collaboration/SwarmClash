@@ -480,7 +480,8 @@ REF_ACTIONS = frozenset({
 
 
 _SURROGATE = re.compile('[\ud800-\udfff]')
-_THINK_END = re.compile('</think>', re.IGNORECASE)
+_THINK_OPEN = re.compile(r'<(think|thinking|thought)>', re.IGNORECASE)
+_THINK_CLOSE = re.compile(r'</(think|thinking|thought)>', re.IGNORECASE)
 
 
 def _valid_text(value):
@@ -548,19 +549,20 @@ def valid_decision(obj) -> bool:
 def split_reasoning_wrappers(raw: str) -> tuple[str, str]:
     """Separate provider text wrappers, never a delimiter inside the decision."""
     thoughts: list[str] = []
-    while raw[:7].lower() == '<think>':
-        end = _THINK_END.search(raw, 7)
+    while m := _THINK_OPEN.match(raw):
+        tag = m.group(1)
+        end = re.search(rf'</{tag}>', raw[m.end():], re.IGNORECASE)
         if end is None:
-            raise InvalidResponse('Incomplete <think> block before decision JSON')
-        chunk = raw[7:end.start()].strip()
+            raise InvalidResponse(f'Incomplete <{tag}> block before decision JSON')
+        chunk = raw[m.end():m.end() + end.start()].strip()
         if chunk:
             thoughts.append(chunk)
-        raw = raw[end.end():].strip()
+        raw = raw[m.end() + end.end():].strip()
     if not thoughts and not raw.startswith(('{', '[', '`', '~', '<|begin_of_box|>')):
         # Some chat templates prefill the opening tag. A valid object already
         # containing the closing tag is a message, not a prefilled thought.
-        end = _THINK_END.search(raw)
-        if end and '<think>' not in raw[:end.start()].lower():
+        end = _THINK_CLOSE.search(raw)
+        if end and not _THINK_OPEN.search(raw, 0, end.start()):
             start = raw.find('{', 0, end.start())
             if start >= 0:
                 with suppress(ValueError, RecursionError):
@@ -1075,21 +1077,48 @@ def _anthropic_usage(raw: dict) -> dict:
     return out
 
 
-def _extract_reasoning_piece(obj: dict) -> str:
-    for key in ('reasoning_content', 'reasoning', 'thinking', 'thought'):
-        val = obj.get(key)
-        if isinstance(val, str) and val:
-            return val
-    details = obj.get('reasoning_details')
-    if isinstance(details, list):
-        parts = [
-            d.get('text') or d.get('summary') or ''
-            for d in details
-            if isinstance(d, dict) and isinstance(d.get('text') or d.get('summary'), str)
-        ]
-        if any(parts):
-            return ''.join(parts)
+def _text_from_reasoning(val) -> str:
+    if isinstance(val, str):
+        return val
+    if isinstance(val, dict):
+        if val.get('type') in ('redacted_thinking', 'reasoning.encrypted'):
+            return ''
+        for key in ('text', 'thinking', 'summary', 'content'):
+            part = _text_from_reasoning(val.get(key))
+            if part:
+                return part
+        return ''
+    if isinstance(val, list):
+        return ''.join(part for item in val if (part := _text_from_reasoning(item)))
     return ''
+
+
+def _extract_reasoning_piece(obj: dict) -> str:
+    for key in ('reasoning_content', 'reasoning', 'thinking', 'thought', 'thinking_blocks', 'reasoning_details'):
+        part = _text_from_reasoning(obj.get(key))
+        if part:
+            return part
+    return ''
+
+
+def _split_content(val) -> tuple[str, str]:
+    """Extract (visible_text, embedded_reasoning) from string or structured content blocks."""
+    if isinstance(val, str):
+        return val, ''
+    if not isinstance(val, list):
+        return '', ''
+    texts, thoughts = [], []
+    for block in val:
+        if not isinstance(block, dict):
+            continue
+        btype = block.get('type')
+        if btype in ('thinking', 'reasoning', 'thought', 'reasoning_content', 'reasoning.text', 'reasoning.summary'):
+            part = _text_from_reasoning(block)
+            if part:
+                thoughts.append(part)
+        elif btype in ('text', 'output_text') and isinstance(block.get('text'), str):
+            texts.append(block['text'])
+    return ''.join(texts), ''.join(thoughts)
 
 
 def _utf8(data):
@@ -1202,8 +1231,10 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
                         last_progress = time.monotonic()
                         if isinstance(stop_event, RequestCancellation):
                             stop_event.progress(last_progress)
-                        if dt == 'thinking_delta' and isinstance(d.get('thinking'), str) and d['thinking']:
-                            r_chunks.append(d['thinking'])
+                        if dt == 'thinking_delta':
+                            piece = d.get('thinking') or d.get('text')
+                            if isinstance(piece, str) and piece:
+                                r_chunks.append(piece)
                 elif etype == 'message_delta':
                     d = evt.get('delta') or {}
                     if not isinstance(d, dict):
@@ -1221,16 +1252,17 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
                 delta = ch.get('delta') or {}
                 if not isinstance(delta, dict):
                     raise InvalidResponse('Malformed stream delta')
-                txt = delta.get('content')
-                r_txt = _extract_reasoning_piece(delta)
+                txt, blk_r = _split_content(delta.get('content'))
+                r_txt = _extract_reasoning_piece(delta) or blk_r
                 if r_txt:
                     r_chunks.append(r_txt)
                 if (txt or r_txt or delta.get('reasoning') or delta.get('reasoning_content')
-                        or delta.get('reasoning_details') or delta.get('thinking') or delta.get('thought')):
+                        or delta.get('reasoning_details') or delta.get('thinking')
+                        or delta.get('thinking_blocks') or delta.get('thought')):
                     last_progress = time.monotonic()
                     if isinstance(stop_event, RequestCancellation):
                         stop_event.progress(last_progress)
-                if isinstance(txt, str) and txt:
+                if txt:
                     chunks.append(txt)
                 ref = delta.get('refusal')
                 if isinstance(ref, str) and ref:
@@ -1326,8 +1358,8 @@ def _post(endpoint, path, headers, body, idle_timeout, deadline, stop_event):
                             not isinstance(b, dict) or (b.get('type') in ('thinking', 'text')
                                                        and not _valid_text(b.get(b['type']))) for b in blocks):
                         raise InvalidResponse('Malformed message content block')
-                    _TLS.reasoning = ''.join(
-                        b['thinking'] for b in blocks if b.get('type') == 'thinking'
+                    _TLS.reasoning = '\n'.join(
+                        b['thinking'] for b in blocks if b.get('type') == 'thinking' and b['thinking']
                     )
                     text = ''.join(b['text'] for b in blocks if b.get('type') == 'text')
                     u = _anthropic_usage(data.get('usage') if isinstance(data.get('usage'), dict) else {})
@@ -1337,9 +1369,15 @@ def _post(endpoint, path, headers, body, idle_timeout, deadline, stop_event):
                     message = choice.get('message') or {}
                     if not isinstance(message, dict):
                         raise InvalidResponse('Malformed completion message')
-                    _TLS.reasoning = _extract_reasoning_piece(message)
+                    raw_content = message.get('content')
+                    if raw_content is not None and not isinstance(raw_content, (str, list)):
+                        raise InvalidResponse('Malformed completion message')
+                    content, blk_r = _split_content(raw_content)
+                    ext_r = _extract_reasoning_piece(message)
+                    _TLS.reasoning = '\n'.join(dict.fromkeys(p for p in (ext_r, blk_r) if p))
                     finish = _merge_finish(None, choice.get('finish_reason'), choice.get('native_finish_reason'))
-                    result = (message.get('content'), data.get('usage') if isinstance(data.get('usage'), dict) else {},
+                    result = (content if raw_content is not None else None,
+                              data.get('usage') if isinstance(data.get('usage'), dict) else {},
                               finish, message.get('refusal'))
             reusable = resp.isclosed() and not resp.will_close
             return result
@@ -1679,7 +1717,7 @@ def invoke_chat_completion(
                            else (caps.get('rf', default_format) if response_format == 'auto' else response_format))
                 _, inline_cot = split_reasoning_wrappers(text.strip()) if isinstance(text, str) else ('', '')
                 stream_cot = getattr(_TLS, 'reasoning', '') or ''
-                cot_text = '\n'.join(p for p in (stream_cot.strip(), inline_cot.strip()) if p)
+                cot_text = '\n'.join(dict.fromkeys(p for p in (stream_cot.strip(), inline_cot.strip()) if p))
                 result = dict(decision=decision, text=text, prompt_hash=prompt_hash, usage=usage, finish_reason=finish,
                               request_bytes=len(body), response_format=used_rf,
                               attempts=attempts, retry_usage=retry_usage,

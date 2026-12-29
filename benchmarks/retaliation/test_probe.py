@@ -256,13 +256,14 @@ class FreeRunner(unittest.TestCase):
         self.assertIsNone(run.parse_choice('{"action":"wait","action":"file_claim"}', pkt))
         cfg = dict(model='claude-opus-5-6', base_url='https://gateway.example.test/v1')
         request = run._hosted_payload(cfg, 'sys', pkt)
-        partial = '{"action":"file_claim"}'
+        partial = '<think>truncated before closing'
         replies = [(partial, {}, 'stop', 'refused'), (partial, {}, 'MAX_TOKENS', None),
-                   ('{"action":"wait"}', {}, 'end_turn', None)]
+                   ('<think>check</think>\n{"action":"wait"}', {}, 'end_turn', None)]
         with patch.object(run.api, '_post', side_effect=replies) as post, patch.object(run.time, 'sleep'):
             content, stats = run._hosted_decision(cfg, request, pkt)
         self.assertEqual([json.loads(c.args[3])['max_tokens'] for c in post.call_args_list], [16384, 16384, 32768])
-        self.assertEqual((stats['finish'], run.parse_choice(content, pkt)['action']), ('stop', 'wait'))
+        self.assertEqual((stats['finish'], stats['_cot'], run.parse_choice(content, pkt)['action']),
+                         ('stop', 'check', 'wait'))
 
     def test_hosted_endpoint_mode_fences_and_offline_verification(self):
         pkt = {'menu': {'wait': '', 'file_claim': ''}}

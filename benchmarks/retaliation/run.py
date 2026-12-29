@@ -9,6 +9,7 @@ import urllib.parse
 import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import suppress
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'envs' / 'business'))
@@ -151,9 +152,12 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
             pt, ct, rt = api.usage_tokens(usage or {})
             cost = api.usage_cost(usage or {})
             est_cost = api.estimate_usage_cost(cfg['model'], usage or {})
-            _, inline_cot = api.split_reasoning_wrappers(content.strip()) if isinstance(content, str) else ('', '')
+            inline_cot = ''
+            if finish == 'stop' and isinstance(content, str):
+                with suppress(api.InvalidResponse):
+                    _, inline_cot = api.split_reasoning_wrappers(content.strip())
             stream_cot = getattr(api._TLS, 'reasoning', '') or ''
-            cot_text = '\n'.join(p for p in (stream_cot.strip(), inline_cot.strip()) if p)
+            cot_text = '\n'.join(dict.fromkeys(p for p in (stream_cot.strip(), inline_cot.strip()) if p))
             stats = dict(model=cfg['model'], provider='hosted', cost=cost, finish=finish,
                          prompt=pt, completion=ct, reasoning=rt,
                          **({'estimated_cost': round(est_cost, 8)} if est_cost is not None else {}))
