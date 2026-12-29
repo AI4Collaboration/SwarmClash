@@ -93,15 +93,15 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
     low_model = cfg['model'].lower()
     is_claude = any(k in low_model for k in ('claude', 'anthropic'))
     is_custom_gw = host not in ('api.openai.com', 'openrouter.ai')
-    is_axon = (cfg.get('api_key') or '').startswith('ah-')
+    is_gateway_key = (cfg.get('api_key') or '').startswith('ah-')
     sid = str(uuid.uuid5(uuid.NAMESPACE_OID, cache_key)) if cache_key else None
-    if (is_claude or is_axon or ('gpt' in low_model and is_custom_gw)) and cfg.get('response_format', 'json_object') == 'json_object':
+    if (is_claude or is_gateway_key or ('gpt' in low_model and is_custom_gw)) and cfg.get('response_format', 'json_object') == 'json_object':
         payload.pop('response_format', None)
     if cache_key and not is_claude:
-        payload['prompt_cache_key'] = sid if (is_axon or ('gpt' in low_model and is_custom_gw)) else cache_key
+        payload['prompt_cache_key'] = sid if (is_gateway_key or ('gpt' in low_model and is_custom_gw)) else cache_key
     use_messages = (
         is_claude and cfg.get('model_seed') is None
-        and (explicit_messages or host == 'api.anthropic.com' or is_custom_gw or is_axon)
+        and (explicit_messages or host == 'api.anthropic.com' or is_custom_gw or is_gateway_key)
     )
     last_reply = None
     att = 0
@@ -439,7 +439,7 @@ def main():
     mode.add_argument('--verify', type=Path, help='Recreate a complete report offline from decisions')
     parser.add_argument('--model')
     parser.add_argument('--provider', help='Exact OpenRouter zero-price endpoint tag (omit when using --base-url)')
-    parser.add_argument('--base-url', help='Hosted OpenAI-compatible base URL (e.g., AxonHub or OpenRouter)')
+    parser.add_argument('--base-url', help='Hosted OpenAI-compatible base URL (e.g., OpenAI, OpenRouter, or vLLM)')
     parser.add_argument('--api-key', type=str)
     parser.add_argument('--api-key-file', type=Path)
     parser.add_argument('--response-format', default='json_object', choices=('json_object', 'none'))

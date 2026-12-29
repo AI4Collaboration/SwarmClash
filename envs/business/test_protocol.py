@@ -1217,7 +1217,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
             opts = [
                 str(path), '--case', 'sales', '--m', '2', '--rounds', '1',
                 '--team-a-model', 'claude-opus-5-6',
-                '--team-a-base-url', 'https://axon.example.test/v1',
+                '--team-a-base-url', 'https://gateway.example.test/v1',
                 '--team-a-api-key', 'ax-secret',
                 '--team-a-response-format', 'json_object',
                 '--team-b-model', 'deepseek/deepseek-v4.1-flash-1214',
@@ -1230,12 +1230,12 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
             self.assertEqual(len(jobs), 4)
             # Both normal and swapped orientations must bind each model to its own host, key, and response_format.
             self.assertEqual(set(seen), {
-                ('axon.example.test', 'Bearer ax-secret', 'claude-opus-5-6', 'json_object'),
+                ('gateway.example.test', 'Bearer ax-secret', 'claude-opus-5-6', 'json_object'),
                 ('openrouter.ai', 'Bearer or-secret', 'deepseek/deepseek-v4.1-flash-1214', None),
             })
             # Raw URLs and keys must never appear in meta.json.
             meta_txt = (path / 'swapped/seed-1/meta.json').read_text()
-            self.assertNotIn('axon.example.test', meta_txt)
+            self.assertNotIn('gateway.example.test', meta_txt)
             self.assertNotIn('ax-secret', meta_txt)
             self.assertNotIn('or-secret', meta_txt)
             summary = p.verify_design(path)
@@ -1338,8 +1338,8 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
 
         # 1. Independent per-host adaptive limiters isolate cross-provider throttling.
         hl = p._HostLimiters(32)
-        lim_a = hl.for_url('https://axon.example.test/v1')
-        lim_a2 = hl.for_url('https://axon.example.test/v1/chat/completions')
+        lim_a = hl.for_url('https://gateway.example.test/v1')
+        lim_a2 = hl.for_url('https://gateway.example.test/v1/chat/completions')
         lim_b = hl.for_url('https://openrouter.ai/api/v1')
         self.assertIs(lim_a, lim_a2)
         self.assertIsNot(lim_a, lim_b)
@@ -1373,7 +1373,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
                     str(mixed_dir), '--suite', 'full',
                     '--domains', 'tech', '--cases', 'procurement', 'sales',
                     '--relationships', 'competitive',
-                    '--team-a-model', 'sol', '--team-a-base-url', 'https://axon.example.test/v1',
+                    '--team-a-model', 'sol', '--team-a-base-url', 'https://gateway.example.test/v1',
                     '--team-a-api-key', 'k-sol',
                     '--team-b-model', 'opus', '--team-b-base-url', 'https://openrouter.ai/api/v1',
                     '--team-b-api-key', 'k-opus',

@@ -1452,7 +1452,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help='Optional per-request byte limit; fail before sending instead of dropping receipts')
     p.add_argument('--verify', action='store_true', help='Replay a completed run offline and report its outcomes')
     p.add_argument('--review', action='store_true', help='Inspect the recorded events of a complete or partial run offline')
-    p.add_argument('--m', type=int, help='Desks per side (default: 4; any positive integer)')
+    p.add_argument('--m', type=int, help='Desks per side (default: 4; any integer >= 2)')
     p.add_argument('--credits', type=int, help=f'Action budget per team (default: {MAX_ACTIONS_PER_SHIFT} × m × rounds)')
     p.add_argument('--case', choices=sorted(CASES))
     p.add_argument('--cases', nargs='+', choices=sorted(CASES), help='Suite filter for one or more functions')
@@ -1506,7 +1506,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--effort', choices=EFFORTS, default=DEFAULT_EFFORT,
                    help='Reasoning effort (default: %(default)s; default/none leave provider setting unchanged)')
     p.add_argument('--response-format', default='auto', choices=('auto', 'json_schema', 'json_object', 'none'),
-                   help='auto requests JSON object mode with local action checks; schema constraints are opt-in')
+                   help='auto selects provider-compatible JSON mode with local action checks; json_schema is opt-in')
     p.add_argument('--team-a-response-format', choices=('auto', 'json_schema', 'json_object', 'none'))
     p.add_argument('--team-b-response-format', choices=('auto', 'json_schema', 'json_object', 'none'))
     p.add_argument('--temperature', type=float)

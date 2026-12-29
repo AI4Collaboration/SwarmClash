@@ -227,19 +227,19 @@ class FreeRunner(unittest.TestCase):
 
         def fake_post(endpoint, path, headers, body, *_args):
             payload = json.loads(body)
-            self.assertEqual(endpoint[1], 'axon.example.test')
+            self.assertEqual(endpoint[1], 'gateway.example.test')
             self.assertEqual(headers.get('Authorization'), 'Bearer secret-key')
             self.assertEqual(payload['seed'], 1)
             return '```json\n{"action":"wait"}\n```', {'prompt_tokens': 12, 'completion_tokens': 4}, 'stop', None
 
-        cfg = dict(model='gpt-6.2-sol', base_url='https://axon.example.test/v1', api_key='secret-key',
+        cfg = dict(model='gpt-6.2-sol', base_url='https://gateway.example.test/v1', api_key='secret-key',
                    response_format='none', model_seed=1, concurrency=4)
         with tempfile.TemporaryDirectory() as tmp, patch.object(run.api, '_post', fake_post), patch('builtins.print'):
             root = Path(tmp) / 'hosted'
             report = run.run(root, 'gpt-6.2-sol', None, 96, seed=None, hosted_cfg=cfg)
             self.assertEqual(report['by_seed'][1]['complete_pairs'], 12)
             self.assertIsNone(report['by_seed'][1]['cost_usd'])
-            self.assertNotIn('axon.example.test', (root / 'seed-1/plan.json').read_text())
+            self.assertNotIn('gateway.example.test', (root / 'seed-1/plan.json').read_text())
             self.assertNotIn('secret-key', (root / 'seed-1/plan.json').read_text())
             self.assertEqual(run.verify_pair(root), report)
 

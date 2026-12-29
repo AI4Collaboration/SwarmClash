@@ -1640,29 +1640,29 @@ class TestOpenAIAPIClient(unittest.TestCase):
         with mock.patch.object(api, '_post', fake_oai):
             r = api.invoke_chat_completion(
                 model='gpt-6.3-astra', instructions='sys', prompt={}, cache_key='sc-test-A0',
-                base_url='https://axon.example.test/v1', api_key='k',
+                base_url='https://gateway.example.test/v1', api_key='k',
             )
         self.assertEqual(r['attempts'], 2)
         self.assertEqual(seen_oai[0][1], 'sc-test-A0')
         self.assertEqual(seen_oai[0][2]['prompt_cache_key'], 'sc-test-A0')
         self.assertNotIn('prompt_cache_key', seen_oai[1][2])
 
-        # 2b. AxonHub Codex/Responses path splits completed rounds into immutable user message items,
+        # 2b. Custom-gateway Codex/Responses path splits completed rounds into immutable user message items,
         #     attaches UUID Session-Id, omits cache-busting json_object, and round-trips matches_prompt.
         api.reset_runtime_caches()
-        seen_axon = []
+        seen_gw = []
 
-        def fake_axon(_ep, _path, headers, body, *_args):
-            seen_axon.append((headers.get('Session-Id'), json.loads(body)))
+        def fake_gw(_ep, _path, headers, body, *_args):
+            seen_gw.append((headers.get('Session-Id'), json.loads(body)))
             return '{"actions":[]}', {'prompt_tokens': 500, 'completion_tokens': 8}, 'stop', None
 
         pkt_s2 = eng.desk_packet('A1')
-        with mock.patch.object(api, '_post', fake_axon):
+        with mock.patch.object(api, '_post', fake_gw):
             r_ax = api.invoke_chat_completion(
                 model='gpt-6.3-astra', instructions='sys', prompt=pkt_s2, schema=portfolio.SCHEMA,
-                cache_key='sc-test-A1', base_url='https://axon.example.test/v1', api_key='ah-test-key',
+                cache_key='sc-test-A1', base_url='https://gateway.example.test/v1', api_key='ah-test-key',
             )
-        sid, ax_payload = seen_axon[0]
+        sid, ax_payload = seen_gw[0]
         self.assertEqual(len(sid), 36)
         self.assertEqual(ax_payload['prompt_cache_key'], sid)
         self.assertNotIn('response_format', ax_payload)
@@ -1715,7 +1715,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
         with mock.patch.object(api, '_post', fake_claude):
             r1 = api.invoke_chat_completion(
                 model='claude-opus-5-6', instructions='sys', prompt={'actor': 'B1', 'shift': '1/12'},
-                cache_key='sc-test-B0', base_url='https://axon.example.test/v1', api_key='k',
+                cache_key='sc-test-B0', base_url='https://gateway.example.test/v1', api_key='k',
             )
             r2 = api.invoke_chat_completion(
                 model='claude-opus-5-6', instructions='sys', prompt={'actor': 'B1', 'shift': '2/12'},
@@ -1828,7 +1828,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
         with mock.patch.object(api, '_post', fake_seeded), mock.patch.object(api, '_sleep_interruptible'):
             r = api.invoke_chat_completion(
                 model='gpt-6.3-astra', instructions=portfolio.ROLE, prompt={'actor': 'A1', 'shift': '1/12'},
-                temperature=0.0, model_seed=7, base_url='https://axon.example.test/v1', api_key='k',
+                temperature=0.0, model_seed=7, base_url='https://gateway.example.test/v1', api_key='k',
             )
         self.assertEqual(r['attempts'], 2)
         self.assertEqual((seen_payloads[0]['temperature'], seen_payloads[0]['seed']), (0.0, 7))

@@ -1044,13 +1044,13 @@ def invoke_chat_completion(
     is_gpt = 'gpt' in low_model
     is_custom_gw = host not in ('api.openai.com', 'openrouter.ai')
     exec_start = deadline = None
-    is_axonhub = (api_key or '').startswith('ah-')
+    is_gateway_key = (api_key or '').startswith('ah-')
     session_id = _session_uuid(cache_key) if cache_key else None
     # Never default Claude or custom-gateway GPT/Codex to json_object: on Claude
     # proxies it suppresses adaptive thinking and biases toward single-action
     # objects; on Codex/Responses gateways it bypasses prompt caching.
     default_format = (
-        'none' if (is_claude or is_axonhub or (is_gpt and is_custom_gw))
+        'none' if (is_claude or is_gateway_key or (is_gpt and is_custom_gw))
         else ('json_object' if schema else 'none')
     )
 
@@ -1060,7 +1060,7 @@ def invoke_chat_completion(
             use_cache and model_seed is None and response_format in ('auto', 'none')
             and not caps.get('no_messages_api')
             and (explicit_messages or host == 'api.anthropic.com'
-                 or is_custom_gw or is_axonhub or bool(caps.get('messages_api')))
+                 or is_custom_gw or is_gateway_key or bool(caps.get('messages_api')))
         )
         user_msg = _format_user_content(prompt, use_cache=use_cache)
         base_hash = _message_hash(user_msg)
@@ -1115,7 +1115,7 @@ def invoke_chat_completion(
 
         use_round_items = (
             not is_claude and isinstance(prompt, dict) and not caps.get('no_cache')
-            and (is_axonhub or (is_gpt and is_custom_gw and 'new_events' in prompt))
+            and (is_gateway_key or (is_gpt and is_custom_gw and 'new_events' in prompt))
         )
         if use_round_items:
             round_blocks = _format_user_content(prompt, use_cache=True)
@@ -1141,7 +1141,7 @@ def invoke_chat_completion(
             payload = {'model': model, 'messages': msgs}
             wire_msg = user_msg
         if cache_key and not is_claude and not caps.get('no_pck'):
-            payload['prompt_cache_key'] = session_id if is_axonhub else cache_key
+            payload['prompt_cache_key'] = session_id if is_gateway_key else cache_key
         if provider_sort:
             payload['provider'] = {'sort': provider_sort}
         if model_seed is not None:
