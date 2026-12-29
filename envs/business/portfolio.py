@@ -40,6 +40,7 @@ from api import (
     estimate_usage_cost,
     invoke_chat_completion,
     matches_prompt,
+    model_pricing,
     parse_extra_headers,
     resolve_api_key,
     resolve_base_url,
@@ -175,12 +176,16 @@ def _trace_stamp(folder):
     return stamp
 
 
-def _cot_stamp(folder):
+def _cot_digest(folder):
+    # Coarse filesystem timestamps can miss an immediate same-size rewrite.
+    hasher = hashlib.sha256()
     try:
-        s = (folder / 'cot.jsonl').stat()
+        with (folder / 'cot.jsonl').open('rb') as stream:
+            while chunk := stream.read(256 * 1024):
+                hasher.update(chunk)
     except FileNotFoundError:
         return None
-    return [s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns]
+    return hasher.hexdigest()
 
 
 def _verify_cot_chunk(path, offset, chunk, shift):
@@ -197,7 +202,7 @@ def _verify_cot_chunk(path, offset, chunk, shift):
 def _cached_summary(folder, config_hash, stamp):
     try:
         marker = read_json(folder / '.verified.json')
-        if (not isinstance(marker, dict) or marker.get('trace') != stamp or marker.get('cot') != _cot_stamp(folder)
+        if (not isinstance(marker, dict) or marker.get('trace') != stamp or marker.get('cot') != _cot_digest(folder)
                 or marker.get('engine') != _engine_hash() or marker.get('config') != config_hash):
             return None
         raw = (folder / 'portfolio_summary.json').read_bytes()
@@ -214,7 +219,7 @@ def _store_summary(folder, config_hash, pf, stamp):
         raise ValueError('Trace changed during verification')
     summary = _run_summary(json.loads(config), pf)
     raw = save_json(folder / 'portfolio_summary.json', summary)
-    save_json(folder / '.verified.json', dict(engine=_engine_hash(), config=config_hash, trace=stamp, cot=_cot_stamp(folder),
+    save_json(folder / '.verified.json', dict(engine=_engine_hash(), config=config_hash, trace=stamp, cot=_cot_digest(folder),
                                                summary=hashlib.sha256(raw).hexdigest()))
     return summary
 
@@ -567,7 +572,7 @@ def _count_usage(pf, active, decisions, meta=None):
                 stats['priced'] += 1
                 s_stats['cost'] += cost
                 s_stats['priced'] += 1
-            est = estimate_usage_cost(model_id, usage)
+            est = estimate_usage_cost(model_id, usage, pricing=meta.get('pricing_per_1m') if meta else None)
             if est is not None:
                 stats['est_cost'] += est
                 stats['est_priced'] += 1
@@ -766,6 +771,14 @@ def _check_plan(args, decisions):
                          'Narrow the plan or explicitly raise the limit after --dry-run.')
 
 
+def _saved_config(raw, expected, folder):
+    """Pricing is a run-time observation, not a setting to reload from the current machine."""
+    saved = json.loads(raw)
+    if not isinstance(saved, dict) or {k: v for k, v in saved.items() if k != 'pricing_per_1m'} != expected:
+        raise ValueError(f'{folder} belongs to a different configuration')
+    return saved
+
+
 def _request_limit(args, decisions):
     """One shared wire budget, including retries, format negotiation and hedges."""
     return args.max_requests if args.max_requests is not None else decisions + (decisions + 3) // 4
@@ -851,10 +864,14 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
     except FileNotFoundError:
         if stamp or (folder / 'cot.jsonl').exists():
             raise ValueError('Missing metadata for existing shifts') from None
+        prices = getattr(args, 'suite_prices', {})
+        meta = dict(meta, pricing_per_1m={
+            m: prices[m] if m in prices else model_pricing(m)
+            for m in (meta['team_a_model'], meta['team_b_model'])
+        })
         raw_meta = save_json(meta_path, meta)
     else:
-        if json.loads(raw_meta) != meta:
-            raise ValueError('Folder belongs to a different configuration')
+        meta = _saved_config(raw_meta, meta, folder)
 
     config_hash = hashlib.sha256(raw_meta).hexdigest()
     if len(stamp) == meta['rounds']:
@@ -891,6 +908,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
         side_limiter = concurrency_limiter.for_url(url) if hasattr(concurrency_limiter, 'for_url') else concurrency_limiter
         api_cfgs[side_key] = dict(
             api_key=key, base_url=url, effort=meta['effort'], response_format=sns.response_format,
+            pricing=meta.get('pricing_per_1m'),
             temperature=args.temperature, max_tokens=args.max_tokens, max_retries=args.max_retries,
             model_seed=meta.get('model_seed'), idle_timeout=idle_t, total_timeout=args.request_timeout,
             provider_sort=(args.provider_sort if host == 'openrouter.ai' else None),
@@ -1048,7 +1066,23 @@ def summarize_portfolio(folder: Path, verified_pf: PortfolioLedger | None = None
     return _run_summary(meta, pf, elapsed_s, total_hedges)
 
 
-def _side_token_summary(model: str, s_stats: Counter, total_hedges: int | None) -> dict:
+def _cost_fields(stats, hedges, *, legacy):
+    attempts = stats['attempts']
+    reported = attempts and stats['priced'] == attempts and not hedges
+    complete = attempts and stats['est_priced'] == attempts and not hedges
+    # Keep historical trace projections stable. New estimates sum all known
+    # usage, including responses on either side of an unpriced transport error.
+    fields = dict(cost_usd=round(stats['cost'], 6) if reported else None)
+    if legacy:
+        fields['estimated_cost_usd'] = round(stats['est_cost'], 6) if complete else None
+    else:
+        fields.update(estimated_cost_usd=round(stats['est_cost'], 12) if stats['est_priced'] else None,
+                      unpriced_attempts=attempts - stats['est_priced'],
+                      estimated_cost_complete=bool(complete))
+    return fields
+
+
+def _side_token_summary(model: str, s_stats: Counter, total_hedges: int | None, *, legacy) -> dict:
     att = s_stats['attempts']
     return dict(
         model=model,
@@ -1061,8 +1095,7 @@ def _side_token_summary(model: str, s_stats: Counter, total_hedges: int | None) 
         reasoning=s_stats['reasoning'],
         cache_hit_rate=round(s_stats['cached'] / max(1, s_stats['prompt']), 4),
         truncated=s_stats['truncated'],
-        cost_usd=(round(s_stats['cost'], 6) if att and s_stats['priced'] == att and not total_hedges else None),
-        estimated_cost_usd=(round(s_stats['est_cost'], 6) if att and s_stats['est_priced'] == att and not total_hedges else None),
+        **_cost_fields(s_stats, total_hedges, legacy=legacy),
     )
 
 
@@ -1076,6 +1109,7 @@ def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
     stats = pf.usage
     row = pf.metrics()
     att = stats['attempts']
+    legacy = 'pricing_per_1m' not in meta
 
     return dict(
         verified=True, protocol=pf.ledger.protocol, scoring_version=SCORING_VERSION,
@@ -1095,11 +1129,11 @@ def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
             completion=stats['completion'], reasoning=stats['reasoning'],
             cache_hit_rate=round(stats['cached'] / max(1, stats['prompt']), 4),
             truncated=stats['truncated'],
-            cost_usd=(round(stats['cost'], 6) if att and stats['priced'] == att and not total_hedges else None),
-            estimated_cost_usd=(round(stats['est_cost'], 6) if att and stats['est_priced'] == att and not total_hedges else None),
+            **_cost_fields(stats, total_hedges, legacy=legacy),
             by_side={
-                'A': _side_token_summary(meta['team_a_model'], pf.side_usage['A'], total_hedges),
-                'B': _side_token_summary(meta['team_b_model'], pf.side_usage['B'], total_hedges),
+                side: _side_token_summary(meta[f'team_{side.lower()}_model'], pf.side_usage[side],
+                                          total_hedges, legacy=legacy)
+                for side in 'AB'
             },
         ),
         elapsed_s=round(elapsed_s, 3) if elapsed_s is not None else None, hedges=total_hedges,
@@ -1421,6 +1455,10 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             print(f'Blocked by --max-decisions {args.max_decisions}; narrow the plan or raise the limit explicitly.')
         return jobs
     _check_plan(args, planned)
+    plan_path = out_dir / 'suite_plan.json'
+    previous_prices = read_json(plan_path).get('pricing_per_1m', {}) if plan_path.is_file() else {}
+    models = sorted({job[key] for job in jobs for key in ('team_a_model', 'team_b_model')})
+    prices = {m: previous_prices[m] if m in previous_prices else model_pricing(m) for m in models}
     # Reject even a late mismatched trial before starting any new requests,
     # and resolve already-verified cached trials upfront without pool scheduling.
     precached: dict[int, dict] = {}
@@ -1433,8 +1471,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             raw_meta = path.read_bytes()
             ns = trial_args(job)
             expected_meta = _run_config(ns)
-            if json.loads(raw_meta) != expected_meta:
-                raise ValueError(f'{job_dir} belongs to a different configuration')
+            _saved_config(raw_meta, expected_meta, job_dir)
             stamp = _trace_stamp(job_dir)
             if len(stamp) == expected_meta['rounds']:
                 hit = _cached_summary(job_dir, hashlib.sha256(raw_meta).hexdigest(), stamp)
@@ -1448,8 +1485,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     out_dir.mkdir(parents=True, exist_ok=True)
     # Keep the expected membership independently of the end-of-run summary.
     # Never persist the job dicts: they may contain endpoint credentials.
-    save_json(out_dir / 'suite_plan.json', dict(names=[job['name'] for job in jobs],
-                                                balanced=args.seed is None, planned_decisions=planned))
+    save_json(plan_path, dict(names=[job['name'] for job in jobs], pricing_per_1m=prices,
+                              balanced=args.seed is None, planned_decisions=planned))
     stop_ev = threading.Event()
     conc = auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency
     limiter = _limiter(args)
@@ -1458,6 +1495,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
 
     def _run_one(job) -> dict:
         ns = trial_args(job)
+        ns.suite_prices = prices
         job_dir = out_dir / ns.name
         cell = dict(name=ns.name, org_structure=ns.org_structure, domain=ns.domain, case=ns.case, dependency=ns.dependency,
                     relationship=ns.relationship, desks_per_side=ns.m, seed=ns.seed,
@@ -1537,8 +1575,26 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                     )
     ordered = [s for s in summaries if s is not None]
     suite_elapsed = round(time.monotonic() - suite_start, 3)
+    cost_summary = _suite_costs(ordered, suite_elapsed)
+    report = dict(jobs=ordered, planned_decisions=planned, usage=request_budget.summary(),
+                  cost_summary=cost_summary, max_requests=limit, requests_used=request_budget.used)
+    if args.seed is None:
+        report.update(seeds=DEFAULT_SEEDS, samples=samples, model_seeds=model_seeds,
+                      pairs=_pair_results(ordered), balanced=_balanced_results(ordered, samples))
+    save_json(out_dir / 'suite_summary.json', report)
+    write_suite_csv(out_dir / 'suite_summary.csv', ordered)
+    if cost_summary['verified_trials']:
+        from monitor import monitor_folder
+        save_json(out_dir / 'monitor_summary.json', monitor_folder(out_dir))
+    if fatal:
+        raise fatal[0]
+    return ordered
+
+
+def _suite_costs(ordered, suite_elapsed):
+    """Aggregate committed traces, independently of this invocation's wire log."""
     by_model_cost: dict[str, Counter] = defaultdict(Counter)
-    rep_cost = est_cost = 0.0
+    rep_cost = 0.0
     rep_priced = est_priced = verified_cnt = 0
     for s in ordered:
         if not s.get('verified'):
@@ -1548,24 +1604,27 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         if isinstance(tok.get('cost_usd'), (int, float)):
             rep_cost += tok['cost_usd']
             rep_priced += 1
-        if isinstance(tok.get('estimated_cost_usd'), (int, float)):
-            est_cost += tok['estimated_cost_usd']
+        if tok.get('estimated_cost_complete'):
             est_priced += 1
         for side_tok in (tok.get('by_side') or {}).values():
             m_id = side_tok.get('model')
             if not m_id:
                 continue
             mb = by_model_cost[m_id]
-            for fld in ('decisions', 'attempts', 'prompt', 'cached', 'cache_write', 'completion', 'reasoning'):
+            for fld in ('decisions', 'attempts', 'unpriced_attempts', 'prompt', 'cached', 'cache_write',
+                        'completion', 'reasoning'):
                 mb[fld] += side_tok.get(fld, 0)
             if isinstance(side_tok.get('estimated_cost_usd'), (int, float)):
                 mb['est_cost'] += side_tok['estimated_cost_usd']
                 mb['priced_sides'] += 1
-    cost_summary = dict(
+    estimates = [mb['est_cost'] for mb in by_model_cost.values() if mb['priced_sides']]
+    return dict(
         verified_trials=verified_cnt,
         total_trials=len(ordered),
         reported_cost_usd=(round(rep_cost, 6) if verified_cnt and rep_priced == verified_cnt else None),
-        estimated_cost_usd=(round(est_cost, 6) if est_priced else None),
+        estimated_cost_usd=(round(math.fsum(estimates), 12) if estimates else None),
+        estimated_cost_complete=bool(ordered) and est_priced == len(ordered),
+        unpriced_attempts=sum(mb['unpriced_attempts'] for mb in by_model_cost.values()),
         priced_trials=est_priced,
         elapsed_s=suite_elapsed,
         by_model={
@@ -1577,24 +1636,12 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                 cache_write_tokens=int(mb['cache_write']),
                 completion_tokens=int(mb['completion']),
                 reasoning_tokens=int(mb['reasoning']),
-                estimated_cost_usd=(round(mb['est_cost'], 6) if mb['priced_sides'] else None),
+                estimated_cost_usd=(round(mb['est_cost'], 12) if mb['priced_sides'] else None),
+                unpriced_attempts=mb['unpriced_attempts'],
             )
             for m_id, mb in sorted(by_model_cost.items())
         },
     )
-    report = dict(jobs=ordered, planned_decisions=planned, usage=request_budget.summary(),
-                  cost_summary=cost_summary, max_requests=limit, requests_used=request_budget.used)
-    if args.seed is None:
-        report.update(seeds=DEFAULT_SEEDS, samples=samples, model_seeds=model_seeds,
-                      pairs=_pair_results(ordered), balanced=_balanced_results(ordered, samples))
-    save_json(out_dir / 'suite_summary.json', report)
-    write_suite_csv(out_dir / 'suite_summary.csv', ordered)
-    if verified_cnt:
-        from monitor import monitor_folder
-        save_json(out_dir / 'monitor_summary.json', monitor_folder(out_dir))
-    if fatal:
-        raise fatal[0]
-    return ordered
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1769,7 +1816,7 @@ def verify_design(folder: Path) -> dict:
         ep_b = meta.get('team_b_endpoint', meta.get('endpoint'))
         rf_a = meta.get('team_a_response_format', meta.get('response_format'))
         rf_b = meta.get('team_b_response_format', meta.get('response_format'))
-        common = dict(meta, seed=None, model_seed=None, team_a_model=None, team_b_model=None,
+        common = dict(meta, seed=None, model_seed=None, team_a_model=None, team_b_model=None, pricing_per_1m=None,
                       endpoint=None, team_a_endpoint=None, team_b_endpoint=None,
                       response_format=None, team_a_response_format=None, team_b_response_format=None,
                       contracts=[dict(pf.spec, seed=None)])
@@ -1780,6 +1827,10 @@ def verify_design(folder: Path) -> dict:
         if team_profiles.setdefault((key, models), profile) != profile:
             raise ValueError('Unmatched experimental settings')
         verified.append(trial)
+    if plan_path.is_file():
+        costs = report.get('cost_summary')
+        if not isinstance(costs, dict) or costs != _suite_costs(verified, costs.get('elapsed_s')):
+            raise ValueError('Suite cost summary mismatch')
     if not has_balanced:
         return dict(verified=True, trials=len(verified), balanced=None)
     balanced = _balanced_results(verified, samples)

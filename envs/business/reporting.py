@@ -120,6 +120,7 @@ def _suite_row(run):
         cache_hit_rate=tokens.get('cache_hit_rate'),
         completion_tokens=tokens.get('completion'), reasoning_tokens=tokens.get('reasoning'),
         cost_usd=tokens.get('cost_usd'), estimated_cost_usd=tokens.get('estimated_cost_usd'),
+        estimated_cost_complete=tokens.get('estimated_cost_complete'), unpriced_attempts=tokens.get('unpriced_attempts'),
         estimated_cost_a_usd=tok_a.get('estimated_cost_usd'), estimated_cost_b_usd=tok_b.get('estimated_cost_usd'),
         prompt_tokens_a=tok_a.get('prompt'), prompt_tokens_b=tok_b.get('prompt'),
         reasoning_tokens_a=tok_a.get('reasoning'), reasoning_tokens_b=tok_b.get('reasoning'),

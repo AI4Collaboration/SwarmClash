@@ -1,5 +1,6 @@
 """End-to-end failure injection for launch, recovery and offline verification."""
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -83,3 +84,43 @@ class TestPreflight(unittest.TestCase):
         (self.root / 'suite_plan.json').unlink()
         with self.assertRaisesRegex(ValueError, 'Missing suite_summary'):
             p.verify_design(self.root)
+
+    def test_recovered_503_preserves_cost_and_discloses_missing_usage(self):
+        self.args.rounds = 1
+        replies = [api._ProviderError(503, 'busy')] + [self.reply()] * 8
+        with patch.object(api, '_post', side_effect=replies), patch.object(api, '_sleep_interruptible'):
+            jobs = p.run_suite(self.args, self.root)
+        report = p.read_json(self.root / 'suite_summary.json')
+        costs = report['cost_summary']
+        model = costs['by_model'][self.args.model]
+        self.assertEqual(report['usage']['estimated_cost_usd'], 0.096)
+        self.assertEqual(costs['estimated_cost_usd'], model['estimated_cost_usd'])
+        self.assertEqual(costs['estimated_cost_usd'], 0.096)
+        self.assertEqual(costs['priced_trials'], 1)
+        self.assertEqual(costs['unpriced_attempts'], 1)
+        self.assertFalse(costs['estimated_cost_complete'])
+        self.assertTrue(all(j['tokens']['estimated_cost_usd'] == 0.048 for j in jobs))
+        self.assertTrue(p.verify_design(self.root)['verified'])
+        costs['estimated_cost_usd'] = 0
+        p.save_json(self.root / 'suite_summary.json', report)
+        with self.assertRaisesRegex(ValueError, 'cost summary'):
+            p.verify_design(self.root)
+
+    def test_price_snapshot_survives_resume_and_portable_replay(self):
+        self.args.model = 'private-test'
+        self.args.max_requests = 2
+        prices = '{"private-test":[1,1,1,2],"unrelated":[8,8,8,8]}'
+        with patch.object(api, '_post', side_effect=self.reply) as post:
+            with patch.dict(os.environ, SWARMCLASH_PRICING_JSON=prices):
+                p.run_suite(self.args, self.root)
+            with patch.dict(os.environ, SWARMCLASH_PRICING_JSON=''):
+                self.args.max_requests = 14
+                # The suite freezes prices even for trials not yet started.
+                jobs = p.run_suite(self.args, self.root)
+                self.assertEqual(post.call_count, 16)
+                meta = p.read_json(self.root / jobs[0]['name'] / 'meta.json')
+                self.assertEqual(meta['pricing_per_1m'], {'private-test': [1, 1, 1, 2]})
+                self.assertEqual([j['tokens']['estimated_cost_usd'] for j in jobs], [0.024, 0.024])
+                self.assertTrue(p.verify_design(self.root)['verified'])
+                self.assertEqual(p.run_suite(self.args, self.root), jobs)
+                self.assertEqual(post.call_count, 16)

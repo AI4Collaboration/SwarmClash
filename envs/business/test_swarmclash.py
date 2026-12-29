@@ -2075,10 +2075,11 @@ class TestOpenAIAPIClient(unittest.TestCase):
                     raise ConnectionResetError('SSE stream ended before completion')
                 return {'decision': {'actions': []}, 'text': '{}', 'finish_reason': 'stop'}
 
+            wait = threading.Event.wait
             with (mock.patch.object(portfolio, 'invoke_chat_completion', side_effect=drop_once),
-                  mock.patch.object(threading.Event, 'wait', return_value=False)):
+                  mock.patch.object(threading.Event, 'wait', lambda event, t=None: False if t == 2 else wait(event, t))):
                 rc = portfolio.main([str(single_dir), '--m', '2', '--rounds', '1', '--seed', '1',
-                                     '--model', 'm', '--api-key', 'k'])
+                                     '--model', 'm', '--api-key', 'k', '--max-concurrency', '1'])
             self.assertEqual(rc, 0)
             # 4 desks total: desks 1 & 2 checkpointed on attempt 1, desk 3 failed, resume only called desks 3 & 4!
             self.assertEqual(call_n['n'], 5)

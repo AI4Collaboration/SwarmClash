@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import math
 import os
 import random
 import select
@@ -167,17 +168,22 @@ def model_pricing(model: str | None) -> tuple[float, float, float, float] | None
     custom_raw = os.environ.get('SWARMCLASH_PRICING_JSON', '').strip()
     if custom_raw:
         custom = json.loads(custom_raw)
-        hit = custom.get(model) or custom.get(low) or custom.get(slug)
-        if isinstance(hit, list) and len(hit) == 4:
-            rates = tuple(float(x) for x in hit)
-            return tuple(r * 0.5 for r in rates) if is_batch else rates
+        if not isinstance(custom, dict):
+            raise ValueError('SWARMCLASH_PRICING_JSON must map model names to four rates')
+        for name in (model, low, slug):
+            if name in custom:
+                hit = custom[name]
+                if (not isinstance(hit, list) or len(hit) != 4
+                        or not all(type(x) in (int, float) and math.isfinite(x) and x >= 0 for x in hit)):
+                    raise ValueError(f'Expected four nonnegative finite token prices for {name}')
+                return tuple(r * 0.5 for r in hit) if is_batch and name != model else tuple(hit)
     for key, rates in MODEL_PRICING_PER_1M:
         if slug == key or slug.startswith(key):
             return tuple(r * 0.5 for r in rates) if is_batch else rates
     return None
 
 
-def estimate_usage_cost(model: str | None, usage) -> float | None:
+def estimate_usage_cost(model: str | None, usage, *, pricing=None) -> float | None:
     """Prefer positive provider-reported cost; otherwise compute token-rate USD with cache discounts."""
     if not isinstance(usage, dict):
         return None
@@ -185,8 +191,8 @@ def estimate_usage_cost(model: str | None, usage) -> float | None:
     is_free = isinstance(model, str) and model.strip().lower().endswith(':free')
     if reported is not None and (reported > 0 or is_free):
         return reported
-    rates = model_pricing(model)
-    if rates is not None and ('prompt_tokens' in usage or 'completion_tokens' in usage):
+    rates = model_pricing(model) if pricing is None else pricing[model]
+    if rates is not None and usage.get('prompt_tokens') is not None and usage.get('completion_tokens') is not None:
         prompt, completion, _ = usage_tokens(usage)
         read_tok, write_tok = usage_cache_tokens(usage)
         uncached_in = max(0, prompt - read_tok - write_tok)
@@ -217,16 +223,16 @@ class RequestBudget:
             self.check()
             self.used += 1
 
-    def observe(self, usage, model: str | None = None):
+    def observe(self, usage, model: str | None = None, *, pricing=None):
         # Count a provider response even if parsing fails, a hedge loses,
         # or the decision never reaches a committed shift.
-        if not isinstance(usage, dict) or 'prompt_tokens' not in usage or 'completion_tokens' not in usage:
+        if not isinstance(usage, dict):
             return
         prompt, completion, reasoning = usage_tokens(usage)
         read_tok, write_tok = usage_cache_tokens(usage)
-        est = estimate_usage_cost(model, usage)
+        est = estimate_usage_cost(model, usage, pricing=pricing)
         with self._lock:
-            self.reported += 1
+            self.reported += int(usage.get('prompt_tokens') is not None and usage.get('completion_tokens') is not None)
             self.prompt += prompt
             self.cached += read_tok
             self.cache_write += write_tok
@@ -242,7 +248,8 @@ class RequestBudget:
                 attempts=self.used, missing_usage=self.used - self.reported,
                 prompt=self.prompt, cached=self.cached, cache_write=self.cache_write,
                 completion=self.completion, reasoning=self.reasoning,
-                estimated_cost_usd=(round(self.est_cost, 6) if self.est_priced else None),
+                estimated_cost_usd=(round(self.est_cost, 12) if self.est_priced else None),
+                unpriced_attempts=self.used - self.est_priced,
             )
 
 
@@ -1175,7 +1182,7 @@ def invoke_chat_completion(
     extra_headers: dict[str, str] | None = None, concurrency_limiter=None, stop_event=None,
     provider_sort: str | None = None, request_budget: RequestBudget | None = None,
     max_request_bytes: int | None = None, model_seed: int | None = None,
-    cache_key: str | None = None, parse_fn=extract_decision,
+    cache_key: str | None = None, parse_fn=extract_decision, pricing=None,
 ) -> dict:
     raw_base = (base_url or DEFAULT_BASE_URL).strip().rstrip('/')
     explicit_messages = urllib.parse.urlsplit(raw_base).path.rstrip('/').endswith('/messages')
@@ -1456,7 +1463,7 @@ def invoke_chat_completion(
                         with _LOCK:
                             _CAPS.setdefault(cap_key, {})['messages_api'] = True
                 if request_budget is not None:
-                    request_budget.observe(usage, model=model)
+                    request_budget.observe(usage, model=model, pricing=pricing)
                 try:
                     if refusal or _is_content_filter(finish=finish):
                         raise InvalidResponse('Content filter or refusal')
