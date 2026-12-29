@@ -27,7 +27,7 @@ DEFAULT_IDLE_TIMEOUT = 180
 DEFAULT_TOTAL_TIMEOUT = 900
 DEFAULT_MAX_RETRIES = 4
 NATIVE_INITIAL_TOKENS = 16_384
-NATIVE_MAX_TOKENS = 65_536
+NATIVE_MAX_TOKENS = 64_000
 MAX_DECISION_ACTIONS = 12
 EFFORTS = ('default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 _ANTHROPIC_EFFORT = {
@@ -148,7 +148,8 @@ def usage_cache_tokens(usage) -> tuple[int, int]:
     details = usage.get('prompt_tokens_details') or {}
     read_tok = int(details.get('cached_tokens') or usage.get('cached_tokens')
                    or usage.get('cache_read_input_tokens') or 0)
-    write_tok = int(details.get('write_cached_tokens') or usage.get('cache_creation_input_tokens') or 0)
+    write_tok = int(details.get('write_cached_tokens') or details.get('cache_write_tokens')
+                    or usage.get('cache_creation_input_tokens') or 0)
     return read_tok, write_tok
 
 
@@ -986,6 +987,15 @@ def _choices(data):
 
 
 TRUNCATED_FINISHES = frozenset({'length', 'context_length_exceeded'})
+_NORMAL_FINISHES = frozenset({
+    'stop', 'end_turn', 'stop_sequence', 'eos', 'eos_token', 'completed', 'complete',
+    'stop_token', 'stop_str', 'matched_stop', 'end_of_turn', 'end_of_text', 'eog',
+})
+_ABNORMAL_FINISHES = frozenset({
+    'length', 'context_length_exceeded', 'content_filter', 'error', 'tool_calls', 'tool_use',
+    'function_call', 'pause_turn', 'incomplete', 'cancelled', 'canceled', 'aborted',
+    'malformed_function_call', 'unexpected_tool_call',
+})
 
 
 def normalize_finish(reason: str | None) -> str | None:
@@ -995,7 +1005,7 @@ def normalize_finish(reason: str | None) -> str | None:
     if not isinstance(reason, str):
         raise InvalidResponse('Malformed finish reason')
     reason = reason.strip().lower().replace('-', '_').replace(' ', '_')
-    if reason in ('stop', 'end_turn', 'stop_sequence', 'eos', 'eos_token', 'completed'):
+    if reason in _NORMAL_FINISHES:
         return 'stop'
     if reason in ('max_tokens', 'max_output_tokens', 'max_completion_tokens', 'max_length',
                   'length', 'token_limit', 'max_tokens_exceeded', 'max_tokens_reached'):
@@ -1008,16 +1018,24 @@ def normalize_finish(reason: str | None) -> str | None:
     return reason
 
 
-def _merge_finish(previous, *reported):
-    # Routers can expose a generic "length" alongside a more specific native
-    # context limit. Increasing the output budget would make that case worse.
-    for reason in reported:
-        if not reason:
-            continue
-        reason = normalize_finish(reason)
+def _merge_finish(previous, primary, native=None):
+    # Apply the normalized primary reason first. A secondary native reason only
+    # overrides an existing finish when it reports an explicit limit or error,
+    # so provider-specific normal aliases on OpenRouter cannot reject valid text.
+    if primary:
+        reason = normalize_finish(primary)
         if reason == 'content_filter':
             return reason
         if previous in (None, 'stop') or (previous == 'length' and reason == 'context_length_exceeded'):
+            previous = reason
+    if native:
+        reason = normalize_finish(native)
+        if reason == 'content_filter':
+            return reason
+        if previous is None or (
+            reason in _ABNORMAL_FINISHES
+            and (previous == 'stop' or (previous == 'length' and reason == 'context_length_exceeded'))
+        ):
             previous = reason
     return previous
 
@@ -1031,9 +1049,10 @@ def _context_error(exc):
     text = exc.body.lower().replace('_', ' ').replace('-', ' ')
     return any(marker in text for marker in (
         'context length exceeded', 'context window exceeded', 'maximum context length',
-        'exceeds the context window', 'exceeds the available context', 'prompt is too long',
-        'prompt too long', 'input too long', 'input is too long', 'too many input tokens',
-        'request too large', 'request size exceeds',
+        'exceeds the context window', 'exceeds the available context', 'exceed context limit',
+        'exceeds context limit', 'exceeds maximum context', 'maximum prompt length',
+        'prompt is too long', 'prompt too long', 'input too long', 'input is too long',
+        'too many input tokens', 'request too large', 'request size exceeds',
     ))
 
 

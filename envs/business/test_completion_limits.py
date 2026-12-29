@@ -53,9 +53,14 @@ class TestCompletionLimits(unittest.TestCase):
             dict(type='message_stop'),
         ]
         routed = [dict(choices=[dict(finish_reason='length', native_finish_reason='model_context_window_exceeded')])]
+        normal_native = [dict(choices=[dict(delta=dict(content=PARTIAL), finish_reason='stop',
+                                            native_finish_reason='provider_custom_stop')])]
+        pause_native = [dict(choices=[dict(delta=dict(content=PARTIAL), finish_reason='stop',
+                                           native_finish_reason='pause_turn')])]
         no_finish = [dict(choices=[dict(delta=dict(content=PARTIAL))])]
         for frames, expected in ((chat, 'length'), (native, 'context_length_exceeded'),
-                                 (routed, 'context_length_exceeded'), (no_finish, None)):
+                                 (routed, 'context_length_exceeded'), (normal_native, 'stop'),
+                                 (pause_native, 'pause_turn'), (no_finish, None)):
             raw = ''.join('data: ' + json.dumps(frame) + '\n\n' for frame in frames) + 'data: [DONE]\n\n'
             reply = api._read_sse(Stream(raw.encode()), idle_timeout=5, deadline=float('inf'), anthropic=frames is native)
             self.assertEqual(reply[2], expected)
@@ -65,7 +70,7 @@ class TestCompletionLimits(unittest.TestCase):
         with patch.object(api, '_post', side_effect=replies) as post:
             job, = p.run_suite(self.args, self.folder)
         requests = [json.loads(call.args[3]) for call in post.call_args_list]
-        self.assertEqual([r['max_tokens'] for r in requests], [16384, 32768, 65536, 16384, 16384, 16384])
+        self.assertEqual([r['max_tokens'] for r in requests], [16384, 32768, 64000, 16384, 16384, 16384])
         self.assertTrue(all(r['output_config']['effort'] == 'high' for r in requests))
         self.assertEqual((job['attempts'], job['contracts'][0]['attempted_actions']), (6, 0))
         tok = job['tokens']
@@ -95,13 +100,16 @@ class TestCompletionLimits(unittest.TestCase):
 
     def test_context_overflow_is_local_and_does_not_create_a_score(self):
         self.args.model, self.args.models = None, ['gpt-6.2-sol', 'claude-sonnet-5-6']
-        with patch.object(api, '_post', side_effect=[api._ProviderError(400, 'context_length_exceeded')] + [OK] * 4):
+        err = api._ProviderError(400, 'input length and max_tokens exceed context limit: 170000 + 32768 > 200000')
+        with patch.object(api, '_post', side_effect=[err] + [OK] * 4):
             failed, completed = p.run_suite(self.args, self.folder)
         self.assertFalse(failed['verified'])
         self.assertIn('context', failed['error'])
         self.assertNotIn('contracts', failed)
         self.assertTrue(completed['verified'])
         self.assertEqual(p.read_json(self.folder / 'request_usage.jsonl')['rejected_attempts'], {'context_overflow': 1})
+        self.assertEqual(api.usage_cache_tokens({'prompt_tokens_details': {'cached_tokens': 50, 'cache_write_tokens': 80}}),
+                         (50, 80))
 
     def test_context_retry_survives_checkpoint_and_full_history_replay(self):
         self.args.seed, self.args.rounds, self.args.max_requests = None, 4, 14
