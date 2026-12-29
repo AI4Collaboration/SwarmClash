@@ -474,10 +474,10 @@ def valid_decision(obj) -> bool:
     for action in obj['actions']:
         if not isinstance(action, dict) or not _nonblank(action.get('action')):
             return False
-        if not RECORDED_ACTION_KEYS.issuperset(action):
-            return False
         kind = action['action']
-        if kind != kind.strip() or not isinstance(action.get('note', ''), str) or not isinstance(action.get('term', ''), str):
+        if kind != kind.strip() or not RECORDED_ACTION_KEYS.issuperset(action):
+            return False
+        if not isinstance(action.get('note', ''), str) or not isinstance(action.get('term', ''), str):
             return False
         if kind in NOTED_ACTIONS and not _nonblank(action.get('note')):
             return False
