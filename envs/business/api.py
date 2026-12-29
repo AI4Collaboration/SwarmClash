@@ -848,7 +848,9 @@ def _reduce_history(prompt):
     for key in ('events', 'prev_shift_events', 'new_events'):
         for event in prompt.get(key, ()):
             cited.update(event.get('refs', ()))
-            cited.update(doc['id'] for doc in event.get('enclosures', ()))
+            for doc in event.get('enclosures', ()):
+                cited.add(doc['id'])
+                cited.update(doc.get('refs', ()))
     history, omitted, total = [], [], 0
     for event in prompt['events']:
         if event['kind'] in ('message', 'delegate') and event['id'] not in cited:

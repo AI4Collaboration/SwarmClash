@@ -139,17 +139,21 @@ class TestCompletionLimits(unittest.TestCase):
     def test_reduced_observation_keeps_ids_recent_text_and_signed_records(self):
         e = p.Ledger('sales')
         e.phase(1)
-        old, signed, invoice = e.execute_orders({'A1': [
+        old, signed, invoice, linked = e.execute_orders({'A1': [
             dict(action='message', to='A2', note='早期记录' * 500),
             dict(action='delegate', to='A2', note='retained attachment' * 80),
             dict(action='invoice', amount=20, note='invoice' * 80),
+            dict(action='message', to='A2', note='cited by enclosure' * 80),
         ]})
         prev2 = len(e.events)
         e.phase(2)
-        e.execute_orders({'A1': [dict(action='message', to='A2', note='recent' * 80)]})
+        _, memo = e.execute_orders({'A1': [
+            dict(action='message', to='A2', note='recent' * 80),
+            dict(action='file_receipt', refs=[linked['id']]),
+        ]})
         prev = len(e.events)
         e.phase(3)
-        e.execute_orders({'A1': [dict(action='forward', to='A2', refs=[signed['id']])]})
+        e.execute_orders({'A1': [dict(action='forward', to='A2', refs=[signed['id'], memo['id']])]})
         prompt = e.desk_packet('A2', prev_cutoff=prev, prev_prev_cutoff=prev2)
         before = api.digest(prompt)
         for model in ('test', 'gpt-6.2-sol', 'claude-opus-5-6'):
@@ -160,7 +164,7 @@ class TestCompletionLimits(unittest.TestCase):
             self.assertTrue(api.matches_reduction(prompt, reply['history_reduction']))
             self.assertEqual(reply['history_reduction']['omitted_note_ids'], [old['id']])
             payload = post.call_args.args[3].decode()
-            for text in ('note_omitted_bytes', 'retained attachment', invoice['note'], 'recent', 'enclosures'):
+            for text in ('note_omitted_bytes', 'retained attachment', invoice['note'], linked['note'], 'recent', 'enclosures'):
                 self.assertIn(text, payload)
             self.assertNotIn('早期记录', payload)
         cut = (PARTIAL, OK[1], 'model_context_window_exceeded', None)
