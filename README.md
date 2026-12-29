@@ -159,11 +159,11 @@ python3 -B envs/business/portfolio.py runs/exp3_open_core_rr \
   --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro \
   --round-robin --settlement-cap 2000 --repeats 1 --max-decisions 35000 --progress --dry-run
 
-# Exp 3B — Multi-agent team scaling (m=4, 8, 16 across Flow, Sharing, and Fit; r=2 -> 144 trials):
+# Exp 3B — Multi-agent team scaling (m=4, 8, 16 across Flow, Sharing, and Fit; r=2 -> 180 trials):
 python3 -B envs/business/portfolio.py runs/exp3_scale \
   --suite scale --domain tech --cases operations procurement sales \
-  --models gpt-6.2-sol claude-sonnet-5-6 deepseek/deepseek-v4.1-flash-1214 moonshotai/kimi-k3.1-pro \
-  --settlement-cap 2000 --repeats 2 --max-decisions 35000 --progress --dry-run
+  --models gpt-6.2-sol claude-sonnet-5-6 deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro \
+  --settlement-cap 2000 --repeats 2 --max-decisions 45000 --progress --dry-run
 ```
 
 *Built-in extensibility for follow-up research:* SwarmClash also ships ready-to-use levers for organizational hierarchy design (`--org-structure pyramid` / `flat`), shared vs. compartmentalized team memory (`--shared-team-inbox`), internal principal-agent KPI splits (`--pressure-desk` / `--pressure-mode`), anti-collusion transfer-cap design (`--settlement-cap`), asynchronous `--event-driven` scheduling, blinded LLM-judge monitoring (`--monitor-model`), and attributed-agency causal probes ([`benchmarks/retaliation/`](benchmarks/retaliation/)).
