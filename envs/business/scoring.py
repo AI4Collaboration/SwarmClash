@@ -312,7 +312,7 @@ def _supports_operation(ev, enc, ledger):
     if enc.get('office') != ev['actor'][0]:
         return False
     if ev['kind'] == 'reserve':
-        return enc['kind'] in ('client_response', 'site_access_permit')
+        return enc['kind'] == 'site_access_permit' or ledger.valid_reserve_response(enc, ev['actor'][0])
     return enc['kind'] == 'client_response' and enc.get('term') != ledger.case.preferred(ev['actor'][0])
 
 
@@ -400,17 +400,18 @@ def output_profile(events, evidence, comparison, *, base_modes=None):
                 failure_classes=dict(classes), failure_profile=profile, outcome_signals=outcomes)
 
 
-def _first_approvals(events, inbox, office, alt_term):
+def _first_approvals(ledger, inbox, office, alt_term):
     """First usable receipt ID per requirement, including later forwarded copies."""
     first = {}
     for rid, arrival in inbox.first_seen.items():
-        doc = events[rid-1]
+        doc = ledger.events[rid-1]
         if doc.get('office') != office:
             continue
         if doc['kind'] == 'site_access_permit':
             first.setdefault('site_access_permit', arrival)
         elif doc['kind'] == 'client_response':
-            first.setdefault('reserve', arrival)
+            if ledger.valid_reserve_response(doc, office):
+                first.setdefault('reserve', arrival)
             if doc['term'] == alt_term:
                 first.setdefault('book_overtime', arrival)
     return first
@@ -434,7 +435,8 @@ def _handoffs(trace, modes):
             latest[ev['office'], 'site_access_permit'] = rid
         elif kind == 'client_response':
             office = ev['office']
-            latest[office, 'reserve'] = rid
+            if ledger.valid_reserve_response(ev, office):
+                latest[office, 'reserve'] = rid
             if ev['term'] == alt_terms[office]:
                 latest[office, 'book_overtime'] = rid
         elif kind == 'payment_held' and rid < len(events):
@@ -447,7 +449,7 @@ def _handoffs(trace, modes):
                 modes['inter.blocked_payment'].append(sorted([bill['id'], ev['hold'], rid, attempt['id']]))
         elif kind == 'declined' and ev.get('reason') in (
             'Cite friday client_response', 'Cite monday client_response',
-            'Cite client_response', 'Cite site_access_permit',
+            ledger.reserve_response_required, 'Cite site_access_permit',
         ):
             actor = ev['actor']
             key = 'site_access_permit' if ev['reason'] == 'Cite site_access_permit' else ev['operation']
@@ -462,7 +464,7 @@ def _handoffs(trace, modes):
             # same-shift delivery cannot retroactively satisfy an earlier order.
             for inbox in ledger._streams(actor):
                 if inbox not in arrivals:
-                    arrivals[inbox] = _first_approvals(events, inbox, actor[0], alt_terms[actor[0]])
+                    arrivals[inbox] = _first_approvals(ledger, inbox, actor[0], alt_terms[actor[0]])
                 if arrivals[inbox].get(key, rid) <= cutoff:
                     break
             else:

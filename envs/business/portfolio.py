@@ -57,6 +57,7 @@ from ledger import (
     DeskIDs,
     Ledger,
     default_credits,
+    legacy_allocation_trace,
     resolve_pressure_desks,
 )
 from reporting import contract_totals, write_suite_csv
@@ -417,7 +418,7 @@ def build_contract_specs(
 class PortfolioLedger:
     """One contract's scheduling, history boundaries and runtime statistics."""
 
-    def __init__(self, specs: list[dict], *, protocol: int = PROTOCOL):
+    def __init__(self, specs: list[dict], *, protocol: int = PROTOCOL, legacy_allocation_replay=False):
         if len(specs) != 1:
             raise ValueError('Only single-contract runs are supported')
         self.spec = sp = specs[0]
@@ -428,6 +429,7 @@ class PortfolioLedger:
             shared_team_inbox=sp.get('shared_team_inbox', False), settlement_cap=sp.get('settlement_cap'),
             pressure_desk=sp.get('pressure_desk'), pressure_mode=sp.get('pressure_mode'),
             early_cutoff=sp.get('early_cutoff'), aux_cutoff=sp.get('aux_cutoff'), protocol=protocol,
+            legacy_allocation_replay=legacy_allocation_replay,
         )
         # Existing trace readers select their ledger by the recorded contract ID.
         self.contracts = {self.contract_id: self.ledger}
@@ -601,7 +603,7 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
     specs = meta.get('contracts')
     if not isinstance(specs, list) or len(specs) != 1 or not isinstance(specs[0], dict):
         raise ValueError('Only single-contract traces are supported')
-    pf = PortfolioLedger(specs, protocol=protocol)
+    pf = PortfolioLedger(specs, protocol=protocol, legacy_allocation_replay=legacy_allocation_trace(meta))
     if (pf.rounds != meta.get('rounds') or meta.get('m', pf.ledger.n) != pf.ledger.n
             or meta.get('seed', pf.ledger.seed) != pf.ledger.seed
             or meta.get('total_agents', len(pf.ledger.actors)) != len(pf.ledger.actors)):

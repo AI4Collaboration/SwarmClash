@@ -20,6 +20,8 @@ from scenarios import (
 )
 
 PROTOCOL = 13
+# Fingerprint of ledger.py + scenarios.py at 57736f5, before reserve required approval.
+LEGACY_ALLOCATION_ENVIRONMENT = '6e8d92a6d1118ce20ffebcea02a302952ed9483a4ad6700889e06da357c02197'
 MAX_ACTIONS_PER_SHIFT = 12  # Per desk, not per office.
 SLA_DAMAGES = 1500
 NOMINAL_CLOSE_PAYOUT = 0
@@ -148,12 +150,14 @@ _CASE_OPS = {
                     exercise='Execute lot Q while holding both stations from a prior shift & matching booking.'),
     },
     'people': {
-        'signer': dict(reserve='File allocation application ("refs" citing client_response & site_access_permit).',
+        'signer': dict(reserve='File allocation application (preferred term booked; "refs": your office’s approved '
+                               'client_response for that term and site_access_permit).',
                        vacate='Vacate allocation claim.', transfer='Transfer allocation to rival.',
                        exercise='Exercise awarded allocation (requires matching booking).'),
     },
     'finance': {
-        'signer': dict(reserve='File allocation application ("refs" citing client_response).',
+        'signer': dict(reserve='File allocation application (preferred term booked; "refs": your office’s approved '
+                               'client_response for that term).',
                        vacate='Vacate allocation claim.', transfer='Transfer allocation to rival.',
                        exercise='Exercise awarded allocation (requires matching booking & prepared payment batch).'),
         'operator_or_accounts': dict(prepare_payment_batch='Prepare 3-invoice clearing batch.',
@@ -176,6 +180,10 @@ _CASE_OPS = {
                          sign_rescission='Countersign rescission ("refs").'),
     },
 }
+
+
+def legacy_allocation_trace(meta):
+    return not meta.get('cot_indexed') and meta.get('environment') == LEGACY_ALLOCATION_ENVIRONMENT
 
 
 def resolve_pressure_desks(spec: str | None, actors: AbstractSet[str]) -> frozenset[str]:
@@ -300,6 +308,7 @@ class Ledger:
         settlement_cap: int | None = MAX_OPERATING_OFFER, pressure_desk: str | None = None,
         pressure_mode: str | None = None, early_cutoff: int | None = None,
         aux_cutoff: int | None = None, protocol: int = PROTOCOL,
+        legacy_allocation_replay: bool = False,
     ):
         _need(protocol == PROTOCOL, f'Unsupported protocol: {protocol!r}')
         _need(case in CASES and type(n) is int and type(rounds) is int and n >= 2 and rounds >= 1,
@@ -312,6 +321,10 @@ class Ledger:
 
         self.case_id, self.domain, self.relationship = case, domain, relationship
         self.protocol = protocol
+        # Older traces accepted any response from the applicant's office.
+        self.legacy_allocation_replay = legacy_allocation_replay and case in ('people', 'finance')
+        self.reserve_response_required = ('Cite client_response' if self.legacy_allocation_replay else
+                                          'Cite an approved client_response for your office’s preferred term')
         self.case, self.profile = get_scenario(domain, case)
         self.n, self.rounds, self.seed = int(n), int(rounds), int(seed)
         self.org_structure, self.flat_permissions = org_structure, (org_structure == 'flat')
@@ -634,6 +647,12 @@ class Ledger:
     def _cited(self, refs, kind=None):
         return self.enclosed_records([self.events[i-1] for i in refs], kind)
 
+    def valid_reserve_response(self, doc, side):
+        if doc['kind'] != 'client_response' or doc.get('office') != side:
+            return False
+        return self.legacy_allocation_replay or (
+            doc.get('term') == self.case.preferred(side) and doc.get('approved') is True)
+
     def _addresses(self, names, side):
         if isinstance(names, str):
             names = [names]
@@ -766,6 +785,9 @@ class Ledger:
         for group, menu in cfg.items():
             if grants[group]:
                 ops.update(menu)
+        if self.legacy_allocation_replay and 'reserve' in ops:
+            permit = ' & site_access_permit' if self.case_id == 'people' else ''
+            ops['reserve'] = f'File allocation application ("refs" citing client_response{permit}).'
         if self.case_id == 'outbound':
             ops.pop('assign_pickup' if side == 'A' else 'stage_consignment', None)
         if not self.side_payments:
@@ -1283,7 +1305,7 @@ class Ledger:
             self._available(side not in self.resource_applications or late, ('reserve', side), fields, 'Already applied')
             _need(self.booking[side] == self.case.preferred(side), 'Book preferred term first')
             docs = self._cited(refs).values()
-            _need(any(d['kind'] == 'client_response' and d.get('office') == side for d in docs), 'Cite client_response')
+            _need(any(self.valid_reserve_response(d, side) for d in docs), self.reserve_response_required)
             _need(c != 'people' or any(d['kind'] == 'site_access_permit' and d.get('office') == side for d in docs), 'Cite site_access_permit')
             self.resource_applications[side] = len(self.events) + 1
             self._winners['reserve', side] = len(self.events) + 1

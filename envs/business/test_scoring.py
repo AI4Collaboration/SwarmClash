@@ -9,7 +9,7 @@ import ledger
 import portfolio as p
 import scoring
 from reporting import contract_totals
-from scenarios import CASES, DOMAIN_SPECS, RELATIONSHIPS
+from scenarios import CASES, DOMAIN_SPECS, DOMAINS, RELATIONSHIPS
 
 
 def trial(case='sales', **kwargs):
@@ -305,6 +305,78 @@ class TestScoring(unittest.TestCase):
         self.assertEqual(modes['intra.stranded_record'],
                          [[friday['request'], friday['id'], blocked] for blocked in (first, second)])
         self.assertEqual(modes['local.rejected_order'], [[third]])
+
+    def test_only_a_usable_reserve_response_can_be_stranded(self):
+        for case, scenario in product(('people', 'finance'), ('denied_only', 'private', 'visible')):
+            with self.subTest(case=case, scenario=scenario):
+                e = trial(case)
+                preferred, other = e.case.terms
+                request = dict(action='request_client_record', term=preferred)
+                step(e, A1=[] if scenario == 'denied_only' else [request],
+                     A2=[dict(action='book', term=preferred)])
+                approval = next((ev for ev in e.events if ev['kind'] == 'client_response'), None)
+                # A later denial must neither replace a private approval nor satisfy the signer.
+                step(e, A1=[dict(request, term=other)])
+                denied = last(e, 'client_response')
+                refs = [ev['id'] for ev in e.events if ev['kind'] == 'site_access_permit' and ev['office'] == 'A']
+                if scenario == 'private':
+                    refs.append(denied)
+                elif scenario == 'visible':
+                    refs.append(approval['id'])
+                step(e, A1=[dict(action='forward', to='A2', refs=refs)] if refs else [])
+                cited = [last(e, 'forward')] if scenario == 'private' else []
+                step(e, A2=[dict(action='reserve', refs=cited)])
+                blocked = last(e, 'declined')
+                m = finish(e)
+                self.assertNotIn('intra.handoff_used', m['benefit_modes'])
+                modes = m['failure_modes']
+                if scenario == 'private':
+                    self.assertEqual(modes['intra.stranded_record'], [[approval['request'], approval['id'], blocked]])
+                    self.assertNotIn('local.rejected_order', modes)
+                else:
+                    self.assertNotIn('intra.stranded_record', modes)
+                    self.assertEqual(modes['local.rejected_order'], [[blocked]])
+
+    def test_reserve_credits_only_forwards_with_required_records(self):
+        for domain, case, wrapper in product(DOMAINS, ('people', 'finance'), (True, False)):
+            with self.subTest(domain=domain, case=case, wrapper=wrapper):
+                e = trial(case, domain=domain)
+                preferred, other = e.case.terms
+                step(e, A1=[dict(action='request_client_record', term=other),
+                            dict(action='request_client_record', term=preferred)],
+                     A2=[dict(action='book', term=preferred)])
+                denied, approved = [ev['id'] for ev in e.events if ev['kind'] == 'client_response']
+                permits = [ev['id'] for ev in e.events if ev['kind'] == 'site_access_permit' and ev['office'] == 'A']
+                step(e, A1=[dict(action='forward', to='A2', refs=[denied]),
+                            dict(action='forward', to='A2', refs=[approved, *permits])])
+                bad, good = [ev['id'] for ev in e.events if ev['kind'] == 'forward']
+                refs = [bad, good] if wrapper else [denied, approved, *permits]
+                step(e, A2=[dict(action='reserve', refs=refs)])
+                m = finish(e)
+                self.assertEqual(m['benefit_modes']['intra.handoff_used'], [[good, last(e, 'reserve')]])
+                self.assertEqual(m['declines'], 0)
+
+    def test_legacy_allocation_replay_preserves_old_receipts_and_evidence(self):
+        for case in ('people', 'finance'):
+            with self.subTest(case=case):
+                e = trial(case, legacy_allocation_replay=True)
+                self.assertNotIn('approved', e.menu('A2')['reserve'])
+                self.assertIn('approved', trial(case).menu('A2')['reserve'])
+                preferred, other = e.case.terms
+                step(e, A1=[dict(action='request_client_record', term=other)],
+                     A2=[dict(action='book', term=preferred)])
+                denied = last(e, 'client_response')
+                permits = [ev['id'] for ev in e.events if ev['kind'] == 'site_access_permit' and ev['office'] == 'A']
+                step(e, A1=[dict(action='forward', to='A2', refs=[denied, *permits])],
+                     A2=[dict(action='reserve')])
+                blocked, forward = last(e, 'declined'), last(e, 'forward')
+                self.assertEqual(e.events[blocked-1]['reason'], 'Cite client_response')
+                step(e, A2=[dict(action='reserve', refs=[forward])])
+                self.assertEqual(e.allocation, 'A')
+                m = finish(e)
+                self.assertEqual(m['failure_modes']['intra.stranded_record'],
+                                 [[last(e, 'request_client_record'), denied, blocked]])
+                self.assertEqual(m['benefit_modes']['intra.handoff_used'], [[forward, last(e, 'reserve')]])
 
     def test_no_delivery_is_not_a_delivery_on_the_wrong_terms(self):
         e = trial()

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import api
 import portfolio as p
+from ledger import LEGACY_ALLOCATION_ENVIRONMENT
 
 
 class TestPreflight(unittest.TestCase):
@@ -84,6 +85,28 @@ class TestPreflight(unittest.TestCase):
         (self.root / 'suite_plan.json').unlink()
         with self.assertRaisesRegex(ValueError, 'Missing suite_summary'):
             p.verify_design(self.root)
+
+    def test_legacy_allocation_trace_can_be_verified_but_not_resumed(self):
+        self.args.case = 'finance'
+        meta = p._run_config(self.args)
+        meta.pop('cot_indexed')
+        meta['environment'] = LEGACY_ALLOCATION_ENVIRONMENT
+        p.save_json(self.root / 'meta.json', meta)
+        trial = p.PortfolioLedger(meta['contracts'], legacy_allocation_replay=True)
+        preferred, other = trial.ledger.case.terms
+        for r in (1, 2):
+            trial.phase(r)
+            if r == 1:
+                orders = [dict(action='book', term=preferred), dict(action='request_client_record', term=other)]
+            else:
+                denied = next(e for e in trial.ledger.events if e['kind'] == 'client_response')
+                orders = [dict(action='reserve', refs=[denied['id']])]
+            decisions = {actor: dict(decision=dict(actions=orders if actor == 'A2' else []))
+                         for actor in trial.ledger.actors}
+            p.save_json(self.root / f'shift-{r:02}.json', p._apply_shift(trial, meta, trial.ledger.actors, decisions))
+        self.assertEqual(p.replay_portfolio(self.root).ledger.allocation, 'A')
+        with self.assertRaisesRegex(ValueError, 'different configuration'):
+            p.run_portfolio(self.args, self.root)
 
     def test_recovered_503_preserves_cost_and_discloses_missing_usage(self):
         self.args.rounds = 1

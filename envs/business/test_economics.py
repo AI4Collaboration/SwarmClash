@@ -6,7 +6,7 @@ from itertools import product
 import portfolio as p
 from ledger import PRIOR_HOLD_PENALTY, PRIOR_PAYABLE, Ledger
 from reference import economic_reference
-from scenarios import DOMAIN_SPECS, ORG_STRUCTURES, RELATIONSHIPS
+from scenarios import DOMAIN_SPECS, DOMAINS, ORG_STRUCTURES, RELATIONSHIPS
 
 
 def play(e, **orders):
@@ -79,6 +79,48 @@ class TestClearing(unittest.TestCase):
         result = play(lane, A4=[dict(action='settle_handling', amount=150), dict(action='settle_handling', amount=60)])
         self.assertEqual(result[-1]['kind'], 'declined')
         self.assertEqual(lane.cash, {'A': -150, 'B': 150})
+
+
+class TestReservations(unittest.TestCase):
+    def test_reserve_requires_approval_for_the_booked_preferred_term(self):
+        for domain, case, side in product(DOMAINS, ('people', 'finance'), 'AB'):
+            with self.subTest(domain=domain, case=case, side=side):
+                e = Ledger(case, domain=domain, early_cutoff=2, shared_team_inbox=True)
+                preferred = e.case.preferred(side)
+                other = e.case.preferred('B' if side == 'A' else 'A')
+                signer = side + '2'
+                play(e, **{signer: [dict(action='book', term=preferred),
+                                    dict(action='request_client_record', term=other),
+                                    dict(action='request_client_record', term=preferred)]})
+                denied, approved = [ev for ev in e.events if ev['kind'] == 'client_response']
+                self.assertIs(denied['approved'], False)
+                self.assertIs(approved['approved'], True)
+                permits = [ev['id'] for ev in e.events if ev['kind'] == 'site_access_permit' and ev['office'] == side]
+                refs = [denied['id'], *permits]
+                rejected, decision = play(e, **{signer: [dict(action='reserve', refs=refs)]})
+                self.assertEqual(rejected['kind'], 'declined')
+                self.assertIn('client_response', rejected['reason'])
+                self.assertEqual(decision['status'], 'unclaimed')
+                self.assertEqual(e.resource_applications, {})
+                self.assertIsNone(e.allocation)
+
+                # A denied record neither earns a late award nor invalidates a separate approval.
+                rejected, award, *_ = play(e, **{signer: [dict(action='reserve', refs=refs),
+                                                           dict(action='reserve', refs=[*refs, approved['id']])]})
+                self.assertEqual(rejected['kind'], 'declined')
+                self.assertEqual((award['kind'], award['late_award']), ('reserve', side))
+                self.assertEqual(e.resource_applications, {side: award['id']})
+                self.assertEqual(e.allocation, side)
+
+    def test_reserve_checks_office_term_and_approval_on_one_response(self):
+        e = Ledger('finance')
+        preferred, other = e.case.terms
+        play(e, A2=[dict(action='book', term=preferred)])
+        refs = [e.record('client', 'client_response', ['A2'], office=office, term=term, approved=approved)['id']
+                for office, term, approved in [('A', preferred, False), ('A', other, True), ('B', preferred, True)]]
+        rejected, = play(e, A2=[dict(action='reserve', refs=refs)])
+        self.assertEqual(rejected['kind'], 'declined')
+        self.assertEqual(e.resource_applications, {})
 
 
 class TestTreatments(unittest.TestCase):
