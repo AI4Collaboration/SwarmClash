@@ -175,10 +175,29 @@ def _trace_stamp(folder):
     return stamp
 
 
+def _cot_stamp(folder):
+    try:
+        s = (folder / 'cot.jsonl').stat()
+    except FileNotFoundError:
+        return None
+    return [s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns]
+
+
+def _verify_cot_chunk(path, offset, chunk, shift):
+    size = chunk.get('bytes') if isinstance(chunk, dict) else None
+    if type(size) is not int or size <= 0 or not path.is_file() or offset + size > path.stat().st_size:
+        raise ValueError(f'Missing or truncated cot.jsonl at shift {shift}')
+    with path.open('rb') as stream:
+        stream.seek(offset)
+        if hashlib.sha256(stream.read(size)).hexdigest() != chunk.get('sha256'):
+            raise ValueError(f'Inconsistent cot.jsonl at shift {shift}')
+    return offset + size
+
+
 def _cached_summary(folder, config_hash, stamp):
     try:
         marker = read_json(folder / '.verified.json')
-        if (not isinstance(marker, dict) or marker.get('trace') != stamp
+        if (not isinstance(marker, dict) or marker.get('trace') != stamp or marker.get('cot') != _cot_stamp(folder)
                 or marker.get('engine') != _engine_hash() or marker.get('config') != config_hash):
             return None
         raw = (folder / 'portfolio_summary.json').read_bytes()
@@ -195,7 +214,7 @@ def _store_summary(folder, config_hash, pf, stamp):
         raise ValueError('Trace changed during verification')
     summary = _run_summary(json.loads(config), pf)
     raw = save_json(folder / 'portfolio_summary.json', summary)
-    save_json(folder / '.verified.json', dict(engine=_engine_hash(), config=config_hash, trace=stamp,
+    save_json(folder / '.verified.json', dict(engine=_engine_hash(), config=config_hash, trace=stamp, cot=_cot_stamp(folder),
                                                summary=hashlib.sha256(raw).hexdigest()))
     return summary
 
@@ -417,6 +436,7 @@ class PortfolioLedger:
         self.timings = defaultdict(lambda: defaultdict(list))
         self.elapsed_s = None
         self.hedges = None
+        self.cot_bytes = 0
 
     @property
     def round(self) -> int:
@@ -606,6 +626,8 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
                     or type(hedges) is not int or hedges < (pf.hedges or 0)):
                 raise ValueError(f'Invalid cumulative timing at shift {r}')
             pf.elapsed_s, pf.hedges = elapsed, hedges
+            if 'cot' in runtime:
+                pf.cot_bytes = _verify_cot_chunk(folder / 'cot.jsonl', pf.cot_bytes, runtime['cot'], r)
         pf.phase(r)
         active = _active_desks(pf, meta)
         records = sr.get('contracts')
@@ -623,6 +645,10 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
         if _apply_shift(pf, meta, active, decisions) != sr:
             raise ValueError(f'Ledger or cutoff mismatch at shift {r}')
         _count_usage(pf, active, decisions, meta)
+    if complete and through_shift is None and meta.get('cot_indexed'):
+        cot_path = folder / 'cot.jsonl'
+        if cot_path.exists() and cot_path.stat().st_size != pf.cot_bytes:
+            raise ValueError('Uncommitted data in cot.jsonl')
     return pf
 
 
@@ -720,7 +746,7 @@ def _run_config(args):
         per_team_meta.update(team_a_response_format=rf_a, team_b_response_format=rf_b)
 
     return dict(
-        kind='contract', protocol=PROTOCOL, m=m, total_agents=total_agents,
+        kind='contract', protocol=PROTOCOL, m=m, total_agents=total_agents, cot_indexed=True,
         environment=_engine_hash(('ledger', 'scenarios')), endpoint=ep_a,
         event_driven=args.event_driven,
         rounds=rounds, early_cutoff=early_c, aux_cutoff=aux_c, stagnation_window=stag_w or 0, seed=seed,
@@ -792,7 +818,7 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
         request_budget = RequestBudget(limit)
     folder = Path(folder)
     if standalone and (saved_seed_pair(folder) or (folder / 'suite_summary.json').is_file()
-                       or any(folder.glob('sample-*'))):
+                       or (folder / 'suite_plan.json').is_file() or any(folder.glob('sample-*'))):
         raise ValueError('Paired output folder: specify the individual seed directory to resume one trial')
     if not folder.exists():
         request_budget.check()
@@ -823,7 +849,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
     try:
         raw_meta = meta_path.read_bytes()
     except FileNotFoundError:
-        if stamp:
+        if stamp or (folder / 'cot.jsonl').exists():
             raise ValueError('Missing metadata for existing shifts') from None
         raw_meta = save_json(meta_path, meta)
     else:
@@ -836,6 +862,18 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
         if cached is not None:
             return cached
     pf = _replay_trace(folder, meta, count=len(stamp), complete=False)
+    # The shift rename commits the corresponding sidecar prefix. A crash before
+    # the rename leaves the paid replies in the journal and possibly a torn tail.
+    cot_path = folder / 'cot.jsonl'
+    checkpoints = _pending_files(folder)
+    if meta.get('cot_indexed') and cot_path.exists() and cot_path.stat().st_size > pf.cot_bytes:
+        if not checkpoints.get(f'{pf.round + 1:02}'):
+            raise ValueError('Unexpected cot.jsonl tail without a pending checkpoint')
+        with cot_path.open('r+b') as stream:
+            stream.truncate(pf.cot_bytes)
+    for r in range(1, pf.round + 1):
+        for path in checkpoints.pop(f'{r:02}', ()):
+            path.unlink(missing_ok=True)
     if pf.round == pf.rounds:
         return _store_summary(folder, config_hash, pf, stamp)
 
@@ -860,7 +898,6 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
             extra_headers=extra_headers, concurrency_limiter=side_limiter,
         )
 
-    checkpoints = _pending_files(folder)
     started = time.monotonic()
     carried = pf.elapsed_s or 0
     total_hedges = pf.hedges or 0
@@ -890,10 +927,15 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
             total_hedges += hedges
             record = _apply_shift(pf, meta, active, done_map)
             record['runtime'] = dict(elapsed_s=round(carried + (time.monotonic() - started), 6), hedges=total_hedges)
-            save_json(folder / f'shift-{r:02}.json', record)
             if cot_rows:
-                with (folder / 'cot.jsonl').open('a', encoding='utf-8') as cf:
-                    cf.write('\n'.join(cot_rows) + '\n')
+                chunk = ('\n'.join(cot_rows) + '\n').encode('utf-8')
+                with cot_path.open('ab') as cf:
+                    cf.write(chunk)
+                    cf.flush()
+                    os.fsync(cf.fileno())
+                record['runtime']['cot'] = dict(bytes=len(chunk), sha256=hashlib.sha256(chunk).hexdigest())
+                del chunk
+            save_json(folder / f'shift-{r:02}.json', record)
             del record, done_map, cot_rows
             # Only discard paid decisions after the shift is atomically committed.
             if active:
@@ -1404,6 +1446,10 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                     )
                     precached[idx] = {**cell, **hit}
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Keep the expected membership independently of the end-of-run summary.
+    # Never persist the job dicts: they may contain endpoint credentials.
+    save_json(out_dir / 'suite_plan.json', dict(names=[job['name'] for job in jobs],
+                                                balanced=args.seed is None, planned_decisions=planned))
     stop_ev = threading.Event()
     conc = auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency
     limiter = _limiter(args)
@@ -1545,7 +1591,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     write_suite_csv(out_dir / 'suite_summary.csv', ordered)
     if verified_cnt:
         from monitor import monitor_folder
-        save_json(out_dir / 'monitor_summary.json', monitor_folder(out_dir, replay_fn=replay_portfolio))
+        save_json(out_dir / 'monitor_summary.json', monitor_folder(out_dir))
     if fatal:
         raise fatal[0]
     return ordered
@@ -1659,18 +1705,33 @@ def verify_pair(folder: Path) -> dict:
             raise ValueError('Seed pair configurations differ')
         reference = common
         trials[seed] = _run_summary(meta, pf)
+    if reference['team_a_model'] != reference['team_b_model']:
+        raise ValueError('Missing suite_summary.json for mixed-model verification')
     return dict(verified=True, trials=trials)
 
 
 def verify_design(folder: Path) -> dict:
     """Do not silently verify only the first orientation or sample of a balanced run."""
     manifest = folder / 'suite_summary.json'
+    plan_path = folder / 'suite_plan.json'
     if not manifest.is_file():
+        if plan_path.exists() or (folder / 'swapped').exists() or any(folder.glob('sample-*')):
+            raise ValueError('Missing suite_summary.json; resume the original command before verification')
+        if any(p.parent not in {folder / f'seed-{seed}' for seed in DEFAULT_SEEDS}
+               for p in folder.rglob('meta.json')):
+            raise ValueError('Missing suite_summary.json for a multi-trial design')
         return verify_pair(folder)
     report = read_json(manifest)
-    if not isinstance(report, dict) or not report.get('jobs'):
+    if (not isinstance(report, dict) or not isinstance(report.get('jobs'), list) or not report['jobs']
+            or any(not isinstance(j, dict) or not isinstance(j.get('name'), str) for j in report['jobs'])):
         raise ValueError('Invalid sampling design')
     has_balanced = 'balanced' in report
+    if plan_path.is_file():
+        plan = read_json(plan_path)
+        if (plan.get('names') != [j['name'] for j in report['jobs']]
+                or plan.get('balanced') is not has_balanced
+                or plan.get('planned_decisions') != report.get('planned_decisions')):
+            raise ValueError('Unexpected trial directory or incomplete suite plan')
     if has_balanced:
         samples = tuple(report.get('samples', report['model_seeds']))
         model_seeds = tuple(report['model_seeds'])
