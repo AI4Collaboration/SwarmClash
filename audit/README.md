@@ -44,7 +44,9 @@ python3 -B envs/business/portfolio.py runs/demo --verify
 python3 -B envs/business/portfolio.py runs/demo/seed-2 --review
 ```
 
-`--verify` replays the ledgers and checks the requested sampling seeds, priorities, sides and balanced scores when a full suite summary is present. Use a separate directory for each study. For a single trial, point either command at the folder containing `meta.json`. `--review` prints receipts in order, including rejected actions. Neither command calls a model.
+`--verify` replays the ledgers and checks requested samples, priorities, sides, balanced scores and the cost summary against the saved plan. Missing suite summaries cannot fall back to just the first orientation of a mixed run. Resume the original command to finish an interrupted suite. For one trial, point either command at the folder containing `meta.json`. `--review` prints receipts in order, including rejected actions. Neither command calls a model.
+
+Keep `suite_plan.json`, `suite_summary.json`, and the trial directories together. In new runs each committed shift identifies its optional `cot.jsonl` bytes by length and checksum. On resume, interrupted writes are recovered from `pending-*.jsonl` before discarding checkpoints. A missing or altered committed chunk fails verification. An endpoint returning no reasoning text produces no chunk; check coverage in `monitor_summary.json`. Older runs without this index cannot prove sidecar completeness. The pre-fix environment at `57736f5` replays under its historical allocation rules; use fresh output directories for new evaluations.
 
 Shift files store parsed decisions, record the shared pre-decision boundary once as `packet_cutoff`, and reject decisions marked as having omitted receipts. Missing `attempts` means one call, missing `retry_usage` means no retry usage was reported, and missing `usage` does not imply zero cost.
 

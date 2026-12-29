@@ -1,6 +1,7 @@
 """End-to-end failure injection for launch, recovery and offline verification."""
 import json
 import os
+import shlex
 import tempfile
 import unittest
 from pathlib import Path
@@ -169,3 +170,29 @@ class TestPreflight(unittest.TestCase):
         path.write_text(path.read_text().replace('"actions":[]', '"actions":[{"action":"book"}],"actions":[]', 1))
         with self.assertRaisesRegex(ValueError, 'Duplicate key'):
             p.replay_portfolio(self.root)
+
+    def test_documented_launches_have_distinct_samples_and_cover_all_models(self):
+        readme = Path(__file__).resolve().parents[2] / 'README.md'
+        plans = readme.read_text(encoding='utf-8').replace('\\\n', ' ').splitlines()
+        seen, smoke_models, paper_models = set(), set(), set()
+        decisions = 0
+        for line in plans:
+            if not line.startswith('python3 -B envs/business/portfolio.py runs/') or '--models' not in line:
+                continue
+            args = p.build_parser().parse_args(shlex.split(line)[3:])
+            self.assertTrue(args.dry_run)
+            self.assertEqual((args.effort, args.settlement_cap), ('high', 2000))
+            jobs = p._rollout_jobs(args)
+            count = sum(2 * job['m'] * args.rounds for job in jobs)
+            self.assertLessEqual(count, args.max_decisions)
+            if args.folder.name.startswith('smoke_'):
+                smoke_models.update(args.models)
+                self.assertEqual(args.rounds, 1)
+                continue
+            decisions += count
+            paper_models.update(args.models)
+            for job in jobs:
+                self.assertNotIn(job['name'], seen)
+                seen.add(job['name'])
+        self.assertEqual(smoke_models, paper_models)
+        self.assertEqual((len(paper_models), len(seen), decisions), (7, 2064, 221184))
