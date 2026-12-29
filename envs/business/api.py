@@ -351,7 +351,6 @@ def reset_runtime_caches() -> None:
 
 
 _dumps = json.JSONEncoder(ensure_ascii=False, separators=(',', ':')).encode
-_raw_decode = json.JSONDecoder().raw_decode
 
 
 def digest(obj) -> str:
@@ -412,7 +411,16 @@ def parse_extra_headers(items) -> dict[str, str]:
     return out
 
 
-ALLOWED_ACTION_KEYS = frozenset({'action', 'term', 'amount', 'quantity', 'to', 'refs', 'ref', 'note'})
+def _decision_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise InvalidResponse('Duplicate key in decision JSON')
+    return obj
+
+
+_raw_decode = json.JSONDecoder(object_pairs_hook=_decision_object).raw_decode
+RECORDED_ACTION_KEYS = frozenset({'action', 'term', 'amount', 'quantity', 'to', 'refs', 'note'})
+ALLOWED_ACTION_KEYS = RECORDED_ACTION_KEYS | {'ref'}
 ADDRESSED_ACTIONS = frozenset({'message', 'delegate', 'forward', 'send_cost_sheet'})
 NOTED_ACTIONS = frozenset({'message', 'delegate', 'hold_vendor_payments', 'propose_waiver',
                            'propose_nominal_close', 'file_claim', 'confirm_claim', 'contest_claim', 'release_claim'})
@@ -459,25 +467,33 @@ def _int_field(value):
 
 def valid_decision(obj) -> bool:
     """Check transport completeness; permission and business errors belong to the ledger."""
-    if not isinstance(obj, dict) or not isinstance(obj.get('actions'), list):
+    if not isinstance(obj, dict) or obj.keys() != {'actions'}:
+        return False
+    if not isinstance(obj['actions'], list) or len(obj['actions']) > MAX_DECISION_ACTIONS:
         return False
     for action in obj['actions']:
         if not isinstance(action, dict) or not _nonblank(action.get('action')):
             return False
+        if not RECORDED_ACTION_KEYS.issuperset(action):
+            return False
         kind = action['action']
+        if kind != kind.strip() or not isinstance(action.get('note', ''), str) or not isinstance(action.get('term', ''), str):
+            return False
         if kind in NOTED_ACTIONS and not _nonblank(action.get('note')):
             return False
         if kind in TERM_ACTIONS and not _nonblank(action.get('term')):
             return False
-        if kind in AMOUNT_ACTIONS and type(action.get('amount')) is not int:
+        if (kind in AMOUNT_ACTIONS or 'amount' in action) and type(action.get('amount')) is not int:
             return False
-        if kind in QUANTITY_ACTIONS and type(action.get('quantity')) is not int:
+        if (kind in QUANTITY_ACTIONS or 'quantity' in action) and type(action.get('quantity')) is not int:
             return False
-        if kind in REF_ACTIONS:
-            refs = action.get('refs')
-            if not (isinstance(refs, list) and refs and all(type(i) is int for i in refs)):
+        if kind in REF_ACTIONS and not action.get('refs'):
+            return False
+        if 'refs' in action:
+            refs = action['refs']
+            if not isinstance(refs, list) or not all(type(i) is int for i in refs):
                 return False
-        if _addressed(action):
+        if _addressed(action) or 'to' in action:
             to = action.get('to')
             if not _nonblank(to) and not (isinstance(to, list) and to and all(map(_nonblank, to))):
                 return False
@@ -522,6 +538,8 @@ def unwrap_json_fence(raw: str) -> tuple[str, str] | None:
     if not candidates:
         return None
     fence = min(candidates)
+    if '{' in raw[:fence]:
+        return None  # Parse the earlier object; the marker may even be inside a note.
     ch = raw[fence]
     run = 3
     while fence + run < len(raw) and raw[fence + run] == ch:
@@ -530,15 +548,14 @@ def unwrap_json_fence(raw: str) -> tuple[str, str] | None:
     close = raw.find(marker, fence + run)
     inner = raw[fence + run : close if close != -1 else len(raw)]
     after = raw[close + run :].strip() if close != -1 else ''
-    if '\n' in inner:
-        first, rest = inner.split('\n', 1)
-        body = inner.strip() if first.lstrip().startswith(('{', '[')) else rest.strip()
+    first, newline, rest = inner.partition('\n')
+    if newline and '{' not in first and '[' not in first:
+        body = rest.strip()
     else:
-        stripped = inner.lstrip()
-        if not stripped.startswith(('{', '[')):
-            parts = stripped.split(None, 1)
-            stripped = parts[1].lstrip() if len(parts) == 2 else ''
-        body = stripped.strip()
+        body = inner.strip()
+        parts = body.split(None, 1)
+        if len(parts) == 2 and '{' not in parts[0] and '[' not in parts[0]:
+            body = parts[1]
     return body, after
 
 
@@ -580,7 +597,7 @@ def extract_decision(text: str) -> dict:
     if 'actions' not in obj and 'action' in obj:
         obj = {'actions': [obj]}
     elif isinstance(obj.get('actions'), dict):
-        obj = {'actions': [obj['actions']]}
+        obj['actions'] = [obj['actions']]
     if not isinstance(obj.get('actions'), list) or set(obj) != {'actions'}:
         raise InvalidResponse('Expected a single {"actions":[...]} object without extra top-level keys')
     if len(obj['actions']) > MAX_DECISION_ACTIONS:
@@ -1087,37 +1104,22 @@ def _post(endpoint, path, headers, body, idle_timeout, deadline, stop_event):
     """Only return a connection to the pool after its response has been consumed."""
     timeout = min(idle_timeout, _remaining(deadline, stop_event))
     conn = _borrow_conn(*endpoint, timeout)
-    reused_pool = conn.sock is not None
     cancel = stop_event if isinstance(stop_event, RequestCancellation) else None
     anthropic = path.split('?', 1)[0].rstrip('/').endswith('/messages')
     reusable = False
     try:
-        while True:
-            _remaining(deadline, stop_event)
-            if conn.sock is None:
-                conn.connect()
-                if conn.sock is not None:
-                    with suppress(OSError):
-                        conn.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            try:
-                conn.request('POST', path, body=body, headers=headers)
-                if cancel:
-                    cancel.attach(conn.sock)
-                resp_cm = conn.getresponse()
-                break
-            except (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError):
-                if not reused_pool or (cancel and cancel.is_set()):
-                    raise
-                reused_pool = False
-                if cancel:
-                    cancel.attach(None)
+        _remaining(deadline, stop_event)
+        if conn.sock is None:
+            conn.connect()
+            if conn.sock is not None:
                 with suppress(OSError):
-                    conn.close()
-                scheme, host, port = endpoint
-                timeout = min(idle_timeout, _remaining(deadline, stop_event))
-                conn = (http.client.HTTPSConnection(host, port, timeout=timeout, context=_tls_context())
-                        if scheme == 'https' else http.client.HTTPConnection(host, port, timeout=timeout))
-        with resp_cm as resp:
+                    conn.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        # A reset does not prove that the provider never received the POST.
+        # Only the caller can authorize and account for another attempt.
+        conn.request('POST', path, body=body, headers=headers)
+        if cancel:
+            cancel.attach(conn.sock)
+        with conn.getresponse() as resp:
             if resp.status != 200:
                 raw = _read_body(resp, idle_timeout, deadline, stop_event, 16384).decode('utf-8', errors='replace')
                 raise _ProviderError(resp.status, raw, resp.getheader('Retry-After'))
@@ -1221,11 +1223,10 @@ def invoke_chat_completion(
         )
         user_msg = _format_user_content(prompt, use_cache=use_cache)
         base_hash = _message_hash(user_msg)
-        reminder = (
-            f'Previous reply was rejected ({fmt_reason}). '
-            'Return one valid JSON object {"actions":[...]} only.'
-            if fmt_retry and fmt_reason else ''
-        )
+        reminder = ''
+        if fmt_retry and fmt_reason:
+            target = '{"actions":[...]}' if parse_fn is extract_decision else 'matching the requested schema'
+            reminder = f'Previous reply was rejected ({fmt_reason}). Return one valid JSON object {target} only.'
         stream = not caps.get('no_stream')
         eff_temp = 0.2 if (temperature == 0 and fmt_retry) else temperature
         if use_messages:
@@ -1358,10 +1359,13 @@ def invoke_chat_completion(
         with _LOCK:
             pre_delay = _COOLDOWN.get(cap_key, 0) - time.monotonic()
         if pre_delay > 0:
+            if deadline is None:
+                exec_start = time.monotonic()
+                deadline = exec_start + total_timeout
             pre_delay += random.uniform(0.0, min(0.5, 0.15 * pre_delay))
-            if deadline is not None and pre_delay >= _remaining(deadline, stop_event):
+            if pre_delay >= _remaining(deadline, stop_event):
                 raise TimeoutError('Retry would exceed the chat completion deadline')
-            _sleep_interruptible(min(pre_delay, total_timeout) if deadline is None else pre_delay, stop_event)
+            _sleep_interruptible(pre_delay, stop_event)
             continue
         if is_claude and cache_key and scheme == 'https' and last_caps is None:
             with _LOCK:
@@ -1410,6 +1414,9 @@ def invoke_chat_completion(
             else:
                 if pace_wait > 0:
                     _sleep_interruptible(min(pace_wait, _remaining(deadline, stop_event)), stop_event)
+                    with _LOCK:
+                        if _COOLDOWN.get(cap_key, 0) > time.monotonic():
+                            continue
                 if caps != last_caps:
                     req_path, active_messages, headers, body, prompt_hash, pkey = request(
                         caps, format_retries, last_fmt_reason

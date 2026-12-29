@@ -803,7 +803,18 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
         except BlockingIOError as exc:
             raise ValueError(f'Another run is writing to {folder}') from exc
         with _log_invocation(folder, request_budget) if standalone else nullcontext():
-            return _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool, request_budget)
+            # Resume from disk under the same lock, limiter and invocation budget.
+            stop_event = stop_event or threading.Event()
+            limiter = concurrency_limiter or _limiter(args)
+            for attempt in range(args.job_retries + 1):
+                try:
+                    return _run_locked(args, folder, meta, limiter, stop_event, decision_pool, request_budget)
+                except TRANSPORT_ERRORS:
+                    if attempt == args.job_retries or stop_event.is_set():
+                        raise
+                request_budget.check()
+                if stop_event.wait(2.0 * (attempt + 1)):
+                    raise InterruptedError('Stopped')
 
 
 def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool, request_budget):
@@ -828,7 +839,6 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
     if pf.round == pf.rounds:
         return _store_summary(folder, config_hash, pf, stamp)
 
-    shared_limiter = concurrency_limiter or _limiter(args)
     extra_headers = parse_extra_headers(args.extra_header)
     idle_t = 60 if args.fast and args.idle_timeout == DEFAULT_IDLE_TIMEOUT else args.idle_timeout
     trial_cache_prefix = f"sc-{digest(f'{folder.resolve()}:{config_hash}')[:12]}"
@@ -840,7 +850,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
         host = urllib.parse.urlsplit(chat_completions_url(url)).hostname
         if not key and host in ('api.openai.com', 'openrouter.ai'):
             raise ValueError('Missing API key')
-        side_limiter = shared_limiter.for_url(url) if hasattr(shared_limiter, 'for_url') else shared_limiter
+        side_limiter = concurrency_limiter.for_url(url) if hasattr(concurrency_limiter, 'for_url') else concurrency_limiter
         api_cfgs[side_key] = dict(
             api_key=key, base_url=url, effort=meta['effort'], response_format=sns.response_format,
             temperature=args.temperature, max_tokens=args.max_tokens, max_retries=args.max_retries,
@@ -1406,31 +1416,21 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         cell = dict(name=ns.name, org_structure=ns.org_structure, domain=ns.domain, case=ns.case, dependency=ns.dependency,
                     relationship=ns.relationship, desks_per_side=ns.m, seed=ns.seed,
                     sample=ns.sample, model_seed=ns.model_seed)
-        error = 'Stopped'
-        for att in range(args.job_retries + 1):
+        try:
             if stop_ev.is_set():
-                break
-            try:
-                result = run_portfolio(ns, job_dir, concurrency_limiter=limiter, stop_event=stop_ev,
-                                       decision_pool=decision_pool, request_budget=request_budget)
-                return {**cell, **result}
-            except FatalAPIError as exc:
-                stop_ev.set()
-                fatal.append(exc)
-                error = str(exc)
-                break
-            except TRANSPORT_ERRORS as exc:
-                error = str(exc)
-            except (ValueError, OSError) as exc:
-                # Invalid config, traces, local I/O, interruption or a deadline.
-                error = str(exc)
-                break
-            except Exception:
-                # Stop queued trials before propagating an implementation error.
-                stop_ev.set()
-                raise
-            if att < args.job_retries:
-                stop_ev.wait(2.0 * (att + 1))
+                raise InterruptedError('Stopped')
+            result = run_portfolio(ns, job_dir, concurrency_limiter=limiter, stop_event=stop_ev,
+                                   decision_pool=decision_pool, request_budget=request_budget)
+            return {**cell, **result}
+        except FatalAPIError as exc:
+            stop_ev.set()
+            fatal.append(exc)
+            error = str(exc)
+        except (*TRANSPORT_ERRORS, ValueError, OSError) as exc:
+            error = str(exc)
+        except Exception:
+            stop_ev.set()
+            raise
         return dict(**cell, team_a_model=ns.team_a_model, team_b_model=ns.team_b_model,
                     total_agents=2 * ns.m, verified=False, error=error)
 
@@ -1774,14 +1774,7 @@ def main(argv=None) -> int:
         return int(bool(failed))
     stop = threading.Event()
     with _stop_on_signal(stop):
-        for att in range(args.job_retries + 1):
-            try:
-                print(json.dumps(run_portfolio(args, args.folder, stop_event=stop), indent=2))
-                return 0
-            except TRANSPORT_ERRORS:
-                if args.dry_run or stop.is_set() or att >= args.job_retries:
-                    raise
-            stop.wait(2.0 * (att + 1))
+        print(json.dumps(run_portfolio(args, args.folder, stop_event=stop), indent=2))
     return 0
 
 

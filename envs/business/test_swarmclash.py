@@ -2084,47 +2084,36 @@ class TestOpenAIAPIClient(unittest.TestCase):
             self.assertEqual(call_n['n'], 5)
             self.assertTrue(portfolio.summarize_portfolio(single_dir)['verified'])
 
-        # Simultaneous peer FIN on a borrowed keep-alive connection reconnects inside _post
-        # without spending extra RequestBudget or consuming max_retries=0.
-        class RaceDeadConn:
-            sock = object()
-            timeout = 5
+    def test_lost_pooled_response_cannot_bypass_request_budget(self):
+        for retries, error in ((0, api.http.client.RemoteDisconnected), (1, api.RequestLimitExceeded)):
+            conn = mock.Mock()
+            conn.getresponse.side_effect = api.http.client.RemoteDisconnected('lost reply')
+            budget = api.RequestBudget(1)
+            with (mock.patch.object(api, '_borrow_conn', return_value=conn),
+                  mock.patch.object(api.http.client, 'HTTPConnection', side_effect=AssertionError),
+                  self.assertRaises(error)):
+                api.invoke_chat_completion(model='m', instructions='s', prompt={}, max_retries=retries,
+                                           request_budget=budget, base_url='http://gateway.example.test/v1')
+            self.assertEqual((conn.request.call_count, budget.used), (1, 1))
+            conn.close.assert_called_once()
 
-            def request(self, *_a, **_kw):
-                raise api.http.client.RemoteDisconnected('race peer FIN')
+    def test_standalone_retries_use_one_budget_and_log(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(api, '_post', side_effect=ConnectionResetError) as post:
+            argv = [td, '--model', 'm', '--api-key', 'fixture', '--seed', '1', '--max-requests', '1',
+                    '--max-retries', '0', '--max-concurrency', '1']
+            with self.assertRaises(api.RequestLimitExceeded):
+                portfolio.main(argv)
+            self.assertEqual(post.call_count, 1)
+            self.assertEqual(json.loads((Path(td) / 'request_usage.jsonl').read_text())['attempts'], 1)
+            with self.assertRaises(ValueError):
+                portfolio.main([*argv, '--job-retries', '-1'])
 
-            def close(self):
-                pass
-
-        from http.server import BaseHTTPRequestHandler, HTTPServer
-
-        class OkHandler(BaseHTTPRequestHandler):
-            def log_message(self, *_a):
-                pass
-
-            def do_POST(self):
-                self.rfile.read(int(self.headers['Content-Length']))
-                body = b'{"choices":[{"message":{"content":"{\\"actions\\":[]}"},"finish_reason":"stop"}]}'
-                self.send_response(200)
-                self.send_header('Content-Type', 'application/json')
-                self.send_header('Content-Length', str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-        with HTTPServer(('127.0.0.1', 0), OkHandler) as srv:
-            th = threading.Thread(target=srv.serve_forever, kwargs={'poll_interval': 0.02}, daemon=True)
-            th.start()
-            try:
-                budget_one = api.RequestBudget(1)
-                with mock.patch.object(api, '_borrow_conn', return_value=RaceDeadConn()):
-                    res_ok = api.invoke_chat_completion(
-                        model='m', instructions='s', prompt={}, max_retries=0, request_budget=budget_one,
-                        base_url=f'http://127.0.0.1:{srv.server_port}/v1',
-                    )
-                self.assertEqual((res_ok['attempts'], budget_one.used), (1, 1))
-            finally:
-                srv.shutdown()
-                th.join()
+    def test_existing_rate_limit_cannot_outlive_request_timeout(self):
+        key = (api.chat_completions_url(None), 'm')
+        with (mock.patch.dict(api._COOLDOWN, {key: api.time.monotonic() + 60}),
+              mock.patch.object(api, '_sleep_interruptible', side_effect=AssertionError),
+              mock.patch.object(api, '_post', side_effect=AssertionError), self.assertRaises(TimeoutError)):
+            api.invoke_chat_completion(model='m', instructions='s', prompt={}, total_timeout=2)
 
     def test_prefilled_think_zero_delta_anthropic_sse_and_out_of_bounds_refs(self):
         # 1. Prompt-prefilled </think> (without opening <think>, e.g. vLLM/Nemotron/DeepSeek chat templates)
