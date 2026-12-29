@@ -44,6 +44,7 @@ from api import (
     parse_extra_headers,
     resolve_api_key,
     resolve_base_url,
+    unique_fields,
     usage_cache_tokens,
     usage_cost,
     usage_tokens,
@@ -119,7 +120,7 @@ _SCHEMA_DIGEST = digest(SCHEMA)
 
 
 def read_json(p: Path) -> dict:
-    return json.loads(Path(p).read_text(encoding='utf-8'))
+    return json.loads(Path(p).read_text(encoding='utf-8'), object_pairs_hook=unique_fields)
 
 
 def save_json(p: Path, data: dict) -> bytes:
@@ -150,7 +151,7 @@ def _load_pending(paths):
         with path.open('rb') as stream:
             for line in stream:
                 try:
-                    name, fingerprint, result = json.loads(line)
+                    name, fingerprint, result = json.loads(line, object_pairs_hook=unique_fields)
                 except (ValueError, TypeError):
                     continue
                 if isinstance(name, str) and isinstance(result, dict) and valid_decision(result.get('decision')):
@@ -668,6 +669,15 @@ def _side_ns(args, side: str) -> argparse.Namespace:
     )
 
 
+def _check_route(model, url):
+    endpoint = urllib.parse.urlsplit(chat_completions_url(url))
+    if endpoint.scheme not in ('http', 'https') or not endpoint.hostname:
+        raise ValueError('Expected an HTTP(S) API base URL')
+    if endpoint.hostname == 'api.openai.com' and model.lower().startswith(('claude-', 'anthropic/')):
+        raise ValueError(f'{model} cannot use api.openai.com. Set OPENAI_BASE_URL to a gateway '
+                         'supporting both families or configure separate team endpoints.')
+
+
 def _side_overrides(args, swapped: bool) -> dict:
     src = ('b', 'a') if swapped else ('a', 'b')
     out = {}
@@ -830,6 +840,8 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
                     credits_per_team_per_contract=meta['contracts'][0]['credits'])
     standalone = request_budget is None
     if standalone:
+        for side in 'ab':
+            _check_route(meta[f'team_{side}_model'], resolve_base_url(_side_ns(args, side)))
         request_budget = RequestBudget(limit)
     folder = Path(folder)
     if standalone and (saved_seed_pair(folder) or (folder / 'suite_summary.json').is_file()
@@ -1457,6 +1469,11 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             print(f'Blocked by --max-decisions {args.max_decisions}; narrow the plan or raise the limit explicitly.')
         return jobs
     _check_plan(args, planned)
+    # A later Claude job must not fail only after earlier GPT jobs have spent money.
+    for job in jobs:
+        ns = trial_args(job)
+        for side in 'ab':
+            _check_route(job[f'team_{side}_model'], resolve_base_url(_side_ns(ns, side)))
     plan_path = out_dir / 'suite_plan.json'
     previous_prices = read_json(plan_path).get('pricing_per_1m', {}) if plan_path.is_file() else {}
     models = sorted({job[key] for job in jobs for key in ('team_a_model', 'team_b_model')})
@@ -1860,11 +1877,16 @@ def main(argv=None) -> int:
         from monitor import monitor_folder
         llm_cfg = None
         if args.monitor_model:
+            if args.dry_run:
+                raise ValueError('Do not combine --dry-run with live --monitor-model judging')
+            _check_route(args.monitor_model, resolve_base_url(args))
             llm_cfg = dict(
                 api_key=resolve_api_key(args), base_url=resolve_base_url(args),
                 effort=(None if args.effort in ('none', 'default') else args.effort),
                 max_retries=args.max_retries, idle_timeout=args.idle_timeout,
                 total_timeout=args.request_timeout, extra_headers=parse_extra_headers(args.extra_header),
+                request_budget=RequestBudget(args.max_requests) if args.max_requests is not None else None,
+                max_request_bytes=args.max_request_bytes,
             )
         report = monitor_folder(args.folder, replay_fn=replay_portfolio, llm_model=args.monitor_model, api_cfg=llm_cfg)
         print(json.dumps(report, indent=2))

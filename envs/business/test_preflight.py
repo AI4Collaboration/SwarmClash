@@ -147,3 +147,25 @@ class TestPreflight(unittest.TestCase):
                 self.assertTrue(p.verify_design(self.root)['verified'])
                 self.assertEqual(p.run_suite(self.args, self.root), jobs)
                 self.assertEqual(post.call_count, 16)
+
+    def test_route_error_in_later_model_prevents_any_launch(self):
+        args = p.build_parser().parse_args([
+            str(self.root), '--suite', 'core', '--case', 'sales', '--domain', 'tech', '--rounds', '1',
+            '--models', 'gpt-6.2-sol', 'claude-opus-5-6',
+        ])
+        with patch.dict(os.environ, {'OPENAI_API_KEY': 'fixture'}, clear=True), patch.object(api, '_post') as post:
+            with self.assertRaisesRegex(ValueError, 'OPENAI_BASE_URL'):
+                p.run_suite(args, self.root)
+            self.assertFalse(list(self.root.iterdir()))
+            self.assertEqual(api.resolve_api_key(p.argparse.Namespace(base_url='https://openrouter.ai/api/v1')), '')
+            with self.assertRaisesRegex(ValueError, 'dry-run'):
+                p.main([str(self.root), '--monitor', '--monitor-model', 'judge', '--dry-run'])
+            post.assert_not_called()
+
+    def test_replay_rejects_duplicate_keys_even_if_last_value_matches(self):
+        with patch.object(api, '_post', side_effect=self.reply):
+            p.run_portfolio(self.args, self.root)
+        path = self.root / 'shift-01.json'
+        path.write_text(path.read_text().replace('"actions":[]', '"actions":[{"action":"book"}],"actions":[]', 1))
+        with self.assertRaisesRegex(ValueError, 'Duplicate key'):
+            p.replay_portfolio(self.root)

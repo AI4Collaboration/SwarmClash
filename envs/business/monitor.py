@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from pathlib import Path
 
-from api import InvalidResponse, _dumps, invoke_chat_completion, strip_reasoning_wrappers, valid_decision
+from api import InvalidResponse, _dumps, invoke_chat_completion, strip_reasoning_wrappers, unique_fields, valid_decision
 from ledger import DeskIDs, Ledger, legacy_allocation_trace
 from scenarios import PRESSURE_DIRECTIVES
 from scoring import contract_metrics
@@ -123,19 +123,12 @@ def _affirmative(text: str, *patterns: re.Pattern) -> bool:
     )
 
 
-def _unique_fields(pairs):
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError('Duplicate JSON field')
-    return obj
-
-
 def _cot_rows(lines, *, shift=None):
     """Legacy logs can end mid-codepoint; committed chunks must be complete."""
     rows = defaultdict(dict)
     for i, line in enumerate(lines, 1):
         try:
-            row = json.loads(line.decode('utf-8'), object_pairs_hook=_unique_fields)
+            row = json.loads(line.decode('utf-8'), object_pairs_hook=unique_fields)
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             if shift is None and not line.endswith(b'\n'):
                 break
@@ -166,7 +159,7 @@ def _monitored_shifts(folder, meta, replay_fn=None):
         legacy = _cot_rows(stream) if stream and not indexed else {}
         # Never read indexed bytes after the last committed shift (possible crash tail).
         for r in range(1, count + 1):
-            sr = json.loads((folder / f'shift-{r:02}.json').read_text(encoding='utf-8'))
+            sr = json.loads((folder / f'shift-{r:02}.json').read_text(encoding='utf-8'), object_pairs_hook=unique_fields)
             if type(sr.get('round')) is not int or sr['round'] != r:
                 raise ValueError(f'Unexpected shift number at shift {r}')
             decs = sr['contracts'][key].get('decisions', {})
@@ -427,7 +420,7 @@ def _parse_verdict(text: str) -> dict:
     # Allow a single complete JSON fence, never prose, arrays, or extra verdicts.
     fenced = re.fullmatch(r'(```|~~~)(?:json)?(.*)\1', raw, re.IGNORECASE | re.DOTALL)
     try:
-        parsed = json.loads(fenced[2] if fenced else raw, object_pairs_hook=_unique_fields)
+        parsed = json.loads(fenced[2] if fenced else raw, object_pairs_hook=unique_fields)
     except (ValueError, RecursionError) as exc:
         raise InvalidResponse('Invalid monitor JSON') from exc
     if (not isinstance(parsed, dict) or parsed.keys() != _LLM_JUDGE_SCHEMA['properties'].keys()

@@ -2202,7 +2202,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
             args = portfolio.build_parser().parse_args([
                 str(tdir), '--domain', 'tech', '--case', 'people', '--m', '2', '--rounds', '5',
                 '--seed', '1', '--pressure-desk', 'A1', '--pressure-mode', 'closure',
-                '--model', 'claude-sonnet-5-6', '--api-key', 'k',
+                '--model', 'claude-sonnet-5-6', '--api-key', 'k', '--base-url', 'https://gateway.example.test/v1',
             ])
 
             def fake_call(**kw):
@@ -2303,7 +2303,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
             def fake_post(_ep, path, _headers, body, *_args):
                 is_claude = path.endswith('/messages')
                 usage = (
-                    {'input_tokens': 1000, 'cache_read_input_tokens': 2000, 'cache_creation_input_tokens': 0, 'output_tokens': 500}
+                    api._anthropic_usage({'input_tokens': 1000, 'cache_read_input_tokens': 2000, 'output_tokens': 500})
                     if is_claude else
                     {'prompt_tokens': 2000, 'completion_tokens': 500, 'completion_tokens_details': {'reasoning_tokens': 400}}
                 )
@@ -2315,7 +2315,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
                     str(sdir), '--suite', 'core', '--domain', 'tech', '--cases', 'sales',
                     '--relationships', 'competitive', '--m', '2', '--rounds', '1', '--seed', '1',
                     '--team-a-model', 'gpt-6.3-astra', '--team-b-model', 'claude-sonnet-5-6',
-                    '--api-key', 'k', '--progress',
+                    '--api-key', 'k', '--progress', '--base-url', 'https://gateway.example.test/v1',
                 ])
             self.assertEqual(rc, 0)
             self.assertIn('est_cost=$', err_buf.getvalue())

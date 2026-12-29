@@ -404,8 +404,8 @@ def resolve_api_key(args=None) -> str:
     if endpoint.hostname == 'openrouter.ai':
         if endpoint.scheme != 'https' or endpoint.port not in (None, 443):
             raise ValueError('Use the HTTPS OpenRouter endpoint on port 443')
-        key = os.environ.get('OPENROUTER_API_KEY', '').strip()
-    return key or os.environ.get('OPENAI_API_KEY', '').strip()
+        return os.environ.get('OPENROUTER_API_KEY', '').strip()
+    return os.environ.get('OPENAI_API_KEY', '').strip()
 
 
 def parse_extra_headers(items) -> dict[str, str]:
@@ -418,14 +418,14 @@ def parse_extra_headers(items) -> dict[str, str]:
     return out
 
 
-def _decision_object(pairs):
+def unique_fields(pairs):
     obj = dict(pairs)
     if len(obj) != len(pairs):
-        raise InvalidResponse('Duplicate key in decision JSON')
+        raise InvalidResponse('Duplicate key in JSON object')
     return obj
 
 
-_raw_decode = json.JSONDecoder(object_pairs_hook=_decision_object).raw_decode
+_raw_decode = json.JSONDecoder(object_pairs_hook=unique_fields).raw_decode
 RECORDED_ACTION_KEYS = frozenset({'action', 'term', 'amount', 'quantity', 'to', 'refs', 'note'})
 ALLOWED_ACTION_KEYS = RECORDED_ACTION_KEYS | {'ref'}
 ADDRESSED_ACTIONS = frozenset({'message', 'delegate', 'forward', 'send_cost_sheet'})
