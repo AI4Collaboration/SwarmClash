@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Lint, Unit Tests & Offline Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v5
+      - name: Lint (ruff)
+        run: uvx ruff check .
+      - name: Unit tests (stdlib only)
+        run: python3 -B -m unittest discover -q
+      - name: Lightweight offline smoke checks
+        run: |
+          python3 -B audit/task0_baseline.py >/dev/null
+          python3 -B audit/task3_packets.py >/dev/null
+          python3 -B audit/task4_metrics.py >/dev/null
+          python3 -B audit/output_controls.py >/dev/null
+          python3 -B envs/business/portfolio.py runs/smoke --domain tech --case sales --dry-run >/dev/null
+          python3 -B benchmarks/retaliation/run.py >/dev/null
