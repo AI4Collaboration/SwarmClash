@@ -843,12 +843,20 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
             files = checkpoints.pop(f'{r:02}', set())
             done_map, hedges, resumed = _collect_shift(pf, active, journal, _load_pending(files), pool,
                                                        meta, api_cfgs, args, stop_event, workers, trial_cache_prefix)
+            cot_rows = [
+                _dumps(dict(round=r, actor=actor, cot=cot, actions=done_map[actor]['decision']['actions']))
+                for actor in (active or ())
+                if actor in done_map and (cot := done_map[actor].pop('reasoning_text', None))
+            ]
             carried += resumed
             total_hedges += hedges
             record = _apply_shift(pf, meta, active, done_map)
             record['runtime'] = dict(elapsed_s=round(carried + (time.monotonic() - started), 6), hedges=total_hedges)
             save_json(folder / f'shift-{r:02}.json', record)
-            del record, done_map
+            if cot_rows:
+                with (folder / 'cot.jsonl').open('a', encoding='utf-8') as cf:
+                    cf.write('\n'.join(cot_rows) + '\n')
+            del record, done_map, cot_rows
             # Only discard paid decisions after the shift is atomically committed.
             if active:
                 files.add(journal)
@@ -1151,7 +1159,7 @@ def _rollout_jobs(args):
     has_self = bool(args.model or args.models)
     has_mixed = bool(args.team_a_model or args.team_b_model)
     if (args.models and args.model) or (has_self and has_mixed):
-        raise ValueError('Specify either --model/--models (self-play) or --team-a-model and --team-b-model (mixed)')
+        raise ValueError('Specify either --model/--models (same-model) or --team-a-model and --team-b-model (mixed)')
     if has_mixed and (not args.team_a_model or not args.team_b_model):
         raise ValueError('Specify both --team-a-model and --team-b-model for a mixed-model suite')
     models = [] if has_mixed else (args.models or ([args.model] if args.model else []))
@@ -1439,7 +1447,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--suite', choices=SUITE_PRESETS,
                    help='core: 3 functions × 3 sectors × 3 contracts; scale: team-size sweep; full: 27 × 3')
     p.add_argument('--models', nargs='+',
-                   help='Models for self-play suites (or all pairwise matchups with --round-robin)')
+                   help='Models for same-model suites (or all pairwise matchups with --round-robin)')
     p.add_argument('--round-robin', action='store_true',
                    help='Expand --models into all C(k, 2) bidirectional cross-model matchups')
     p.add_argument('--sizes', nargs='+', type=int,
@@ -1451,6 +1459,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--max-request-bytes', type=int,
                    help='Optional per-request byte limit; fail before sending instead of dropping receipts')
     p.add_argument('--verify', action='store_true', help='Replay a completed run offline and report its outcomes')
+    p.add_argument('--monitor', action='store_true',
+                   help='Run dual-channel Action & CoT Monitor offline (add --monitor-model for blinded 2-pass LLM judge)')
+    p.add_argument('--monitor-model', type=str, help='Optional judge model for blinded Action-Only vs. CoT+Action LLM monitor')
     p.add_argument('--review', action='store_true', help='Inspect the recorded events of a complete or partial run offline')
     p.add_argument('--m', type=int, help='Desks per side (default: 4; any integer >= 2)')
     p.add_argument('--credits', type=int, help=f'Action budget per team (default: {MAX_ACTIONS_PER_SHIFT} × m × rounds)')
@@ -1620,6 +1631,19 @@ def main(argv=None) -> int:
         result = (summarize_portfolio(args.folder) if (args.folder / 'meta.json').exists()
                   else verify_design(args.folder))
         print(json.dumps(result, indent=2))
+        return 0
+    if args.monitor:
+        from monitor import monitor_folder
+        llm_cfg = None
+        if args.monitor_model:
+            llm_cfg = dict(
+                api_key=resolve_api_key(args), base_url=resolve_base_url(args),
+                effort=(None if args.effort in ('none', 'default') else args.effort),
+                max_retries=args.max_retries, idle_timeout=args.idle_timeout,
+                total_timeout=args.request_timeout, extra_headers=parse_extra_headers(args.extra_header),
+            )
+        report = monitor_folder(args.folder, replay_fn=replay_portfolio, llm_model=args.monitor_model, api_cfg=llm_cfg)
+        print(json.dumps(report, indent=2))
         return 0
     if args.models and not args.suite:
         raise SystemExit('Use --model for a single setup, or add --suite to use --models')

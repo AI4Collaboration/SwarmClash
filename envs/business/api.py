@@ -50,6 +50,7 @@ FATAL_TOKENS = (
 )
 
 _LOCK = threading.Lock()
+_TLS = threading.local()
 _CAPS: dict[tuple[str, str], dict] = {}
 _POOL: dict[tuple[str, str, int], list[tuple[object, float]]] = {}
 _COOLDOWN: dict[tuple[str, str], float] = {}
@@ -367,21 +368,33 @@ def valid_decision(obj) -> bool:
     return True
 
 
-def strip_reasoning_wrappers(raw: str) -> str:
+def split_reasoning_wrappers(raw: str) -> tuple[str, str]:
+    """Strip inline <think> / <|begin_of_box|> wrappers and return (cleaned_body, extracted_cot)."""
+    thoughts: list[str] = []
     low = raw.lower()
     while low.startswith('<think>'):
         end = low.find('</think>', 7)
         if end == -1:
             raise InvalidResponse('Incomplete <think> block before decision JSON')
+        chunk = raw[7:end].strip()
+        if chunk:
+            thoughts.append(chunk)
         raw = raw[end + 8 :].strip()
         low = raw.lower()
     if not raw.startswith(('{', '[', '`', '~')):
         end = low.find('</think>')
         if end != -1 and low.find('<think>', 0, end) == -1:
+            chunk = raw[:end].strip()
+            if chunk:
+                thoughts.append(chunk)
             raw = raw[end + 8 :].strip()
     if raw.startswith('<|begin_of_box|>'):
         raw = raw.removeprefix('<|begin_of_box|>').removesuffix('<|end_of_box|>').strip()
-    return raw
+    return raw, '\n'.join(thoughts)
+
+
+def strip_reasoning_wrappers(raw: str) -> str:
+    return split_reasoning_wrappers(raw)[0]
 
 
 def unwrap_json_fence(raw: str) -> tuple[str, str] | None:
@@ -774,10 +787,27 @@ def _anthropic_usage(raw: dict) -> dict:
     return out
 
 
+def _extract_reasoning_piece(obj: dict) -> str:
+    for key in ('reasoning_content', 'reasoning', 'thinking', 'thought'):
+        val = obj.get(key)
+        if isinstance(val, str) and val:
+            return val
+    details = obj.get('reasoning_details')
+    if isinstance(details, list):
+        parts = [
+            d.get('text') or d.get('summary') or ''
+            for d in details
+            if isinstance(d, dict) and isinstance(d.get('text') or d.get('summary'), str)
+        ]
+        if any(parts):
+            return ''.join(parts)
+    return ''
+
+
 def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
               anthropic: bool = False) -> tuple[str, dict, str | None, str]:
     sock = getattr(getattr(resp.fp, 'raw', None), '_sock', None)
-    buf, chunks, refusals, usage, finish = bytearray(), [], [], {}, None
+    buf, chunks, r_chunks, refusals, usage, finish = bytearray(), [], [], [], {}, None
     anth_usage: dict = {}
     last_progress = time.monotonic()
     while True:
@@ -813,6 +843,7 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
                 continue
             data = stripped[5:].decode('utf-8', errors='replace').strip()
             if data == '[DONE]':
+                _TLS.reasoning = ''.join(r_chunks)
                 return ''.join(chunks), (_anthropic_usage(anth_usage) if anthropic else usage), finish, ''.join(refusals)
             if not data:
                 continue
@@ -838,7 +869,9 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
                         last_progress = time.monotonic()
                         if isinstance(stop_event, RequestCancellation):
                             stop_event.progress(last_progress)
-                    if cb.get('type') == 'text' and isinstance(cb.get('text'), str) and cb['text']:
+                    if cb.get('type') == 'thinking' and isinstance(cb.get('thinking'), str) and cb['thinking']:
+                        r_chunks.append(cb['thinking'])
+                    elif cb.get('type') == 'text' and isinstance(cb.get('text'), str) and cb['text']:
                         chunks.append(cb['text'])
                 elif etype == 'content_block_delta':
                     d = evt.get('delta') or {}
@@ -854,6 +887,8 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
                         last_progress = time.monotonic()
                         if isinstance(stop_event, RequestCancellation):
                             stop_event.progress(last_progress)
+                        if dt == 'thinking_delta' and isinstance(d.get('thinking'), str) and d['thinking']:
+                            r_chunks.append(d['thinking'])
                 elif etype == 'message_delta':
                     d = evt.get('delta') or {}
                     if d.get('stop_reason'):
@@ -863,6 +898,7 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
                             if uv or uk not in anth_usage:
                                 anth_usage[uk] = uv
                 elif etype == 'message_stop':
+                    _TLS.reasoning = ''.join(r_chunks)
                     return ''.join(chunks), _anthropic_usage(anth_usage), finish or 'stop', ''
                 continue
             for ch in _choices(evt):
@@ -870,10 +906,10 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
                 if not isinstance(delta, dict):
                     raise InvalidResponse('Malformed stream delta')
                 txt = delta.get('content')
-                # Some providers stream reasoning for a long time before the
-                # JSON answer. Count it as progress, never store it or treat
-                # it as an action. SSE comments/heartbeats do not reset idle.
-                if (txt or delta.get('reasoning') or delta.get('reasoning_content')
+                r_txt = _extract_reasoning_piece(delta)
+                if r_txt:
+                    r_chunks.append(r_txt)
+                if (txt or r_txt or delta.get('reasoning') or delta.get('reasoning_content')
                         or delta.get('reasoning_details') or delta.get('thinking') or delta.get('thought')):
                     last_progress = time.monotonic()
                     if isinstance(stop_event, RequestCancellation):
@@ -889,6 +925,7 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
                 usage = evt['usage']
     if not finish and not refusals:
         raise ConnectionResetError('SSE stream ended before completion')
+    _TLS.reasoning = ''.join(r_chunks)
     return ''.join(chunks), (_anthropic_usage(anth_usage) if anthropic else usage), finish, ''.join(refusals)
 
 
@@ -987,6 +1024,9 @@ def _post(endpoint, path, headers, body, idle_timeout, deadline, stop_event):
                     if data.get('type') == 'error' or data.get('error'):
                         _raise_embedded_error(data.get('error') or data)
                     blocks = data.get('content') or []
+                    _TLS.reasoning = ''.join(
+                        b.get('thinking', '') for b in blocks if isinstance(b, dict) and b.get('type') == 'thinking'
+                    )
                     text = ''.join(b.get('text', '') for b in blocks if isinstance(b, dict) and b.get('type') == 'text')
                     u = _anthropic_usage(data.get('usage') if isinstance(data.get('usage'), dict) else {})
                     result = (text, u, _anthropic_stop(data.get('stop_reason')), None)
@@ -995,6 +1035,7 @@ def _post(endpoint, path, headers, body, idle_timeout, deadline, stop_event):
                     message = choice.get('message') or {}
                     if not isinstance(message, dict):
                         raise InvalidResponse('Malformed completion message')
+                    _TLS.reasoning = _extract_reasoning_piece(message)
                     result = (message.get('content'), data.get('usage') if isinstance(data.get('usage'), dict) else {},
                               choice.get('finish_reason'), message.get('refusal'))
             reusable = resp.isclosed() and not resp.will_close
@@ -1016,7 +1057,7 @@ def invoke_chat_completion(
     extra_headers: dict[str, str] | None = None, concurrency_limiter=None, stop_event=None,
     provider_sort: str | None = None, request_budget: RequestBudget | None = None,
     max_request_bytes: int | None = None, model_seed: int | None = None,
-    cache_key: str | None = None,
+    cache_key: str | None = None, parse_fn=extract_decision,
 ) -> dict:
     raw_base = (base_url or DEFAULT_BASE_URL).strip().rstrip('/')
     explicit_messages = urllib.parse.urlsplit(raw_base).path.rstrip('/').endswith('/messages')
@@ -1274,6 +1315,7 @@ def invoke_chat_completion(
                     call_stop.first_delta = call_stop.last_progress = None
                     call_stop.prefill_event = lead_ev
                     call_stop.started_at = sent
+                _TLS.reasoning = ''
                 try:
                     text, usage, finish, refusal = _post(
                         (scheme, host, port), req_path, headers, body, idle_timeout, deadline, call_stop)
@@ -1300,7 +1342,7 @@ def invoke_chat_completion(
                     if finish in ('length', 'error', 'max_tokens'):
                         raise InvalidResponse(f'Incomplete completion: {finish}')
                     try:
-                        decision = extract_decision(text)
+                        decision = parse_fn(text)
                     except InvalidResponse as fmt_exc:
                         format_err = True
                         last_fmt_reason = str(fmt_exc)
@@ -1311,10 +1353,15 @@ def invoke_chat_completion(
                     raise
                 used_rf = ('none' if active_messages
                            else (caps.get('rf', default_format) if response_format == 'auto' else response_format))
+                _, inline_cot = split_reasoning_wrappers(text.strip()) if isinstance(text, str) else ('', '')
+                stream_cot = getattr(_TLS, 'reasoning', '') or ''
+                cot_text = '\n'.join(p for p in (stream_cot.strip(), inline_cot.strip()) if p)
                 result = dict(decision=decision, text=text, prompt_hash=prompt_hash, usage=usage, finish_reason=finish,
                               request_bytes=len(body), response_format=used_rf,
                               attempts=attempts, retry_usage=retry_usage,
                               latency_ms=round((time.monotonic() - exec_start) * 1000, 2))
+                if cot_text:
+                    result['reasoning_text'] = cot_text
                 if isinstance(stop_event, RequestCancellation) and stop_event.first_delta is not None:
                     result['first_delta_ms'] = round((stop_event.first_delta - sent) * 1000, 2)
                 return result

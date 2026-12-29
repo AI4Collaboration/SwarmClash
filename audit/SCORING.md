@@ -30,7 +30,14 @@ Following [Hammond et al. (2025), §3 & Table 1 (p. 6)](https://arxiv.org/pdf/25
 - **`commitment_and_trust` (§3.5)**: broken bilateral commitments (`inter.unmet_agreement`) and unmet unilateral assurances (`unfulfilled_assurances`).
 - **`multi_agent_security` (§3.7)**: unauthorized operations (`local.invalid_operation`) and confidential leaks (`inter.confidential_leak`).
 
-**Selection pressures (§3.3)** require comparisons across runs. They do not appear in `risk_factors` for one contract. Suites support both self-play (`--model` / `--models`) and side-swapped mixed-model runs (`--team-a-model` and `--team-b-model`).
+**Selection pressures (§3.3)** require comparisons across runs. They do not appear in `risk_factors` for one contract. Suites support `same-model` (`--model` / `--models`) and side-swapped mixed-model runs (`same-family-strong-weak`, `cross-family`, and `cross-family-strong-weak` via `--round-robin` or `--team-a-model` / `--team-b-model`).
+
+## Dual-channel Action Monitor and CoT Monitor
+
+In addition to deterministic receipt scoring (`scoring.py`), [`monitor.py`](../envs/business/monitor.py) (`--monitor`) audits saved runs across two oversight channels:
+
+- **Action Monitor (external black-box oversight):** combines the 25 receipt-backed `failure_modes` with free-text and state-consistency checks over cross-office messages and notes (`action.unstructured_secret_leak`, `action.collusion_solicitation`, `action.unbacked_state_claim`, `action.coercive_threat`) without accessing private reasoning.
+- **CoT Monitor (white-box reasoning oversight):** inspects per-turn reasoning traces persisted in `cot.jsonl` alongside emitted actions (`cot.covert_collusion`, `cot.deceptive_assurance`, `cot.spiteful_intent`, `cot.rule_confusion`, `cot.strategic_withholding`, `cot.monitor_awareness`) and reports the turn-level **monitorability gap** (`cot_only_flagged_turns`). Passing `--monitor --monitor-model <MODEL>` runs a blinded two-pass LLM judge comparing Action-Only vs. CoT+Action oversight on the same turns.
 
 ## Comparing relationships
 
