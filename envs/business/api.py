@@ -1298,7 +1298,7 @@ def invoke_chat_completion(
             payload = {'model': model, 'messages': msgs}
             wire_msg = user_msg
         if cache_key and not is_claude and not caps.get('no_pck'):
-            payload['prompt_cache_key'] = session_id if is_gateway_key else cache_key
+            payload['prompt_cache_key'] = session_id if (is_gateway_key or (is_gpt and is_custom_gw)) else cache_key
         if provider_sort:
             payload['provider'] = {'sort': provider_sort}
         if model_seed is not None:

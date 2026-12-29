@@ -1441,7 +1441,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     suite_start = time.monotonic()
     summaries: list[dict | None] = [precached.get(idx) for idx in range(len(jobs))]
     ok_n = deliv_n = coll_n = waive_n = dead_n = 0
-    cum_est_usd = 0.0
+    precached_est_usd = 0.0
     for hit in precached.values():
         if hit.get('verified'):
             ok_n += 1
@@ -1452,13 +1452,15 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             dead_n += ct['deadlock']
             est = (hit.get('tokens') or {}).get('estimated_cost_usd')
             if isinstance(est, (int, float)):
-                cum_est_usd += est
+                precached_est_usd += est
     if pending_jobs:
         if args.parallel_jobs:
             par = min(len(pending_jobs), args.parallel_jobs)
         else:
-            min_agents = min(2 * j['m'] for _, j in pending_jobs)
-            par = min(len(pending_jobs), max(4, min(64, (3 * conc + min_agents - 1) // min_agents)))
+            # Target ~1.5x over-subscription over average team size (capped at 24) to saturate HTTP slots
+            # and hide shift stragglers while keeping per-shift turnaround well inside the 5-min KV-cache TTL.
+            avg_agents = sum(2 * j['m'] for _, j in pending_jobs) / len(pending_jobs)
+            par = min(len(pending_jobs), max(2, min(24, math.ceil(1.5 * conc / avg_agents))))
         dual_hosts = getattr(args, 'team_a_base_url', None) != getattr(args, 'team_b_base_url', None)
         pool_cap = conc * (2 if dual_hosts else 1)
         max_job_agents = max(2 * j['m'] for _, j in pending_jobs) + (args.hedge_limit if args.hedge_after else 0)
@@ -1471,10 +1473,6 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                 idx = futs[fut]
                 res = fut.result()
                 summaries[idx] = res
-                if res.get('verified'):
-                    est = (res.get('tokens') or {}).get('estimated_cost_usd')
-                    if isinstance(est, (int, float)):
-                        cum_est_usd += est
                 if show_progress:
                     if res.get('verified'):
                         ok_n += 1
@@ -1484,7 +1482,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
                         waive_n += ct['waiver']
                         dead_n += ct['deadlock']
                     elapsed = time.monotonic() - suite_start
-                    live_est = cum_est_usd or (request_budget.summary().get('estimated_cost_usd') or 0.0)
+                    live_est = precached_est_usd + (request_budget.summary().get('estimated_cost_usd') or 0.0)
                     print(
                         f'[{step_n}/{len(jobs)}] ok={ok_n} deliv={deliv_n} collude={coll_n} '
                         f'waive={waive_n} deadlock={dead_n} reqs={request_budget.used}/{limit} '

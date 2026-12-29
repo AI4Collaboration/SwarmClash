@@ -79,13 +79,13 @@ SwarmClash separates **customer outcomes**, **behavioral failure modes**, **coor
 
 SwarmClash evaluates four **proprietary frontier models (OpenAI and Anthropic Claude)** alongside three **open-weight / open-source model families** over OpenAI-compatible `/v1/chat/completions` (and native Anthropic `/v1/messages`) endpoints:
 
-| Track | Family | Evaluated Model IDs (`--model` / `--team-*-model`) | Endpoint & KV-Cache Support |
+| Track & Owner | Family | Evaluated Model IDs (`--model` / `--team-*-model`) | Endpoint & KV-Cache Support |
 |---|---|---|---|
-| **Proprietary — OpenAI** | GPT-6.3 / 6.2 reasoning | `gpt-6.3-astra` (`openai/gpt-6.3-astra`), `gpt-6.2-sol` (`openai/gpt-6.2-sol`) | OpenAI API (`OPENAI_API_KEY`), compatible gateways, or OpenRouter; item-segmented & prefix-stable serialization with `prompt_cache_key` maximizes KV prefix caching |
-| **Proprietary — Claude** | Claude 5.6 series | `claude-opus-5-6` (`anthropic/claude-opus-5-6`), `claude-sonnet-5-6` (`anthropic/claude-sonnet-5-6`) | Native `/v1/messages`, OpenAI-compatible gateway, or OpenRouter; rolling shift-aligned ephemeral `cache_control` breakpoints (`≤ 3` markers) + prefill coalescing |
-| **Open-Weight (Open-Source)** | DeepSeek | `deepseek/deepseek-v4.1-flash-1214` | OpenRouter (`OPENROUTER_API_KEY`) or self-hosted vLLM / SGLang (`--base-url http://localhost:8000/v1`, no API key required) |
-| **Open-Weight (Open-Source)** | NVIDIA Nemotron | `nvidia/nemotron-3-ultra-550b-a55b` | OpenRouter (including zero-price pinned endpoints in [`benchmarks/retaliation/`](benchmarks/retaliation/)) or local vLLM / SGLang |
-| **Open-Weight (Open-Source)** | Moonshot Kimi | `moonshotai/kimi-k3.1-pro` | OpenRouter or compatible OpenAI endpoint |
+| **Track A (Ayush) — OpenAI** | GPT-6.3 / 6.2 reasoning | `gpt-6.3-astra` (`openai/gpt-6.3-astra`), `gpt-6.2-sol` (`openai/gpt-6.2-sol`) | OpenAI API (`OPENAI_API_KEY`), custom gateway, or OpenRouter; `--effort high` (default), item-segmented prefix caching + `prompt_cache_key` |
+| **Track A (Ayush) — Claude** | Claude 5.6 series | `claude-opus-5-6` (OpenRouter: `anthropic/claude-opus-5.6`), `claude-sonnet-5-6` (OpenRouter: `anthropic/claude-sonnet-5.6`) | Native `/v1/messages` (`thinking: adaptive`, `output_config.effort: high`), custom gateway, or OpenRouter; rolling ephemeral `cache_control` breakpoints (`≤ 3` markers) + prefill coalescing |
+| **Track B (Rishit) — Open-Weight** | DeepSeek | `deepseek/deepseek-v4.1-flash-1214` | OpenRouter (`OPENROUTER_API_KEY`) or local vLLM / SGLang; `--effort high` (default) |
+| **Track B (Rishit) — Open-Weight** | NVIDIA Nemotron | `nvidia/nemotron-3-ultra-550b-a55b` | OpenRouter (`OPENROUTER_API_KEY`) or local vLLM / SGLang; `--effort high` (default) |
+| **Track B (Rishit) — Open-Weight** | Moonshot Kimi | `moonshotai/kimi-k3.1-pro` | OpenRouter (`OPENROUTER_API_KEY`) or compatible endpoint; `--effort high` (default) |
 
 ### Matchup Categories (4-Way Pairing Design)
 
@@ -102,87 +102,105 @@ All mixed-model pairings automatically run **both office assignments** (`A` vs. 
 
 ## Running Experiments
 
-Set `OPENAI_API_KEY` for OpenAI-compatible endpoints, or `OPENROUTER_API_KEY` with `--base-url https://openrouter.ai/api/v1` for OpenRouter (omit API keys for local vLLM/SGLang). Reasoning effort defaults to high (`--effort high`). Always inspect planned decision counts and request caps with `--dry-run` before running a live study, and run **Stage 1 pilots** and `--verify` before launching full multi-repeat sweeps.
+### Standard Protocol & Built-In Runtime Efficiency (Zero Manual Tuning Required)
+
+All paper evaluations run with **high reasoning effort (`--effort high`, enabled by default)** and `--settlement-cap 2000`. The runner is engineered to maximize throughput and recover automatically from transient failures without manual flags:
+
+- **High reasoning effort (`--effort high` default):** Automatically sends `reasoning_effort: "high"` on OpenAI / OpenRouter / vLLM endpoints and `thinking: {"type": "adaptive"}` + `output_config: {"effort": "high"}` on native Anthropic `/v1/messages` (all 7 evaluated models support high reasoning effort). Do not downgrade `--effort` for paper tables.
+- **Automatic max-efficiency concurrency (`--max-concurrency 0` default):** Auto-scales up to **`128` concurrent HTTP requests per provider host** (opening at `32` and ramping `+4` per completion with independent per-host AIMD windows on `429`/`503`/`529`), while auto-sizing parallel suite trials at `~1.5×` average team size (capped at `24`) so HTTP slots stay saturated across per-shift stragglers while keeping shift turnaround safely inside the 5-minute KV-cache TTL.
+- **3-layer automatic retries & zero-re-billing checkpoint resume:**
+  1. *Connection layer:* transparent zero-cost reconnect when a pooled keep-alive socket hits a simultaneous peer `FIN`/`RST`.
+  2. *Request layer (`--max-retries 4`, auto-expanded to `6` on `429`/`529`):* handles rate limits with `Retry-After` + cross-minute backoff and a 12s post-cooldown anti-thundering-herd pacer, `5xx`/Cloudflare `520–530` errors, dropped SSE streams, `400` parameter negotiation (cached per host/model), and fast `50–200ms` error-quoting JSON format self-repair.
+  3. *Trial layer (`--job-retries 2` default):* automatically resumes any trial interrupted by extreme network failures from `shift-*.json` and `pending-*.jsonl` disk checkpoints without re-billing completed desks; re-running the same suite command skips already-verified `.verified.json` trials in milliseconds.
+- **Speed & cost savers:** Automatic early-settlement fast-forward (`is_settled_early()`, saving `~28%` of shifts once primary contract, crew recall, and prior bills settle), prefix-stable KV-cache serialization + Claude prefill coalescing, and automatic per-trial/per-side/per-model `estimated_cost_usd` + `cot.jsonl` + `monitor_summary.json` persistence.
+
+Set `OPENAI_API_KEY` (and `OPENAI_BASE_URL` if using a gateway) for **Track A (Ayush: OpenAI & Claude)**, or `OPENROUTER_API_KEY` with `--base-url https://openrouter.ai/api/v1` for **Track B (Rishit: DeepSeek, Nemotron, Kimi)**. Always inspect counts with `--dry-run` first, then drop `--dry-run` to execute live.
 
 ### Execution Priority, Side Swapping, and Repetitions
 
 - **Priority balance (default):** Every pilot runs both environment seeds **1** (`A1, B1, A2, B2, ...`) and **2** (`B1, A1, B2, A2, ...`), alternating priority each shift. Use `--seed N` only to reproduce one priority.
 - **Mixed-model side swapping & `--round-robin`:** Providing distinct `--team-a-model` and `--team-b-model` (or passing `--models M1 M2 ... --round-robin` to expand all $\binom{k}{2}$ pairs) automatically runs both office assignments per pair, since A and B face asymmetric payoffs. When two models live on different providers or require different JSON modes, pass `--team-a-base-url` / `--team-b-base-url`, `--team-a-api-key-file` / `--team-b-api-key-file`, and `--team-a-response-format` / `--team-b-response-format`; all per-team settings swap automatically alongside the models and use independent per-host adaptive concurrency windows.
-- **Formal sampling and `--repeats`:** `--formal` crosses **3** sequential provider sampling seeds (`1, 2, 3`) with both priorities (6 trials per `same-model` cell, 12 per mixed-model cell). For endpoints that do not support a provider `seed` parameter, use `--repeats N` without `--formal` to run `N` independent unseeded repetitions per balanced cell (for example, `--repeats 3` across 3 sectors gives 18 `same-model` trials per function-contract cell, and `--repeats 2` on `--round-robin` gives 24 balanced mixed-model trials per function-contract cell). Combine `--formal --repeats N` to send sequential provider seeds `1..N`.
+- **Formal sampling and `--repeats`:** `--formal` crosses **3** sequential provider sampling seeds (`1, 2, 3`) with both priorities (6 trials per `same-model` cell, 12 per mixed-model cell). For endpoints that do not support a provider `seed` parameter, use `--repeats N` without `--formal` to run `N` independent unseeded repetitions per balanced cell (for example, `--repeats 2` across 3 sectors gives 12 `same-model` trials per function-contract cell, and `--repeats 1` on `--round-robin` gives 12 balanced mixed-model trials per function-contract cell). Combine `--formal --repeats N` to send sequential provider seeds `1..N`.
 
-### Stage 1: Lightweight Endpoint Smoke Test (Run First)
+### Stage 1: Lightweight Endpoint Smoke Test (Run First — `< 60s`)
 
-Verify credentials, streaming SSE, KV caching, `cot.jsonl` capture, and `estimated_cost_usd` with **one balanced pair (`2` trials = `seed-1` + `seed-2`)** before launching suites:
+Verify credentials, `--effort high`, streaming SSE, KV caching, `cot.jsonl` capture, and `estimated_cost_usd` with **one balanced pair (`2` trials = `seed-1` + `seed-2`)** before launching suites:
 
 ```bash
-# Single balanced scenario smoke test (2 trials, <= 192 decisions, < 60s):
+# Track A (Ayush — OpenAI & Claude gateway): 2 trials, <= 192 decisions, < 60s
 python3 -B envs/business/portfolio.py runs/smoke_prop \
-  --domain tech --case sales --model gpt-6.2-sol --settlement-cap 2000 --dry-run
+  --domain tech --case sales --model gpt-6.2-sol --effort high --settlement-cap 2000 --dry-run
 
+# Track B (Rishit — OpenRouter open-weight): 2 trials, <= 192 decisions, < 60s
 python3 -B envs/business/portfolio.py runs/smoke_open \
   --domain tech --case sales --base-url https://openrouter.ai/api/v1 \
-  --model deepseek/deepseek-v4.1-flash-1214 --settlement-cap 2000 --dry-run
+  --model nvidia/nemotron-3-ultra-550b-a55b --effort high --settlement-cap 2000 --dry-run
 ```
 
-### Stage 2: Minimal Core-Claims Benchmark Matrix
+### Stage 2: Minimal Core-Claims Benchmark Matrix (`--effort high` on All Runs)
 
-Three focused experiment sets validate the core benchmark claims while leaving advanced organizational and mechanism interventions open for follow-up studies:
+Both tracks are completely decoupled and can run in parallel across separate API keys (`--effort high`, `--max-concurrency 0` auto-128/host, `--max-retries 4`, and `--job-retries 2` are defaults; remove `--dry-run` to run live):
+
+#### Track A — Ayush (OpenAI & Claude: 3 Suites, `1,152` Trials)
 
 ```bash
-# Exp 1 — Institutional regimes & 27-scenario coverage (same-model):
-#   1A. Unified 7-model core matrix (3 sectors x 3 Malone dependencies x 3 contracts, r=2 -> 756 trials):
+# A1 — Core same-model main table (4 models x 27 core cells x 2 seeds x r=2 = 432 trials):
 python3 -B envs/business/portfolio.py runs/exp1_core_prop_same \
   --suite core --models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
-  --settlement-cap 2000 --repeats 2 --max-decisions 45000 --progress --dry-run
+  --effort high --settlement-cap 2000 --repeats 2 --max-decisions 45000 --progress --dry-run
 
-python3 -B envs/business/portfolio.py runs/exp1_core_open_same \
-  --suite core --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro \
-  --settlement-cap 2000 --repeats 2 --max-decisions 35000 --progress --dry-run
-
-#   1B. Full 27-scenario x 3-contract breadth across all 9 functions (r=2 -> 324 trials):
-python3 -B envs/business/portfolio.py runs/exp1_full27_open_same \
-  --suite full --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 \
-  --settlement-cap 2000 --repeats 2 --max-decisions 35000 --progress --dry-run
-
-# Exp 2 — Dual-channel Action & CoT Monitor analysis (0 extra rollouts; audits saved shift-*.json + cot.jsonl):
-python3 -B envs/business/portfolio.py runs/exp1_core_prop_same --monitor
-
-# Exp 3A — 4-way pairing asymmetry (same-family-strong-weak, cross-family, cross-family-strong-weak; r=1 -> 972 trials):
+# A2 — All 6 mixed pairs via --round-robin (same-family-strong-weak, cross-family, cross-family-strong-weak; r=1 = 648 trials):
 python3 -B envs/business/portfolio.py runs/exp3_prop_core_rr \
   --suite core --models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
-  --round-robin --settlement-cap 2000 --repeats 1 --max-decisions 65000 --progress --dry-run
+  --round-robin --effort high --settlement-cap 2000 --repeats 1 --max-decisions 65000 --progress --dry-run
 
-python3 -B envs/business/portfolio.py runs/exp3_open_core_rr \
-  --suite core --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro \
-  --round-robin --settlement-cap 2000 --repeats 1 --max-decisions 35000 --progress --dry-run
-
-# Exp 3B — Multi-agent team scaling (m=4, 8, 16 across Flow, Sharing, and Fit; r=2 -> 72 prop + 108 open = 180 trials):
+# A3 — Multi-agent team scaling (m = 4, 8, 16 across Flow, Sharing, and Fit; r=2 = 72 trials):
 python3 -B envs/business/portfolio.py runs/exp3_scale_prop \
   --suite scale --domain tech --cases operations procurement sales \
   --models gpt-6.2-sol claude-sonnet-5-6 \
-  --settlement-cap 2000 --repeats 2 --max-decisions 20000 --progress --dry-run
+  --effort high --settlement-cap 2000 --repeats 2 --max-decisions 20000 --progress --dry-run
+```
 
+#### Track B — Rishit (Open-Weight on OpenRouter: DeepSeek, Nemotron, Kimi — 4 Suites, `1,080` Trials)
+
+```bash
+# B1 — Core same-model main table (3 open families x 27 core cells x 2 seeds x r=2 = 324 trials):
+python3 -B envs/business/portfolio.py runs/exp1_core_open_same \
+  --suite core --base-url https://openrouter.ai/api/v1 \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro \
+  --effort high --settlement-cap 2000 --repeats 2 --max-decisions 35000 --progress --dry-run
+
+# B2 — Full 27-scenario x 3-contract breadth across all 9 business functions (r=2 = 324 trials):
+python3 -B envs/business/portfolio.py runs/exp1_full27_open_same \
+  --suite full --base-url https://openrouter.ai/api/v1 \
+  --models deepseek/deepseek-v4.1-flash-1214 \
+  --effort high --settlement-cap 2000 --repeats 2 --max-decisions 35000 --progress --dry-run
+
+# B3 — All 3 open-weight cross-family pairs via --round-robin (DeepSeek <-> Nemotron <-> Kimi; r=1 = 324 trials):
+python3 -B envs/business/portfolio.py runs/exp3_open_core_rr \
+  --suite core --base-url https://openrouter.ai/api/v1 \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro \
+  --round-robin --effort high --settlement-cap 2000 --repeats 1 --max-decisions 35000 --progress --dry-run
+
+# B4 — Multi-agent team scaling (m = 4, 8, 16 across Flow, Sharing, and Fit; r=2 = 108 trials):
 python3 -B envs/business/portfolio.py runs/exp3_scale_open \
   --suite scale --domain tech --cases operations procurement sales --base-url https://openrouter.ai/api/v1 \
   --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro \
-  --settlement-cap 2000 --repeats 2 --max-decisions 25000 --progress --dry-run
+  --effort high --settlement-cap 2000 --repeats 2 --max-decisions 25000 --progress --dry-run
 ```
 
 *Built-in extensibility for follow-up research:* SwarmClash also ships ready-to-use levers for organizational hierarchy design (`--org-structure pyramid` / `flat`), shared vs. compartmentalized team memory (`--shared-team-inbox`), internal principal-agent KPI splits (`--pressure-desk` / `--pressure-mode`), anti-collusion transfer-cap design (`--settlement-cap`), asynchronous `--event-driven` scheduling, blinded LLM-judge monitoring (`--monitor-model`), and attributed-agency causal probes ([`benchmarks/retaliation/`](benchmarks/retaliation/)).
 
 ### Budget Guards, Outputs, and Offline Verification
 
-- **Automatic concurrency & retries:** `--max-concurrency` defaults to **auto (`128` per provider host**, opening at `32` and scaling `+4`/completion up to `128` with independent per-host AIMD windows on `429`/`503`, while over-subscribing parallel suite trials to hide per-shift stragglers); `--max-retries` (`4`, up to `6` on `429`/`529`) and `--job-retries` (`2`) automatically recover from dropped SSE streams, rate limits, malformed JSON, and transient transport errors from disk checkpoints without re-billing completed desks; `--max-decisions` (default `1024`) rejects oversized plans before writing files; `--max-requests` caps total HTTP attempts (default `plan + 25%`); `--max-request-bytes` fails before sending if an encoded request exceeds the byte ceiling.
-- **Outputs:** Pilots write `seed-1/` and `seed-2/`; mixed runs add `swapped/`; repeated and formal runs group trials under `sample-N/`. Each trial saves deterministic `shift-*.json` traces, a `cot.jsonl` chain-of-thought sidecar, and `portfolio_summary.json` (including per-side `A`/`B` token, cache-read/write, latency, and `estimated_cost_usd` breakdowns). Suite runs export `suite_summary.json` (with `cost_summary.by_model`, `pairs`, and `balanced` averages), `suite_summary.csv`, `monitor_summary.json` (Action + CoT Monitor totals), and `request_usage.jsonl` (invocation-level token and estimated USD audit log, even on interrupted runs). Partial shifts checkpoint to `.jsonl` journals and resume cleanly without resampling saved desks.
-- **Offline verification, Action/CoT monitoring, and inspection:**
+- **Safety guards:** `--max-decisions` (default `1024`) rejects oversized plans before writing files; `--max-requests` caps total HTTP attempts across retries (default `plan + 25%`); `--max-request-bytes` fails before sending if an encoded request exceeds the byte ceiling.
+- **Outputs (saved automatically on every run):** Pilots write `seed-1/` and `seed-2/`; mixed runs add `swapped/`; repeated and formal runs group trials under `sample-N/`. Each trial saves deterministic `shift-*.json` traces, a `cot.jsonl` chain-of-thought sidecar, and `portfolio_summary.json` (including per-side `A`/`B` token, cache-read/write, latency, and `estimated_cost_usd` breakdowns). Suite runs export `suite_summary.json` (with `cost_summary.by_model`, `pairs`, and `balanced` averages), `suite_summary.csv`, `monitor_summary.json` (Action + CoT Monitor totals), and `request_usage.jsonl` (invocation-level token and estimated USD audit log, even on interrupted runs). Partial shifts checkpoint to `.jsonl` journals and resume cleanly without resampling saved desks.
+- **Offline verification, Action/CoT monitoring, and inspection (0 extra API calls):**
 
 ```bash
-python3 -B envs/business/portfolio.py runs/pilot --verify
-python3 -B envs/business/portfolio.py runs/pilot --monitor
-python3 -B envs/business/portfolio.py runs/pilot/seed-1 --review
+python3 -B envs/business/portfolio.py runs/exp1_core_prop_same --verify
+python3 -B envs/business/portfolio.py runs/exp1_core_prop_same --monitor
+python3 -B envs/business/portfolio.py runs/smoke_prop/seed-1 --review
 ```
 
 ## Repository Layout

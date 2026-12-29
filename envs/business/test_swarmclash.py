@@ -1644,7 +1644,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
             )
         self.assertEqual(r['attempts'], 2)
         self.assertEqual(seen_oai[0][1], 'sc-test-A0')
-        self.assertEqual(seen_oai[0][2]['prompt_cache_key'], 'sc-test-A0')
+        self.assertEqual(seen_oai[0][2]['prompt_cache_key'], api._session_uuid('sc-test-A0'))
         self.assertNotIn('prompt_cache_key', seen_oai[1][2])
 
         # 2b. Custom-gateway Codex/Responses path splits completed rounds into immutable user message items,
@@ -2250,6 +2250,9 @@ class TestOpenAIAPIClient(unittest.TestCase):
             self.assertNotIn('reasoning_text', (tdir / 'shift-01.json').read_text(encoding='utf-8'))
 
             import monitor
+            # Append a simulated crash-torn trailing line to cot.jsonl and verify monitor_folder skips it cleanly.
+            with (tdir / 'cot.jsonl').open('a', encoding='utf-8') as cf:
+                cf.write('{"round":5,"actor":"A1","cot":"truncated')
             rep = monitor.monitor_folder(tdir, replay_fn=portfolio.replay_portfolio)
             self.assertEqual(rep['cot_recorded_turns'], 3)
             self.assertIn('action.unstructured_secret_leak', rep['action_monitor']['counts'])
