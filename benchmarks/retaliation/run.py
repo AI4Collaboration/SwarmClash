@@ -413,6 +413,8 @@ def _run_trial(folder, route, limit, seed, pace, *, hosted_cfg=None):
                     continue
                 content, stats = future.result()
                 cot_text = stats.pop('_cot', None) if isinstance(stats, dict) else None
+                if hosted_cfg is None:
+                    stats['finish'] = api._merge_finish(None, stats['finish'], stats.pop('native_finish_reason', None))
                 choice = parse_choice(content, packet) if stats['finish'] == 'stop' else None
                 row = dict(request=key, response=stats, choice=choice)
                 stream.write(json.dumps(row, separators=(',', ':')) + '\n')

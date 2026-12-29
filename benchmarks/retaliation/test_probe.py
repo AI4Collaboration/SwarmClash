@@ -109,6 +109,20 @@ class FreeRunner(unittest.TestCase):
         self.assertEqual(result['complete_pairs'], 0)
         self.assertIsNone(result['comparisons']['filing']['difference_pp'])
 
+    def test_pinned_route_does_not_count_refusals_or_native_limits_as_wait(self):
+        response = dict(model=ROUTE['model'], provider=ROUTE['provider'], usage=dict(cost=0))
+        message = dict(content='{"action":"wait"}')
+        replies = [
+            dict(response, choices=[dict(message=dict(message, refusal='refused'), finish_reason='stop')]),
+            dict(response, choices=[dict(message=message, finish_reason='stop', native_finish_reason='MAX_TOKENS')]),
+        ]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(free, '_request', side_effect=replies), patch('builtins.print'):
+            folder = Path(tmp) / 'trial'
+            report = run._run_trial(folder, ROUTE, 2, 1, lambda: None)
+            self.assertEqual(report['invalid'], 2)
+            rows = run.read_rows(folder / 'decisions.jsonl')
+            self.assertEqual([r['response']['finish'] for r in rows], ['content_filter', 'length'])
+
     def test_limits_precede_network_and_trial_errors_restore_the_file_mask(self):
         self.assertEqual(run.RESPONSE_COUNT, 48)
         with patch.object(free, 'quote', return_value=ROUTE) as quote:

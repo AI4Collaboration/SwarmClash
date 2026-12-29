@@ -90,8 +90,11 @@ def request_decision(route, request):
     check_response(route, model, provider, cost)
     # Do not persist raw completions, private reasoning, or arbitrary metadata.
     choice = response['choices'][0]
+    message = choice['message']
     details = usage.get('completion_tokens_details') or {}
-    stats = dict(model=model, provider=provider, cost=cost, finish=choice.get('finish_reason'),
+    stats = dict(model=model, provider=provider, cost=cost,
+                 finish='content_filter' if message.get('refusal') else choice.get('finish_reason'),
+                 native_finish_reason=choice.get('native_finish_reason'),
                  prompt=usage.get('prompt_tokens'), completion=usage.get('completion_tokens'),
                  reasoning=details.get('reasoning_tokens', usage.get('reasoning_tokens')))
-    return choice['message'].get('content'), stats
+    return message.get('content'), stats
