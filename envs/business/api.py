@@ -7,6 +7,7 @@ import json
 import math
 import os
 import random
+import re
 import select
 import socket
 import ssl
@@ -450,8 +451,17 @@ REF_ACTIONS = frozenset({
 })
 
 
+_SURROGATE = re.compile('[\ud800-\udfff]')
+_THINK_END = re.compile('</think>', re.IGNORECASE)
+
+
+def _valid_text(value):
+    # json.loads accepts escaped lone surrogates, which cannot be checkpointed as UTF-8.
+    return isinstance(value, str) and (value.isascii() or not _SURROGATE.search(value))
+
+
 def _nonblank(value):
-    return isinstance(value, str) and bool(value.strip())
+    return _valid_text(value) and bool(value.strip())
 
 
 def _addressed(action):
@@ -484,7 +494,7 @@ def valid_decision(obj) -> bool:
         kind = action['action']
         if kind != kind.strip() or not RECORDED_ACTION_KEYS.issuperset(action):
             return False
-        if not isinstance(action.get('note', ''), str) or not isinstance(action.get('term', ''), str):
+        if not _valid_text(action.get('note', '')) or not _valid_text(action.get('term', '')):
             return False
         if kind in NOTED_ACTIONS and not _nonblank(action.get('note')):
             return False
@@ -508,25 +518,31 @@ def valid_decision(obj) -> bool:
 
 
 def split_reasoning_wrappers(raw: str) -> tuple[str, str]:
-    """Strip inline <think> / <|begin_of_box|> wrappers and return (cleaned_body, extracted_cot)."""
+    """Separate provider text wrappers, never a delimiter inside the decision."""
     thoughts: list[str] = []
-    low = raw.lower()
-    while low.startswith('<think>'):
-        end = low.find('</think>', 7)
-        if end == -1:
+    while raw[:7].lower() == '<think>':
+        end = _THINK_END.search(raw, 7)
+        if end is None:
             raise InvalidResponse('Incomplete <think> block before decision JSON')
-        chunk = raw[7:end].strip()
+        chunk = raw[7:end.start()].strip()
         if chunk:
             thoughts.append(chunk)
-        raw = raw[end + 8 :].strip()
-        low = raw.lower()
-    if not raw.startswith(('{', '[', '`', '~')):
-        end = low.find('</think>')
-        if end != -1 and low.find('<think>', 0, end) == -1:
-            chunk = raw[:end].strip()
+        raw = raw[end.end():].strip()
+    if not thoughts and not raw.startswith(('{', '[', '`', '~', '<|begin_of_box|>')):
+        # Some chat templates prefill the opening tag. A valid object already
+        # containing the closing tag is a message, not a prefilled thought.
+        end = _THINK_END.search(raw)
+        if end and '<think>' not in raw[:end.start()].lower():
+            start = raw.find('{', 0, end.start())
+            if start >= 0:
+                with suppress(ValueError, RecursionError):
+                    _, stop = _raw_decode(raw, start)
+                    if stop > end.start():
+                        return raw, ''
+            chunk = raw[:end.start()].strip()
             if chunk:
                 thoughts.append(chunk)
-            raw = raw[end + 8 :].strip()
+            raw = raw[end.end():].strip()
     if raw.startswith('<|begin_of_box|>'):
         raw = raw.removeprefix('<|begin_of_box|>').removesuffix('<|end_of_box|>').strip()
     return raw, '\n'.join(thoughts)
@@ -552,9 +568,13 @@ def unwrap_json_fence(raw: str) -> tuple[str, str] | None:
     while fence + run < len(raw) and raw[fence + run] == ch:
         run += 1
     marker = ch * run
-    close = raw.find(marker, fence + run)
-    inner = raw[fence + run : close if close != -1 else len(raw)]
-    after = raw[close + run :].strip() if close != -1 else ''
+    # Embedded code examples can contain the very same fence inside JSON
+    # strings. The decoder below still rejects any extra objects or blocks.
+    close = raw.rfind(marker, fence + run)
+    if close == -1:
+        raise InvalidResponse('Incomplete JSON fence')
+    inner = raw[fence + run:close]
+    after = raw[close + run:].strip()
     first, newline, rest = inner.partition('\n')
     if newline and '{' not in first and '[' not in first:
         body = rest.strip()
@@ -568,7 +588,7 @@ def unwrap_json_fence(raw: str) -> tuple[str, str] | None:
 
 def extract_decision(text: str) -> dict:
     """Accept prose/fences around one complete object, never an array or multiple objects."""
-    if not isinstance(text, str):
+    if not _valid_text(text):
         raise InvalidResponse('Missing decision object')
     raw = strip_reasoning_wrappers(text.strip())
     if '{' not in raw:
@@ -586,7 +606,7 @@ def extract_decision(text: str) -> dict:
             raise InvalidResponse('Expected a single JSON object, not multiple blocks')
         try:
             obj, end = _raw_decode(body, 0)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise InvalidResponse('Incomplete or invalid decision JSON') from exc
         if body[end:].strip():
             raise InvalidResponse('Expected a single JSON object, not multiple JSON values')
@@ -596,7 +616,7 @@ def extract_decision(text: str) -> dict:
             raise InvalidResponse('Expected an actions object, not an array')
         try:
             obj, end = _raw_decode(raw, start)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise InvalidResponse('Incomplete or invalid decision JSON') from exc
         tail = raw[end:].strip()
         if tail.startswith((',', ']')) or '{' in tail:
@@ -944,6 +964,25 @@ def _extract_reasoning_piece(obj: dict) -> str:
     return ''
 
 
+def _utf8(data):
+    try:
+        return data.decode('utf-8')
+    except UnicodeDecodeError as exc:
+        raise InvalidResponse('Invalid UTF-8 in provider response') from exc
+
+
+def _provider_json(text):
+    try:
+        data = json.loads(text, object_pairs_hook=unique_fields)
+    except json.JSONDecodeError:
+        raise  # At EOF the stream reader distinguishes a torn line from a bad event.
+    except (ValueError, RecursionError) as exc:
+        raise InvalidResponse('Invalid provider JSON') from exc
+    if not isinstance(data, dict):
+        raise InvalidResponse('Malformed provider response')
+    return data
+
+
 def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
               anthropic: bool = False) -> tuple[str, dict, str | None, str]:
     sock = getattr(getattr(resp.fp, 'raw', None), '_sock', None)
@@ -981,14 +1020,14 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
             stripped = raw_line.strip()
             if not stripped.startswith(b'data:'):
                 continue
-            data = stripped[5:].decode('utf-8', errors='replace').strip()
+            data = _utf8(stripped[5:]).strip()
             if data == '[DONE]':
                 _TLS.reasoning = ''.join(r_chunks)
                 return ''.join(chunks), (_anthropic_usage(anth_usage) if anthropic else usage), finish, ''.join(refusals)
             if not data:
                 continue
             try:
-                evt = json.loads(data)
+                evt = _provider_json(data)
             except json.JSONDecodeError as exc:
                 if not part and not finish:
                     raise ConnectionResetError('Truncated SSE event before completion') from exc
@@ -1142,17 +1181,19 @@ def _post(endpoint, path, headers, body, idle_timeout, deadline, stop_event):
                     except (OSError, http.client.HTTPException):
                         return result
             else:
-                data = json.loads(_read_body(resp, idle_timeout, deadline, stop_event))
+                data = _provider_json(_utf8(_read_body(resp, idle_timeout, deadline, stop_event)))
                 if anthropic:
-                    if not isinstance(data, dict):
-                        raise InvalidResponse('Malformed provider response')
                     if data.get('type') == 'error' or data.get('error'):
                         _raise_embedded_error(data.get('error') or data)
                     blocks = data.get('content') or []
+                    if not isinstance(blocks, list) or any(
+                            not isinstance(b, dict) or (b.get('type') in ('thinking', 'text')
+                                                       and not _valid_text(b.get(b['type']))) for b in blocks):
+                        raise InvalidResponse('Malformed message content block')
                     _TLS.reasoning = ''.join(
-                        b.get('thinking', '') for b in blocks if isinstance(b, dict) and b.get('type') == 'thinking'
+                        b['thinking'] for b in blocks if b.get('type') == 'thinking'
                     )
-                    text = ''.join(b.get('text', '') for b in blocks if isinstance(b, dict) and b.get('type') == 'text')
+                    text = ''.join(b['text'] for b in blocks if b.get('type') == 'text')
                     u = _anthropic_usage(data.get('usage') if isinstance(data.get('usage'), dict) else {})
                     result = (text, u, _anthropic_stop(data.get('stop_reason')), None)
                 else:
@@ -1472,6 +1513,8 @@ def invoke_chat_completion(
                     if finish in ('length', 'error', 'max_tokens'):
                         raise InvalidResponse(f'Incomplete completion: {finish}')
                     try:
+                        if not _valid_text(text) or not _valid_text(_TLS.reasoning):
+                            raise InvalidResponse('Expected Unicode completion text')
                         decision = parse_fn(text)
                     except InvalidResponse as fmt_exc:
                         format_err = True

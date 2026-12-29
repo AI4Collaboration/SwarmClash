@@ -1,6 +1,8 @@
 """Offline regression tests for decision parsing and replay."""
+import io
 import json
 import unittest
+from unittest.mock import patch
 
 import api
 
@@ -39,6 +41,38 @@ class TestDecisions(unittest.TestCase):
         self.assertEqual(api.extract_decision(wrapped), dict(actions=[expected, dict(action='wait')]))
         note = dict(action='file_receipt', note='Check ```{x}```')
         self.assertEqual(api.extract_decision('Reply: ' + json.dumps(note)), dict(actions=[note]))
+
+    def test_outer_fences_and_reasoning_tags_leave_literal_note_text_intact(self):
+        note = ('İ交付🙂\n"quoted" ```json\n{"x":1}\n``` ~~~data~~~ </think> ' * 1000) + '[END]'
+        obj = dict(actions=[dict(action='message', to='B1', note=note)])
+        raw = api._dumps(obj)
+        for text in (raw, 'Reply: ' + raw, f'```json\n{raw}\n```', f'~~~json {raw}~~~',
+                     f'<think>İ</think>\n{raw}', f'<|begin_of_box|>{raw}<|end_of_box|>'):
+            with self.subTest(prefix=text[:16]):
+                self.assertEqual(api.extract_decision(text), obj)
+                self.assertNotIn('[END]', api.split_reasoning_wrappers(text)[1])
+        with self.assertRaises(api.InvalidResponse):
+            api.extract_decision('```json\n' + raw)
+
+    def test_bad_unicode_cannot_reach_a_checkpoint_or_turn_into_replacement_text(self):
+        class Stream(io.BytesIO):
+            fp = None
+
+            def isclosed(self):
+                return self.tell() == len(self.getvalue())
+
+        with self.assertRaisesRegex(api.InvalidResponse, 'UTF-8'):
+            api._read_sse(Stream(b'data: {"choices":[{"delta":{"content":"x\xffy"}}]}\n'),
+                          idle_timeout=10, deadline=float('inf'))
+        bad = r'{"actions":[{"action":"message","to":"B1","note":"broken \ud800"}]}'
+        self.assertFalse(api.valid_decision(json.loads(bad)))
+        with self.assertRaises(api.InvalidResponse):
+            api.extract_decision(bad)
+        replies = [(bad, {}, 'stop', None), ('{"actions":[]}', {}, 'stop', None)]
+        with patch.object(api, '_post', side_effect=replies), patch.object(api, '_sleep_interruptible'):
+            result = api.invoke_chat_completion(model='test', instructions='', prompt={}, max_retries=1)
+        self.assertEqual(result['attempts'], 2)
+        self.assertEqual(result['decision'], {'actions': []})
 
     def test_replay_checks_the_recorded_shape_without_normalizing(self):
         action = dict(action='message', to='B1', note='OK', refs=[])
