@@ -15,6 +15,7 @@ import threading
 import time
 import urllib.parse
 import uuid
+from collections import Counter
 from contextlib import suppress
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
@@ -25,6 +26,8 @@ DEFAULT_BASE_URL = 'https://api.openai.com/v1'
 DEFAULT_IDLE_TIMEOUT = 180
 DEFAULT_TOTAL_TIMEOUT = 900
 DEFAULT_MAX_RETRIES = 4
+NATIVE_INITIAL_TOKENS = 16_384
+NATIVE_MAX_TOKENS = 65_536
 MAX_DECISION_ACTIONS = 12
 EFFORTS = ('default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 _ANTHROPIC_EFFORT = {
@@ -67,6 +70,14 @@ class FatalAPIError(RuntimeError):
 
 class InvalidResponse(ValueError):
     """No usable decision. Do not restart the entire trial after local retries."""
+
+
+class ContextLimitError(InvalidResponse):
+    """The observation cannot fit this model. Other trials may still run."""
+
+
+class OutputLimitError(InvalidResponse):
+    """Do not execute even syntactically complete JSON when generation was cut short."""
 
 
 class RequestLimitExceeded(ValueError):
@@ -213,6 +224,9 @@ class RequestBudget:
         self.reported = self.prompt = self.cached = self.cache_write = self.completion = self.reasoning = 0
         self.est_cost = 0.0
         self.est_priced = 0
+        self.rejections = Counter()
+        self.truncation_recoveries = 0
+        self.reduced_decisions = 0
         self._lock = threading.Lock()
 
     def check(self):
@@ -251,7 +265,20 @@ class RequestBudget:
                 completion=self.completion, reasoning=self.reasoning,
                 estimated_cost_usd=(round(self.est_cost, 12) if self.est_priced else None),
                 unpriced_attempts=self.used - self.est_priced,
+                rejected_attempts=dict(self.rejections),
+                truncated=sum(self.rejections[k] for k in TRUNCATED_FINISHES),
+                truncation_recoveries=self.truncation_recoveries,
+                reduced_decisions=self.reduced_decisions,
             )
+
+    def reject(self, reason):
+        with self._lock:
+            self.rejections[reason] += 1
+
+    def recovered(self, *, truncated, reduced):
+        with self._lock:
+            self.truncation_recoveries += int(truncated)
+            self.reduced_decisions += int(reduced)
 
 
 class AdaptiveLimiter:
@@ -340,7 +367,7 @@ class _ProviderError(RuntimeError):
         super().__init__(f'HTTP {status}: {body[:300]}')
 
 
-# Whole-trial retries are opt-in and limited to recoverable transport failures.
+# Whole-trial retries are limited to recoverable transport failures.
 TRANSPORT_ERRORS = (ConnectionError, TimeoutError, socket.gaierror, socket.herror, ssl.SSLError,
                     http.client.HTTPException, _ProviderError)
 
@@ -812,6 +839,42 @@ def _message_hash(content):
     return f'{layout}:{digest(text)}'
 
 
+def _reduce_history(prompt):
+    """One provider-overflow fallback. Keep the two newest shifts and all documents."""
+    if not isinstance(prompt, dict) or not prompt.get('events') or 'new_events' not in prompt:
+        return None, None
+    # A retained forward might otherwise refer by ID to an elided copy.
+    cited = set()
+    for key in ('events', 'prev_shift_events', 'new_events'):
+        for event in prompt.get(key, ()):
+            cited.update(event.get('refs', ()))
+            cited.update(doc['id'] for doc in event.get('enclosures', ()))
+    history, omitted, total = [], [], 0
+    for event in prompt['events']:
+        if event['kind'] in ('message', 'delegate') and event['id'] not in cited:
+            size = len(event.get('note', '').encode('utf-8'))
+            if size > 32:  # Shorter notes cost about as much as the omission marker.
+                event = event.copy()
+                del event['note']
+                event['note_omitted_bytes'] = size
+                omitted.append(event['id'])
+                total += size
+        history.append(event)
+    if not omitted:
+        return None, None
+    return dict(prompt, events=history), dict(omitted_note_ids=omitted, omitted_utf8_bytes=total)
+
+
+def matches_reduction(prompt, reduction):
+    """Verify the exact reduced observation, not just the original full inbox."""
+    if not isinstance(reduction, dict):
+        return False
+    reduced, info = _reduce_history(prompt)
+    fingerprint = reduction.get('prompt_hash')
+    return (info is not None and reduction == dict(info, prompt_hash=fingerprint)
+            and matches_prompt(reduced, fingerprint))
+
+
 def matches_prompt(prompt, fingerprint):
     """Resume using the original message layout, independent of current provider capabilities."""
     if not isinstance(fingerprint, str):
@@ -910,6 +973,8 @@ def _choices(data):
     choices = data.get('choices') or []
     if not isinstance(choices, list) or not all(isinstance(c, dict) for c in choices):
         raise InvalidResponse('Malformed choices')
+    if len(choices) > 1 or any(c.get('index', 0) != 0 for c in choices):
+        raise InvalidResponse('Expected a single completion candidate')
     for choice in choices:
         if choice.get('error'):
             _raise_embedded_error(choice['error'])
@@ -918,14 +983,56 @@ def _choices(data):
     return choices
 
 
-def _anthropic_stop(reason: str | None) -> str | None:
-    if reason in ('end_turn', 'stop_sequence'):
+TRUNCATED_FINISHES = frozenset({'length', 'context_length_exceeded'})
+
+
+def normalize_finish(reason: str | None) -> str | None:
+    """Only explicit, normal text completion can authorize a desk decision."""
+    if reason is None:
+        return None
+    if not isinstance(reason, str):
+        raise InvalidResponse('Malformed finish reason')
+    reason = reason.strip().lower().replace('-', '_').replace(' ', '_')
+    if reason in ('stop', 'end_turn', 'stop_sequence', 'eos', 'eos_token', 'completed'):
         return 'stop'
-    if reason == 'max_tokens':
+    if reason in ('max_tokens', 'max_output_tokens', 'max_completion_tokens', 'max_length',
+                  'length', 'token_limit', 'max_tokens_exceeded', 'max_tokens_reached'):
         return 'length'
-    if reason == 'refusal':
+    if reason in ('model_context_window_exceeded', 'context_length_exceeded', 'context_window_exceeded',
+                  'prompt_too_long', 'input_too_long'):
+        return 'context_length_exceeded'
+    if reason in CONTENT_FILTER_REASONS:
         return 'content_filter'
     return reason
+
+
+def _merge_finish(previous, *reported):
+    # Routers can expose a generic "length" alongside a more specific native
+    # context limit. Increasing the output budget would make that case worse.
+    for reason in reported:
+        if not reason:
+            continue
+        reason = normalize_finish(reason)
+        if reason == 'content_filter':
+            return reason
+        if previous in (None, 'stop') or (previous == 'length' and reason == 'context_length_exceeded'):
+            previous = reason
+    return previous
+
+
+def _context_error(exc):
+    """Classify per-input size failures, including errors embedded in HTTP 200 streams."""
+    if exc.status == 413:
+        return True
+    if exc.status not in (400, 422, 500):
+        return False
+    text = exc.body.lower().replace('_', ' ').replace('-', ' ')
+    return any(marker in text for marker in (
+        'context length exceeded', 'context window exceeded', 'maximum context length',
+        'exceeds the context window', 'exceeds the available context', 'prompt is too long',
+        'prompt too long', 'input too long', 'input is too long', 'too many input tokens',
+        'request too large', 'request size exceeds',
+    ))
 
 
 def _anthropic_usage(raw: dict) -> dict:
@@ -1037,13 +1144,19 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
                 if etype == 'error' or evt.get('error'):
                     _raise_embedded_error(evt.get('error') or evt)
                 elif etype == 'message_start':
-                    u = (evt.get('message') or {}).get('usage')
+                    msg = evt.get('message') or {}
+                    if not isinstance(msg, dict):
+                        raise InvalidResponse('Malformed message start')
+                    finish = _merge_finish(finish, msg.get('stop_reason'))
+                    u = msg.get('usage')
                     if isinstance(u, dict):
                         anth_usage.update(u)
                     if isinstance(stop_event, RequestCancellation) and stop_event.prefill_event is not None:
                         stop_event.prefill_event.set()
                 elif etype == 'content_block_start':
                     cb = evt.get('content_block') or {}
+                    if not isinstance(cb, dict):
+                        raise InvalidResponse('Malformed content block')
                     if cb.get('type') in ('thinking', 'redacted_thinking', 'text'):
                         last_progress = time.monotonic()
                         if isinstance(stop_event, RequestCancellation):
@@ -1054,6 +1167,8 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
                         chunks.append(cb['text'])
                 elif etype == 'content_block_delta':
                     d = evt.get('delta') or {}
+                    if not isinstance(d, dict):
+                        raise InvalidResponse('Malformed content delta')
                     dt = d.get('type')
                     if dt == 'text_delta':
                         txt = d.get('text')
@@ -1070,15 +1185,16 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
                             r_chunks.append(d['thinking'])
                 elif etype == 'message_delta':
                     d = evt.get('delta') or {}
-                    if d.get('stop_reason'):
-                        finish = _anthropic_stop(d['stop_reason'])
+                    if not isinstance(d, dict):
+                        raise InvalidResponse('Malformed message delta')
+                    finish = _merge_finish(finish, d.get('stop_reason'))
                     if isinstance(evt.get('usage'), dict):
                         for uk, uv in evt['usage'].items():
                             if uv or uk not in anth_usage:
                                 anth_usage[uk] = uv
                 elif etype == 'message_stop':
                     _TLS.reasoning = ''.join(r_chunks)
-                    return ''.join(chunks), _anthropic_usage(anth_usage), finish or 'stop', ''
+                    return ''.join(chunks), _anthropic_usage(anth_usage), _merge_finish(finish, evt.get('stop_reason')), ''
                 continue
             for ch in _choices(evt):
                 delta = ch.get('delta') or {}
@@ -1098,8 +1214,7 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
                 ref = delta.get('refusal')
                 if isinstance(ref, str) and ref:
                     refusals.append(ref)
-                if ch.get('finish_reason'):
-                    finish = ch['finish_reason']
+                finish = _merge_finish(finish, ch.get('finish_reason'), ch.get('native_finish_reason'))
             if isinstance(evt.get('usage'), dict) and evt['usage']:
                 usage = evt['usage']
     if not finish and not refusals:
@@ -1195,15 +1310,16 @@ def _post(endpoint, path, headers, body, idle_timeout, deadline, stop_event):
                     )
                     text = ''.join(b['text'] for b in blocks if b.get('type') == 'text')
                     u = _anthropic_usage(data.get('usage') if isinstance(data.get('usage'), dict) else {})
-                    result = (text, u, _anthropic_stop(data.get('stop_reason')), None)
+                    result = (text, u, normalize_finish(data.get('stop_reason')), None)
                 else:
                     choice = (_choices(data) or [{}])[0]
                     message = choice.get('message') or {}
                     if not isinstance(message, dict):
                         raise InvalidResponse('Malformed completion message')
                     _TLS.reasoning = _extract_reasoning_piece(message)
+                    finish = _merge_finish(None, choice.get('finish_reason'), choice.get('native_finish_reason'))
                     result = (message.get('content'), data.get('usage') if isinstance(data.get('usage'), dict) else {},
-                              choice.get('finish_reason'), message.get('refusal'))
+                              finish, message.get('refusal'))
             reusable = resp.isclosed() and not resp.will_close
             return result
     finally:
@@ -1260,6 +1376,8 @@ def invoke_chat_completion(
         'none' if (is_claude or is_gateway_key or (is_gpt and is_custom_gw))
         else ('json_object' if schema else 'none')
     )
+    wire_prompt, reduction = prompt, None
+    native_limit = max_tokens or NATIVE_INITIAL_TOKENS
 
     def request(caps, fmt_retry=0, fmt_reason=''):
         use_cache = is_claude and not caps.get('no_cache')
@@ -1269,7 +1387,11 @@ def invoke_chat_completion(
             and (explicit_messages or host == 'api.anthropic.com'
                  or is_custom_gw or is_gateway_key or bool(caps.get('messages_api')))
         )
-        user_msg = _format_user_content(prompt, use_cache=use_cache)
+        use_round_items = (
+            not is_claude and isinstance(wire_prompt, dict) and not caps.get('no_cache')
+            and (is_gateway_key or (is_gpt and is_custom_gw and 'new_events' in wire_prompt))
+        )
+        user_msg = _format_user_content(wire_prompt, use_cache=use_cache or use_round_items)
         base_hash = _message_hash(user_msg)
         reminder = ''
         if fmt_retry and fmt_reason:
@@ -1287,7 +1409,7 @@ def invoke_chat_completion(
             )
             payload = {
                 'model': model,
-                'max_tokens': max_tokens or 16384,
+                'max_tokens': native_limit,
                 'system': sys_blocks,
                 'messages': [{'role': 'user', 'content': msg_content}],
             }
@@ -1319,21 +1441,14 @@ def invoke_chat_completion(
             pkey = _prefix_key(cap_key, cache_key, model, instructions, user_msg) if scheme == 'https' else None
             return msg_path, True, headers, body, base_hash, pkey
 
-        use_round_items = (
-            not is_claude and isinstance(prompt, dict) and not caps.get('no_cache')
-            and (is_gateway_key or (is_gpt and is_custom_gw and 'new_events' in prompt))
-        )
         if use_round_items:
-            round_blocks = _format_user_content(prompt, use_cache=True)
             msgs = [
                 {'role': 'system', 'content': instructions},
-                *[{'role': 'user', 'content': b['text']} for b in round_blocks],
+                *[{'role': 'user', 'content': b['text']} for b in user_msg],
             ]
             if reminder:
                 msgs.append({'role': 'user', 'content': reminder})
             payload = {'model': model, 'messages': msgs}
-            wire_msg = round_blocks
-            base_hash = _message_hash(round_blocks)
         else:
             sys_msg = ([{'type': 'text', 'text': instructions, 'cache_control': {'type': 'ephemeral'}}]
                        if use_cache else instructions)
@@ -1345,7 +1460,6 @@ def invoke_chat_completion(
                 if reminder:
                     msgs.append({'role': 'user', 'content': reminder})
             payload = {'model': model, 'messages': msgs}
-            wire_msg = user_msg
         if cache_key and not is_claude and not caps.get('no_pck'):
             payload['prompt_cache_key'] = session_id if (is_gateway_key or (is_gpt and is_custom_gw)) else cache_key
         if provider_sort:
@@ -1385,16 +1499,30 @@ def invoke_chat_completion(
                 headers.setdefault('Session-Id', session_id)
 
         body = _encode_request(payload, max_request_bytes)
-        pkey = _prefix_key(cap_key, cache_key, model, instructions, wire_msg) if is_claude and scheme == 'https' else None
+        pkey = _prefix_key(cap_key, cache_key, model, instructions, user_msg) if is_claude and scheme == 'https' else None
         return path, False, headers, body, base_hash, pkey
 
     attempts, retries, format_retries = 0, 0, 0
     last_fmt_reason = ''
-    retry_usage = []
+    retry_usage, retry_events = [], []
     last_caps = None
     req_path, active_messages, pkey = path, False, None
+
+    def rejected(reason, usage=None):
+        # Record only diagnostics, never partial decisions or raw error bodies.
+        event = dict(attempt=attempts, reason=reason, request_bytes=len(body))
+        if active_messages or max_tokens is not None:
+            event['max_tokens'] = native_limit if active_messages else max_tokens
+        if usage:
+            event['usage_index'] = len(retry_usage)
+            retry_usage.append(usage)
+        retry_events.append(event)
+        if request_budget is not None:
+            request_budget.reject(reason)
+
     while True:
-        format_err = False
+        failure = 'invalid_response'
+        sent = None
         own_until = None
         if isinstance(stop_event, RequestCancellation):
             stop_event.started_at = None
@@ -1494,6 +1622,9 @@ def invoke_chat_completion(
                 except _ProviderError as exc:
                     if hasattr(concurrency_limiter, 'feedback') and exc.status in (429, 503, 529):
                         concurrency_limiter.feedback(sent, congested=True)
+                    if _context_error(exc):
+                        failure = 'context_overflow'
+                        raise ContextLimitError(f'HTTP {exc.status}: input exceeds provider context') from exc
                     raise
                 if hasattr(concurrency_limiter, 'feedback'):
                     concurrency_limiter.feedback(sent, congested=False)
@@ -1505,25 +1636,24 @@ def invoke_chat_completion(
                             _CAPS.setdefault(cap_key, {})['messages_api'] = True
                 if request_budget is not None:
                     request_budget.observe(usage, model=model, pricing=pricing)
-                try:
-                    if refusal or _is_content_filter(finish=finish):
-                        raise InvalidResponse('Content filter or refusal')
-                    if finish in ('length', 'max_tokens') and max_tokens is not None:
-                        raise ValueError('Completion hit --max-tokens; increase the limit or leave it unset')
-                    if finish in ('length', 'error', 'max_tokens'):
-                        raise InvalidResponse(f'Incomplete completion: {finish}')
-                    try:
-                        if not _valid_text(text) or not _valid_text(_TLS.reasoning):
-                            raise InvalidResponse('Expected Unicode completion text')
-                        decision = parse_fn(text)
-                    except InvalidResponse as fmt_exc:
-                        format_err = True
-                        last_fmt_reason = str(fmt_exc)
-                        raise
-                except InvalidResponse:
-                    if usage:
-                        retry_usage.append(usage)
-                    raise
+                finish = normalize_finish(finish)
+                if refusal or finish == 'content_filter':
+                    failure = 'content_filter'
+                    raise InvalidResponse('Content filter or refusal')
+                if finish == 'context_length_exceeded':
+                    failure = finish
+                    raise ContextLimitError('Completion exceeded provider context')
+                if finish == 'length':
+                    failure = finish
+                    raise OutputLimitError('Completion hit --max-tokens' if max_tokens is not None
+                                           else 'Completion hit provider output limit')
+                if finish != 'stop':
+                    failure = 'unexpected_finish' if finish else 'missing_finish'
+                    raise InvalidResponse(f'Incomplete completion: {finish}')
+                failure = 'format'
+                if not _valid_text(text) or not _valid_text(_TLS.reasoning):
+                    raise InvalidResponse('Expected Unicode completion text')
+                decision = parse_fn(text)
                 used_rf = ('none' if active_messages
                            else (caps.get('rf', default_format) if response_format == 'auto' else response_format))
                 _, inline_cot = split_reasoning_wrappers(text.strip()) if isinstance(text, str) else ('', '')
@@ -1533,6 +1663,18 @@ def invoke_chat_completion(
                               request_bytes=len(body), response_format=used_rf,
                               attempts=attempts, retry_usage=retry_usage,
                               latency_ms=round((time.monotonic() - exec_start) * 1000, 2))
+                if active_messages:
+                    result['max_tokens'] = native_limit
+                if retry_events:
+                    result['retry_events'] = retry_events
+                    if request_budget is not None:
+                        request_budget.recovered(truncated=any(e['reason'] in TRUNCATED_FINISHES for e in retry_events),
+                                                 reduced=reduction is not None)
+                if reduction:
+                    result['history_reduction'] = dict(reduction, prompt_hash=prompt_hash)
+                    # Checkpoint reuse requires matching the full original, too.
+                    full = _format_user_content(prompt, use_cache=prompt_hash.startswith('blocks:'))
+                    result['prompt_hash'] = _message_hash(full)
                 if cot_text:
                     result['reasoning_text'] = cot_text
                 if isinstance(stop_event, RequestCancellation) and stop_event.first_delta is not None:
@@ -1541,6 +1683,7 @@ def invoke_chat_completion(
         except InterruptedError:
             raise
         except _ProviderError as exc:
+            rejected('content_filter' if _is_content_filter(exc.body) else f'http_{exc.status}')
             if model_seed is not None and exc.status in (400, 422) and 'seed' in exc.body.lower():
                 raise FatalAPIError('Endpoint rejected the requested model sampling seed') from exc
             if (active_messages and not explicit_messages and host != 'api.anthropic.com'
@@ -1553,6 +1696,9 @@ def invoke_chat_completion(
                 continue
             if _is_fatal(exc.status, exc.body):
                 raise FatalAPIError(str(exc)) from exc
+            if (active_messages and native_limit > NATIVE_INITIAL_TOKENS and exc.status in (400, 422)
+                    and 'max_tokens' in exc.body.lower()):
+                raise OutputLimitError('Provider rejected increased output limit') from exc
             filtered = _is_content_filter(exc.body)
             if exc.status == 400 and not filtered:
                 # Negotiate only if the next wire request actually changes.
@@ -1586,17 +1732,37 @@ def invoke_chat_completion(
                 raise
             retries += 1
         except (OSError, http.client.HTTPException, InvalidResponse, json.JSONDecodeError) as exc:
+            if sent is not None:
+                if isinstance(exc, (OSError, http.client.HTTPException)):
+                    failure = 'transport'
+                rejected(failure, usage if post_ok else None)
             _remaining(deadline, stop_event)
             if retries >= max_retries:
                 if isinstance(exc, json.JSONDecodeError):
                     raise InvalidResponse('Malformed provider JSON') from exc
                 raise
-            disconnected = isinstance(exc, (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError))
-            if format_err:
+            if isinstance(exc, ContextLimitError):
+                if reduction or parse_fn is not extract_decision:
+                    raise
+                wire_prompt, reduction = _reduce_history(prompt)
+                if not reduction:
+                    raise
+                last_caps = None
+                delay = 0
+            elif isinstance(exc, OutputLimitError):
+                if max_tokens is not None or (active_messages and native_limit >= NATIVE_MAX_TOKENS):
+                    raise
+                if active_messages:
+                    native_limit = min(native_limit * 2, NATIVE_MAX_TOKENS)
+                    last_caps = None
+                delay = 0
+            elif failure == 'format':
                 format_retries += 1
+                last_fmt_reason = str(exc)
                 last_caps = None
                 delay = random.uniform(0.05, 0.2)
             else:
+                disconnected = isinstance(exc, (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError))
                 delay = 0 if disconnected and not retries else _retry_delay(None, retries)
             retries += 1
         finally:

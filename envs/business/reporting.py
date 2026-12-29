@@ -113,6 +113,8 @@ def _suite_row(run):
         race_declines_per_100_actions=totals.get('race_declines_per_100_actions'),
         protocol=run.get('protocol'), scoring_version=run.get('scoring_version'),
         decisions=run.get('decisions'), attempts=run.get('attempts'),
+        truncated=tokens.get('truncated'), truncation_recoveries=tokens.get('truncation_recoveries'),
+        reduced_decisions=tokens.get('reduced_decisions'),
         skipped_exhausted=run.get('skipped_exhausted'), event_driven=run.get('event_driven'),
         skipped_waiting=run.get('skipped_waiting'),
         max_request_bytes=run.get('max_request_bytes'), prompt_tokens=tokens.get('prompt'),

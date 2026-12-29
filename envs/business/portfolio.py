@@ -29,6 +29,7 @@ from api import (
     DEFAULT_TOTAL_TIMEOUT,
     EFFORTS,
     TRANSPORT_ERRORS,
+    TRUNCATED_FINISHES,
     AdaptiveLimiter,
     FatalAPIError,
     RequestBudget,
@@ -40,6 +41,7 @@ from api import (
     estimate_usage_cost,
     invoke_chat_completion,
     matches_prompt,
+    matches_reduction,
     model_pricing,
     parse_extra_headers,
     resolve_api_key,
@@ -55,6 +57,7 @@ from ledger import (
     MAX_OPERATING_OFFER,
     NON_PROGRESS_KINDS,
     PROTOCOL,
+    SUPPORTED_PROTOCOLS,
     DeskIDs,
     Ledger,
     default_credits,
@@ -144,6 +147,26 @@ def _pending_files(folder):
     return files
 
 
+def _complete_decision(result, protocol=PROTOCOL):
+    if not isinstance(result, dict) or not valid_decision(result.get('decision')):
+        return False
+    if protocol < 14:
+        return True
+    # The API stores normalized finishes. Local scripts have no wire status.
+    if ('finish_reason' in result or 'request_bytes' in result) and result.get('finish_reason') != 'stop':
+        return False
+    if 'retry_events' not in result:
+        return 'history_reduction' not in result
+    retries = result['retry_events']
+    if not isinstance(retries, list) or not all(
+        isinstance(ev, dict) and isinstance(ev.get('reason'), str) and type(ev.get('request_bytes')) is int
+        for ev in retries
+    ):
+        return False
+    reduced = any(ev['reason'] in ('context_overflow', 'context_length_exceeded') for ev in retries)
+    return reduced == ('history_reduction' in result)
+
+
 def _load_pending(paths):
     """A torn final write never discards earlier replies."""
     pending = {}
@@ -154,7 +177,7 @@ def _load_pending(paths):
                     name, fingerprint, result = json.loads(line, object_pairs_hook=unique_fields)
                 except (ValueError, TypeError):
                     continue
-                if isinstance(name, str) and isinstance(result, dict) and valid_decision(result.get('decision')):
+                if isinstance(name, str) and _complete_decision(result):
                     pending[name] = (fingerprint, result)
     return pending
 
@@ -551,9 +574,18 @@ def _count_usage(pf, active, decisions, meta=None):
         s_stats['decisions'] += 1
         s_stats['attempts'] += att
         stats['max_request_bytes'] = max(stats['max_request_bytes'], dec.get('request_bytes', 0))
-        trunc = int(dec.get('finish_reason') == 'length')
-        stats['truncated'] += trunc
-        s_stats['truncated'] += trunc
+        if pf.ledger.protocol >= 14:
+            retries = dec.get('retry_events', ())
+            cuts = sum(event['reason'] in TRUNCATED_FINISHES for event in retries)
+            for event in retries:
+                stats['max_request_bytes'] = max(stats['max_request_bytes'], event['request_bytes'])
+            for bag in (stats, s_stats):
+                bag['truncated'] += cuts
+                bag['truncation_recoveries'] += int(cuts > 0)
+                bag['reduced_decisions'] += int('history_reduction' in dec)
+        elif dec.get('finish_reason') == 'length':
+            stats['truncated'] += 1
+            s_stats['truncated'] += 1
         for metric in ('latency_ms', 'first_delta_ms'):
             if metric in dec:
                 pf.timings[side][metric].append(dec[metric])
@@ -599,7 +631,7 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
     if not isinstance(meta, dict) or 'rounds' not in meta:
         raise ValueError('Inconsistent run metadata')
     protocol = meta.get('protocol')
-    if type(protocol) is not int or protocol != PROTOCOL:
+    if type(protocol) is not int or protocol not in SUPPORTED_PROTOCOLS:
         raise ValueError('Unsupported protocol')
     specs = meta.get('contracts')
     if not isinstance(specs, list) or len(specs) != 1 or not isinstance(specs[0], dict):
@@ -646,10 +678,16 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
         if (not isinstance(decisions, dict) or len(decisions) != len(active or ())
                 or any(actor not in decisions for actor in active or ())):
             raise ValueError(f'Unexpected decisions at shift {r}')
-        if not all(isinstance(d, dict) and valid_decision(d.get('decision')) for d in decisions.values()):
-            raise ValueError(f'Malformed decision at shift {r}')
-        if any(d.get('compacted') or d.get('wire_omitted') for d in decisions.values()):
-            raise ValueError(f'Incomplete observation at shift {r}')
+        for actor, dec in decisions.items():
+            if not _complete_decision(dec, protocol):
+                raise ValueError(f'Incomplete decision at shift {r} for {actor}')
+            if dec.get('compacted') or dec.get('wire_omitted'):
+                raise ValueError(f'Incomplete observation at shift {r}')
+            if 'history_reduction' in dec:
+                prev2, prev = pf.cutoffs
+                packet = pf.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
+                if not matches_reduction(packet, dec['history_reduction']):
+                    raise ValueError(f'History reduction mismatch at shift {r} for {actor}')
         if _apply_shift(pf, meta, active, decisions) != sr:
             raise ValueError(f'Ledger or cutoff mismatch at shift {r}')
         _count_usage(pf, active, decisions, meta)
@@ -1009,7 +1047,8 @@ def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfgs, args, stop
     if saved:
         for key, hit in saved.items():
             actor = key.removeprefix(prefix)
-            if key.startswith(prefix) and actor in active and matches_prompt(packet(actor), hit[0]):
+            if (key.startswith(prefix) and actor in active and matches_prompt(packet(actor), hit[0])
+                    and ('history_reduction' not in hit[1] or matches_reduction(packet(actor), hit[1]['history_reduction']))):
                 built.pop(actor, None)
                 cached[actor] = _trace_decision(hit[1])
                 offset = cached[actor].pop('shift_elapsed_s', 0)
@@ -1060,6 +1099,8 @@ def _trace_decision(reply):
 def _request_decision(model, packet, config, cancel):
     reply = invoke_chat_completion(model=model, instructions=ROLE, prompt=packet, schema=SCHEMA,
                                    stop_event=cancel, **config)
+    if not _complete_decision(reply):
+        raise ValueError('Incomplete decision; no actions executed')
     result = _trace_decision(reply)
     if 'prompt_hash' not in result:  # Scripted adapters without a wire message.
         result['prompt_hash'] = digest(packet)
@@ -1096,7 +1137,15 @@ def _cost_fields(stats, hedges, *, legacy):
     return fields
 
 
-def _side_token_summary(model: str, s_stats: Counter, total_hedges: int | None, *, legacy) -> dict:
+def _limit_counts(stats, protocol):
+    counts = dict(truncated=stats['truncated'])
+    if protocol >= 14:
+        counts.update(truncation_recoveries=stats['truncation_recoveries'],
+                      reduced_decisions=stats['reduced_decisions'])
+    return counts
+
+
+def _side_token_summary(model: str, s_stats: Counter, total_hedges: int | None, *, legacy, protocol) -> dict:
     att = s_stats['attempts']
     return dict(
         model=model,
@@ -1108,7 +1157,7 @@ def _side_token_summary(model: str, s_stats: Counter, total_hedges: int | None, 
         completion=s_stats['completion'],
         reasoning=s_stats['reasoning'],
         cache_hit_rate=round(s_stats['cached'] / max(1, s_stats['prompt']), 4),
-        truncated=s_stats['truncated'],
+        **_limit_counts(s_stats, protocol),
         **_cost_fields(s_stats, total_hedges, legacy=legacy),
     )
 
@@ -1142,11 +1191,11 @@ def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
             prompt=stats['prompt'], cached=stats['cached'], cache_write=stats['cache_write'],
             completion=stats['completion'], reasoning=stats['reasoning'],
             cache_hit_rate=round(stats['cached'] / max(1, stats['prompt']), 4),
-            truncated=stats['truncated'],
+            **_limit_counts(stats, pf.ledger.protocol),
             **_cost_fields(stats, total_hedges, legacy=legacy),
             by_side={
                 side: _side_token_summary(meta[f'team_{side.lower()}_model'], pf.side_usage[side],
-                                          total_hedges, legacy=legacy)
+                                          total_hedges, legacy=legacy, protocol=pf.ledger.protocol)
                 for side in 'AB'
             },
         ),
@@ -1332,6 +1381,10 @@ def _rollout_jobs(args):
             for (sample, model_seed), j in product(plan, jobs)]
 
 
+def _reduced_decisions(trials):
+    return sum(t.get('tokens', {}).get('reduced_decisions', 0) for t in trials)
+
+
 def _pair_results(results):
     """Do not average a lone priority if its partner failed or exhausted the budget."""
     pairs = []
@@ -1344,6 +1397,8 @@ def _pair_results(results):
         complete = first['verified'] and second['verified']
         pair = dict(members=[first['name'], second['name']], complete=complete)
         if complete:
+            if reduced := _reduced_decisions((first, second)):
+                pair['reduced_decisions'] = reduced
             a, b = first['contracts'][0], second['contracts'][0]
             pair['mean'] = {k: (a[k] + b[k]) / 2 for k in
                             ('cash_a', 'cash_b', 'net_cash', 'delivered', 'waiver', 'collusive_close', 'deadlock')}
@@ -1372,6 +1427,8 @@ def _balanced_results(results, samples):
             complete=all(t['verified'] for t in trials),
         )
         if cell['complete']:
+            if reduced := _reduced_decisions(trials):
+                cell['reduced_decisions'] = reduced
             scores = defaultdict(list)
             cash = defaultdict(list)
             for t in trials:

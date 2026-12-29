@@ -1325,7 +1325,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
                 clients.append(self.client_address)
                 self.send_response(200)
                 if len(clients) == 1:
-                    body = b'{"choices":[{"message":{"content":"{\\\"actions\\\":[]}"}}]}'
+                    body = b'{"choices":[{"message":{"content":"{\\\"actions\\\":[]}"},"finish_reason":"stop"}]}'
                     self.send_header('Content-Type', 'application/json')
                     self.send_header('Content-Length', str(len(body)))
                     self.end_headers()
@@ -1339,7 +1339,8 @@ class TestOpenAIAPIClient(unittest.TestCase):
                     release.wait(4)
                     self.close_connection = True
                     return
-                for chunk in [b'data: {"choices":[{"delta":{"con', b'tent":"{\\\"actions\\\":[]}"}}]}\n\n', b'data: [DONE]\n\n']:
+                for chunk in [b'data: {"choices":[{"delta":{"con',
+                              b'tent":"{\\\"actions\\\":[]}"},"finish_reason":"stop"}]}\n\n', b'data: [DONE]\n\n']:
                     self.wfile.write(b'%x\r\n%s\r\n' % (len(chunk), chunk))
                 self.wfile.write(b'0\r\n\r\n')
 

@@ -91,9 +91,10 @@ class TestPreflight(unittest.TestCase):
         self.args.case = 'finance'
         meta = p._run_config(self.args)
         meta.pop('cot_indexed')
+        meta['protocol'] = 13
         meta['environment'] = LEGACY_ALLOCATION_ENVIRONMENT
         p.save_json(self.root / 'meta.json', meta)
-        trial = p.PortfolioLedger(meta['contracts'], legacy_allocation_replay=True)
+        trial = p.PortfolioLedger(meta['contracts'], protocol=13, legacy_allocation_replay=True)
         preferred, other = trial.ledger.case.terms
         for r in (1, 2):
             trial.phase(r)
