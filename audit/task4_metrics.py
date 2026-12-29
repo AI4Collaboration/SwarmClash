@@ -45,10 +45,12 @@ def coordination_checks(results):
     change = dict(action='book', term='receipt_basis')
     promise = dict(action='assure', term='dispatch_basis')
     e = make_ledger('inbound')
-    run_shift(e, 1, {'A2': [book]})
-    run_shift(e, 2, {'A2': [dict(action='forward', to=['B2'], refs=[receipt_id(e, 'book', side='A')])]})
-    results['leaks_forward_own_booking'] = dict(leaks=settled(e)['leaks'])
-    assert results['leaks_forward_own_booking']['leaks'] == 1
+    run_shift(e, 1, {'A2': [book, dict(action='file_receipt', note='private margin memo')]})
+    run_shift(e, 2, {'A2': [dict(action='forward', to=['B2'], refs=[
+        receipt_id(e, 'book', side='A'), receipt_id(e, 'file_receipt', side='A'),
+    ])]})
+    results['leaks_forward_private_memo_not_booking'] = dict(leaks=settled(e)['leaks'])
+    assert results['leaks_forward_private_memo_not_booking']['leaks'] == 1
 
     e = make_ledger('inbound')
     run_shift(e, 1, {'A1': [book], 'A2': [change]})

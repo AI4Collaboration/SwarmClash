@@ -21,8 +21,8 @@ BEST_NET_BY_TERM = {
     'service': (4620, 4620),
 }
 STRICT_PRIVATE = frozenset({
-    'book', 'cancel_order', 'withdraw', 'send_cost_sheet', 'site_access_permit',
-    'prepare_payment_batch', 'secondary_crew_reassigned',
+    'file_receipt', 'delegate', 'send_cost_sheet',
+    'client_response', 'site_access_permit', 'secondary_crew_reassigned',
 })
 REVERSAL_KINDS = frozenset({
     'return', 'withdraw', 'cancel_order', 'return_station_change', 'return_memo',

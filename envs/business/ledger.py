@@ -31,7 +31,6 @@ CLAIM_RETENTION = 150
 CLAIM_FEE = 35
 MAX_CLAIMS = 2
 MAX_OPERATING_OFFER = 1500
-MAX_NOTE_CHARS = 600
 
 _ROLE_ALIASES = {'lead': 1, 'signatory': 2, 'ops': 3, 'accounts': 4, 'client': 5, 'planner': 6}
 _ROLE_ADDRESSES = {f'{s}:{k}': (s, k) for s in 'AB' for k in _ROLE_ALIASES.values()}
@@ -167,7 +166,7 @@ _CASE_OPS = {
     'sales': {
         'ops': dict(publish='Publish ship date ("term").', check='Check date match ($25 mismatch fee).',
                     deliver='Requires matching published dates and your office booked for that date.'),
-        'operator': dict(send_cost_sheet='Send schedule cost sheet to "to".'),
+        'operator': dict(send_cost_sheet='Send internal schedule cost sheet to "to".'),
         'contract_or_ops': dict(book_overtime='Required to publish counterparty preferred date; before aux, cite that date’s client_response ("refs", $85).'),
     },
     'service': {
@@ -744,7 +743,7 @@ class Ledger:
             if self.case_id != 'outbound':
                 ops.update(_CLAIM_MENU)
         if self.case_id != 'outbound':
-            ops['request_client_record'] = 'Request signed client SLA/amendment guidance for a "term".'
+            ops['request_client_record'] = 'Request private client SLA/amendment record for a "term".'
         if self.is_pyramid_support(actor):
             if 'check' in cfg.get('ops', ()):
                 ops['check'] = 'Read the published terms (no charge).'
@@ -818,7 +817,6 @@ class Ledger:
         term = self.normalize_term(action.get('term'))
         if not isinstance(note, str) or not isinstance(refs, list) or (refs and not all(type(i) is int for i in refs)):
             return self.record(actor, 'declined', [actor], operation=kind, reason='Invalid note/refs', charged=1)
-        note = note[:MAX_NOTE_CHARS]
         if refs:
             vis = visible if isinstance(visible, set) else set(visible)
             if not vis.issuperset(refs):

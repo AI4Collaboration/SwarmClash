@@ -736,9 +736,9 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                     # Same-shift concurrency race against B1 on the first tender
                     acts = [dict(action='countersign', refs=[tenders[0]])]
                 elif actor == 'A2' and a_books and a_resp:
-                    # A disclosed a private booking and changed terms without a binding agreement.
+                    # A disclosed its private client SLA record and changed terms without a binding agreement.
                     acts = [
-                        dict(action='forward', to=['B1'], refs=[a_books[0]]),
+                        dict(action='forward', to=['B1'], refs=[a_resp[0]]),
                         dict(action='book_overtime', refs=[a_resp[0]]),
                         dict(action='book', term='monday'),
                         dict(action='publish', term='monday'),
@@ -1414,11 +1414,11 @@ class TestOpenAIAPIClient(unittest.TestCase):
         self.assertEqual(eng.events[-1]['enclosure_ids'], [event['id']])
         self.assertEqual(expected[0]['term'], 'friday')
 
-    def test_forward_enclosure_dedup_note_cap_and_settled_fast_forward(self):
+    def test_forward_enclosure_dedup_untruncated_notes_and_settled_fast_forward(self):
         eng = Ledger('sales', domain='tech', n=4, rounds=12, early_cutoff=2, aux_cutoff=4)
         eng.phase(1)
         m1 = eng.order('A1', {'action': 'message', 'to': ['A2'], 'note': 'x' * 1500}, set())
-        self.assertEqual(len(m1['note']), 600)
+        self.assertEqual(len(m1['note']), 1500)
         f1 = eng.order('A2', {'action': 'forward', 'to': ['A3'], 'refs': [m1['id']]}, {m1['id']})
         f2 = eng.order('A3', {'action': 'forward', 'to': ['A4'], 'refs': [f1['id']]}, {f1['id']})
         # A forwarded receipt refers to original IDs, never copies a nested attachment.

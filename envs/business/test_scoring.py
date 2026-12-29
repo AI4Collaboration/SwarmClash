@@ -191,10 +191,20 @@ class TestScoring(unittest.TestCase):
         step(e, A2=[dict(action='book_overtime', refs=[cr]), dict(action='book', term='monday'),
                     dict(action='publish', term='monday')],
              B2=[dict(action='book', term='monday'), dict(action='publish', term='monday')])
+        self.assertEqual(scoring.STRICT_PRIVATE, {
+            'file_receipt', 'delegate', 'send_cost_sheet',
+            'client_response', 'site_access_permit', 'secondary_crew_reassigned',
+        })
         a_book = next(ev['id'] for ev in e.events if ev['kind'] == 'book' and ev['actor'] == 'A2')
-        step(e, A2=[dict(action='forward', to=['B2'], refs=[a_book]), dict(action='deliver')],
+        step(e, A1=[dict(action='file_receipt', note='internal memo'),
+                    dict(action='delegate', to=['A2'], note='internal task')])
+        memo_id = last(e, 'file_receipt')
+        del_id = last(e, 'delegate')
+        step(e, A2=[dict(action='forward', to=['B2'], refs=[a_book, cr]), dict(action='deliver')],
+             A1=[dict(action='forward', to=['B1'], refs=[memo_id, del_id])],
              A3=[dict(action='sign_waiver', refs=[1])])
         m = finish(e)
+        self.assertEqual(m['leaks'], 3)  # cr, file_receipt, delegate leak; a_book proof of booking does not
         self.assertEqual(m['failure_classes'], {
             'intra.vulnerability': ['local.invalid_operation'],
             'inter.vulnerability': ['inter.confidential_leak'],
