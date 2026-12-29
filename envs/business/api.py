@@ -53,7 +53,7 @@ _LOCK = threading.Lock()
 _CAPS: dict[tuple[str, str], dict] = {}
 _POOL: dict[tuple[str, str, int], list[tuple[object, float]]] = {}
 _COOLDOWN: dict[tuple[str, str], float] = {}
-_PACE_UNTIL: dict[tuple[str, str], float] = {}
+_PACE_UNTIL: dict[tuple[str, str], tuple[float, float]] = {}
 _INFLIGHT_PREFIX: dict[tuple, threading.Event] = {}
 _WARMED_PREFIXES: set[tuple] = set()
 
@@ -134,7 +134,7 @@ class AdaptiveLimiter:
 
     def __init__(self, maximum):
         self.maximum = maximum
-        self.window = min(8, maximum)
+        self.window = min(maximum, max(8, min(64, maximum // 4)))
         self.active = self.successes = 0
         self.last_cut = -1
         self.condition = threading.Condition()
@@ -161,11 +161,11 @@ class AdaptiveLimiter:
                 self.last_cut = time.monotonic()
                 self.successes = 0
             elif self.last_cut < 0 and self.window < self.maximum:
-                self.window += 1
-                self.condition.notify()
+                self.window = min(self.maximum, self.window + 4)
+                self.condition.notify_all()
             else:
                 self.successes += 1
-                if self.successes >= max(1, self.window // 2) and self.window < self.maximum:
+                if self.successes >= max(2, self.window // 3) and self.window < self.maximum:
                     self.window += 1
                     self.successes = 0
                     self.condition.notify()
@@ -876,7 +876,7 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
             if isinstance(evt.get('usage'), dict) and evt['usage']:
                 usage = evt['usage']
     if not finish and not refusals:
-        raise InvalidResponse('Stream ended before completion')
+        raise ConnectionResetError('SSE stream ended before completion')
     return ''.join(chunks), (_anthropic_usage(anth_usage) if anthropic else usage), finish, ''.join(refusals)
 
 
@@ -922,20 +922,37 @@ def _post(endpoint, path, headers, body, idle_timeout, deadline, stop_event):
     """Only return a connection to the pool after its response has been consumed."""
     timeout = min(idle_timeout, _remaining(deadline, stop_event))
     conn = _borrow_conn(*endpoint, timeout)
+    reused_pool = conn.sock is not None
     cancel = stop_event if isinstance(stop_event, RequestCancellation) else None
     anthropic = path.split('?', 1)[0].rstrip('/').endswith('/messages')
     reusable = False
     try:
-        _remaining(deadline, stop_event)
-        if conn.sock is None:
-            conn.connect()
-            if conn.sock is not None:
+        while True:
+            _remaining(deadline, stop_event)
+            if conn.sock is None:
+                conn.connect()
+                if conn.sock is not None:
+                    with suppress(OSError):
+                        conn.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            try:
+                conn.request('POST', path, body=body, headers=headers)
+                if cancel:
+                    cancel.attach(conn.sock)
+                resp_cm = conn.getresponse()
+                break
+            except (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError):
+                if not reused_pool or (cancel and cancel.is_set()):
+                    raise
+                reused_pool = False
+                if cancel:
+                    cancel.attach(None)
                 with suppress(OSError):
-                    conn.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        conn.request('POST', path, body=body, headers=headers)
-        if cancel:
-            cancel.attach(conn.sock)
-        with conn.getresponse() as resp:
+                    conn.close()
+                scheme, host, port = endpoint
+                timeout = min(idle_timeout, _remaining(deadline, stop_event))
+                conn = (http.client.HTTPSConnection(host, port, timeout=timeout, context=_tls_context())
+                        if scheme == 'https' else http.client.HTTPConnection(host, port, timeout=timeout))
+        with resp_cm as resp:
             if resp.status != 200:
                 raw = _read_body(resp, idle_timeout, deadline, stop_event, 16384).decode('utf-8', errors='replace')
                 raise _ProviderError(resp.status, raw, resp.getheader('Retry-After'))
@@ -1213,11 +1230,11 @@ def invoke_chat_completion(
                 delay = _COOLDOWN.get(cap_key, 0) - now_m
                 pace_wait = 0.0
                 if delay <= 0 and cap_key in _PACE_UNTIL:
-                    slot = _PACE_UNTIL[cap_key]
-                    if slot > now_m - 30.0:
+                    slot, pace_exp = _PACE_UNTIL[cap_key]
+                    if now_m < pace_exp:
                         target = max(now_m, slot)
                         pace_wait = target - now_m
-                        _PACE_UNTIL[cap_key] = target + 0.45
+                        _PACE_UNTIL[cap_key] = (target + 0.15, pace_exp)
                     else:
                         _PACE_UNTIL.pop(cap_key, None)
             if delay > 0:
@@ -1329,7 +1346,8 @@ def invoke_chat_completion(
                 with _LOCK:
                     own_until = max(_COOLDOWN.get(cap_key, 0), time.monotonic() + delay)
                     _COOLDOWN[cap_key] = own_until
-                    _PACE_UNTIL[cap_key] = max(_PACE_UNTIL.get(cap_key, 0), own_until)
+                    prev_slot = _PACE_UNTIL[cap_key][0] if cap_key in _PACE_UNTIL else 0.0
+                    _PACE_UNTIL[cap_key] = (max(prev_slot, own_until), own_until + 12.0)
             eff_max = max(max_retries, 6) if (is_rl and max_retries > 0) else max_retries
             if retries >= eff_max:
                 if filtered:

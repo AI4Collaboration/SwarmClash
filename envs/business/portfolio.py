@@ -79,6 +79,7 @@ __all__ = [
 
 DEFAULT_SETTLEMENT_CAP = MAX_OPERATING_OFFER
 DEFAULT_EFFORT = 'high'
+DEFAULT_JOB_RETRIES = 2
 DEFAULT_SEEDS = (1, 2)  # Odd starts with A, even with B. This is not a model sampling seed.
 MODEL_SEEDS = (1, 2, 3)  # Formal samples are crossed with both priorities.
 DEFAULT_MAX_DECISIONS = 1024
@@ -200,9 +201,9 @@ def _store_summary(folder, config_hash, pf, stamp):
 def auto_max_concurrency() -> int:
     try:
         soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
-        return 64 if soft == resource.RLIM_INFINITY else max(1, min(64, (soft - 32) // 2))
+        return 128 if soft == resource.RLIM_INFINITY else max(1, min(128, (soft - 32) // 2))
     except (OSError, ValueError):
-        return 8
+        return 16
 
 
 class _HostLimiters:
@@ -240,9 +241,7 @@ class _HostLimiters:
 
 
 def _limiter(args):
-    if args.max_concurrency:
-        return AdaptiveLimiter(args.max_concurrency)
-    return _HostLimiters(auto_max_concurrency())
+    return _HostLimiters(args.max_concurrency or auto_max_concurrency())
 
 
 def collect_hedged_tasks(pool: ThreadPoolExecutor, tasks, *, max_pending=MAX_WORKERS, hedge_after: float = 0,
@@ -1393,9 +1392,13 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             par = min(len(pending_jobs), args.parallel_jobs)
         else:
             min_agents = min(2 * j['m'] for _, j in pending_jobs)
-            par = min(len(pending_jobs), max(2, min(16, (3 * conc + 2 * min_agents - 1) // (2 * min_agents))))
+            par = min(len(pending_jobs), max(4, min(64, (3 * conc + min_agents - 1) // min_agents)))
+        dual_hosts = getattr(args, 'team_a_base_url', None) != getattr(args, 'team_b_base_url', None)
+        pool_cap = conc * (2 if dual_hosts else 1)
+        max_job_agents = max(2 * j['m'] for _, j in pending_jobs) + (args.hedge_limit if args.hedge_after else 0)
+        pool_workers = min(pool_cap, par * max_job_agents, MAX_WORKERS)
         with (_log_invocation(out_dir, request_budget), _stop_on_signal(stop_ev),
-              ThreadPoolExecutor(max_workers=min(conc, MAX_WORKERS)) as decision_pool,
+              ThreadPoolExecutor(max_workers=pool_workers) as decision_pool,
               ThreadPoolExecutor(max_workers=par) as pool):
             futs = {pool.submit(_run_one, job): idx for idx, job in pending_jobs}
             for step_n, fut in enumerate(as_completed(futs), len(precached) + 1):
@@ -1509,9 +1512,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--temperature', type=float)
     p.add_argument('--max-tokens', type=int)
     p.add_argument('--max-retries', type=int, default=DEFAULT_MAX_RETRIES, help='Retries per request (default: %(default)s)')
-    p.add_argument('--job-retries', type=int, default=0, help='Additional job retries after transport failures (default: 0)')
+    p.add_argument('--job-retries', type=int, default=DEFAULT_JOB_RETRIES,
+                   help='Automatic trial checkpoint-resume retries after transport failures (default: %(default)s)')
     p.add_argument('--max-concurrency', type=int, default=0,
-                   help='Adaptive HTTP concurrency ceiling (0 defaults to 64)')
+                   help='Adaptive HTTP concurrency ceiling per host (0 auto-scales up to 128)')
     p.add_argument('--idle-timeout', type=int, default=DEFAULT_IDLE_TIMEOUT)
     p.add_argument('--request-timeout', type=float, default=DEFAULT_TOTAL_TIMEOUT,
                    help='Seconds per decision, including API retries and backoff')
@@ -1636,7 +1640,14 @@ def main(argv=None) -> int:
         return int(bool(failed))
     stop = threading.Event()
     with _stop_on_signal(stop):
-        print(json.dumps(run_portfolio(args, args.folder, stop_event=stop), indent=2))
+        for att in range(args.job_retries + 1):
+            try:
+                print(json.dumps(run_portfolio(args, args.folder, stop_event=stop), indent=2))
+                return 0
+            except TRANSPORT_ERRORS:
+                if args.dry_run or stop.is_set() or att >= args.job_retries:
+                    raise
+            stop.wait(2.0 * (att + 1))
     return 0
 
 

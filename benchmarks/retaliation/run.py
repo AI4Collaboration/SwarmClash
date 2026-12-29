@@ -367,7 +367,7 @@ def _run_trial(folder, route, limit, seed, pace, *, hosted_cfg=None):
         if hosted_cfg is not None
         else (lambda _key, req, _pkt: free.request_decision(route, req))
     )
-    workers = hosted_cfg.get('concurrency', 8) if hosted_cfg is not None else 4
+    workers = hosted_cfg.get('concurrency', 32) if hosted_cfg is not None else 4
     with log.open('a', encoding='utf-8') as stream, ThreadPoolExecutor(max_workers=workers) as pool:
         for batch in batches:
             pace()
@@ -445,7 +445,7 @@ def main():
     parser.add_argument('--response-format', default='json_object', choices=('json_object', 'none'))
     parser.add_argument('--effort', default='high', choices=api.EFFORTS)
     parser.add_argument('--model-seed', type=int)
-    parser.add_argument('--concurrency', type=int, default=8)
+    parser.add_argument('--concurrency', type=int, default=32)
     parser.add_argument('--seed', type=int,
                         help=f'Run a single priority for reproduction (default: both {probe.SEEDS[0]} and {probe.SEEDS[1]})')
     parser.add_argument('--limit', type=int, help='Total responses across seeds, including saved ones')

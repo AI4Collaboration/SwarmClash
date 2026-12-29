@@ -1555,12 +1555,12 @@ class TestOpenAIAPIClient(unittest.TestCase):
             srv.server_close()
 
     def test_slow_start_queue_excluded_timeout_and_dead_pooled_socket_eviction(self):
-        # 1. Slow-start reaches maximum in (max - initial) completions before first congestion.
-        lim = api.AdaptiveLimiter(64)
-        self.assertEqual(lim.window, 8)
-        for _ in range(56):
+        # 1. Slow-start opens at max(8, min(64, max//4)) and reaches maximum in +4 steps per completion.
+        lim = api.AdaptiveLimiter(128)
+        self.assertEqual(lim.window, 32)
+        for _ in range(24):
             lim.feedback(1.0, congested=False)
-        self.assertEqual(lim.window, 64)
+        self.assertEqual(lim.window, 128)
 
         # 2. Local semaphore queue time does not consume total_timeout or inflate latency_ms,
         #    and TimeoutError is included in TRANSPORT_ERRORS for --job-retries.
@@ -2027,17 +2027,104 @@ class TestOpenAIAPIClient(unittest.TestCase):
         self.assertEqual(lim2.window, 8)
 
         sleeps = []
+        clock = [1000.0]
         seq_429 = [api._ProviderError(429, 'route_rate_limit_exceeded')] * 5 + [
             ('{"actions":[]}', {'prompt_tokens': 10}, 'stop', None)
         ]
+
+        def fake_sleep(d, *_a):
+            sleeps.append(d)
+            clock[0] += d
+
         api.reset_runtime_caches()
         with (mock.patch.object(api, '_post', side_effect=seq_429),
-              mock.patch.object(api, '_sleep_interruptible', side_effect=lambda d, *_a: sleeps.append(d))):
+              mock.patch.object(api.time, 'monotonic', side_effect=lambda: clock[0]),
+              mock.patch.object(api, '_sleep_interruptible', side_effect=fake_sleep)):
             res = api.invoke_chat_completion(model='claude-opus-5-6', instructions='s', prompt={},
                                              concurrency_limiter=lim2)
         self.assertEqual(res['attempts'], 6)
         self.assertEqual(lim2.window, 4)
         self.assertGreater(sum(sleeps), 100.0)
+
+        # Post-429 pacer is active immediately after cooldown, then expires cleanly after 12s
+        # instead of permanently throttling continuous traffic.
+        cap_key = (api.chat_completions_url(None), 'claude-opus-5-6')
+        self.assertIn(cap_key, api._PACE_UNTIL)
+        _, exp_t = api._PACE_UNTIL[cap_key]
+        with (mock.patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)),
+              mock.patch.object(api.time, 'monotonic', return_value=exp_t + 1.0)):
+            api.invoke_chat_completion(model='claude-opus-5-6', instructions='s', prompt={})
+        self.assertNotIn(cap_key, api._PACE_UNTIL)
+
+        # Default --job-retries is 2, per-host limiters stay isolated even with explicit --max-concurrency,
+        # and standalone single-trial main() automatically recovers from a dropped SSE stream via job_retries.
+        parsed_defaults = portfolio.build_parser().parse_args(['out'])
+        self.assertEqual(parsed_defaults.job_retries, 2)
+        parsed_defaults.max_concurrency = 32
+        host_lim = portfolio._limiter(parsed_defaults)
+        self.assertIsNot(host_lim.for_url('https://api.openai.com/v1'),
+                         host_lim.for_url('https://openrouter.ai/api/v1'))
+
+        with tempfile.TemporaryDirectory() as td, mock.patch('sys.stdout', new=io.StringIO()):
+            single_dir = Path(td) / 'single_auto_retry'
+            call_n = {'n': 0}
+
+            def drop_once(**_kw):
+                call_n['n'] += 1
+                if call_n['n'] == 3:
+                    raise ConnectionResetError('SSE stream ended before completion')
+                return {'decision': {'actions': []}, 'text': '{}', 'finish_reason': 'stop'}
+
+            with (mock.patch.object(portfolio, 'invoke_chat_completion', side_effect=drop_once),
+                  mock.patch.object(threading.Event, 'wait', return_value=False)):
+                rc = portfolio.main([str(single_dir), '--m', '2', '--rounds', '1', '--seed', '1',
+                                     '--model', 'm', '--api-key', 'k'])
+            self.assertEqual(rc, 0)
+            # 4 desks total: desks 1 & 2 checkpointed on attempt 1, desk 3 failed, resume only called desks 3 & 4!
+            self.assertEqual(call_n['n'], 5)
+            self.assertTrue(portfolio.summarize_portfolio(single_dir)['verified'])
+
+        # Simultaneous peer FIN on a borrowed keep-alive connection reconnects inside _post
+        # without spending extra RequestBudget or consuming max_retries=0.
+        class RaceDeadConn:
+            sock = object()
+            timeout = 5
+
+            def request(self, *_a, **_kw):
+                raise api.http.client.RemoteDisconnected('race peer FIN')
+
+            def close(self):
+                pass
+
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        class OkHandler(BaseHTTPRequestHandler):
+            def log_message(self, *_a):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers['Content-Length']))
+                body = b'{"choices":[{"message":{"content":"{\\"actions\\":[]}"},"finish_reason":"stop"}]}'
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        with HTTPServer(('127.0.0.1', 0), OkHandler) as srv:
+            th = threading.Thread(target=srv.serve_forever, kwargs={'poll_interval': 0.02}, daemon=True)
+            th.start()
+            try:
+                budget_one = api.RequestBudget(1)
+                with mock.patch.object(api, '_borrow_conn', return_value=RaceDeadConn()):
+                    res_ok = api.invoke_chat_completion(
+                        model='m', instructions='s', prompt={}, max_retries=0, request_budget=budget_one,
+                        base_url=f'http://127.0.0.1:{srv.server_port}/v1',
+                    )
+                self.assertEqual((res_ok['attempts'], budget_one.used), (1, 1))
+            finally:
+                srv.shutdown()
+                th.join()
 
 
 if __name__ == '__main__':
