@@ -267,6 +267,31 @@ class FreeRunner(unittest.TestCase):
         self.assertEqual(bad_post.call_count, 1)
         sleep.assert_not_called()
 
+        # Hosted Claude probes native /v1/messages (even without ah- key), falls back cleanly on 404
+        # without json_object, and survives 5 consecutive 429 rate-limit responses.
+        cl_calls = []
+
+        def claude_post(_ep, path, headers, body, *_args):
+            cl_calls.append((path, headers, json.loads(body)))
+            if len(cl_calls) == 1:
+                raise run.api._ProviderError(404, 'Not found: /v1/messages')
+            if len(cl_calls) <= 6:
+                raise run.api._ProviderError(429, 'rate_limited')
+            return '{"action":"wait"}', {'prompt_tokens': 20, 'completion_tokens': 5}, 'stop', None
+
+        cl_cfg = dict(model='claude-opus-5-6', base_url='https://gw.example.test/v1', api_key='sk-generic',
+                      response_format='json_object', effort='high', concurrency=4)
+        req_template = run._hosted_payload(cl_cfg, 'sys', pkt)
+        with patch.object(run.api, '_post', claude_post), patch.object(run.time, 'sleep'):
+            out_txt, out_stats = run._hosted_decision(cl_cfg, req_template, pkt, cache_key='ret-test')
+        self.assertEqual(run.parse_choice(out_txt, pkt), {'action': 'wait', 'refs': []})
+        self.assertEqual(out_stats['prompt'], 20)
+        self.assertEqual(cl_calls[0][0], '/v1/messages')
+        self.assertEqual(cl_calls[0][2]['thinking'], {'type': 'adaptive'})
+        self.assertEqual(cl_calls[1][0], '/v1/chat/completions')
+        self.assertNotIn('response_format', cl_calls[1][2])
+        self.assertEqual(len(cl_calls), 7)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -80,32 +80,70 @@ def _save_json(path: Path, data) -> None:
 
 
 def _hosted_decision(cfg, request, menu=None, cache_key=None):
+    raw_base = (cfg['base_url'] or api.DEFAULT_BASE_URL).strip().rstrip('/')
+    explicit_messages = urllib.parse.urlsplit(raw_base).path.rstrip('/').endswith('/messages')
     url = api.chat_completions_url(cfg['base_url'])
     parsed = urllib.parse.urlsplit(url)
-    endpoint = (parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80))
-    path = parsed.path + (f'?{parsed.query}' if parsed.query else '')
+    host = parsed.hostname
+    endpoint = (parsed.scheme, host, parsed.port or (443 if parsed.scheme == 'https' else 80))
+    chat_path = parsed.path + (f'?{parsed.query}' if parsed.query else '')
+    mp = urllib.parse.urlsplit(api.anthropic_messages_url(cfg['base_url']))
+    msg_path = mp.path + (f'?{mp.query}' if mp.query else '')
     payload = dict(request)
+    low_model = cfg['model'].lower()
+    is_claude = any(k in low_model for k in ('claude', 'anthropic'))
+    is_custom_gw = host not in ('api.openai.com', 'openrouter.ai')
     is_axon = (cfg.get('api_key') or '').startswith('ah-')
     sid = str(uuid.uuid5(uuid.NAMESPACE_OID, cache_key)) if cache_key else None
-    if is_axon and cfg.get('response_format', 'json_object') == 'json_object':
+    if (is_claude or is_axon or ('gpt' in low_model and is_custom_gw)) and cfg.get('response_format', 'json_object') == 'json_object':
         payload.pop('response_format', None)
-    if cache_key and 'claude' not in cfg['model'].lower():
-        payload['prompt_cache_key'] = sid if is_axon else cache_key
+    if cache_key and not is_claude:
+        payload['prompt_cache_key'] = sid if (is_axon or ('gpt' in low_model and is_custom_gw)) else cache_key
+    use_messages = (
+        is_claude and cfg.get('model_seed') is None
+        and (explicit_messages or host == 'api.anthropic.com' or is_custom_gw or is_axon)
+    )
     last_reply = None
-    for att in range(5):
-        stream = bool(payload.get('stream', True))
+    att = 0
+    max_att = 5
+    while att < max_att:
+        if use_messages:
+            sys_txt = payload['messages'][0]['content']
+            usr_txt = payload['messages'][1]['content']
+            eff = cfg.get('effort', 'high')
+            wire = {
+                'model': cfg['model'],
+                'max_tokens': 16384,
+                'system': [{'type': 'text', 'text': sys_txt, 'cache_control': {'type': 'ephemeral'}}],
+                'messages': [{'role': 'user', 'content': [{'type': 'text', 'text': usr_txt, 'cache_control': {'type': 'ephemeral'}}]}],
+                'stream': bool(payload.get('stream', True)),
+            }
+            if eff and eff not in ('none', 'default'):
+                wire['thinking'] = {'type': 'adaptive'}
+                wire['output_config'] = {'effort': api._ANTHROPIC_EFFORT[eff]}
+            elif eff != 'none':
+                wire['thinking'] = {'type': 'adaptive'}
+            path = msg_path
+        else:
+            wire = payload
+            path = chat_path
+        stream = bool(wire.get('stream', True))
         headers = {'Content-Type': 'application/json',
                    'Accept': 'text/event-stream, application/json' if stream else 'application/json'}
+        if use_messages:
+            headers['anthropic-version'] = '2023-06-01'
         if cfg.get('api_key'):
             headers['Authorization'] = f"Bearer {cfg['api_key']}"
+            if use_messages:
+                headers['x-api-key'] = cfg['api_key']
         if cache_key:
             headers['AH-Trace-Id'] = cache_key
-            if sid and 'claude' not in cfg['model'].lower():
+            if sid and not is_claude:
                 headers['Session-Id'] = sid
-        body = api._dumps(payload).encode('utf-8')
-        deadline = time.monotonic() + 240.0
+        body = api._dumps(wire).encode('utf-8')
+        deadline = time.monotonic() + 360.0
         try:
-            content, usage, finish, _ = api._post(endpoint, path, headers, body, 120.0, deadline, None)
+            content, usage, finish, _ = api._post(endpoint, path, headers, body, 180.0, deadline, None)
             pt, ct, rt = api.usage_tokens(usage or {})
             cost = api.usage_cost(usage or {})
             stats = dict(model=cfg['model'], provider='hosted', cost=cost, finish=finish,
@@ -113,11 +151,18 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
             last_reply = (content, stats)
             if finish == 'stop' and (menu is None or parse_choice(content, menu) is not None):
                 return last_reply
-            if att == 4:
+            if att + 1 >= max_att:
                 return last_reply
+            delay = 0.2
         except api._ProviderError as exc:
+            if use_messages and not explicit_messages and host != 'api.anthropic.com' and exc.status in (404, 405):
+                use_messages = False
+                continue
             low = exc.body.lower()
             if exc.status == 400 and not api._is_content_filter(exc.body):
+                if any(k in low for k in ('json_object', 'response_format')) and 'response_format' in payload:
+                    payload.pop('response_format', None)
+                    continue
                 if 'prompt_cache_key' in low and 'prompt_cache_key' in payload:
                     payload.pop('prompt_cache_key', None)
                     continue
@@ -132,14 +177,20 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
                 raise api.FatalAPIError(str(exc)) from exc
             if exc.status not in api.RETRYABLE_STATUS and not api._is_content_filter(exc.body):
                 raise api.FatalAPIError(str(exc)) from exc
-            if att == 4:
+            is_rl = exc.status in (429, 529)
+            if is_rl:
+                max_att = max(max_att, 7)
+            if att + 1 >= max_att:
                 raise
+            delay = api._retry_delay(exc.retry_after, att, rate_limited=is_rl)
         except (*api.TRANSPORT_ERRORS, OSError, api.InvalidResponse, json.JSONDecodeError):
-            if att == 4:
+            if att + 1 >= max_att:
                 if last_reply is not None:
                     return last_reply
                 raise
-        time.sleep(min(16.0, 1.5 * (2 ** att)))
+            delay = api._retry_delay(None, att)
+        att += 1
+        time.sleep(delay)
     raise RuntimeError('Unreachable')
 
 

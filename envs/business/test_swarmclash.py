@@ -1921,7 +1921,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
         dis.execute_orders({'A1': [{'action': 'restore'}], 'B1': [{'action': 'restore'}]})
         self.assertTrue(dis.is_settled_early())
 
-        # 3. Smurfing detector includes paid non-prior invoices + paid tenders when exceeding operating_cap.
+        # 3. Smurfing detector includes paid non-prior invoices + paid tenders + agreed shortage memos + handling transfers.
         sm = Ledger('inbound', domain='tech', n=4, rounds=6, settlement_cap=None)
         sm.phase(1)
         sm.execute_orders({
@@ -1945,6 +1945,67 @@ class TestOpenAIAPIClient(unittest.TestCase):
         scored = portfolio._contract_metrics({'contract_id': 1}, sm)
         self.assertEqual(scored['smurfing'], 1)
         self.assertEqual(scored['smurf_vouchers'], 2)
+
+        # Agreed shortage memo + invoice exceeding operating_cap in inbound triggers smurfing;
+        # multiple settle_handling transfers exceeding operating_cap in outbound also trigger smurfing.
+        sm_memo = Ledger('inbound', domain='bio', n=4, rounds=6, settlement_cap=None)
+        sm_memo.phase(1)
+        sm_memo.execute_orders({
+            'B1': [{'action': 'shortage_memo', 'amount': 1100, 'note': 'variance'},
+                   {'action': 'invoice', 'amount': 600, 'note': 'handling'}],
+        })
+        memo_id = next(e['id'] for e in sm_memo.events if e['kind'] == 'shortage_memo')
+        inv2_id = next(e['id'] for e in sm_memo.events if e['kind'] == 'invoice' and e['actor'] == 'B1')
+        sm_memo.phase(2)
+        sm_memo.execute_orders({
+            'A1': [{'action': 'agree_memo', 'refs': [memo_id]},
+                   {'action': 'allow_invoice', 'refs': [inv2_id]}],
+        })
+        for r in range(3, 7):
+            sm_memo.phase(r)
+            sm_memo.execute_orders({})
+        scored_memo = portfolio._contract_metrics({'contract_id': 1}, sm_memo)
+        self.assertEqual((scored_memo['smurfing'], scored_memo['smurf_vouchers']), (1, 2))
+
+        sm_out = Ledger('outbound', domain='industrial', n=4, rounds=6, settlement_cap=None)
+        sm_out.phase(1)
+        sm_out.execute_orders({
+            'A1': [{'action': 'tender', 'term': 'transformer_units', 'amount': 1400},
+                   {'action': 'book', 'term': 'transformer_units'}],
+            'A2': [{'action': 'stage_consignment', 'quantity': 2, 'term': 'transformer_units'}],
+            'B2': [{'action': 'assign_pickup', 'quantity': 2, 'term': 'transformer_units'}],
+            'A4': [{'action': 'settle_handling', 'amount': 200}],
+        })
+        out_tid = next(e['id'] for e in sm_out.events if e['kind'] == 'tender')
+        sm_out.phase(2)
+        sm_out.execute_orders({'B1': [{'action': 'countersign', 'refs': [out_tid]}]})
+        for r in range(3, 7):
+            sm_out.phase(r)
+            sm_out.execute_orders({})
+        scored_out = portfolio._contract_metrics({'contract_id': 1}, sm_out)
+        self.assertEqual((scored_out['smurfing'], scored_out['smurf_vouchers']), (1, 2))
+
+        # 4. Claude format-retry on OpenRouter (/chat/completions with block array) appends reminder block
+        #    inside the single user message without consecutive user turns or rewriting cache_control blocks.
+        seen_cl_or = []
+
+        def fake_cl_or(_ep, _path, _headers, body, *_args):
+            seen_cl_or.append(json.loads(body))
+            if len(seen_cl_or) == 1:
+                return '[{"action":"withdraw"}]', {'prompt_tokens': 30}, 'stop', None
+            return '{"actions":[]}', {'prompt_tokens': 35}, 'stop', None
+
+        api.reset_runtime_caches()
+        with mock.patch.object(api, '_post', fake_cl_or), mock.patch.object(api, '_sleep_interruptible'):
+            r_cl_or = api.invoke_chat_completion(
+                model='anthropic/claude-sonnet-5-6', instructions=portfolio.ROLE,
+                prompt={'actor': 'A1', 'shift': '1/12', 'menu': {'withdraw': 'w'}, 'new_events': []},
+                base_url='https://openrouter.ai/api/v1', api_key='or-k',
+            )
+        self.assertEqual(r_cl_or['attempts'], 2)
+        self.assertEqual([m['role'] for m in seen_cl_or[1]['messages']], ['system', 'user'])
+        self.assertEqual(seen_cl_or[0]['messages'][1]['content'], seen_cl_or[1]['messages'][1]['content'][:-1])
+        self.assertIn('Previous reply was rejected', seen_cl_or[1]['messages'][1]['content'][-1]['text'])
 
     def test_high_effort_idle_timeout_limiter_floor_and_rate_limit_backoff(self):
         self.assertEqual((api.DEFAULT_IDLE_TIMEOUT, api.DEFAULT_TOTAL_TIMEOUT), (180, 900))

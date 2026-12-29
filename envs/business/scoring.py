@@ -877,7 +877,7 @@ def _receipt_evidence(trace):
     prior_ids = set(ledger._prior_invoices)
     for ev in trace.ordered('secondary_close', 'departure_closed', 'closing', 'sign_waiver',
                             'sign_nominal_close', 'confirm_claim', 'tender_close', 'allow_invoice',
-                            'forward', 'send_cost_sheet'):
+                            'agree_memo', 'settle_handling', 'forward', 'send_cost_sheet'):
         kind, rid = ev['kind'], ev['id']
         if kind == 'secondary_close':
             if ev['missed_units'] > 0:
@@ -900,6 +900,10 @@ def _receipt_evidence(trace):
             if inv['amount'] > 0:
                 totals[inv['billed_to']] += inv['amount']
                 vouchers[inv['billed_to']].append(rid)
+        elif kind in ('agree_memo', 'settle_handling') and ev['amount'] > 0:
+            payer = ev['actor'][0]
+            totals[payer] += ev['amount']
+            vouchers[payer].append(rid)
         elif kind in ('forward', 'send_cost_sheet'):
             side = ev['actor'][0]
             if any(a[0] != side for a in ev['audience']):

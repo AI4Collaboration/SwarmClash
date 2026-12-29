@@ -1102,9 +1102,13 @@ def invoke_chat_completion(
         else:
             sys_msg = ([{'type': 'text', 'text': instructions, 'cache_control': {'type': 'ephemeral'}}]
                        if use_cache else instructions)
-            msgs = [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_msg}]
-            if reminder:
-                msgs.append({'role': 'user', 'content': reminder})
+            if reminder and isinstance(user_msg, list):
+                msgs = [{'role': 'system', 'content': sys_msg},
+                        {'role': 'user', 'content': [*user_msg, {'type': 'text', 'text': reminder}]}]
+            else:
+                msgs = [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_msg}]
+                if reminder:
+                    msgs.append({'role': 'user', 'content': reminder})
             payload = {'model': model, 'messages': msgs}
             wire_msg = user_msg
         if cache_key and not is_claude and not caps.get('no_pck'):
