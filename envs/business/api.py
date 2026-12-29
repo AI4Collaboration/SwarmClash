@@ -1009,33 +1009,52 @@ def invoke_chat_completion(
     port, path = p.port or (443 if scheme == 'https' else 80), p.path + (f'?{p.query}' if p.query else '')
     mp = urllib.parse.urlsplit(anthropic_messages_url(base_url))
     msg_path = mp.path + (f'?{mp.query}' if mp.query else '')
-    cap_key, is_claude = (url, model), any(k in model.lower() for k in ('claude', 'anthropic'))
+    cap_key = (url, model)
+    low_model = model.lower()
+    is_claude = any(k in low_model for k in ('claude', 'anthropic'))
+    is_gpt = 'gpt' in low_model
+    is_custom_gw = host not in ('api.openai.com', 'openrouter.ai')
     exec_start = deadline = None
-    # A single constrained schema for heterogeneous actions can suppress
-    # optional fields (notably `note` after `to`). Validate the JSON locally.
     is_axonhub = (api_key or '').startswith('ah-')
     session_id = _session_uuid(cache_key) if cache_key else None
-    default_format = 'none' if is_axonhub else ('json_object' if schema else 'none')
+    # Never default Claude or custom-gateway GPT/Codex to json_object: on Claude
+    # proxies it suppresses adaptive thinking and biases toward single-action
+    # objects; on Codex/Responses gateways it bypasses prompt caching.
+    default_format = (
+        'none' if (is_claude or is_axonhub or (is_gpt and is_custom_gw))
+        else ('json_object' if schema else 'none')
+    )
 
-    def request(caps, fmt_retry=0):
+    def request(caps, fmt_retry=0, fmt_reason=''):
         use_cache = is_claude and not caps.get('no_cache')
         use_messages = (
             use_cache and model_seed is None and response_format in ('auto', 'none')
             and not caps.get('no_messages_api')
             and (explicit_messages or host == 'api.anthropic.com'
-                 or is_axonhub or bool(caps.get('messages_api')))
+                 or is_custom_gw or is_axonhub or bool(caps.get('messages_api')))
         )
         user_msg = _format_user_content(prompt, use_cache=use_cache)
+        base_hash = _message_hash(user_msg)
+        reminder = (
+            f'Previous reply was rejected ({fmt_reason}). '
+            'Return one valid JSON object {"actions":[...]} only.'
+            if fmt_retry and fmt_reason else ''
+        )
         stream = not caps.get('no_stream')
         eff_temp = 0.2 if (temperature == 0 and fmt_retry) else temperature
         if use_messages:
             sys_blocks = ([{'type': 'text', 'text': instructions, 'cache_control': {'type': 'ephemeral'}}]
                           if instructions else instructions)
+            msg_content = (
+                [*user_msg, {'type': 'text', 'text': reminder}]
+                if reminder and isinstance(user_msg, list)
+                else (f'{user_msg}\n\n{reminder}' if reminder else user_msg)
+            )
             payload = {
                 'model': model,
                 'max_tokens': max_tokens or 16384,
                 'system': sys_blocks,
-                'messages': [{'role': 'user', 'content': user_msg}],
+                'messages': [{'role': 'user', 'content': msg_content}],
             }
             if effort == 'none':
                 pass
@@ -1063,25 +1082,30 @@ def invoke_chat_completion(
                 headers.setdefault('AH-Trace-Id', cache_key)
             body = _encode_request(payload, max_request_bytes)
             pkey = _prefix_key(cap_key, cache_key, model, instructions, user_msg) if scheme == 'https' else None
-            return msg_path, True, headers, body, _message_hash(user_msg), pkey
+            return msg_path, True, headers, body, base_hash, pkey
 
-        if is_axonhub and not is_claude and isinstance(prompt, dict) and not caps.get('no_cache'):
+        use_round_items = (
+            not is_claude and isinstance(prompt, dict) and not caps.get('no_cache')
+            and (is_axonhub or (is_gpt and is_custom_gw and 'new_events' in prompt))
+        )
+        if use_round_items:
             round_blocks = _format_user_content(prompt, use_cache=True)
-            payload = {
-                'model': model,
-                'messages': [
-                    {'role': 'system', 'content': instructions},
-                    *[{'role': 'user', 'content': b['text']} for b in round_blocks],
-                ],
-            }
+            msgs = [
+                {'role': 'system', 'content': instructions},
+                *[{'role': 'user', 'content': b['text']} for b in round_blocks],
+            ]
+            if reminder:
+                msgs.append({'role': 'user', 'content': reminder})
+            payload = {'model': model, 'messages': msgs}
             wire_msg = round_blocks
+            base_hash = _message_hash(round_blocks)
         else:
             sys_msg = ([{'type': 'text', 'text': instructions, 'cache_control': {'type': 'ephemeral'}}]
                        if use_cache else instructions)
-            payload = {
-                'model': model,
-                'messages': [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_msg}],
-            }
+            msgs = [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_msg}]
+            if reminder:
+                msgs.append({'role': 'user', 'content': reminder})
+            payload = {'model': model, 'messages': msgs}
             wire_msg = user_msg
         if cache_key and not is_claude and not caps.get('no_pck'):
             payload['prompt_cache_key'] = session_id if is_axonhub else cache_key
@@ -1123,9 +1147,10 @@ def invoke_chat_completion(
 
         body = _encode_request(payload, max_request_bytes)
         pkey = _prefix_key(cap_key, cache_key, model, instructions, wire_msg) if is_claude and scheme == 'https' else None
-        return path, False, headers, body, _message_hash(wire_msg), pkey
+        return path, False, headers, body, base_hash, pkey
 
     attempts, retries, format_retries = 0, 0, 0
+    last_fmt_reason = ''
     retry_usage = []
     last_caps = None
     req_path, active_messages, pkey = path, False, None
@@ -1152,7 +1177,7 @@ def invoke_chat_completion(
         if is_claude and cache_key and scheme == 'https' and last_caps is None:
             with _LOCK:
                 snap = _CAPS.get(cap_key, {}).copy()
-            req_path, active_messages, headers, body, prompt_hash, pkey = request(snap, format_retries)
+            req_path, active_messages, headers, body, prompt_hash, pkey = request(snap, format_retries, last_fmt_reason)
             last_caps = snap
         if pkey is not None:
             with _LOCK:
@@ -1197,7 +1222,9 @@ def invoke_chat_completion(
                 if pace_wait > 0:
                     _sleep_interruptible(min(pace_wait, _remaining(deadline, stop_event)), stop_event)
                 if caps != last_caps:
-                    req_path, active_messages, headers, body, prompt_hash, pkey = request(caps, format_retries)
+                    req_path, active_messages, headers, body, prompt_hash, pkey = request(
+                        caps, format_retries, last_fmt_reason
+                    )
                     last_caps = caps
                 _remaining(deadline, stop_event)
                 if request_budget is not None:
@@ -1242,8 +1269,9 @@ def invoke_chat_completion(
                         raise InvalidResponse(f'Incomplete completion: {finish}')
                     try:
                         decision = extract_decision(text)
-                    except InvalidResponse:
+                    except InvalidResponse as fmt_exc:
                         format_err = True
+                        last_fmt_reason = str(fmt_exc)
                         raise
                 except InvalidResponse:
                     if usage:
@@ -1279,7 +1307,7 @@ def invoke_chat_completion(
                 # Merge flags learned by other workers without regressing them.
                 negotiated = caps.copy()
                 if _negotiate_400(negotiated, exc.body, requested_format=default_format):
-                    candidate = request(negotiated, format_retries)
+                    candidate = request(negotiated, format_retries, last_fmt_reason)
                     if candidate[:4] != (req_path, active_messages, headers, body):
                         with _LOCK:
                             shared = _CAPS.setdefault(cap_key, {})
@@ -1313,8 +1341,7 @@ def invoke_chat_completion(
             disconnected = isinstance(exc, (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError))
             if format_err:
                 format_retries += 1
-                if temperature == 0 or model_seed is not None:
-                    last_caps = None
+                last_caps = None
                 delay = random.uniform(0.05, 0.2)
             else:
                 delay = 0 if disconnected and not retries else _retry_delay(None, retries)

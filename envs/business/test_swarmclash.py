@@ -1705,14 +1705,13 @@ class TestOpenAIAPIClient(unittest.TestCase):
 
         def fake_claude(_ep, path, headers, body, *_args):
             calls_cl.append((path, headers.get('AH-Trace-Id'), json.loads(body)))
-            if len(calls_cl) == 1:
-                return ('{"actions":[]}', {'prompt_tokens': 2500, 'completion_tokens': 20,
-                                           'prompt_tokens_details': {'cached_tokens': 0, 'write_cached_tokens': 2490}},
-                        'stop', None)
+            if len(calls_cl) == 2:
+                raise api._ProviderError(404, 'Not found: /v1/messages')
             return ('{"actions":[]}', {'prompt_tokens': 2520, 'completion_tokens': 20,
                                        'prompt_tokens_details': {'cached_tokens': 2490, 'write_cached_tokens': 0}},
                     'stop', None)
 
+        api.reset_runtime_caches()
         with mock.patch.object(api, '_post', fake_claude):
             r1 = api.invoke_chat_completion(
                 model='claude-opus-5-6', instructions='sys', prompt={'actor': 'B1', 'shift': '1/12'},
@@ -1720,13 +1719,15 @@ class TestOpenAIAPIClient(unittest.TestCase):
             )
             r2 = api.invoke_chat_completion(
                 model='claude-opus-5-6', instructions='sys', prompt={'actor': 'B1', 'shift': '2/12'},
-                cache_key='sc-test-B0', base_url='https://axon.example.test/v1', api_key='k',
+                cache_key='sc-test-B0', base_url='https://openai-only.example.test/v1', api_key='k',
             )
-        self.assertEqual(calls_cl[0][0], '/v1/chat/completions')
+        self.assertEqual(calls_cl[0][0], '/v1/messages')
         self.assertEqual(calls_cl[1][0], '/v1/messages')
-        self.assertEqual(calls_cl[1][1], 'sc-test-B0')
+        self.assertEqual(calls_cl[2][0], '/v1/chat/completions')
+        self.assertNotIn('response_format', calls_cl[2][2])
+        self.assertEqual(calls_cl[0][1], 'sc-test-B0')
         self.assertEqual(r1['prompt_hash'][:7], 'blocks:')
-        self.assertEqual(r2['usage']['prompt_tokens_details']['cached_tokens'], 2490)
+        self.assertEqual(r2['attempts'], 2)
 
     def test_reject_fenced_arrays_and_multiple_action_objects_without_dropping_actions(self):
         self.assertEqual(api.DEFAULT_MAX_RETRIES, 4)
@@ -1832,7 +1833,9 @@ class TestOpenAIAPIClient(unittest.TestCase):
         self.assertEqual(r['attempts'], 2)
         self.assertEqual((seen_payloads[0]['temperature'], seen_payloads[0]['seed']), (0.0, 7))
         self.assertEqual((seen_payloads[1]['temperature'], seen_payloads[1]['seed']), (0.2, 1007))
-        self.assertEqual(seen_payloads[0]['messages'], seen_payloads[1]['messages'])
+        self.assertEqual(seen_payloads[0]['messages'], seen_payloads[1]['messages'][:-1])
+        self.assertIn('Previous reply was rejected', seen_payloads[1]['messages'][-1]['content'])
+        self.assertTrue(api.matches_prompt({'actor': 'A1', 'shift': '1/12'}, r['prompt_hash']))
 
     def test_pre_aux_early_settle_byok_cost_openrouter_cache_and_mixed_smurfing(self):
         # 1. Menu clarifications for operations release, sales book_overtime, and nominal_close termination.

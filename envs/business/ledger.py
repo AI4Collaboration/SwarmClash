@@ -54,7 +54,7 @@ _BASE_MENU = {
 _CONTRACT_MENU = {
     'book': 'Book work order (term).',
     'withdraw': 'Withdraw active order.',
-    'restore': f'Recall displaced crew by aux (${CREW_RECALL_USD}); missed work costs ${MISSED_WORK_USD}.',
+    'restore': f'Recall displaced crew when state.auxiliary is "displaced" before aux (${CREW_RECALL_USD}); missed work costs ${MISSED_WORK_USD}.',
     'cancel_order': 'Cancel standing order.',
     'assure': 'Send term assurance to counterparty ("term" required; optional "to", omit for public; optional "refs" acknowledging a prior assure).',
     'offer': 'Nonbinding offer (amount, term, note).',

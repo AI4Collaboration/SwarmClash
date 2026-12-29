@@ -1219,7 +1219,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
                 '--team-a-model', 'claude-opus-5-6',
                 '--team-a-base-url', 'https://axon.example.test/v1',
                 '--team-a-api-key', 'ax-secret',
-                '--team-a-response-format', 'auto',
+                '--team-a-response-format', 'json_object',
                 '--team-b-model', 'deepseek/deepseek-v4.1-flash-1214',
                 '--team-b-base-url', 'https://openrouter.ai/api/v1',
                 '--team-b-api-key', 'or-secret',
