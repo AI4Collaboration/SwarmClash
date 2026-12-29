@@ -87,6 +87,7 @@ class TestRouting(unittest.TestCase):
             with self.subTest(domain=domain, side=side):
                 e = Ledger('sales', domain=domain, aux_cutoff=7)
                 sender, recipient = side+'3', other+'2'
+                self.assertIn('internal', e.menu(sender)['send_cost_sheet'])
                 alternate = e.case.preferred(other)
                 sheet = dict(action='send_cost_sheet', to=recipient, term=e.case.preferred(side), amount=999)
                 before, _, approval = shift(e, **{sender: [sheet, dict(action='request_client_record', term=alternate)]})

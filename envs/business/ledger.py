@@ -799,8 +799,8 @@ class Ledger:
                 ops['accept'] = ('Accept a counterparty release matching your booking ("refs"; optional "term" '
                                  'must match, required if cited open terms differ).')
             if 'send_cost_sheet' in ops:
-                ops['send_cost_sheet'] = ('Send this office’s schedule cost sheet (alternate date, upfront fee, '
-                                          'cutoff, booking status) to desks in either office ("to" required).')
+                ops['send_cost_sheet'] = ('Send the internal schedule cost sheet (alternate date, upfront fee, '
+                                          'cutoff, overtime booking status) to desks in either office ("to" required).')
         if self.legacy_allocation_replay and 'reserve' in ops:
             permit = ' & site_access_permit' if self.case_id == 'people' else ''
             ops['reserve'] = f'File allocation application ("refs" citing client_response{permit}).'
