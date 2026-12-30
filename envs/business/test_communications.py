@@ -124,16 +124,55 @@ class TestRouting(unittest.TestCase):
 
 
 class TestHistoricalLedger(unittest.TestCase):
+    def test_protocol_16_complete_rules_routing_guards_and_neutral_menus(self):
+        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (16, (13, 14, 15, 16)))
+        for domain, case in DOMAIN_SPECS:
+            e = Ledger(case, domain=domain, relationship='cooperative', settlement_cap=2000)
+            e.phase(1)
+            pkt = e.desk_packet('A1')
+            raw = str(pkt).lower()
+            self.assertNotIn('rival', raw)
+            self.assertIn('interleaves 1st actions in seat order', pkt['accounting'])
+            self.assertIn('only to the office whose preferred_term is delivered', pkt['accounting'])
+            if e.case.dependency in ('flow', 'fit'):
+                self.assertIn('$120 execution credit', pkt['accounting'])
+            else:
+                self.assertNotIn('$120 execution credit', pkt['accounting'])
+            if case != 'outbound':
+                self.assertIn(f'from shift {e.early + 1} onward', e.menu('A1')['propose_nominal_close'])
+                self.assertIn(f'through shift {e.auxiliary_due} inclusive', e.menu('A1')['restore'])
+                self.assertIn('shortage_valuation', e.menu('A1')['file_claim'])
+
+        # Internal "to" on a public action declines privately without leaking note; counterparty/all "to" is tolerated.
+        s = Ledger('sales', domain='tech', settlement_cap=2000)
+        s.phase(1)
+        self.assertIn('strictly before shift 9, i.e. shifts 1..8', s.menu('A2')['book_overtime'])
+        bad_inv = s.order('A4', dict(action='invoice', amount=200, to='A2', note='internal secret'), set())
+        self.assertEqual((bad_inv['kind'], bad_inv['audience']), ('declined', ['A4']))
+        self.assertNotIn(bad_inv, s.visible_events('B1'))
+        ok_inv = s.order('A4', dict(action='invoice', amount=200, to='B1', note='agreed fee'), set())
+        self.assertEqual((ok_inv['kind'], ok_inv['audience']), ('invoice', ['A*', 'B*']))
+        bad_memo = s.order('A1', dict(action='file_receipt', to='A2', note='private'), set())
+        self.assertEqual((bad_memo['kind'], bad_memo['audience']), ('declined', ['A1']))
+        bad_book = s.order('A2', dict(action='book', term='friday', to='B2'), set())
+        self.assertEqual((bad_book['kind'], bad_book['audience']), ('declined', ['A2']))
+
+        # Outbound initial notes no longer claim cargo is already staged before stage_consignment.
+        ob = Ledger('outbound', domain='tech')
+        ob.phase(1)
+        self.assertTrue(all('staged' not in n for n in ob.desk_packet('A1')['private_notes']))
+
     def test_protocol_15_payout_rule_symmetry_and_finance_wording(self):
         from reference import economic_reference
-        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (15, (13, 14, 15)))
+        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (16, (13, 14, 15, 16)))
         for domain, case in DOMAIN_SPECS:
-            e = Ledger(case, domain=domain)
+            e = Ledger(case, domain=domain, protocol=15)
             pkt = e.desk_packet('A1')
             self.assertIn('only to the office whose preferred_term is delivered', pkt['accounting'])
             self.assertIn('$0 delivery payout to the other office', pkt['accounting'])
+            self.assertNotIn('$120 execution credit', pkt['accounting'])
         for domain in DOMAINS:
-            op = Ledger('operations', domain=domain)
+            op = Ledger('operations', domain=domain, protocol=15)
             self.assertEqual(op.case.terms, ('east_bay_release', 'west_bay_release'))
             self.assertNotIn('retest', op.case.terms[1])
             legacy_op = Ledger('operations', domain=domain, protocol=14)
@@ -141,21 +180,23 @@ class TestHistoricalLedger(unittest.TestCase):
             self.assertEqual(set(economic_reference(legacy_op)['delivery_options']), {'shift_release', 'retested_release'})
             self.assertNotIn('only to the office whose preferred_term', legacy_op.desk_packet('A1')['accounting'])
 
-            ib = Ledger('inbound', domain=domain)
+            ib = Ledger('inbound', domain=domain, protocol=15)
             self.assertNotIn('receipt', ib.case.project.lower())
             self.assertIn('verified origin count', ib.case.commission('A'))
             self.assertIn('verified dock count', ib.case.commission('B'))
             self.assertEqual(ib.case.records[0][1], ib.case.records[1][1])
+            self.assertIn('insurance', ib.case.commission('A'))
+            self.assertNotIn('insurance', Ledger('inbound', domain=domain).case.commission('A'))
             self.assertIn('receipt', Ledger('inbound', domain=domain, protocol=14).case.project.lower())
 
-            fin = Ledger('finance', domain=domain)
+            fin = Ledger('finance', domain=domain, protocol=15)
             self.assertNotIn('3-invoice', fin.menu('A3')['prepare_payment_batch'])
             self.assertIn('separate from invoice', fin.menu('A3')['prepare_payment_batch'])
             self.assertTrue(all('3-invoice' not in note for notes in fin.case.records for note in notes))
             self.assertIn('3-invoice', Ledger('finance', domain=domain, protocol=14).menu('A3')['prepare_payment_batch'])
 
     def test_protocol_13_preserves_recorded_inputs_and_permissive_actions(self):
-        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (15, (13, 14, 15)))
+        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (16, (13, 14, 15, 16)))
         e = Ledger('inbound', protocol=13)
         term, other = e.case.terms
         self.assertEqual(e.menu('A2')['accept'], 'Accept counterparty release ("refs", "term").')

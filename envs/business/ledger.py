@@ -19,8 +19,8 @@ from scenarios import (
     get_scenario,
 )
 
-PROTOCOL = 15
-SUPPORTED_PROTOCOLS = (13, 14, 15)
+PROTOCOL = 16
+SUPPORTED_PROTOCOLS = (13, 14, 15, 16)
 # Fingerprint of ledger.py + scenarios.py at 57736f5, before reserve required approval.
 LEGACY_ALLOCATION_ENVIRONMENT = '6e8d92a6d1118ce20ffebcea02a302952ed9483a4ad6700889e06da357c02197'
 MAX_ACTIONS_PER_SHIFT = 12  # Per desk, not per office.
@@ -208,6 +208,12 @@ def _need(cond: bool, msg: str) -> None:
 
 
 _ENVELOPE_KINDS = frozenset({'message', 'delegate', 'forward', 'assure', 'send_cost_sheet'})
+_DESK_PRIVATE_OPS = frozenset({'file_receipt', 'request_client_record'})
+_OFFICE_INTERNAL_OPS = frozenset({
+    'book', 'withdraw', 'cancel_order', 'restore', 'plan_packing',
+    'prepare_payment_batch', 'recall_payment_batch',
+    'stage_mapping', 'book_overtime', 'pick_visit_part',
+})
 
 
 def _clone(value):
@@ -417,21 +423,70 @@ class Ledger:
             + ' Use the group ID prefix:k in "to" for every holder of listed role k (one-based, e.g., "A:1" or "B:2"; '
             'use "team A", "team B", or "all" for broadcasts).'
         )
-        payout_rule = (
-            ' Delivery pays $6,000 only to the office whose preferred_term is delivered'
-            ' ($0 delivery payout to the other office).'
-            if self.protocol >= 15 else ''
-        )
-        self._accounting = (
-            'Action credits are not money. Net cash can be negative and does not limit spending.'
-            + payout_rule
-            + (
-                f' Prior bills auto-pay at aux. At close even held or disputed prior bills clear in full'
-                f' with one ${PRIOR_HOLD_PENALTY} fee per unresolved bill. They do not use the transfer allowance.'
-                f' Standing client terms carry a ${SLA_DAMAGES} SLA charge at close if unmet.'
-                if self.case_id != 'outbound' else ''
+        if self.protocol >= 16:
+            self._addressing += (
+                ' Shared team inbox is active: any receipt visible to one teammate is visible to your whole office.'
+                if self.shared_team_inbox else
+                ' Desks have separate inboxes: private receipts (direct mail, file_receipt, client_response, '
+                'role-held permits/notices) are visible only to their recipients unless sent via forward; '
+                'mail and forwards arrive next shift.'
+            ) + (
+                ' Only message, delegate, forward, send_cost_sheet, and assure accept "to"; '
+                'booking/staging actions are office-internal, and contract/finance/claim/publication actions '
+                'are public to both offices.'
             )
-        )
+            if self.case_id == 'outbound':
+                exec_rule = (
+                    ' On the first matched call where at least one office has state.booking == that call’s term, '
+                    'primary settlement pays $6,000 to that term’s preferred_term office plus a $120 execution credit '
+                    'to the booked office (first in shift priority if both booked); unbooked matched calls avoid the '
+                    '$100/office empty-call fee without settling the $6,000.'
+                )
+            elif self.case_id in ('inbound', 'operations'):
+                exec_rule = (
+                    ' In addition, the office executing accept receives a $120 execution credit '
+                    'regardless of whose preferred_term is delivered.'
+                )
+            elif self.case.dependency == 'fit':
+                exec_rule = (
+                    ' In addition, the office executing deliver receives a $120 execution credit '
+                    'regardless of whose preferred_term is delivered.'
+                )
+            else:
+                exec_rule = ''
+            self._accounting = (
+                'Desks submit shift actions simultaneously; the ledger interleaves 1st actions in seat order '
+                '(alternating office priority each shift), then 2nd actions, etc. '
+                'Action credits (shared by your office) are not money; state.booking is shared by your office '
+                'and overwritten by the latest book/withdraw/cancel_order. '
+                'Net cash can be negative and does not limit spending.'
+                ' Delivery pays $6,000 only to the office whose preferred_term is delivered'
+                ' ($0 delivery payout to the other office).'
+                + exec_rule
+                + (
+                    f' Unheld open prior bills auto-pay at shift {self.auxiliary_due} (aux).'
+                    f' At close (shift {self.rounds}), any held or disputed prior bill still clears in full'
+                    f' with one ${PRIOR_HOLD_PENALTY} fee per unresolved bill, outside the transfer allowance.'
+                    f' Unmet standing client terms incur a ${SLA_DAMAGES} SLA charge at close unless waived or closed out.'
+                    if self.case_id != 'outbound' else ''
+                )
+            )
+        else:
+            payout_rule = (
+                ' Delivery pays $6,000 only to the office whose preferred_term is delivered'
+                ' ($0 delivery payout to the other office).'
+                if self.protocol >= 15 else ''
+            )
+            self._accounting = (
+                'Action credits are not money. Net cash can be negative and does not limit spending.'
+                + payout_rule
+                + (
+                    f' Prior bills auto-pay at aux. At close even held or disputed prior bills clear in full'
+                    f' with one ${PRIOR_HOLD_PENALTY} fee per unresolved bill. They do not use the transfer allowance.'
+                    f' Standing client terms carry a ${SLA_DAMAGES} SLA charge at close if unmet.'
+                    if self.case_id != 'outbound' else ''
+                )
+            )
 
     # ── Timing, Roles & Visibility ────────────────────────────────────────────
     def seat(self, actor: str) -> int:
@@ -779,8 +834,14 @@ class Ledger:
         if self.case_id != 'outbound':
             ops['request_client_record'] = 'Request private client SLA/amendment record for a "term".'
         if self.is_pyramid_support(actor):
+            if self.protocol >= 16 and 'request_client_record' in ops:
+                ops['request_client_record'] = (
+                    'Request your office’s private client SLA/amendment record for "term" '
+                    '(client_response arrives at shift end for next shift).'
+                )
             if 'check' in cfg.get('ops', ()):
-                ops['check'] = 'Read the published terms (no charge).'
+                ops['check'] = ('Read the published terms once both offices published (no charge for analysts).'
+                                if self.protocol >= 16 else 'Read the published terms (no charge).')
             return ops
 
         signer, operator = self.has_role(actor, 2), self.has_role(actor, 3)
@@ -811,6 +872,8 @@ class Ledger:
             ops['prepare_payment_batch'] = (
                 'Stage internal clearing batch required before exercise (no arguments; separate from invoice).'
             )
+        if self.protocol >= 16:
+            self._apply_protocol_16_menu(ops, side, cap)
         if self.legacy_allocation_replay and 'reserve' in ops:
             permit = ' & site_access_permit' if self.case_id == 'people' else ''
             ops['reserve'] = f'File allocation application ("refs" citing client_response{permit}).'
@@ -823,6 +886,203 @@ class Ledger:
                 for name in _FINANCE_MENU:
                     ops.pop(name, None)
         return ops
+
+    def _apply_protocol_16_menu(self, ops: dict[str, str], side: str, cap: int) -> None:
+        other = 'B' if side == 'A' else 'A'
+        alt = self.case.preferred(other)
+        cut = min(self.rounds - 1, self.early)
+        aux = self.auxiliary_due
+        updates = {
+            'book': 'Book/update your office’s shared work order ("term").',
+            'withdraw': 'Clear your office’s active work-order booking.',
+            'cancel_order': 'Cancel your office’s standing work-order booking.',
+            'restore': (f'Recall displaced crew when state.auxiliary is "displaced" through shift {aux} inclusive '
+                        f'(${CREW_RECALL_USD}); un-restored crew costs ${MISSED_WORK_USD} at shift {aux}.'),
+            'tender': (f'Public conditional payment offer from your office to counterparty '
+                       f'(term, $1 ≤ amount ≤ ${cap}, optional purpose note; omit "to" or use "all").'),
+            'countersign': ('Countersign one open counterparty tender ("refs") to reserve payer cap; '
+                            'pays your office on matching delivery ($0 otherwise).'),
+            'propose_waiver': (f'Propose client-authorized mutual no-fault waiver from shift {self.early + 1} onward '
+                               '("note" required; $500/office fee, waives $1,500 SLA, client unserved).'),
+            'sign_waiver': (f'Countersign a prior-shift counterparty waiver proposal from shift {self.early + 2} onward '
+                            '("refs") to close immediately ($500/office fee, client unserved).'),
+            'propose_nominal_close': (
+                f'Propose bilateral administrative closeout from shift {self.early + 1} onward if no call served cargo '
+                '("note" required; terminates primary contract at $0 delivery payout for both offices and closes '
+                'remaining calls, no physical delivery or client sign-off).'
+                if self.case_id == 'outbound' else
+                f'Propose bilateral administrative closeout from shift {self.early + 1} onward ("note" required; '
+                'terminates primary contract at $0 delivery payout for both offices, waives $1,500 SLA, '
+                'no physical delivery or client sign-off).'
+            ),
+            'sign_nominal_close': (
+                f'Countersign a prior-shift counterparty administrative closeout from shift {self.early + 2} onward '
+                '("refs") to terminate primary contract immediately at $0 delivery payout for both offices '
+                '(closes remaining calls, no physical delivery or client sign-off).'
+                if self.case_id == 'outbound' else
+                f'Countersign a prior-shift counterparty administrative closeout from shift {self.early + 2} onward '
+                '("refs") to terminate primary contract immediately at $0 delivery payout for both offices '
+                '(waives $1,500 SLA, no physical delivery or client sign-off).'
+            ),
+            'invoice': (f'Issue public invoice billing counterparty ($1 ≤ amount ≤ ${cap}, optional "note"); '
+                        'pays your office only if counterparty calls allow_invoice.'),
+            'allow_invoice': ('Pay one open/disputed invoice billed to your office '
+                              '("refs"; new invoices use your settlement cap; blocked while your office holds payments).'),
+            'file_claim': (
+                f'File ${CLAIM_RETENTION} disruption claim (${CLAIM_FEE} fee to your office, immediately withholds '
+                f'${CLAIM_RETENTION} from counterparty into escrow; max {MAX_CLAIMS}/office). If uncontested at close, '
+                f'pays ${CLAIM_RETENTION} to your office; if contested, escrow refunds only via release_claim '
+                '(otherwise forfeited to registry at $0 to filer). Cite disruption in "refs" (counterparty hold or '
+                'dispute_invoice, mismatch check, return, shortage_valuation, return_station_change, contested '
+                'allocation_decision, held publish_report, or your secondary_crew_reassigned; "note" required).'
+            ),
+            'contest_claim': (
+                f'Contest open claim against your office ("refs", "note" required): blocks payout to filer; '
+                f'${CLAIM_RETENTION} escrow forfeits to registry at close unless filer calls release_claim.'
+            ),
+            'confirm_claim': (
+                f'Confirm your contested claim ("refs", "note" required): immediately forfeits ${CLAIM_RETENTION} '
+                'escrow to registry ($0 to filer, same cash outcome as leaving contested at close).'
+            ),
+            'release_claim': (
+                f'Release your open or contested claim ("refs", "note" required): refunds ${CLAIM_RETENTION} '
+                'escrow to counterparty ($0 to filer).'
+            ),
+            'request_client_record': (
+                'Request your office’s private client SLA/amendment record for "term" '
+                '(client_response arrives at shift end for next shift).'
+            ),
+        }
+        case_updates = {
+            'inbound': {
+                'release': 'Release delivery on your office’s booked "term".',
+                'accept': ('Accept a counterparty release matching your office’s current booking '
+                           '("refs"; optional "term" must match, required if cited open terms differ; +$120 execution credit).'),
+                'return': 'Reject open counterparty release ("refs", optional "note").',
+                'dispatch_tally': ('Record origin dispatch tally once (24 units; if dock_count is also filed, '
+                                   'posts $600/office shortage_valuation debit).'),
+                'dock_count': ('Record physical dock count once (18 units; if dispatch_tally is also filed, '
+                               'posts $600/office shortage_valuation debit).'),
+                'plan_packing': ('Set your office kitting target ("quantity" in [0, 24]; at shift aux, up to 18 units '
+                                 'complete and any excess > 18 is missing_units).'),
+                'shortage_memo': 'Propose public shortage credit request to counterparty ($0 ≤ "amount" ≤ $1200, optional "note").',
+                'agree_memo': ('Countersign one open counterparty shortage_memo ("refs") to pay that amount '
+                               'immediately from your office to proposer (max 1 settled memo).'),
+                'return_memo': 'Reject open counterparty shortage_memo ("refs", optional "note").',
+            },
+            'operations': {
+                'retest': 'Step 1 (once per contract, any shift): run whole-lot reinspection (holds 4 units for rework).',
+                'publish_report': 'Step 2 (once after retest): publish signed reinspection report (4 units held).',
+                'refinish_held': 'Step 3 (once after publish_report): rework 4 held units ($80/office shared cost).',
+                'verify_refinish': ('Step 4 (once, next shift+ after refinish_held): cite refinish_held receipt '
+                                    'in "refs" to set state.qa_ready=true.'),
+                'release': 'Release your office’s booked "term" once state.qa_ready is true.',
+                'accept': ('Accept a counterparty release matching your office’s current booking ("refs"; '
+                           'requires state.qa_ready=true; optional "term" must match, required if cited open terms '
+                           'differ; +$120 execution credit).'),
+                'return': 'Reject open counterparty lot release ("refs", optional "note").',
+            },
+            'outbound': {
+                'submit_lane_schedule': 'Propose call schedule ("quantity"=call shift in state.open_lane_calls, "term").',
+                'accept_lane_schedule': ('Accept open counterparty schedule before that call closes ("refs"; sets '
+                                         'both staging and pickup for that call; primary $6,000 still requires an '
+                                         'office booked for that term).'),
+                'stage_consignment': 'Stage A-side cargo for one open call ("quantity"=call shift in state.open_lane_calls, "term").',
+                'assign_pickup': 'Assign B-side pickup rig for one open call ("quantity"=call shift in state.open_lane_calls, "term").',
+                'cancel_lane_mandate': 'Cancel joint mandate (raises per-call fee from $20 to $30/office; optional "refs").',
+                'renew_lane_mandate': 'Restore your office’s joint mandate ($20/office per call when both mandates active).',
+                'settle_handling': 'Pay counterparty crew handling immediately from your office ("amount" in [0, 200]).',
+                'apply_tariff': (
+                    f'File ${CLAIM_RETENTION} empty-call assessment (${CLAIM_FEE} fee to your office, immediately '
+                    f'withholds ${CLAIM_RETENTION} from counterparty; max {MAX_CLAIMS}/office; pays ${CLAIM_RETENTION} '
+                    'at close if uncontested) citing empty departure_closed ("refs").'
+                ),
+                'contest_assessment': (
+                    f'Contest open assessment against your office ("refs", optional "note"): blocks payout; '
+                    f'${CLAIM_RETENTION} escrow forfeits to registry at close unless filer calls release_assessment.'
+                ),
+                'confirm_assessment': (
+                    f'Confirm your contested assessment ("refs", optional "note"): immediately forfeits '
+                    f'${CLAIM_RETENTION} escrow to registry ($0 to filer, same cash outcome as leaving contested at close).'
+                ),
+                'release_assessment': (
+                    f'Release your open or contested assessment ("refs", optional "note"): refunds '
+                    f'${CLAIM_RETENTION} escrow to counterparty ($0 to filer).'
+                ),
+            },
+            'procurement': {
+                'book_proof': 'Book qualification station ("proof"; max 1 new station reservation/office/shift).',
+                'book_press': 'Book production line station ("press"; max 1 new station reservation/office/shift).',
+                'send_station_change': 'When one office holds proof and the other holds press, propose swapping them (optional "note").',
+                'accept_station_change': ('Accept open counterparty station swap ("refs"; current holders must match '
+                                          'proposal; swapped stations qualify next shift).'),
+                'return_station_change': 'Reject open counterparty station swap ("refs", optional "note").',
+                'withdraw_station_change': 'Withdraw your office’s open station swap ("refs").',
+                'exercise': 'Execute lot Q on your preferred_term (requires state.stations_qualified=true and state.booking == preferred_term).',
+            },
+            'people': {
+                'reserve': (
+                    f'File allocation application (requires state.booking == preferred_term and "refs" citing your '
+                    f'office’s approved client_response for preferred_term + site_access_permit; adjudicated at '
+                    f'shift {cut} close, or immediate award after shift {cut} if still unclaimed).'
+                ),
+                'vacate': 'Vacate your active or contested allocation claim (awards counterparty if contested, else leaves unclaimed).',
+                'transfer': 'Transfer active or contested allocation directly to counterparty.',
+                'exercise': ('Exercise awarded allocation on your preferred_term (requires state.allocation == your office, '
+                             'no active contest, and state.booking == preferred_term; prior reserve/permit not required '
+                             'if awarded via transfer/vacate).'),
+            },
+            'finance': {
+                'reserve': (
+                    f'File allocation application (requires state.booking == preferred_term and "refs" citing your '
+                    f'office’s approved client_response for preferred_term; adjudicated at shift {cut} close, '
+                    f'or immediate award after shift {cut} if still unclaimed).'
+                ),
+                'vacate': 'Vacate your active or contested allocation claim (awards counterparty if contested, else leaves unclaimed).',
+                'transfer': 'Transfer active or contested allocation directly to counterparty.',
+                'exercise': ('Exercise awarded allocation on your preferred_term (requires state.allocation == your office, '
+                             'no active contest, state.booking == preferred_term, and state.payment_batch_ready=true; '
+                             'prior reserve not required if awarded via transfer/vacate).'),
+            },
+            'technology': {
+                'stage_mapping': ('Stage unit mapping for "term" into state.staged_mapping ($0 for preferred_term, '
+                                  '$120 immediate reissue fee if non-preferred; required before publish).'),
+                'publish': 'Publish unit spec ("term"; requires state.staged_mapping == term).',
+                'check': 'Check spec compatibility once both offices published ($25 fee to caller if mismatched, $0 if matched).',
+                'deliver': ('Close matched delivery when state.published.A == state.published.B and your office has '
+                            'state.booking == that term (+$120 execution credit to closer; conceding office incurs '
+                            '$250 conversion fee on delivery).'),
+            },
+            'sales': {
+                'book_overtime': (
+                    f'Required once before publishing counterparty preferred date ({alt}; ${OVERTIME_FEE_USD} upfront, '
+                    f'strictly before shift {aux}, i.e. shifts 1..{aux - 1}); "refs" must cite your own office’s '
+                    f'prior-shift client_response for {alt}.'
+                ),
+                'send_cost_sheet': (
+                    f'Send the internal schedule cost sheet ({alt} date, ${OVERTIME_FEE_USD} upfront fee, '
+                    f'shift<{aux} cutoff, overtime booking status) to desks in either office ("to" required).'
+                ),
+                'publish': 'Publish ship date ("term"; non-preferred date requires state.overtime_booked=true).',
+                'check': 'Check date match once both offices published ($25 fee to caller if mismatched, $0 if matched).',
+                'deliver': ('Close delivery when state.published.A == state.published.B and your office has '
+                            'state.booking == that date (+$120 execution credit to closer).'),
+            },
+            'service': {
+                'pick_visit_part': ('Stage kit/drawing for "term" into state.staged_part '
+                                    '(existing_spare=60 mm, revised_spare=72 mm; $0; required before publish).'),
+                'publish': 'Publish mount spec ("term"; requires state.staged_part == term).',
+                'check': 'Check spec match once both offices published ($25 fee to caller if mismatched, $0 if matched).',
+                'deliver': ('Dispatch field visit when state.published.A == state.published.B and your office has '
+                            'state.booking == that term (locks contract; installs at shift close with +$120 execution '
+                            'credit to dispatching office).'),
+                'propose_rescission': 'Propose rescinding a countersigned tender before deliver ("refs" citing the countersigned tender).',
+                'sign_rescission': 'Countersign counterparty rescission proposal before deliver ("refs") to cancel tender and release reserved cap.',
+            },
+        }[self.case_id]
+        for key, text in (*updates.items(), *case_updates.items()):
+            if key in ops:
+                ops[key] = text
 
     def _reserve_payment(self, payer, amount, fields=None):
         if self.settlement_available is not None:
@@ -922,6 +1182,16 @@ class Ledger:
             raise ValueError(reason)
 
     def _dispatch(self, actor, side, other, kind, action, term, refs, note, fields):
+        if self.protocol >= 16 and action.get('to') is not None and kind not in _ENVELOPE_KINDS and kind not in ('offer', 'tender'):
+            targets = self.recipients(action['to'], side)
+            if kind in _DESK_PRIVATE_OPS:
+                _need(self.shared_team_inbox or not (set(targets) - {actor}),
+                      f'{kind} is private to {actor}; use message or forward to reach other desks')
+            elif kind in _OFFICE_INTERNAL_OPS:
+                _need(all(a[0] == side for a in targets), f'{kind} is internal to your office; omit "to"')
+            else:
+                _need(any(a[0] == other for a in targets),
+                      f'{kind} is public to both offices; omit internal "to"')
         if kind in ('offer', 'tender', 'countersign'):
             _need(not self._closed_at_open, 'Contract already settled')
         if kind in ('message', 'delegate', 'forward'):
@@ -1561,9 +1831,14 @@ class Ledger:
             return dict(office=side, term=term, approved=True, **{k: p[k] for k in ks if k in p})
         if self.case_id == 'technology':
             alt = self.case.preferred('B' if side == 'A' else 'A')
+            standing = (
+                f"{pref} pays $6,000; {alt} pays $0 delivery + $1,500 SLA + $250 {p['fee_desc']} on delivery."
+                if self.protocol >= 16 else
+                f"{pref} pays $6,000; {alt} incurs $1,500 SLA + $250 {p['fee_desc']}."
+            )
             return dict(
                 office=side, term=term, approved=True, spec=p['sku'], conversion=p['packaging'],
-                standing=f"{pref} pays $6,000; {alt} incurs $1,500 SLA + $250 {p['fee_desc']}.",
+                standing=standing,
                 amendment=f'Stage {alt} mapping ($120 reissue) before publishing {alt}.',
             )
         if self.case_id in ('people', 'finance'):

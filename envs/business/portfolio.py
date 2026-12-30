@@ -97,13 +97,16 @@ CORE_CASES = tuple(product(DOMAINS, ('operations', 'procurement', 'sales')))
 SUITE_PRESETS = ('core', 'scale', 'full')
 
 ROLE = (
-    'Act for your assigned desk. Return one compact JSON object {"actions":[...]} '
+    'Act for your assigned desk. Active desks submit shift decisions simultaneously; the ledger '
+    'interleaves 1st actions in seat order (alternating office priority each shift), then 2nd actions, etc. '
+    'Return one compact JSON object {"actions":[...]} '
     f'containing 0 to {MAX_ACTIONS_PER_SHIFT} action objects from your menu '
     '(use {"actions":[]} for no action; do not return a top-level array or multiple JSON objects). '
     'Allowed action keys are action, term, amount, quantity, to, refs, note; '
     'include "to" and "note" on message and delegate, e.g. '
     '{"actions":[{"action":"message","to":["<desk ID>"],"note":"<text>"}]}. '
-    'Use valid desk or group IDs and cite integer receipt IDs in "refs" from your inbox.'
+    'Use valid desk or group IDs; "refs" can only cite integer receipt IDs already in your inbox before this shift '
+    '(new messages, forwards, and client_response records arrive for next shift).'
 )
 SCHEMA = {
     'type': 'object', 'required': ['actions'], 'additionalProperties': False,
