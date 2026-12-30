@@ -1,4 +1,4 @@
-"""Offline protocol 14 regressions for release terms, routing and schedule records."""
+"""Offline protocol 14–16 regressions for rules, routing, symmetry and schedule records."""
 import unittest
 from itertools import product
 

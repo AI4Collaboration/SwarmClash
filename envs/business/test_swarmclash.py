@@ -1850,7 +1850,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
             folder = Path(td) / 'pre_aux_settle'
             args = portfolio.build_parser().parse_args([
                 str(folder), '--case', 'inbound', '--domain', 'tech', '--m', '4',
-                '--rounds', '12', '--model', 'moonshotai/kimi-k3.1-pro',
+                '--rounds', '12', '--model', 'nvidia/nemotron-3-ultra-550b-a55b',
                 '--base-url', 'https://openrouter.ai/api/v1', '--api-key', 'or-k',
             ])
             seen_or = []
