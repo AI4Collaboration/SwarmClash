@@ -714,9 +714,12 @@ def _check_route(model, url):
     endpoint = urllib.parse.urlsplit(chat_completions_url(url))
     if endpoint.scheme not in ('http', 'https') or not endpoint.hostname:
         raise ValueError('Expected an HTTP(S) API base URL')
-    if endpoint.hostname == 'api.openai.com' and model.lower().startswith(('claude-', 'anthropic/')):
+    is_claude = model.lower().startswith(('claude-', 'anthropic/'))
+    if endpoint.hostname == 'api.openai.com' and is_claude:
         raise ValueError(f'{model} cannot use api.openai.com. Set OPENAI_BASE_URL to a gateway '
                          'supporting both families or configure separate team endpoints.')
+    if endpoint.hostname == 'api.anthropic.com' and not is_claude:
+        raise ValueError(f'{model} cannot use api.anthropic.com; configure a matching endpoint.')
 
 
 def _side_overrides(args, swapped: bool) -> dict:
@@ -958,7 +961,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
         key = resolve_api_key(sns)
         url = resolve_base_url(sns)
         host = urllib.parse.urlsplit(chat_completions_url(url)).hostname
-        if not key and host in ('api.openai.com', 'openrouter.ai'):
+        if not key and host in ('api.openai.com', 'api.anthropic.com', 'openrouter.ai'):
             raise ValueError('Missing API key')
         side_limiter = concurrency_limiter.for_url(url) if hasattr(concurrency_limiter, 'for_url') else concurrency_limiter
         api_cfgs[side_key] = dict(

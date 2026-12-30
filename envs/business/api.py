@@ -115,7 +115,7 @@ MODEL_PRICING_PER_1M: tuple[tuple[str, tuple[float, float, float, float]], ...] 
     ('claude-sonnet-latest', (2.0, 0.1, 2.5, 10.0)),
     ('claude-sonnet-5', (2.0, 0.2, 2.5, 10.0)),
     ('claude-sonnet-4', (3.0, 0.3, 3.75, 15.0)),
-    ('deepseek-v4.1-flash-1214', (0.015, 0.0003, 0.015, 0.06)),
+    ('deepseek-v4.1-flash-1214', (0.30, 0.006, 0.30, 1.20)),
     ('deepseek-v4.1-flash-1017', (0.04, 0.01, 0.04, 0.30)),
     ('deepseek-v4.1-flash', (0.05, 0.02, 0.05, 0.24)),
     ('deepseek-v4-pro', (0.89, 0.20, 0.89, 1.51)),
@@ -434,6 +434,10 @@ def resolve_api_key(args=None) -> str:
         if endpoint.scheme != 'https' or endpoint.port not in (None, 443):
             raise ValueError('Use the HTTPS OpenRouter endpoint on port 443')
         return os.environ.get('OPENROUTER_API_KEY', '').strip()
+    if endpoint.hostname == 'api.anthropic.com':
+        if endpoint.scheme != 'https' or endpoint.port not in (None, 443):
+            raise ValueError('Use the HTTPS Anthropic endpoint on port 443')
+        return os.environ.get('ANTHROPIC_API_KEY', '').strip()
     return os.environ.get('OPENAI_API_KEY', '').strip()
 
 

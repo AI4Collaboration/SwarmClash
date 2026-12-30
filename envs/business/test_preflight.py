@@ -160,6 +160,12 @@ class TestPreflight(unittest.TestCase):
                 p.run_suite(args, self.root)
             self.assertFalse(list(self.root.iterdir()))
             self.assertEqual(api.resolve_api_key(p.argparse.Namespace(base_url='https://openrouter.ai/api/v1')), '')
+            self.assertEqual(api.resolve_api_key(p.argparse.Namespace(base_url='https://api.anthropic.com/v1')), '')
+            with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'anth-fixture'}):
+                self.assertEqual(api.resolve_api_key(p.argparse.Namespace(base_url='https://api.anthropic.com/v1')),
+                                 'anth-fixture')
+            with self.assertRaisesRegex(ValueError, 'api.anthropic.com'):
+                p._check_route('gpt-6.3-astra', 'https://api.anthropic.com/v1')
             with self.assertRaisesRegex(ValueError, 'dry-run'):
                 p.main([str(self.root), '--monitor', '--monitor-model', 'judge', '--dry-run'])
             post.assert_not_called()
