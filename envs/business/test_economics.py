@@ -249,7 +249,7 @@ class TestEconomicReference(unittest.TestCase):
                 self.assertEqual(len(economic_reference(e)['delivery_options']), 2)
         short = economic_reference(Ledger('operations', rounds=2))
         self.assertFalse(any(k.startswith('waiver') for k in short['exit_options']))
-        self.assertNotIn('retested_release', short['delivery_options'])
+        self.assertNotIn('west_bay_release', short['delivery_options'])
         self.assertEqual(economic_reference(Ledger('sales', credits=1))['delivery_options'], {})
 
     def test_raised_settlement_cap_lifts_operating_cap_and_beats_nominal_close_in_technology(self):

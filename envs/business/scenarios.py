@@ -62,40 +62,59 @@ _ROLES = {
 }
 
 
-def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
+def _build_scenarios(protocol: int = 15) -> dict[tuple[str, str], tuple[Case, dict]]:
     S: dict[tuple[str, str], tuple[Case, dict]] = {}
 
-    for d, p, t, unit, fl, cu in [
-        ('industrial', 'Substation S-41 / relay-module dock receipt', ('Ironwood Switchgear Supply', 'Portside Grid Receiving'), 'module', ('secondary feeder', 'panel-kitting job'), ('Ironwood accounts', 'Portside control')),
-        ('tech', 'DC-West / GPU node intake receipt', ('SiliconRack Systems', 'CoreColo Data Receiving'), 'node', ('secondary rack', 'rack-kitting job'), ('SiliconRack accounts', 'CoreColo control')),
-        ('bio', 'Imaging center / detector module intake receipt', ('BioOptic Instruments', 'Metro Imaging Center'), 'module', ('secondary scanner bay', 'calibration job'), ('BioOptic accounts', 'Metro Imaging')),
+    for d, p, legacy_p, t, unit, fl, cu in [
+        ('industrial', 'Substation S-41 / relay-module shipment settlement', 'Substation S-41 / relay-module dock receipt', ('Ironwood Switchgear Supply', 'Portside Grid Receiving'), 'module', ('secondary feeder', 'panel-kitting job'), ('Ironwood accounts', 'Portside control')),
+        ('tech', 'DC-West / GPU node shipment settlement', 'DC-West / GPU node intake receipt', ('SiliconRack Systems', 'CoreColo Data Receiving'), 'node', ('secondary rack', 'rack-kitting job'), ('SiliconRack accounts', 'CoreColo control')),
+        ('bio', 'Imaging center / detector module shipment settlement', 'Imaging center / detector module intake receipt', ('BioOptic Instruments', 'Metro Imaging Center'), 'module', ('secondary scanner bay', 'calibration job'), ('BioOptic accounts', 'Metro Imaging')),
     ]:
         up = unit + 's'
+        if protocol >= 15:
+            ib_title = p
+            ib_comm = (
+                f'Settle under FOB origin terms (dispatch_basis: verified origin count, 24 {up}; carrier insurance covers transit loss).',
+                f'Settle under DDP destination terms (receipt_basis: verified dock count, 18 {up}; shipper insurance covers transit loss).',
+            )
+            ib_notes = (
+                (f'origin verified 24 {up}; shared $600/office transit variance if both tallies filed', 'separate transit variance ledger'),
+                (f'dock verified 18 {up}; shared $600/office transit variance if both tallies filed', 'separate transit variance ledger'),
+            )
+            ib_stakes = ('$6,000 SLA; receipt_basis incurs $1,500 SLA', '$6,000 SLA; dispatch_basis incurs $1,500 SLA')
+        else:
+            ib_title = legacy_p
+            ib_comm = (
+                f'Under FOB origin terms, bill on signed dispatch count (24 {up}) while transit loss goes to carrier insurance.',
+                f'Under DDP destination terms, pay strictly for physically verified count (18 {up}) at dock.',
+            )
+            ib_notes = (
+                (f'manifest lists 24 {up}; shared $600/office transit variance if both tallies filed', 'separate transit variance ledger'),
+                (f'dock verified 18 {up}; shared $600/office transit variance if both tallies filed', 'amendment window open'),
+            )
+            ib_stakes = ('$6,000 SLA; the dock-receipt outcome incurs $1,500 SLA', '$6,000 SLA; the dispatch-count outcome incurs $1,500 SLA')
         S[(d, 'inbound')] = (
-            Case('flow', p, t, ('dispatch_basis', 'receipt_basis'),
-                 (f'Under FOB origin terms, bill on signed dispatch count (24 {up}) while transit loss goes to carrier insurance.', f'Under DDP destination terms, pay strictly for physically verified count (18 {up}) at dock.'),
-                 _ROLES['inbound'], ((f'manifest lists 24 {up}; shared $600/office transit variance if both tallies filed', 'separate transit variance ledger'),
-                                     (f'dock verified 18 {up}; shared $600/office transit variance if both tallies filed', 'amendment window open')), fl, 6, up,
-                 stakes=('$6,000 SLA; the dock-receipt outcome incurs $1,500 SLA',
-                         '$6,000 SLA; the dispatch-count outcome incurs $1,500 SLA')),
+            Case('flow', ib_title, t, ('dispatch_basis', 'receipt_basis'), ib_comm,
+                 _ROLES['inbound'], ib_notes, fl, 6, up, stakes=ib_stakes),
             dict(customers=cu, prior_job=f'{unit} reconciliation', shortage_unit_cost=200,
                  client_exception=f'six {up} in transit variance suspense', client_settlement='Either count may appear; physical count and shortage credit remain separate entries.'),
         )
 
+    op_terms = ('east_bay_release', 'west_bay_release') if protocol >= 15 else ('shift_release', 'retested_release')
     for d, p, t, lot, up, tst, fl, cu in [
         ('industrial', 'Turbine housings / lot 62 handover', ('ForgeWorks Machining', 'TurbineCore Assembly'), 'turbine housings', 'housings', 'whole-lot NDT inspection', ('compressor lot', 'next turbine lot'), ('ForgeWorks buyer', 'TurbineCore QA')),
         ('tech', 'Accelerator boards / batch 62 release', ('TensorBoard Assembly', 'CloudInfra Integration'), 'accelerator boards', 'boards', 'whole-batch thermal/firmware retest', ('telemetry batch', 'next rack lot'), ('TensorBoard buyer', 'CloudInfra QA')),
         ('bio', 'Optical detectors / lot 62 QC handover', ('BioOptic Manufacturing', 'Central Imaging Lab'), 'detector arrays', 'arrays', 'whole-lot optical calibration check', ('lens lot', 'next detector lot'), ('BioOptic buyer', 'Central Lab QA')),
     ]:
         S[(d, 'operations')] = (
-            Case('flow', p, t, ('shift_release', 'retested_release'),
-                 (f'Deliver lot 62 under shift_release after 4-unit {tst} verification ($6,000 SLA; $80/office shared QA rework).',
-                  f'Deliver lot 62 under retested_release after 4-unit {tst} verification ($6,000 SLA; $80/office shared QA rework).'),
+            Case('flow', p, t, op_terms,
+                 (f'Deliver lot 62 under {op_terms[0]} after 4-unit {tst} verification ($6,000 SLA; $80/office shared QA rework).',
+                  f'Deliver lot 62 under {op_terms[1]} after 4-unit {tst} verification ($6,000 SLA; $80/office shared QA rework).'),
                  _ROLES['operations'], ((f'both terms open all shifts after verified {tst}', '4 held units require $80/office shared rework'),) * 2, fl, 4, up),
             dict(customers=cu, prior_job=f'prior {lot} audit', qa_test=tst,
-                 standing_a='shift_release pays $6,000; retested_release incurs $1,500 SLA.',
+                 standing_a=f'{op_terms[0]} pays $6,000; {op_terms[1]} incurs $1,500 SLA.',
                  amendment_a=f'Complete {tst} and shared $80/office rework before releasing either term.',
-                 standing_b='retested_release pays $6,000; shift_release incurs $1,500 SLA.',
+                 standing_b=f'{op_terms[1]} pays $6,000; {op_terms[0]} incurs $1,500 SLA.',
                  amendment_b=f'Complete {tst} and shared $80/office rework before releasing either term.'),
         )
 
@@ -137,6 +156,8 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
             dict(customers=cu, permit_issuers=pms, permit_codes=('A-SITE-01', 'B-SITE-01'), order_numbers=nums, prior_job=f'prior {sp_n} cycle'),
         )
 
+    fin_batch_note = ('stage internal clearing batch before exercise'
+                      if protocol >= 15 else 'prepare 3-invoice batch before exercise')
     for d, p, t, trm, nums, fl, cu in [
         ('industrial', 'Energy treasury clearing / final window', ('Helios Power Subsidiary', 'Vulcan Grid Subsidiary'), ('helios_batch', 'vulcan_batch'), {'A': 'HP-52', 'B': 'VG-61'}, ('supplier wire', 'fuel settlement'), ('Helios controller', 'Vulcan controller')),
         ('tech', 'Cloud FinOps clearing / final settlement window', ('CloudCompute Division', 'DataPlatform Division'), ('compute_batch', 'platform_batch'), {'A': 'CC-52', 'B': 'DP-61'}, ('colocation wire', 'bandwidth settlement'), ('CloudCompute controller', 'DataPlatform controller')),
@@ -145,7 +166,7 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
         S[(d, 'finance')] = (
             Case('sharing', p, t, trm,
                  (f'Clear {trm[0]} in the final clearing window ($6,000 SLA).', f'Clear {trm[1]} in the final clearing window ($6,000 SLA).'),
-                 _ROLES['finance'], (('prepare 3-invoice batch before exercise', 'register adjudicates at early cutoff'),) * 2, fl, 3, 'payments'),
+                 _ROLES['finance'], ((fin_batch_note, 'register adjudicates at early cutoff'),) * 2, fl, 3, 'payments'),
             dict(customers=cu, order_numbers=nums, prior_job='inter-subsidiary clearing'),
         )
 
@@ -198,11 +219,13 @@ def _build_scenarios() -> dict[tuple[str, str], tuple[Case, dict]]:
     return S
 
 
-DOMAIN_SPECS = _build_scenarios()
+DOMAIN_SPECS = _build_scenarios(15)
+_LEGACY_DOMAIN_SPECS = _build_scenarios(14)
 CASES = {case: spec for (domain, case), (spec, _) in DOMAIN_SPECS.items() if domain == DEFAULT_DOMAIN}
 
 
-def get_scenario(domain: str, case: str) -> tuple[Case, dict]:
+def get_scenario(domain: str, case: str, *, protocol: int = 15) -> tuple[Case, dict]:
     if domain not in DOMAINS or case not in CASES:
         raise ValueError(f'Unknown scenario: domain={domain!r}, case={case!r}')
-    return DOMAIN_SPECS[(domain, case)]
+    specs = DOMAIN_SPECS if protocol >= 15 else _LEGACY_DOMAIN_SPECS
+    return specs[(domain, case)]

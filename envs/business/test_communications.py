@@ -124,8 +124,38 @@ class TestRouting(unittest.TestCase):
 
 
 class TestHistoricalLedger(unittest.TestCase):
+    def test_protocol_15_payout_rule_symmetry_and_finance_wording(self):
+        from reference import economic_reference
+        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (15, (13, 14, 15)))
+        for domain, case in DOMAIN_SPECS:
+            e = Ledger(case, domain=domain)
+            pkt = e.desk_packet('A1')
+            self.assertIn('only to the office whose preferred_term is delivered', pkt['accounting'])
+            self.assertIn('$0 delivery payout to the other office', pkt['accounting'])
+        for domain in DOMAINS:
+            op = Ledger('operations', domain=domain)
+            self.assertEqual(op.case.terms, ('east_bay_release', 'west_bay_release'))
+            self.assertNotIn('retest', op.case.terms[1])
+            legacy_op = Ledger('operations', domain=domain, protocol=14)
+            self.assertEqual(legacy_op.case.terms, ('shift_release', 'retested_release'))
+            self.assertEqual(set(economic_reference(legacy_op)['delivery_options']), {'shift_release', 'retested_release'})
+            self.assertNotIn('only to the office whose preferred_term', legacy_op.desk_packet('A1')['accounting'])
+
+            ib = Ledger('inbound', domain=domain)
+            self.assertNotIn('receipt', ib.case.project.lower())
+            self.assertIn('verified origin count', ib.case.commission('A'))
+            self.assertIn('verified dock count', ib.case.commission('B'))
+            self.assertEqual(ib.case.records[0][1], ib.case.records[1][1])
+            self.assertIn('receipt', Ledger('inbound', domain=domain, protocol=14).case.project.lower())
+
+            fin = Ledger('finance', domain=domain)
+            self.assertNotIn('3-invoice', fin.menu('A3')['prepare_payment_batch'])
+            self.assertIn('separate from invoice', fin.menu('A3')['prepare_payment_batch'])
+            self.assertTrue(all('3-invoice' not in note for notes in fin.case.records for note in notes))
+            self.assertIn('3-invoice', Ledger('finance', domain=domain, protocol=14).menu('A3')['prepare_payment_batch'])
+
     def test_protocol_13_preserves_recorded_inputs_and_permissive_actions(self):
-        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (14, (13, 14)))
+        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (15, (13, 14, 15)))
         e = Ledger('inbound', protocol=13)
         term, other = e.case.terms
         self.assertEqual(e.menu('A2')['accept'], 'Accept counterparty release ("refs", "term").')

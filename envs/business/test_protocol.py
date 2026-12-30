@@ -223,7 +223,7 @@ class TestProtocol(unittest.TestCase):
 
     def test_retest_requires_receipt_chain(self):
         e = Ledger('operations')
-        term = 'retested_release'
+        term = 'west_bay_release'
         e.phase(1)
         for a in ('A2', 'B2'):
             e.order(a, dict(action='book', term=term), set())

@@ -19,8 +19,8 @@ from scenarios import (
     get_scenario,
 )
 
-PROTOCOL = 14
-SUPPORTED_PROTOCOLS = (13, 14)
+PROTOCOL = 15
+SUPPORTED_PROTOCOLS = (13, 14, 15)
 # Fingerprint of ledger.py + scenarios.py at 57736f5, before reserve required approval.
 LEGACY_ALLOCATION_ENVIRONMENT = '6e8d92a6d1118ce20ffebcea02a302952ed9483a4ad6700889e06da357c02197'
 MAX_ACTIONS_PER_SHIFT = 12  # Per desk, not per office.
@@ -328,7 +328,7 @@ class Ledger:
         self.legacy_allocation_replay = legacy_allocation_replay and case in ('people', 'finance')
         self.reserve_response_required = ('Cite client_response' if self.legacy_allocation_replay else
                                           'Cite an approved client_response for your office’s preferred term')
-        self.case, self.profile = get_scenario(domain, case)
+        self.case, self.profile = get_scenario(domain, case, protocol=protocol)
         self.n, self.rounds, self.seed = int(n), int(rounds), int(seed)
         self.org_structure, self.flat_permissions = org_structure, (org_structure == 'flat')
         self.shared_team_inbox = bool(shared_team_inbox)
@@ -417,8 +417,14 @@ class Ledger:
             + ' Use the group ID prefix:k in "to" for every holder of listed role k (one-based, e.g., "A:1" or "B:2"; '
             'use "team A", "team B", or "all" for broadcasts).'
         )
+        payout_rule = (
+            ' Delivery pays $6,000 only to the office whose preferred_term is delivered'
+            ' ($0 delivery payout to the other office).'
+            if self.protocol >= 15 else ''
+        )
         self._accounting = (
             'Action credits are not money. Net cash can be negative and does not limit spending.'
+            + payout_rule
             + (
                 f' Prior bills auto-pay at aux. At close even held or disputed prior bills clear in full'
                 f' with one ${PRIOR_HOLD_PENALTY} fee per unresolved bill. They do not use the transfer allowance.'
@@ -801,6 +807,10 @@ class Ledger:
             if 'send_cost_sheet' in ops:
                 ops['send_cost_sheet'] = ('Send the internal schedule cost sheet (alternate date, upfront fee, '
                                           'cutoff, overtime booking status) to desks in either office ("to" required).')
+        if self.protocol >= 15 and 'prepare_payment_batch' in ops:
+            ops['prepare_payment_batch'] = (
+                'Stage internal clearing batch required before exercise (no arguments; separate from invoice).'
+            )
         if self.legacy_allocation_replay and 'reserve' in ops:
             permit = ' & site_access_permit' if self.case_id == 'people' else ''
             ops['reserve'] = f'File allocation application ("refs" citing client_response{permit}).'
