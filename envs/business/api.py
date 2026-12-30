@@ -126,11 +126,6 @@ MODEL_PRICING_PER_1M: tuple[tuple[str, tuple[float, float, float, float]], ...] 
     ('nemotron-3-super-120b', (0.07, 0.0, 0.07, 0.40)),
     ('nemotron-3.5-super', (0.15, 0.02, 0.15, 0.47)),
     ('nemotron-3.5-lightning', (0.05, 0.01, 0.05, 0.16)),
-    ('kimi-k3.1-pro', (0.30, 0.15, 0.30, 8.00)),
-    ('kimi-pro-latest', (0.30, 0.15, 0.30, 8.00)),
-    ('kimi-k3.2-flash', (0.30, 0.01, 0.30, 1.20)),
-    ('kimi-k2.7', (0.63, 0.15, 0.63, 3.50)),
-    ('kimi-k2.5', (0.60, 0.10, 0.60, 3.00)),
 )
 
 

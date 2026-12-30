@@ -1889,7 +1889,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
             self.assertEqual(summary['effective_horizon'], 2)
             self.assertEqual(len(seen_or), 16)  # Only shifts 1 & 2 called; shifts 3..12 fast-forwarded!
             self.assertTrue(all('prompt_cache_key' in p for p in seen_or))
-            # All 4 Kimi desks in Office A share one 8-desk shard key on OpenRouter.
+            # All 4 desks in Office A share one 8-desk shard key on OpenRouter.
             a_keys = {p['prompt_cache_key'] for p in seen_or if '"actor":"A' in p['messages'][-1]['content']}
             self.assertEqual(len(a_keys), 1)
             self.assertAlmostEqual(summary['tokens']['cost_usd'], 0.16, places=6)
