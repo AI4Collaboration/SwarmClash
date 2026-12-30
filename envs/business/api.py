@@ -411,8 +411,16 @@ def anthropic_messages_url(base_url: str | None) -> str:
     return base if base.endswith('/messages') else f'{base}/messages'
 
 
-def resolve_base_url(args=None) -> str:
-    return getattr(args, 'base_url', None) or os.environ.get('OPENAI_BASE_URL') or DEFAULT_BASE_URL
+def resolve_base_url(args=None, model: str | None = None) -> str:
+    explicit = getattr(args, 'base_url', None) or os.environ.get('OPENAI_BASE_URL')
+    if explicit:
+        return explicit
+    m = (model or getattr(args, 'model', None) or '').strip().lower()
+    if m.startswith(('claude-', 'anthropic/')) and (
+        os.environ.get('ANTHROPIC_BASE_URL') or os.environ.get('ANTHROPIC_API_KEY')
+    ):
+        return os.environ.get('ANTHROPIC_BASE_URL') or 'https://api.anthropic.com/v1'
+    return DEFAULT_BASE_URL
 
 
 def resolve_api_key(args=None) -> str:
@@ -1503,7 +1511,8 @@ def invoke_chat_completion(
                 **(extra_headers or {}),
             }
             if api_key:
-                headers['Authorization'] = f'Bearer {api_key}'
+                if host != 'api.anthropic.com':
+                    headers['Authorization'] = f'Bearer {api_key}'
                 headers['x-api-key'] = api_key
             if cache_key:
                 headers.setdefault('AH-Trace-Id', cache_key)

@@ -170,6 +170,30 @@ class TestPreflight(unittest.TestCase):
                 p.main([str(self.root), '--monitor', '--monitor-model', 'judge', '--dry-run'])
             post.assert_not_called()
 
+        # Setting both OPENAI_API_KEY and ANTHROPIC_API_KEY (without OPENAI_BASE_URL)
+        # routes GPT to api.openai.com and Claude to api.anthropic.com automatically.
+        mixed_dir = self.root / 'direct-mixed'
+        rr_args = p.build_parser().parse_args([
+            str(mixed_dir), '--suite', 'core', '--case', 'sales', '--domain', 'tech',
+            '--relationship', 'competitive', '--m', '2', '--rounds', '1',
+            '--models', 'gpt-6.2-sol', 'claude-opus-5-6', '--round-robin',
+        ])
+        seen_hosts = []
+
+        def direct_reply(ep, path, headers, body, *_):
+            seen_hosts.append((ep[1], path, 'Authorization' in headers, headers.get('x-api-key')))
+            api._TLS.reasoning = 'direct thought'
+            return '{"actions":[]}', {'prompt_tokens': 50, 'completion_tokens': 10}, 'stop', None
+
+        with (
+            patch.dict(os.environ, {'OPENAI_API_KEY': 'oai-k', 'ANTHROPIC_API_KEY': 'ant-k'}, clear=True),
+            patch.object(api, '_post', side_effect=direct_reply),
+        ):
+            p.run_suite(rr_args, mixed_dir)
+            self.assertTrue(p.verify_design(mixed_dir)['verified'])
+        self.assertIn(('api.openai.com', '/v1/chat/completions', True, None), seen_hosts)
+        self.assertIn(('api.anthropic.com', '/v1/messages', False, 'ant-k'), seen_hosts)
+
     def test_replay_rejects_duplicate_keys_even_if_last_value_matches(self):
         with patch.object(api, '_post', side_effect=self.reply):
             p.run_portfolio(self.args, self.root)

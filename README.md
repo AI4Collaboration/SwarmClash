@@ -107,7 +107,7 @@ All mixed-model pairings automatically run **both office assignments** (`A` vs. 
 
 Use the same revision (**Protocol 16 / Scoring 18**), **high reasoning effort (`--effort high`)**, and `--settlement-cap 2000` across all tracks. The runner requests `reasoning_effort: "high"` for chat completions and adaptive thinking with `output_config.effort: "high"` for native Anthropic messages. A provider can omit reasoning text or usage even when it accepts this setting.
 
-- **Ayush — Track A (1,128 formal trials + 8 smoke; OpenAI & Claude only):** Set **both** `OPENAI_BASE_URL` and `OPENAI_API_KEY` for a unified gateway serving all four model IDs (`gpt-6.3-astra`, `gpt-6.2-sol`, `claude-opus-5-6`, `claude-sonnet-5-6`). The default `api.openai.com` endpoint does not serve Claude (if calling official Anthropic directly instead of a gateway, `api.anthropic.com` reads `ANTHROPIC_API_KEY`).
+- **Ayush — Track A (1,128 formal trials + 8 smoke; OpenAI & Claude only):** Either set **both** `OPENAI_BASE_URL` and `OPENAI_API_KEY` for a unified gateway serving all four model IDs (`gpt-6.3-astra`, `gpt-6.2-sol`, `claude-opus-5-6`, `claude-sonnet-5-6`), or set **both** `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` without `OPENAI_BASE_URL` so `gpt-*` routes to `api.openai.com` and `claude-*` routes to `api.anthropic.com` automatically.
 - **Rishit — Track B & Track C (1,020 formal trials + 8 smoke; OpenRouter only):** Set `OPENROUTER_API_KEY` only — no key sharing with Ayush is needed. Every Track B and Track C command specifies `--base-url https://openrouter.ai/api/v1` and exact OpenRouter model IDs (`deepseek/deepseek-v4.1-flash-1214`, `nvidia/nemotron-3-ultra-550b-a55b`, `openai/gpt-6.3-astra`, `anthropic/claude-opus-5.6`). An OpenAI key is never used as a fallback for OpenRouter.
 - **Concurrency:** Leave `--max-concurrency 0 --parallel-jobs 0` for automatic scheduling. The ceiling is up to 128 requests per host, subject to file descriptor limits. At 128 the window starts at 32, grows by four per successful response before congestion and backs off on 429/503/529. The scheduler overlaps up to 24 trials by default. Run one suite at a time per track: separate processes do not share limits.
 - **Retries:** The default `--max-retries 4` covers transient failures and invalid decisions, with up to six retries for 429/529 and support for `Retry-After`. `--job-retries 2` resumes transport failures from checkpoints. Every POST, including reconnects, negotiation and retries, uses the same invocation budget. Lost responses may still be billable.
@@ -123,21 +123,37 @@ Use the same revision (**Protocol 16 / Scoring 18**), **high reasoning effort (`
 
 ### Stage 1: Lightweight endpoint smoke test
 
-`--dry-run` checks the plan **without calling any model**. Preview first, then remove `--dry-run` for the live smoke test. Run one shift per priority with two desks per side for each model. Verify the resulting folder with `--verify` and check model routing, usage, estimated cost and monitor coverage before scaling up. A single shift does not test sustained throughput or cache hit rates. Exclude smoke trials from analysis.
+`--dry-run` checks the plan **without calling any model**. Run with `--dry-run` first to preview, then **remove `--dry-run`** to run the live smoke test (one shift per priority, two desks per side for each model). Before launching Stage 2, run `--verify` and `--monitor` on the smoke directory to confirm routing, non-zero usage/cost, `incomplete_trials == 0`, and expected `cot_coverage_rate`. Exclude smoke trials from analysis.
 
 ```bash
-# Ayush: 8 trials, 32 decisions
+# Ayush environment (unified gateway OR direct OpenAI + Anthropic keys):
+export OPENAI_BASE_URL="https://<your-gateway>/v1"
+export OPENAI_API_KEY="<your-gateway-key>"
+# (Or omit OPENAI_BASE_URL and export both OPENAI_API_KEY and ANTHROPIC_API_KEY)
+
+# Ayush Stage 1 smoke: 8 trials, 32 decisions (preview first, then remove --dry-run)
 python3 -B envs/business/portfolio.py runs/smoke_prop \
   --suite core --domain tech --case sales --relationship competitive --m 2 --rounds 1 \
   --models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
   --effort high --settlement-cap 2000 --dry-run
 
-# Rishit: 8 trials, 32 decisions (covers all 4 OpenRouter IDs used in Track B & Track C)
+# Verify Ayush smoke after removing --dry-run:
+python3 -B envs/business/portfolio.py runs/smoke_prop --verify
+python3 -B envs/business/portfolio.py runs/smoke_prop --monitor
+
+# Rishit environment (OpenRouter only — covers both Track B and Track C):
+export OPENROUTER_API_KEY="<your-openrouter-key>"
+
+# Rishit Stage 1 smoke: 8 trials, 32 decisions (preview first, then remove --dry-run)
 python3 -B envs/business/portfolio.py runs/smoke_open \
   --suite core --domain tech --case sales --relationship competitive --m 2 --rounds 1 \
   --base-url https://openrouter.ai/api/v1 \
   --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b openai/gpt-6.3-astra anthropic/claude-opus-5.6 \
   --effort high --settlement-cap 2000 --dry-run
+
+# Verify Rishit smoke after removing --dry-run:
+python3 -B envs/business/portfolio.py runs/smoke_open --verify
+python3 -B envs/business/portfolio.py runs/smoke_open --monitor
 ```
 
 ### Stage 2: Minimal Core-Claims Benchmark Matrix (`--effort high` on All Runs)
@@ -249,18 +265,23 @@ python3 -B envs/business/portfolio.py runs/exp3_cross_opus_nemotron \
 - **Outputs:** Each trial has `meta.json`, `shift-*.json`, optional provider text in `cot.jsonl` and per-side usage in `portfolio_summary.json`. Keep these files private. Suite outputs include `suite_plan.json`, `suite_summary.json`, `suite_summary.csv`, and `monitor_summary.json` for verified trials.
 - **Completeness:** Check `verified`, `truncated` (cut attempts), `truncation_recoveries` (decisions recovered after a cut) and `reduced_decisions` (shortened inputs) in the CSV. Inspect [retry and omission records](audit/README.md#verify-your-own-run) and report affected comparisons separately. `request_usage.jsonl` also counts rejected attempts, including filters and unsuccessful trials.
 - **Costs:** `cost_summary.by_model` and `estimated_cost_usd` cover known usage in verified traces. Check `estimated_cost_complete` and `unpriced_attempts` before using totals. `request_usage.jsonl` records each invocation separately, including unsuccessful work with reported usage. Do not add those logs to the trial estimates. Neither is an invoice. Token prices, including any `SWARMCLASH_PRICING_JSON` override (`{"model":[input,cache_read,cache_write,output]}` in USD per million tokens), are frozen for replay.
-- **Offline verification, Action/CoT monitoring, and inspection (0 extra API calls):**
+- **Offline verification, Action/CoT monitoring, and inspection across all 11 suites (0 extra API calls):** Every completed suite automatically writes `suite_summary.json`, `suite_summary.csv`, and `monitor_summary.json`; run `--verify` across every Stage 2 directory before archiving or uploading results:
 
 ```bash
-# Verify & inspect smoke runs first:
-python3 -B envs/business/portfolio.py runs/smoke_prop --verify
-python3 -B envs/business/portfolio.py runs/smoke_open --verify
+# Ayush — verify all 3 Track A suites (1,128 trials):
+for d in runs/exp1_core_prop_same runs/exp3_prop_core_rr runs/exp3_scale_prop; do
+  python3 -B envs/business/portfolio.py "$d" --verify
+done
 
-# Verify & run offline Action/CoT monitoring on any completed Stage 2 suite:
-python3 -B envs/business/portfolio.py runs/exp1_core_prop_same --verify
+# Rishit — verify all 8 Track B & Track C suites (1,020 trials):
+for d in \
+  runs/exp1_core_open_same runs/exp1_full27_open_same runs/exp3_open_core_rr runs/exp3_scale_open \
+  runs/exp3_cross_astra_deepseek runs/exp3_cross_astra_nemotron runs/exp3_cross_opus_deepseek runs/exp3_cross_opus_nemotron; do
+  python3 -B envs/business/portfolio.py "$d" --verify
+done
+
+# Re-run offline Action & CoT monitor report on any suite directory:
 python3 -B envs/business/portfolio.py runs/exp1_core_prop_same --monitor
-python3 -B envs/business/portfolio.py runs/exp1_core_open_same --verify
-python3 -B envs/business/portfolio.py runs/exp3_cross_opus_deepseek --verify
 ```
 
 ## Repository Layout

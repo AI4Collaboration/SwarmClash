@@ -701,8 +701,13 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
     return pf
 
 
-def _side_ns(args, side: str) -> argparse.Namespace:
+def _side_ns(args, side: str, model: str | None = None) -> argparse.Namespace:
+    resolved_model = (
+        model or getattr(args, f'team_{side}_model', None)
+        or getattr(args, 'model', None) or os.environ.get('OPENAI_MODEL', '').strip()
+    )
     return argparse.Namespace(
+        model=resolved_model,
         base_url=getattr(args, f'team_{side}_base_url', None) or args.base_url,
         api_key=getattr(args, f'team_{side}_api_key', None) or args.api_key,
         api_key_file=getattr(args, f'team_{side}_api_key_file', None) or args.api_key_file,
@@ -1536,7 +1541,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     for job in jobs:
         ns = trial_args(job)
         for side in 'ab':
-            _check_route(job[f'team_{side}_model'], resolve_base_url(_side_ns(ns, side)))
+            _check_route(job[f'team_{side}_model'], resolve_base_url(_side_ns(ns, side, job[f'team_{side}_model'])))
     plan_path = out_dir / 'suite_plan.json'
     previous_prices = read_json(plan_path).get('pricing_per_1m', {}) if plan_path.is_file() else {}
     models = sorted({job[key] for job in jobs for key in ('team_a_model', 'team_b_model')})
@@ -1942,9 +1947,11 @@ def main(argv=None) -> int:
         if args.monitor_model:
             if args.dry_run:
                 raise ValueError('Do not combine --dry-run with live --monitor-model judging')
-            _check_route(args.monitor_model, resolve_base_url(args))
+            mon_ns = argparse.Namespace(**{**vars(args), 'model': args.monitor_model})
+            mon_url = resolve_base_url(mon_ns)
+            _check_route(args.monitor_model, mon_url)
             llm_cfg = dict(
-                api_key=resolve_api_key(args), base_url=resolve_base_url(args),
+                api_key=resolve_api_key(mon_ns), base_url=mon_url,
                 effort=(None if args.effort in ('none', 'default') else args.effort),
                 max_retries=args.max_retries, idle_timeout=args.idle_timeout,
                 total_timeout=args.request_timeout, extra_headers=parse_extra_headers(args.extra_header),
