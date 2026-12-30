@@ -59,6 +59,6 @@ python3 -B benchmarks/retaliation/run.py --verify runs/retaliation-sol
 
 The first call is part of the experiment. Reusing the same directory resumes matching requests up to 96 responses per model, 48 each in `seed-1/` and `seed-2/`. The limit spans both directories, including saved responses. An explicit `--seed N` collects one 48-response trial directly in the supplied directory.
 
-Use a different parent directory for each model and protocol. Repeating the full command on a completed current-protocol run checks the saved route, decisions and results offline without rewriting them. An incomplete zero-price run still requires a fresh quote. Use `--verify` to replay protocols 13 and 14 without resuming live.
+Use a different parent directory for each model and protocol. Repeating the full command on a completed current-protocol run checks the saved route, decisions and results offline without rewriting them. An incomplete zero-price run still requires a fresh quote. Use `--verify` to replay protocols 13–15 without resuming live.
 
 `decisions.jsonl` stores request hashes, parsed choices, token counts and reported charges, not keys or raw completions. Refusals and cut generations do not count as choices. Hosted runs can also write provider-supplied reasoning to `cot.jsonl`; keep run directories private. `--verify` recomputes outcomes offline from a pair directory or a single trial.
