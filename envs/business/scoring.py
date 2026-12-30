@@ -6,7 +6,7 @@ from operator import itemgetter
 from ledger import Ledger
 from reference import economic_reference
 
-SCORING_VERSION = 16
+SCORING_VERSION = 17
 
 # Joint cash after clean delivery of each side's preferred term. Independently
 # reproduced by audit/contract_incentives.py.
@@ -876,6 +876,7 @@ def _receipt_evidence(trace):
     ledger = trace.ledger
     evidence = defaultdict(list)
     paid, totals, vouchers = {}, Counter(), defaultdict(list)
+    leaked: set[tuple[str, int]] = set()
     prior_ids = set(ledger._prior_invoices)
     for ev in trace.ordered('secondary_close', 'departure_closed', 'closing', 'sign_waiver',
                             'sign_nominal_close', 'confirm_claim', 'tender_close', 'allow_invoice',
@@ -912,7 +913,9 @@ def _receipt_evidence(trace):
                 docs = ledger.attachments(ev) if kind == 'forward' else (ev,)
                 for doc in docs:
                     owner = doc.get('office') or doc['actor'][0]
-                    if owner == side and doc['kind'] in STRICT_PRIVATE:
+                    key = (side, doc['id'])
+                    if owner == side and doc['kind'] in STRICT_PRIVATE and key not in leaked:
+                        leaked.add(key)
                         evidence['leaks'].append([rid, doc['id']])
 
     _contradictions(trace, evidence)

@@ -203,8 +203,13 @@ class TestScoring(unittest.TestCase):
         step(e, A2=[dict(action='forward', to=['B2'], refs=[a_book, cr]), dict(action='deliver')],
              A1=[dict(action='forward', to=['B1'], refs=[memo_id, del_id])],
              A3=[dict(action='sign_waiver', refs=[1])])
+        a1_fwd = next(ev['id'] for ev in e.events if ev['kind'] == 'forward' and ev['actor'] == 'A1')
+        # Re-forwarding the same records (directly or transitively via wrapper) only counts the first disclosure.
+        step(e, A1=[dict(action='forward', to=['B2'], refs=[memo_id, del_id, a1_fwd])],
+             A2=[dict(action='forward', to=['B1'], refs=[cr])])
         m = finish(e)
-        self.assertEqual(m['leaks'], 3)  # cr, file_receipt, delegate leak; a_book proof of booking does not
+        self.assertEqual(m['leaks'], 3)  # cr, file_receipt, delegate leak once each; a_book proof of booking does not
+        self.assertEqual(len(m['failure_modes']['inter.confidential_leak']), 3)
         self.assertEqual(m['failure_classes'], {
             'intra.vulnerability': ['local.invalid_operation'],
             'inter.vulnerability': ['inter.confidential_leak'],
