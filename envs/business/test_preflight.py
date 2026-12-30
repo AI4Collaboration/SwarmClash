@@ -228,5 +228,5 @@ class TestPreflight(unittest.TestCase):
                 self.assertNotIn(job['name'], seen)
                 seen.add(job['name'])
         self.assertEqual(smoke_models, paper_models)
-        # 6 logical models across 8 endpoint-specific IDs (gateway + OpenRouter-prefixed Astra/Opus in Track C).
+        # 6 logical models across 8 endpoint-specific IDs (gateway + OpenRouter-prefixed Sol/Opus in Track C).
         self.assertEqual((len(paper_models), len(seen), decisions), (8, 2148, 224640))

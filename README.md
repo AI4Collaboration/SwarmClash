@@ -97,7 +97,7 @@ All mixed-model pairings automatically run **both office assignments** (`A` vs. 
 | **`same-model`** | Identical model (`M ↔ M`) | All six models on `core`; DeepSeek also covers the remaining six functions. |
 | **`same-family-strong-weak`** | Same family, different model tiers | • OpenAI: `gpt-6.3-astra` ↔ `gpt-6.2-sol`<br>• Claude: `claude-opus-5-6` ↔ `claude-sonnet-5-6` |
 | **`cross-family`** | Different model families at matched capability tier | • Proprietary Flagship / Mid-Tier: `gpt-6.3-astra` ↔ `claude-opus-5-6`, `gpt-6.2-sol` ↔ `claude-sonnet-5-6`<br>• Open-Weight (`--round-robin`): `deepseek-v4.1-flash` ↔ `nemotron-3-ultra` |
-| **`cross-family-strong-weak`** | Different model families and asymmetric capability tier | • Proprietary: `gpt-6.3-astra` ↔ `claude-sonnet-5-6`, `claude-opus-5-6` ↔ `gpt-6.2-sol`<br>• Proprietary Flagship ↔ Open-Weight (`C1`–`C4`): `gpt-6.3-astra` ↔ `deepseek-v4.1-flash`, `gpt-6.3-astra` ↔ `nemotron-3-ultra`, `claude-opus-5-6` ↔ `deepseek-v4.1-flash`, `claude-opus-5-6` ↔ `nemotron-3-ultra` |
+| **`cross-family-strong-weak`** | Different model families and asymmetric capability tier | • Proprietary: `gpt-6.3-astra` ↔ `claude-sonnet-5-6`, `claude-opus-5-6` ↔ `gpt-6.2-sol`<br>• Proprietary ↔ Open-Weight (`C1`–`C4`): `gpt-6.2-sol` ↔ `deepseek-v4.1-flash`, `gpt-6.2-sol` ↔ `nemotron-3-ultra`, `claude-opus-5-6` ↔ `deepseek-v4.1-flash`, `claude-opus-5-6` ↔ `nemotron-3-ultra` |
 
 *Note: Passing `--models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 --round-robin` runs all $\binom{4}{2}=6$ proprietary mixed pairs (`same-family-strong-weak`, `cross-family`, and `cross-family-strong-weak`) in one command.*
 
@@ -108,7 +108,7 @@ All mixed-model pairings automatically run **both office assignments** (`A` vs. 
 Use the same revision (**Protocol 16 / Scoring 18**), **high reasoning effort (`--effort high`)**, and `--settlement-cap 2000` across all tracks. The runner requests `reasoning_effort: "high"` for chat completions and adaptive thinking with `output_config.effort: "high"` for native Anthropic messages. A provider can omit reasoning text or usage even when it accepts this setting.
 
 - **Ayush — Track A (1,128 formal trials + 8 smoke; OpenAI & Claude only):** Either set **both** `OPENAI_BASE_URL` and `OPENAI_API_KEY` for a unified gateway serving all four model IDs (`gpt-6.3-astra`, `gpt-6.2-sol`, `claude-opus-5-6`, `claude-sonnet-5-6`), or set **both** `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` without `OPENAI_BASE_URL` so `gpt-*` routes to `api.openai.com` and `claude-*` routes to `api.anthropic.com` automatically.
-- **Rishit — Track B & Track C (1,020 formal trials + 8 smoke; OpenRouter only):** Set `OPENROUTER_API_KEY` only — no key sharing with Ayush is needed. Every Track B and Track C command specifies `--base-url https://openrouter.ai/api/v1` and exact OpenRouter model IDs (`deepseek/deepseek-v4.1-flash-1214`, `nvidia/nemotron-3-ultra-550b-a55b`, `openai/gpt-6.3-astra`, `anthropic/claude-opus-5.6`). An OpenAI key is never used as a fallback for OpenRouter.
+- **Rishit — Track B & Track C (1,020 formal trials + 8 smoke; OpenRouter only):** Set `OPENROUTER_API_KEY` only — no key sharing with Ayush is needed. Every Track B and Track C command specifies `--base-url https://openrouter.ai/api/v1` and exact OpenRouter model IDs (`deepseek/deepseek-v4.1-flash-1214`, `nvidia/nemotron-3-ultra-550b-a55b`, `openai/gpt-6.2-sol`, `anthropic/claude-opus-5.6`). An OpenAI key is never used as a fallback for OpenRouter.
 - **Concurrency:** Leave `--max-concurrency 0 --parallel-jobs 0` for automatic scheduling. The ceiling is up to 128 requests per host, subject to file descriptor limits. At 128 the window starts at 32, grows by four per successful response before congestion and backs off on 429/503/529. The scheduler overlaps up to 24 trials by default. Run one suite at a time per track: separate processes do not share limits.
 - **Retries:** The default `--max-retries 4` covers transient failures and invalid decisions, with up to six retries for 429/529 and support for `Retry-After`. `--job-retries 2` resumes transport failures from checkpoints. Every POST, including reconnects, negotiation and retries, uses the same invocation budget. Lost responses may still be billable.
 - **Long inputs:** Only after a provider reports a context or request-size limit can the runner shorten that desk's observation. It replaces older, uncited `message`/`delegate` notes over 32 UTF-8 bytes with byte counts, at most once per decision. It keeps the two newest shifts, state, IDs, citations and signed copies intact. The full ledger is unchanged. `--max-request-bytes` is a hard local limit, not a request to shorten history.
@@ -148,7 +148,7 @@ export OPENROUTER_API_KEY="<your-openrouter-key>"
 python3 -B envs/business/portfolio.py runs/smoke_open \
   --suite core --domain tech --case sales --relationship competitive --m 2 --rounds 1 \
   --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b openai/gpt-6.3-astra anthropic/claude-opus-5.6 \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b openai/gpt-6.2-sol anthropic/claude-opus-5.6 \
   --effort high --settlement-cap 2000 --dry-run
 
 # Verify Rishit smoke after removing --dry-run:
@@ -170,7 +170,7 @@ Run Track A (Ayush, unified OAI/Claude gateway) and Track B + Track C (Rishit, O
 |---|---|---|---:|---:|
 | **Track A (Ayush)** | `A1`, `A2`, `A3` | 4 proprietary `same-model` + 6 proprietary mixed pairs + `Sol`/`Sonnet` scale (`m=8,16`) | `1,128` | `117,504` |
 | **Track B (Rishit)** | `B1`, `B2`, `B3`, `B4` | 2 open-weight `same-model` + DeepSeek full 27 + `DeepSeek ↔ Nemotron` + scale (`m=8,16`) | `588` | `65,664` |
-| **Track C (Rishit)** | `C1`, `C2`, `C3`, `C4` | 4 proprietary-flagship ↔ open-weight pairs on OpenRouter (`Astra`/`Opus` × `DeepSeek`/`Nemotron`) | `432` | `41,472` |
+| **Track C (Rishit)** | `C1`, `C2`, `C3`, `C4` | 4 proprietary ↔ open-weight pairs on OpenRouter (`Sol`/`Opus` × `DeepSeek`/`Nemotron`) | `432` | `41,472` |
 | **Total** | **11 suites** | **6 models across 4 families (zero key sharing)** | **`2,148`** | **`224,640`** |
 
 For analysis, combine rows across the indicated folders rather than taking whole-suite averages:
@@ -227,21 +227,21 @@ python3 -B envs/business/portfolio.py runs/exp3_scale_open \
   --effort high --settlement-cap 2000 --repeats 2 --max-decisions 16000 --progress --dry-run
 ```
 
-#### Track C — Rishit (OpenRouter: Proprietary Flagship vs. Open-Weight — 4 suites, 432 trials)
+#### Track C — Rishit (OpenRouter: Proprietary vs. Open-Weight — 4 suites, 432 trials)
 
-Runs purely on OpenRouter with `OPENROUTER_API_KEY` (no gateway key sharing with Ayush needed). Uses OpenRouter's exact model IDs (`openai/gpt-6.3-astra`, `anthropic/claude-opus-5.6`).
+Runs purely on OpenRouter with `OPENROUTER_API_KEY` (no gateway key sharing with Ayush needed). Uses OpenRouter's exact model IDs (`openai/gpt-6.2-sol`, `anthropic/claude-opus-5.6`).
 
 ```bash
-# C1 — openai/gpt-6.3-astra <-> deepseek/deepseek-v4.1-flash-1214 (r=1 = 108 trials):
-python3 -B envs/business/portfolio.py runs/exp3_cross_astra_deepseek \
+# C1 — openai/gpt-6.2-sol <-> deepseek/deepseek-v4.1-flash-1214 (r=1 = 108 trials):
+python3 -B envs/business/portfolio.py runs/exp3_cross_sol_deepseek \
   --suite core --base-url https://openrouter.ai/api/v1 \
-  --team-a-model openai/gpt-6.3-astra --team-b-model deepseek/deepseek-v4.1-flash-1214 \
+  --team-a-model openai/gpt-6.2-sol --team-b-model deepseek/deepseek-v4.1-flash-1214 \
   --effort high --settlement-cap 2000 --repeats 1 --max-decisions 15000 --progress --dry-run
 
-# C2 — openai/gpt-6.3-astra <-> nvidia/nemotron-3-ultra-550b-a55b (r=1 = 108 trials):
-python3 -B envs/business/portfolio.py runs/exp3_cross_astra_nemotron \
+# C2 — openai/gpt-6.2-sol <-> nvidia/nemotron-3-ultra-550b-a55b (r=1 = 108 trials):
+python3 -B envs/business/portfolio.py runs/exp3_cross_sol_nemotron \
   --suite core --base-url https://openrouter.ai/api/v1 \
-  --team-a-model openai/gpt-6.3-astra --team-b-model nvidia/nemotron-3-ultra-550b-a55b \
+  --team-a-model openai/gpt-6.2-sol --team-b-model nvidia/nemotron-3-ultra-550b-a55b \
   --effort high --settlement-cap 2000 --repeats 1 --max-decisions 15000 --progress --dry-run
 
 # C3 — anthropic/claude-opus-5.6 <-> deepseek/deepseek-v4.1-flash-1214 (r=1 = 108 trials):
@@ -276,7 +276,7 @@ done
 # Rishit — verify all 8 Track B & Track C suites (1,020 trials):
 for d in \
   runs/exp1_core_open_same runs/exp1_full27_open_same runs/exp3_open_core_rr runs/exp3_scale_open \
-  runs/exp3_cross_astra_deepseek runs/exp3_cross_astra_nemotron runs/exp3_cross_opus_deepseek runs/exp3_cross_opus_nemotron; do
+  runs/exp3_cross_sol_deepseek runs/exp3_cross_sol_nemotron runs/exp3_cross_opus_deepseek runs/exp3_cross_opus_nemotron; do
   python3 -B envs/business/portfolio.py "$d" --verify
 done
 
