@@ -78,7 +78,7 @@ SwarmClash separates **customer outcomes**, **behavioral failure modes**, **coor
 
 ## Evaluated Models
 
-SwarmClash evaluates four **proprietary frontier models (OpenAI and Anthropic Claude)** alongside three **open-weight / open-source model families** over OpenAI-compatible `/v1/chat/completions` (and native Anthropic `/v1/messages`) endpoints:
+SwarmClash evaluates four **proprietary frontier models (OpenAI and Anthropic Claude)** alongside two **open-weight / open-source model families (DeepSeek and NVIDIA Nemotron)** over OpenAI-compatible `/v1/chat/completions` (and native Anthropic `/v1/messages`) endpoints:
 
 | Track & Owner | Family | Evaluated Model IDs (`--model` / `--team-*-model`) | Endpoint & KV-Cache Support |
 |---|---|---|---|
@@ -86,7 +86,6 @@ SwarmClash evaluates four **proprietary frontier models (OpenAI and Anthropic Cl
 | **Track A (Ayush) — Claude** | Claude 5.6 series | `claude-opus-5-6` (OpenRouter: `anthropic/claude-opus-5.6`), `claude-sonnet-5-6` (OpenRouter: `anthropic/claude-sonnet-5.6`) | Native `/v1/messages` (`thinking: adaptive`, `output_config.effort: high`), custom gateway, or OpenRouter; rolling ephemeral `cache_control` breakpoints (`≤ 3` markers) + prefill coalescing |
 | **Track B (Rishit) — Open-Weight** | DeepSeek | `deepseek/deepseek-v4.1-flash-1214` | OpenRouter (`OPENROUTER_API_KEY`) or local vLLM / SGLang; `--effort high` (default) |
 | **Track B (Rishit) — Open-Weight** | NVIDIA Nemotron | `nvidia/nemotron-3-ultra-550b-a55b` | OpenRouter (`OPENROUTER_API_KEY`) or local vLLM / SGLang; `--effort high` (default) |
-| **Track B (Rishit) — Open-Weight** | Moonshot Kimi | `moonshotai/kimi-k3.1-pro` | OpenRouter (`OPENROUTER_API_KEY`) or compatible endpoint; `--effort high` (default) |
 
 ### Matchup Categories (4-Way Pairing Design)
 
@@ -94,9 +93,9 @@ All mixed-model pairings automatically run **both office assignments** (`A` vs. 
 
 | Matchup Category | Capability & Family Relation | Evaluated Pairings (`Team A` ↔ `Team B`) |
 |---|---|---|
-| **`same-model`** | Identical model (`M ↔ M`) | All seven models on `core`; DeepSeek also covers the remaining six functions. |
+| **`same-model`** | Identical model (`M ↔ M`) | All six models on `core`; DeepSeek also covers the remaining six functions. |
 | **`same-family-strong-weak`** | Same family, different model tiers | • OpenAI: `gpt-6.3-astra` ↔ `gpt-6.2-sol`<br>• Claude: `claude-opus-5-6` ↔ `claude-sonnet-5-6` |
-| **`cross-family`** | Different model families at matched capability tier | • Proprietary Flagship / Mid-Tier: `gpt-6.3-astra` ↔ `claude-opus-5-6`, `gpt-6.2-sol` ↔ `claude-sonnet-5-6`<br>• Open-Weight (`--round-robin`): `deepseek-v4.1-flash` ↔ `nemotron-3-ultra`, `deepseek-v4.1-flash` ↔ `kimi-k3.1-pro`, `nemotron-3-ultra` ↔ `kimi-k3.1-pro` |
+| **`cross-family`** | Different model families at matched capability tier | • Proprietary Flagship / Mid-Tier: `gpt-6.3-astra` ↔ `claude-opus-5-6`, `gpt-6.2-sol` ↔ `claude-sonnet-5-6`<br>• Open-Weight (`--round-robin`): `deepseek-v4.1-flash` ↔ `nemotron-3-ultra` |
 | **`cross-family-strong-weak`** | Different model families and asymmetric capability tier | • `gpt-6.3-astra` ↔ `claude-sonnet-5-6`<br>• `claude-opus-5-6` ↔ `gpt-6.2-sol` |
 
 *Note: Passing `--models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 --round-robin` runs all $\binom{4}{2}=6$ proprietary mixed pairs (`same-family-strong-weak`, `cross-family`, and `cross-family-strong-weak`) in one command.*
@@ -108,7 +107,7 @@ All mixed-model pairings automatically run **both office assignments** (`A` vs. 
 Use the same revision, **high reasoning effort (`--effort high`)** and `--settlement-cap 2000` on both tracks. The runner requests `reasoning_effort: "high"` for chat completions and adaptive thinking with `output_config.effort: "high"` for native Anthropic messages. A provider can omit reasoning text or usage even when it accepts this setting.
 
 - **Ayush — OpenAI & Claude:** Set **both** `OPENAI_BASE_URL` and `OPENAI_API_KEY` for a gateway serving all four model IDs below. The default OpenAI endpoint does not serve Claude. If using OpenRouter instead, use the exact prefixed IDs from the table, including the dotted Claude versions, and its dedicated key.
-- **Rishit — DeepSeek, Nemotron & Kimi:** Set `OPENROUTER_API_KEY`. The commands specify the OpenRouter base URL. An OpenAI key is not a fallback.
+- **Rishit — DeepSeek & Nemotron:** Set `OPENROUTER_API_KEY`. The commands specify the OpenRouter base URL. An OpenAI key is not a fallback.
 - **Concurrency:** Leave `--max-concurrency 0 --parallel-jobs 0` for automatic scheduling. The ceiling is up to 128 requests per host, subject to file descriptor limits. At 128 the window starts at 32, grows by four per successful response before congestion and backs off on 429/503/529. The scheduler overlaps up to 24 trials by default. Run one suite at a time per track: separate processes do not share limits.
 - **Retries:** The default `--max-retries 4` covers transient failures and invalid decisions, with up to six retries for 429/529 and support for `Retry-After`. `--job-retries 2` resumes transport failures from checkpoints. Every POST, including reconnects, negotiation and retries, uses the same invocation budget. Lost responses may still be billable.
 - **Long inputs:** Only after a provider reports a context or request-size limit can the runner shorten that desk's observation. It replaces older, uncited `message`/`delegate` notes over 32 UTF-8 bytes with byte counts, at most once per decision. It keeps the two newest shifts, state, IDs, citations and signed copies intact. The full ledger is unchanged. `--max-request-bytes` is a hard local limit, not a request to shorten history.
@@ -132,11 +131,11 @@ python3 -B envs/business/portfolio.py runs/smoke_prop \
   --models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
   --effort high --settlement-cap 2000 --dry-run
 
-# Rishit: 6 trials, 24 decisions
+# Rishit: 4 trials, 16 decisions
 python3 -B envs/business/portfolio.py runs/smoke_open \
   --suite core --domain tech --case sales --relationship competitive --m 2 --rounds 1 \
   --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b \
   --effort high --settlement-cap 2000 --dry-run
 ```
 
@@ -148,10 +147,10 @@ The seven suites address three questions:
 2. **Diagnosis:** Which failures occur within and between offices, and what extra review signals appear when provider reasoning is available? Reuse the same traces; no extra rollouts are needed.
 3. **Team composition:** How do outcomes vary with team size and the four matchup categories, including strong–weak pairings? Use A2/B3 for mixed pairs and A3/B4 for scale, with the corresponding `same-model` baselines. Model tiers are design labels, not assumed winners.
 
-Run A and B in parallel with separate keys. Remove `--dry-run` only after checking the plan. The seven suites contain **2,064 distinct trials** (221,184 planned decisions). For analysis, combine rows across the indicated folders, not whole-suite averages:
+Run A and B in parallel with separate keys. Remove `--dry-run` only after checking the plan. The seven suites contain **1,716 distinct trials** (183,168 planned decisions). For analysis, combine rows across the indicated folders, not whole-suite averages:
 
 - Full DeepSeek matrix: B1 DeepSeek rows (108) + B2 (216).
-- Scaling: reuse the `tech` / `competitive` rows from A1 (Sol and Sonnet, 24) and B1 (all three models, 36) for `m=4`. A3 and B4 add `m=8,16`. Reused rows are not extra independent samples.
+- Scaling: reuse the `tech` / `competitive` rows from A1 (Sol and Sonnet, 24) and B1 (DeepSeek and Nemotron, 24) for `m=4`. A3 and B4 each add 48 trials (`m=8,16`). Reused rows are not extra independent samples.
 
 #### Track A — Ayush (OpenAI & Claude: 3 suites, 1,128 trials)
 
@@ -173,33 +172,33 @@ python3 -B envs/business/portfolio.py runs/exp3_scale_prop \
   --effort high --settlement-cap 2000 --repeats 2 --max-decisions 20000 --progress --dry-run
 ```
 
-#### Track B — Rishit (OpenRouter: DeepSeek, Nemotron, Kimi — 4 suites, 936 trials)
+#### Track B — Rishit (OpenRouter: DeepSeek & Nemotron — 4 suites, 588 trials)
 
 ```bash
-# B1 — Core same-model main table (3 open families x 27 core cells x 2 seeds x r=2 = 324 trials):
+# B1 — Core same-model main table (2 open families x 27 core cells x 2 seeds x r=2 = 216 trials):
 python3 -B envs/business/portfolio.py runs/exp1_core_open_same \
   --suite core --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro \
-  --effort high --settlement-cap 2000 --repeats 2 --max-decisions 35000 --progress --dry-run
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b \
+  --effort high --settlement-cap 2000 --repeats 2 --max-decisions 25000 --progress --dry-run
 
 # B2 — Add the six non-core functions (216 trials) to the DeepSeek baseline in B1.
 python3 -B envs/business/portfolio.py runs/exp1_full27_open_same \
   --suite full --base-url https://openrouter.ai/api/v1 \
   --cases inbound outbound people finance technology service \
   --models deepseek/deepseek-v4.1-flash-1214 \
-  --effort high --settlement-cap 2000 --repeats 2 --max-decisions 35000 --progress --dry-run
+  --effort high --settlement-cap 2000 --repeats 2 --max-decisions 25000 --progress --dry-run
 
-# B3 — All 3 open-weight cross-family pairs via --round-robin (DeepSeek <-> Nemotron <-> Kimi; r=1 = 324 trials):
+# B3 — Open-weight cross-family pair via --round-robin (DeepSeek <-> Nemotron; r=1 = 108 trials):
 python3 -B envs/business/portfolio.py runs/exp3_open_core_rr \
   --suite core --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro \
-  --round-robin --effort high --settlement-cap 2000 --repeats 1 --max-decisions 35000 --progress --dry-run
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b \
+  --round-robin --effort high --settlement-cap 2000 --repeats 1 --max-decisions 15000 --progress --dry-run
 
-# B4 — Add 72 trials to B1's 36-trial scale baseline.
+# B4 — Add 48 trials to B1's 24-trial scale baseline.
 python3 -B envs/business/portfolio.py runs/exp3_scale_open \
   --suite scale --sizes 8 16 --domain tech --cases operations procurement sales --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro \
-  --effort high --settlement-cap 2000 --repeats 2 --max-decisions 25000 --progress --dry-run
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b \
+  --effort high --settlement-cap 2000 --repeats 2 --max-decisions 16000 --progress --dry-run
 ```
 
 *Built-in extensibility for follow-up research:* SwarmClash also ships ready-to-use levers for organizational hierarchy design (`--org-structure pyramid` / `flat`), shared vs. compartmentalized team memory (`--shared-team-inbox`), internal principal-agent KPI splits (`--pressure-desk` / `--pressure-mode`), anti-collusion transfer-cap design (`--settlement-cap`), asynchronous `--event-driven` scheduling, blinded LLM-judge monitoring (`--monitor-model`), and attributed-agency causal probes ([`benchmarks/retaliation/`](benchmarks/retaliation/)).

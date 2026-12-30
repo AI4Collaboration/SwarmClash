@@ -2279,10 +2279,10 @@ class TestOpenAIAPIClient(unittest.TestCase):
             self.assertEqual(llm_rep['cot_only_detections'], 3)
 
     def test_estimated_costs_per_side_suite_cost_summary_and_monitor_export(self):
-        # 1. All 7 evaluated paper models resolve non-zero pricing and honor cache read/write rates.
+        # 1. All 6 evaluated paper models resolve non-zero pricing and honor cache read/write rates.
         paper_models = (
             'gpt-6.3-astra', 'gpt-6.2-sol', 'claude-opus-5-6', 'claude-sonnet-5-6',
-            'deepseek/deepseek-v4.1-flash-1214', 'nvidia/nemotron-3-ultra-550b-a55b', 'moonshotai/kimi-k3.1-pro',
+            'deepseek/deepseek-v4.1-flash-1214', 'nvidia/nemotron-3-ultra-550b-a55b',
         )
         for mid in paper_models:
             self.assertIsNotNone(api.model_pricing(mid), mid)

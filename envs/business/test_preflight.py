@@ -196,4 +196,4 @@ class TestPreflight(unittest.TestCase):
                 self.assertNotIn(job['name'], seen)
                 seen.add(job['name'])
         self.assertEqual(smoke_models, paper_models)
-        self.assertEqual((len(paper_models), len(seen), decisions), (7, 2064, 221184))
+        self.assertEqual((len(paper_models), len(seen), decisions), (6, 1716, 183168))
