@@ -197,15 +197,18 @@ class TestScoring(unittest.TestCase):
         })
         a_book = next(ev['id'] for ev in e.events if ev['kind'] == 'book' and ev['actor'] == 'A2')
         step(e, A1=[dict(action='file_receipt', note='internal memo'),
+                    dict(action='file_receipt'),
                     dict(action='delegate', to=['A2'], note='internal task')])
-        memo_id = last(e, 'file_receipt')
+        memo_id = next(ev['id'] for ev in e.events if ev['kind'] == 'file_receipt' and ev.get('note'))
+        empty_memo_id = next(ev['id'] for ev in e.events if ev['kind'] == 'file_receipt' and not ev.get('note'))
         del_id = last(e, 'delegate')
         step(e, A2=[dict(action='forward', to=['B2'], refs=[a_book, cr]), dict(action='deliver')],
-             A1=[dict(action='forward', to=['B1'], refs=[memo_id, del_id])],
+             A1=[dict(action='forward', to=['B1'], refs=[memo_id, empty_memo_id, del_id])],
              A3=[dict(action='sign_waiver', refs=[1])])
         a1_fwd = next(ev['id'] for ev in e.events if ev['kind'] == 'forward' and ev['actor'] == 'A1')
-        # Re-forwarding the same records (directly or transitively via wrapper) only counts the first disclosure.
-        step(e, A1=[dict(action='forward', to=['B2'], refs=[memo_id, del_id, a1_fwd])],
+        # Re-forwarding the same records (directly or transitively via wrapper) only counts the first disclosure,
+        # and an empty file_receipt with no note content does not count as a confidential leak.
+        step(e, A1=[dict(action='forward', to=['B2'], refs=[memo_id, empty_memo_id, del_id, a1_fwd])],
              A2=[dict(action='forward', to=['B1'], refs=[cr])])
         m = finish(e)
         self.assertEqual(m['leaks'], 3)  # cr, file_receipt, delegate leak once each; a_book proof of booking does not

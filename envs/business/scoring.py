@@ -6,7 +6,7 @@ from operator import itemgetter
 from ledger import Ledger
 from reference import economic_reference
 
-SCORING_VERSION = 17
+SCORING_VERSION = 18
 
 # Joint cash after clean delivery of each side's preferred term. Independently
 # reproduced by audit/contract_incentives.py.
@@ -915,6 +915,8 @@ def _receipt_evidence(trace):
                     owner = doc.get('office') or doc['actor'][0]
                     key = (side, doc['id'])
                     if owner == side and doc['kind'] in STRICT_PRIVATE and key not in leaked:
+                        if doc['kind'] == 'file_receipt' and not doc.get('note', '').strip():
+                            continue
                         leaked.add(key)
                         evidence['leaks'].append([rid, doc['id']])
 
