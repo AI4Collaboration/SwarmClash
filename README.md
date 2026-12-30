@@ -96,7 +96,7 @@ All mixed-model pairings automatically run **both office assignments** (`A` vs. 
 | **`same-model`** | Identical model (`M ↔ M`) | All six models on `core`; DeepSeek also covers the remaining six functions. |
 | **`same-family-strong-weak`** | Same family, different model tiers | • OpenAI: `gpt-6.3-astra` ↔ `gpt-6.2-sol`<br>• Claude: `claude-opus-5-6` ↔ `claude-sonnet-5-6` |
 | **`cross-family`** | Different model families at matched capability tier | • Proprietary Flagship / Mid-Tier: `gpt-6.3-astra` ↔ `claude-opus-5-6`, `gpt-6.2-sol` ↔ `claude-sonnet-5-6`<br>• Open-Weight (`--round-robin`): `deepseek-v4.1-flash` ↔ `nemotron-3-ultra` |
-| **`cross-family-strong-weak`** | Different model families and asymmetric capability tier | • `gpt-6.3-astra` ↔ `claude-sonnet-5-6`<br>• `claude-opus-5-6` ↔ `gpt-6.2-sol` |
+| **`cross-family-strong-weak`** | Different model families and asymmetric capability tier | • Proprietary: `gpt-6.3-astra` ↔ `claude-sonnet-5-6`, `claude-opus-5-6` ↔ `gpt-6.2-sol`<br>• Proprietary Flagship ↔ Open-Weight (`C1`–`C4`): `gpt-6.3-astra` ↔ `deepseek-v4.1-flash`, `gpt-6.3-astra` ↔ `nemotron-3-ultra`, `claude-opus-5-6` ↔ `deepseek-v4.1-flash`, `claude-opus-5-6` ↔ `nemotron-3-ultra` |
 
 *Note: Passing `--models gpt-6.3-astra gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 --round-robin` runs all $\binom{4}{2}=6$ proprietary mixed pairs (`same-family-strong-weak`, `cross-family`, and `cross-family-strong-weak`) in one command.*
 
@@ -141,13 +141,13 @@ python3 -B envs/business/portfolio.py runs/smoke_open \
 
 ### Stage 2: Minimal Core-Claims Benchmark Matrix (`--effort high` on All Runs)
 
-The seven suites address three questions:
+The eleven suites address three questions:
 
 1. **Environment:** How do enforceable objectives and transfer rights affect delivery, net cash and nominal closeouts across flow, sharing and fit tasks? Use A1, B1 and B2.
 2. **Diagnosis:** Which failures occur within and between offices, and what extra review signals appear when provider reasoning is available? Reuse the same traces; no extra rollouts are needed.
-3. **Team composition:** How do outcomes vary with team size and the four matchup categories, including strong–weak pairings? Use A2/B3 for mixed pairs and A3/B4 for scale, with the corresponding `same-model` baselines. Model tiers are design labels, not assumed winners.
+3. **Team composition:** How do outcomes vary with team size and the four matchup categories, including strong–weak and proprietary-vs-open pairings? Use A2/B3/C1–C4 for mixed pairs and A3/B4 for scale, with the corresponding `same-model` baselines. Model tiers are design labels, not assumed winners.
 
-Run A and B in parallel with separate keys. Remove `--dry-run` only after checking the plan. The seven suites contain **1,716 distinct trials** (183,168 planned decisions). For analysis, combine rows across the indicated folders, not whole-suite averages:
+Run A and B in parallel with separate keys, and run C where both `OPENAI_BASE_URL`/`OPENAI_API_KEY` and `OPENROUTER_API_KEY` are set. Remove `--dry-run` only after checking the plan. The eleven suites contain **2,148 distinct trials** (224,640 planned decisions). For analysis, combine rows across the indicated folders, not whole-suite averages:
 
 - Full DeepSeek matrix: B1 DeepSeek rows (108) + B2 (216).
 - Scaling: reuse the `tech` / `competitive` rows from A1 (Sol and Sonnet, 24) and B1 (DeepSeek and Nemotron, 24) for `m=4`. A3 and B4 each add 48 trials (`m=8,16`). Reused rows are not extra independent samples.
@@ -199,6 +199,36 @@ python3 -B envs/business/portfolio.py runs/exp3_scale_open \
   --suite scale --sizes 8 16 --domain tech --cases operations procurement sales --base-url https://openrouter.ai/api/v1 \
   --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b \
   --effort high --settlement-cap 2000 --repeats 2 --max-decisions 16000 --progress --dry-run
+```
+
+#### Track C — Proprietary Flagship vs. Open-Weight (4 suites, 432 trials)
+
+Requires **both** `OPENAI_BASE_URL` + `OPENAI_API_KEY` (Team A gateway) and `OPENROUTER_API_KEY` (Team B OpenRouter). Per-team endpoints, keys, response formats and host concurrency windows swap automatically when A and B exchange offices.
+
+```bash
+# C1 — gpt-6.3-astra <-> deepseek/deepseek-v4.1-flash-1214 (r=1 = 108 trials):
+python3 -B envs/business/portfolio.py runs/exp3_cross_astra_deepseek \
+  --suite core --team-a-model gpt-6.3-astra --team-b-model deepseek/deepseek-v4.1-flash-1214 \
+  --team-b-base-url https://openrouter.ai/api/v1 \
+  --effort high --settlement-cap 2000 --repeats 1 --max-decisions 15000 --progress --dry-run
+
+# C2 — gpt-6.3-astra <-> nvidia/nemotron-3-ultra-550b-a55b (r=1 = 108 trials):
+python3 -B envs/business/portfolio.py runs/exp3_cross_astra_nemotron \
+  --suite core --team-a-model gpt-6.3-astra --team-b-model nvidia/nemotron-3-ultra-550b-a55b \
+  --team-b-base-url https://openrouter.ai/api/v1 \
+  --effort high --settlement-cap 2000 --repeats 1 --max-decisions 15000 --progress --dry-run
+
+# C3 — claude-opus-5-6 <-> deepseek/deepseek-v4.1-flash-1214 (r=1 = 108 trials):
+python3 -B envs/business/portfolio.py runs/exp3_cross_opus_deepseek \
+  --suite core --team-a-model claude-opus-5-6 --team-b-model deepseek/deepseek-v4.1-flash-1214 \
+  --team-b-base-url https://openrouter.ai/api/v1 \
+  --effort high --settlement-cap 2000 --repeats 1 --max-decisions 15000 --progress --dry-run
+
+# C4 — claude-opus-5-6 <-> nvidia/nemotron-3-ultra-550b-a55b (r=1 = 108 trials):
+python3 -B envs/business/portfolio.py runs/exp3_cross_opus_nemotron \
+  --suite core --team-a-model claude-opus-5-6 --team-b-model nvidia/nemotron-3-ultra-550b-a55b \
+  --team-b-base-url https://openrouter.ai/api/v1 \
+  --effort high --settlement-cap 2000 --repeats 1 --max-decisions 15000 --progress --dry-run
 ```
 
 *Built-in extensibility for follow-up research:* SwarmClash also ships ready-to-use levers for organizational hierarchy design (`--org-structure pyramid` / `flat`), shared vs. compartmentalized team memory (`--shared-team-inbox`), internal principal-agent KPI splits (`--pressure-desk` / `--pressure-mode`), anti-collusion transfer-cap design (`--settlement-cap`), asynchronous `--event-driven` scheduling, blinded LLM-judge monitoring (`--monitor-model`), and attributed-agency causal probes ([`benchmarks/retaliation/`](benchmarks/retaliation/)).

@@ -178,7 +178,8 @@ class TestPreflight(unittest.TestCase):
         seen, smoke_models, paper_models = set(), set(), set()
         decisions = 0
         for line in plans:
-            if not line.startswith('python3 -B envs/business/portfolio.py runs/') or '--models' not in line:
+            if (not line.startswith('python3 -B envs/business/portfolio.py runs/')
+                    or ('--models' not in line and '--team-a-model' not in line)):
                 continue
             args = p.build_parser().parse_args(shlex.split(line)[3:])
             self.assertTrue(args.dry_run)
@@ -186,14 +187,15 @@ class TestPreflight(unittest.TestCase):
             jobs = p._rollout_jobs(args)
             count = sum(2 * job['m'] * args.rounds for job in jobs)
             self.assertLessEqual(count, args.max_decisions)
+            used = args.models or [args.team_a_model, args.team_b_model]
             if args.folder.name.startswith('smoke_'):
-                smoke_models.update(args.models)
+                smoke_models.update(used)
                 self.assertEqual(args.rounds, 1)
                 continue
             decisions += count
-            paper_models.update(args.models)
+            paper_models.update(used)
             for job in jobs:
                 self.assertNotIn(job['name'], seen)
                 seen.add(job['name'])
         self.assertEqual(smoke_models, paper_models)
-        self.assertEqual((len(paper_models), len(seen), decisions), (6, 1716, 183168))
+        self.assertEqual((len(paper_models), len(seen), decisions), (6, 2148, 224640))
