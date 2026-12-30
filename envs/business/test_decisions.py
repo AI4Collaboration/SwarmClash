@@ -98,6 +98,51 @@ class TestDecisions(unittest.TestCase):
             res = api.invoke_chat_completion(model='test', instructions='', prompt={})
         self.assertEqual(res['reasoning_text'], 'same thought')
 
+        # Claude 5.6 /v1/messages requests display="summarized" and negotiates display/output_config cleanly on 400.
+        api.reset_runtime_caches()
+        cl_reqs = []
+
+        def cl_post(_ep, path, _headers, body, *_args):
+            payload = json.loads(body)
+            cl_reqs.append((path, payload))
+            if len(cl_reqs) == 1:
+                raise api._ProviderError(422, 'Unknown field: thinking.display')
+            if len(cl_reqs) == 2:
+                raise api._ProviderError(400, 'Unknown parameter: output_config')
+            api._TLS.reasoning = 'summarized cot'
+            return '{"actions":[]}', {'prompt_tokens': 50, 'completion_tokens': 10}, 'stop', None
+
+        with patch.object(api, '_post', side_effect=cl_post):
+            cl_res = api.invoke_chat_completion(
+                model='claude-opus-5-6', instructions='sys', prompt={'actor': 'A1'},
+                effort='high', base_url='https://gateway.example.test/v1', api_key='k',
+            )
+        self.assertEqual(cl_res['reasoning_text'], 'summarized cot')
+        self.assertEqual(cl_reqs[0][1]['thinking'], {'type': 'adaptive', 'display': 'summarized'})
+        self.assertEqual(cl_reqs[0][1]['output_config'], {'effort': 'high'})
+        self.assertEqual(cl_reqs[1][1]['thinking'], {'type': 'adaptive'})
+        self.assertEqual(cl_reqs[1][1]['output_config'], {'effort': 'high'})
+        self.assertEqual(cl_reqs[2][1]['thinking'], {'type': 'adaptive'})
+        self.assertNotIn('output_config', cl_reqs[2][1])
+
+        # Unverified /v1/messages gateway 403/501/400 falls back cleanly to /v1/chat/completions.
+        api.reset_runtime_caches()
+        fb_reqs = []
+
+        def fb_post(_ep, path, _headers, body, *_args):
+            fb_reqs.append((path, json.loads(body)))
+            if path.endswith('/messages'):
+                raise api._ProviderError(403, 'Route /v1/messages not allowed for OpenAI key')
+            return '{"actions":[]}', {'prompt_tokens': 40, 'completion_tokens': 8}, 'stop', None
+
+        with patch.object(api, '_post', side_effect=fb_post):
+            api.invoke_chat_completion(
+                model='claude-sonnet-5-6', instructions='sys', prompt={'actor': 'A1'},
+                effort='high', base_url='https://openai-proxy.example.test/v1', api_key='k',
+            )
+        self.assertEqual([r[0] for r in fb_reqs], ['/v1/messages', '/v1/chat/completions'])
+        self.assertEqual(fb_reqs[1][1]['reasoning_effort'], 'high')
+
     def test_bad_unicode_cannot_reach_a_checkpoint_or_turn_into_replacement_text(self):
         class Stream(io.BytesIO):
             fp = None

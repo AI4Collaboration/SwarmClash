@@ -109,11 +109,13 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
     att = 0
     max_att = 5
     native_limit = api.NATIVE_INITIAL_TOKENS
+    no_display = no_out_cfg = False
     while att < max_att:
         if use_messages:
             sys_txt = payload['messages'][0]['content']
             usr_txt = payload['messages'][1]['content']
             eff = cfg.get('effort', 'high')
+            thinking_cfg = {'type': 'adaptive'} if no_display else {'type': 'adaptive', 'display': 'summarized'}
             wire = {
                 'model': cfg['model'],
                 'max_tokens': native_limit,
@@ -122,10 +124,11 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
                 'stream': bool(payload.get('stream', True)),
             }
             if eff and eff not in ('none', 'default'):
-                wire['thinking'] = {'type': 'adaptive'}
-                wire['output_config'] = {'effort': api._ANTHROPIC_EFFORT[eff]}
+                wire['thinking'] = thinking_cfg
+                if not no_out_cfg:
+                    wire['output_config'] = {'effort': api._ANTHROPIC_EFFORT[eff]}
             elif eff != 'none':
-                wire['thinking'] = {'type': 'adaptive'}
+                wire['thinking'] = thinking_cfg
             path = msg_path
         else:
             wire = payload
@@ -174,11 +177,18 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
                 native_limit = min(2 * native_limit, api.NATIVE_MAX_TOKENS)
             delay = 0.2
         except api._ProviderError as exc:
-            if use_messages and not explicit_messages and host != 'api.anthropic.com' and exc.status in (404, 405):
+            if (use_messages and not explicit_messages and host != 'api.anthropic.com'
+                    and exc.status in (403, 404, 405, 501)):
                 use_messages = False
                 continue
             low = exc.body.lower()
-            if exc.status == 400 and not api._is_content_filter(exc.body):
+            if exc.status in (400, 422) and not api._is_content_filter(exc.body):
+                if use_messages and 'display' in low and not no_display:
+                    no_display = True
+                    continue
+                if use_messages and 'output_config' in low and not no_out_cfg:
+                    no_out_cfg = True
+                    continue
                 if any(k in low for k in ('json_object', 'response_format')) and 'response_format' in payload:
                     payload.pop('response_format', None)
                     continue

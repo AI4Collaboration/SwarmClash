@@ -746,15 +746,23 @@ def _is_fatal(status: int, body: str) -> bool:
     return status in (403, 404)
 
 
-def _negotiate_400(caps: dict, body: str, *, requested_format='json_schema') -> bool:
+def _negotiate_400(caps: dict, body: str, *, requested_format='json_schema', active_messages=False) -> bool:
     low, changed = body.lower(), False
     if any(k in low for k in ('json_schema', 'json_object', 'response_format')) and caps.get('rf') != 'none':
         caps['rf'] = 'json_object' if caps.get('rf', requested_format) == 'json_schema' else 'none'
         changed = True
+    if active_messages and 'display' in low and not caps.get('no_thinking_display'):
+        caps['no_thinking_display'] = True
+        changed = True
+    elif active_messages and 'output_config' in low and not caps.get('no_output_config'):
+        caps['no_output_config'] = True
+        changed = True
+    elif ('reasoning' in low or 'thinking' in low) and not caps.get('no_reasoning'):
+        caps['no_reasoning'] = True
+        changed = True
     for tok, flag in (('stream_options', 'no_stream_opts'), ('cache_control', 'no_cache'),
                       ('content must be a string', 'no_cache'), ('expected string', 'no_cache'),
                       ('prompt_cache_key', 'no_pck'),
-                      ('reasoning', 'no_reasoning'), ('thinking', 'no_reasoning'), ('output_config', 'no_reasoning'),
                       ('temperature', 'no_temp'), ('max_completion_tokens', 'use_mct'),
                       ("'max_tokens'", 'use_mct'), ('"max_tokens"', 'use_mct')):
         if tok in low and not caps.get(flag):
@@ -1476,15 +1484,19 @@ def invoke_chat_completion(
                 'system': sys_blocks,
                 'messages': [{'role': 'user', 'content': msg_content}],
             }
+            # Claude 5.6 defaults thinking.display to "omitted" (empty blocks) unless "summarized" is requested.
+            thinking_cfg = ({'type': 'adaptive'} if caps.get('no_thinking_display')
+                            else {'type': 'adaptive', 'display': 'summarized'})
             if effort == 'none':
                 pass
             elif effort and effort != 'default':
                 if caps.get('no_reasoning'):
                     raise FatalAPIError('Endpoint rejected the requested reasoning effort')
-                payload['thinking'] = {'type': 'adaptive'}
-                payload['output_config'] = {'effort': _ANTHROPIC_EFFORT[effort]}
+                payload['thinking'] = thinking_cfg
+                if not caps.get('no_output_config'):
+                    payload['output_config'] = {'effort': _ANTHROPIC_EFFORT[effort]}
             elif not caps.get('no_reasoning'):
-                payload['thinking'] = {'type': 'adaptive'}
+                payload['thinking'] = thinking_cfg
             if eff_temp is not None and not caps.get('no_temp') and 'thinking' not in payload:
                 payload['temperature'] = eff_temp
             if stream:
@@ -1691,10 +1703,13 @@ def invoke_chat_completion(
                     raise
                 if hasattr(concurrency_limiter, 'feedback'):
                     concurrency_limiter.feedback(sent, congested=False)
-                if (is_claude and not active_messages and not caps.get('no_messages_api')
+                if active_messages and not caps.get('messages_ok'):
+                    with _LOCK:
+                        _CAPS.setdefault(cap_key, {})['messages_ok'] = True
+                if (is_claude and not active_messages and host != 'openrouter.ai' and not caps.get('no_messages_api')
                         and isinstance(usage, dict)):
                     p_details = usage.get('prompt_tokens_details') or {}
-                    if p_details.get('write_cached_tokens', 0) > 0 and not p_details.get('cached_tokens'):
+                    if (p_details.get('write_cached_tokens', 0) or p_details.get('cache_write_tokens', 0)) > 0 and not p_details.get('cached_tokens'):
                         with _LOCK:
                             _CAPS.setdefault(cap_key, {})['messages_api'] = True
                 if request_budget is not None:
@@ -1749,8 +1764,9 @@ def invoke_chat_completion(
             rejected('content_filter' if _is_content_filter(exc.body) else f'http_{exc.status}')
             if model_seed is not None and exc.status in (400, 422) and 'seed' in exc.body.lower():
                 raise FatalAPIError('Endpoint rejected the requested model sampling seed') from exc
-            if (active_messages and not explicit_messages and host != 'api.anthropic.com'
-                    and exc.status in (404, 405)):
+            probed_messages = (active_messages and not explicit_messages
+                               and host != 'api.anthropic.com' and not caps.get('messages_ok'))
+            if probed_messages and exc.status in (403, 404, 405, 501):
                 with _LOCK:
                     shared = _CAPS.setdefault(cap_key, {})
                     shared['no_messages_api'] = True
@@ -1763,21 +1779,29 @@ def invoke_chat_completion(
                     and 'max_tokens' in exc.body.lower()):
                 raise OutputLimitError('Provider rejected increased output limit') from exc
             filtered = _is_content_filter(exc.body)
-            if exc.status == 400 and not filtered:
+            if exc.status in (400, 422) and not filtered:
                 # Negotiate only if the next wire request actually changes.
                 # Merge flags learned by other workers without regressing them.
                 negotiated = caps.copy()
-                if _negotiate_400(negotiated, exc.body, requested_format=default_format):
-                    candidate = request(negotiated, format_retries, last_fmt_reason)
-                    if candidate[:4] != (req_path, active_messages, headers, body):
-                        with _LOCK:
-                            shared = _CAPS.setdefault(cap_key, {})
-                            shared.update({k: v for k, v in negotiated.items()
-                                           if caps.get(k) != v and shared.get(k) == caps.get(k)})
-                        # Reuse this encoding unless a peer changed the shared capabilities.
-                        req_path, active_messages, headers, body, prompt_hash, pkey = candidate
-                        last_caps = negotiated
-                        continue
+                if _negotiate_400(negotiated, exc.body, requested_format=default_format,
+                                  active_messages=active_messages):
+                    if probed_messages and negotiated.get('no_reasoning'):
+                        negotiated.pop('no_reasoning', None)
+                        negotiated['no_messages_api'] = True
+                elif probed_messages:
+                    negotiated['no_messages_api'] = True
+                candidate = request(negotiated, format_retries, last_fmt_reason)
+                if candidate[:4] != (req_path, active_messages, headers, body):
+                    with _LOCK:
+                        shared = _CAPS.setdefault(cap_key, {})
+                        shared.update({k: v for k, v in negotiated.items()
+                                       if caps.get(k) != v and shared.get(k) == caps.get(k)})
+                        if negotiated.get('no_messages_api'):
+                            shared.pop('messages_api', None)
+                    # Reuse this encoding unless a peer changed the shared capabilities.
+                    req_path, active_messages, headers, body, prompt_hash, pkey = candidate
+                    last_caps = negotiated
+                    continue
             if exc.status not in RETRYABLE_STATUS and not filtered:
                 raise FatalAPIError(str(exc)) from exc
             is_rl = exc.status in (429, 529)

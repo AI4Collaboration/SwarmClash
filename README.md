@@ -84,7 +84,7 @@ SwarmClash evaluates four **proprietary frontier models (OpenAI and Anthropic Cl
 | Track & Owner | Family | Evaluated Model IDs (`--model` / `--team-*-model`) | Endpoint & KV-Cache Support |
 |---|---|---|---|
 | **Track A (Ayush) — OpenAI** | GPT-6.3 / 6.2 reasoning | `gpt-6.3-astra` (`openai/gpt-6.3-astra`), `gpt-6.2-sol` (`openai/gpt-6.2-sol`) | OpenAI API (`OPENAI_API_KEY`), custom gateway, or OpenRouter; `--effort high` (default), item-segmented prefix caching + `prompt_cache_key` |
-| **Track A (Ayush) — Claude** | Claude 5.6 series | `claude-opus-5-6` (OpenRouter: `anthropic/claude-opus-5.6`), `claude-sonnet-5-6` (OpenRouter: `anthropic/claude-sonnet-5.6`) | Native `/v1/messages` (`thinking: adaptive`, `output_config.effort: high`), custom gateway, or OpenRouter; rolling ephemeral `cache_control` breakpoints (`≤ 3` markers) + prefill coalescing |
+| **Track A (Ayush) — Claude** | Claude 5.6 series | `claude-opus-5-6` (OpenRouter: `anthropic/claude-opus-5.6`), `claude-sonnet-5-6` (OpenRouter: `anthropic/claude-sonnet-5.6`) | Native `/v1/messages` (`thinking: adaptive, display: summarized`, `output_config.effort: high`), custom gateway, or OpenRouter; rolling ephemeral `cache_control` breakpoints (`≤ 3` markers) + prefill coalescing |
 | **Track B (Rishit) — Open-Weight** | DeepSeek | `deepseek/deepseek-v4.1-flash-1214` | OpenRouter (`OPENROUTER_API_KEY`) or local vLLM / SGLang; `--effort high` (default) |
 | **Track B (Rishit) — Open-Weight** | NVIDIA Nemotron | `nvidia/nemotron-3-ultra-550b-a55b` | OpenRouter (`OPENROUTER_API_KEY`) or local vLLM / SGLang; `--effort high` (default) |
 

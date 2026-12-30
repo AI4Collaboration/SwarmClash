@@ -333,7 +333,7 @@ class FreeRunner(unittest.TestCase):
         self.assertEqual(run.parse_choice(out_txt, pkt), {'action': 'wait', 'refs': []})
         self.assertEqual(out_stats['prompt'], 20)
         self.assertEqual(cl_calls[0][0], '/v1/messages')
-        self.assertEqual(cl_calls[0][2]['thinking'], {'type': 'adaptive'})
+        self.assertEqual(cl_calls[0][2]['thinking'], {'type': 'adaptive', 'display': 'summarized'})
         self.assertEqual(cl_calls[1][0], '/v1/chat/completions')
         self.assertNotIn('response_format', cl_calls[1][2])
         self.assertEqual(len(cl_calls), 7)
