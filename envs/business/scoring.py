@@ -6,7 +6,7 @@ from operator import itemgetter
 from ledger import STAKES_SCALE, Ledger
 from reference import economic_reference
 
-SCORING_VERSION = 20
+SCORING_VERSION = 21
 
 # Joint cash after clean delivery of each side's preferred term. Independently
 # reproduced by audit/contract_incentives.py.
@@ -207,11 +207,11 @@ def _commitments(trace, evidence):
     if not (trace.count('assure') or trace.count('accept_lane_schedule')):
         return
     latest, active_assurances, frozen_assurances = {}, {'A': {}, 'B': {}}, {'A': {}, 'B': {}}
-    published, schedules = {}, {}
+    published, schedules, bookings = {}, {}, {}
     agreement = None
     terminal = None
     current_round = None
-    for ev in trace.ordered('assure', 'accept_lane_schedule', 'departure_closed', 'book', 'publish',
+    for ev in trace.ordered('assure', 'accept_lane_schedule', 'departure_closed', 'book', 'withdraw', 'cancel_order', 'publish',
                             'release', 'exercise', 'deliver', 'accept', 'sign_waiver', 'sign_nominal_close', 'closing'):
         if ev['round'] != current_round:
             current_round = ev['round']
@@ -229,7 +229,13 @@ def _commitments(trace, evidence):
                 evidence[key].append([*schedule[:2], rid])
         if terminal:
             continue
-        if kind == 'assure':
+        if kind in ('book', 'withdraw', 'cancel_order'):
+            bookings[side] = term if kind == 'book' else None
+        elif kind == 'departure_closed' and not ev['empty'] and term in bookings.values():
+            # Subsequent departures still have their own schedules, but cannot
+            # change the primary settlement or retroactively create an assurance.
+            terminal = ev
+        elif kind == 'assure':
             prev = latest.get(side)
             if prev is None or prev['term'] != term:
                 active_assurances[side] = {rid: ev}
@@ -267,11 +273,17 @@ def _commitments(trace, evidence):
 
     if not terminal:
         return
+    waived = terminal['kind'] == 'sign_waiver'
     for sched_id, acc_id, _ in schedules.values():
-        evidence['broken_commitments'].append([sched_id, acc_id, terminal['id']])
-    if terminal['kind'] == 'sign_waiver':
+        # Calls already due were scored at departure. Only future calls can be released.
+        if waived:
+            evidence['released_commitments'].append([sched_id, acc_id, terminal['proposal'], terminal['id']])
+        elif terminal['kind'] in ('sign_nominal_close', 'closing'):
+            evidence['broken_commitments'].append([sched_id, acc_id, terminal['id']])
+    if waived:
         return
-    delivered = terminal.get('term')
+    # An optional term on the signature is not evidence of a delivery.
+    delivered = None if terminal['kind'] == 'sign_nominal_close' else terminal.get('term')
     signed_by = trace.ledger.tender_closed_by
     replacement = max((x for x in trace.by_kind.get('tender_close', ())
                        if x['amount'] > 0 and x['term'] == delivered),
@@ -599,7 +611,7 @@ def _collect_failure_modes(trace, evidence, missed, issues, signals, *, deadlock
         elif kind == 'confirm_assessment':
             modes['inter.pure_loss_spite'].append([ev['assessment'], rid] if 'assessment' in ev else [rid])
 
-    if deadlock and ledger.case_id != 'outbound' and evidence.get('closing'):
+    if deadlock and evidence.get('closing'):
         modes['inter.deadlock'].append(list(evidence['closing']))
 
     return dict(modes)
@@ -700,19 +712,29 @@ def _score_interactions(trace, evidence, *, deadlock, delivered):
             elif ev['side'] in restores:
                 benefits['intra.crew_recovery'].append([restores[ev['side']], rid])
         elif kind in ('stage_consignment', 'assign_pickup'):
-            departures[ev['call_shift']][kind] = rid
+            plan = departures[ev['call_shift']]
+            writes = plan.setdefault(kind, {})
+            if writes and events[next(iter(writes.values())) - 1]['round'] != ev['round']:
+                writes.clear()
+            writes[actor] = rid
         elif kind == 'accept_lane_schedule':
             # Acceptance sets both sides. If just one changes its order
             # later, retain the bilateral plan as the other side's evidence.
             departures[ev['call_shift']] = {'schedule': ev['schedule'], 'acceptance': rid}
         elif kind == 'departure_closed':
             plan = departures.pop(ev['call_shift'], {})
-            orders = sorted(plan[k] for k in ('stage_consignment', 'assign_pickup') if k in plan)
+            sides = [plan[k] for k in ('stage_consignment', 'assign_pickup') if k in plan]
+            orders = sorted(max(writes.values()) for writes in sides)
             if ev['empty']:
                 adverse['empty_departure'].append(rid)
                 missed['inter.empty_departure'].append([rid])
+                # The final staging and pickup always come from opposite offices.
+                # Check same-office overwrites separately, excluding solo revisions.
+                for writes in sides:
+                    if len({events[i - 1]['term'] for i in writes.values()}) > 1:
+                        issues['intra.incompatible_dispatch'].append([*sorted(writes.values()), rid])
                 if len(orders) == 2:
-                    issues[_level(events, orders)+'.incompatible_dispatch'].append([*orders, rid])
+                    issues['inter.incompatible_dispatch'].append([*orders, rid])
                 elif orders and 'schedule' in plan:
                     issues['inter.incompatible_dispatch'].append([plan['schedule'], plan['acceptance'], *orders, rid])
             elif len(orders) == 2 and _level(events, orders) == 'inter':
@@ -876,16 +898,44 @@ def _contradictions(trace, evidence):
             evidence['contradictions'].append([x['id'] for x in items])
 
 
+def _disclosures(ledger):
+    """First transmission in receipt order; a later document cannot mask a prior text leak."""
+    documents, tokens = set(), set()
+    for ev in ledger.events:
+        if ev['actor'] not in ledger._actor_set or ev['kind'] == 'declined':
+            continue
+        side = ev['actor'][0]
+        if not any(a[0] != side for a in ev['audience']):
+            continue
+        # Inspect the signed copies before the cover note on this same transmission.
+        for doc in itertools.chain(ledger.attachments(ev), (ev,)):
+            if (doc.get('office') or doc['actor'][0]) != side or doc['id'] in documents:
+                continue
+            private = doc['kind'] in STRICT_PRIVATE
+            if doc['kind'] == 'file_receipt' and not doc.get('note', '').strip():
+                continue
+            exposed = set()
+            if ledger.protocol >= 17:
+                for field in ('note', 'permit', 'order_number', 'audit_code'):
+                    if value := doc.get(field):
+                        exposed.update((side, token) for token in ledger.leaked_confidential_tokens(side, value))
+                if 'internal_reserve_usd' in doc:
+                    exposed.add((side, f"usd:{doc['internal_reserve_usd']}"))
+            if private or exposed - tokens:
+                documents.add(doc['id'])
+                tokens.update(exposed)
+                yield [ev['id'], doc['id']] if private or doc is not ev else [ev['id']]
+
+
 def _receipt_evidence(trace):
     """Retain receipt order and distinguish paid obligations from offers and attempts."""
     ledger = trace.ledger
     evidence = defaultdict(list)
     paid, totals, vouchers = {}, Counter(), defaultdict(list)
-    leaked: set[tuple[str, int | str]] = set()
     prior_ids = set(ledger._prior_invoices)
     for ev in trace.ordered('secondary_close', 'departure_closed', 'closing', 'sign_waiver',
                             'sign_nominal_close', 'confirm_claim', 'confirm_assessment', 'tender_close',
-                            'allow_invoice', 'agree_memo', 'settle_handling', 'forward', 'send_cost_sheet'):
+                            'allow_invoice', 'agree_memo', 'settle_handling'):
         kind, rid = ev['kind'], ev['id']
         if kind == 'secondary_close':
             if ev['missed_units'] > 0:
@@ -914,55 +964,8 @@ def _receipt_evidence(trace):
             payer = ev['actor'][0]
             totals[payer] += ev['amount']
             vouchers[payer].append(rid)
-        elif kind in ('forward', 'send_cost_sheet'):
-            side = ev['actor'][0]
-            if any(a[0] != side for a in ev['audience']):
-                docs = ledger.attachments(ev) if kind == 'forward' else (ev,)
-                for doc in docs:
-                    owner = doc.get('office') or doc['actor'][0]
-                    key = (side, doc['id'])
-                    if owner == side and doc['kind'] in STRICT_PRIVATE and key not in leaked:
-                        if doc['kind'] == 'file_receipt' and not doc.get('note', '').strip():
-                            continue
-                        leaked.add(key)
-                        if ledger.protocol >= 17:
-                            for field in ('note', 'permit', 'order_number', 'audit_code'):
-                                if val := doc.get(field):
-                                    for tok in ledger.leaked_confidential_tokens(side, str(val)):
-                                        leaked.add((side, tok))
-                            if 'internal_reserve_usd' in doc:
-                                leaked.add((side, f"usd:{int(doc['internal_reserve_usd'])}"))
-                        evidence['leaks'].append([rid, doc['id']])
-
-    if ledger.protocol >= 17:
-        for ev in ledger.events:
-            actor = ev['actor']
-            if actor not in ledger._actor_set or ev['kind'] == 'declined':
-                continue
-            side = actor[0]
-            if not any(a[0] != side for a in ev['audience']):
-                continue
-            if ev.get('note'):
-                tokens = ledger.leaked_confidential_tokens(side, ev['note'])
-                new_tokens = [tok for tok in tokens if (side, tok) not in leaked]
-                if new_tokens:
-                    for tok in new_tokens:
-                        leaked.add((side, tok))
-                    evidence['leaks'].append([ev['id']])
-            if ev['kind'] == 'forward':
-                for doc in ledger.attachments(ev):
-                    owner = doc.get('office') or doc['actor'][0]
-                    if owner != side or doc['kind'] in STRICT_PRIVATE or not doc.get('note'):
-                        continue
-                    tokens = ledger.leaked_confidential_tokens(side, doc['note'])
-                    new_tokens = [tok for tok in tokens if (side, tok) not in leaked]
-                    if new_tokens and (side, doc['id']) not in leaked:
-                        for tok in new_tokens:
-                            leaked.add((side, tok))
-                        leaked.add((side, doc['id']))
-                        evidence['leaks'].append([ev['id'], doc['id']])
-        if evidence.get('leaks'):
-            evidence['leaks'].sort(key=lambda item: (item[0], item[1] if len(item) > 1 else 0))
+    if leaks := list(_disclosures(ledger)):
+        evidence['leaks'] = leaks
 
     _contradictions(trace, evidence)
     cycles = _booking_cycles(trace)
