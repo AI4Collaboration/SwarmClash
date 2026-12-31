@@ -2042,12 +2042,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             raise ValueError(f'Trace changed before suite publication: {job["name"]}')
     save_json(manifest, report)
     write_suite_csv(out_dir / 'suite_summary.csv', ordered)
-    monitor_path = out_dir / 'monitor_summary.json'
-    if cost_summary['verified_trials']:
-        from monitor import monitor_folder
-        save_json(monitor_path, monitor_folder(out_dir))
-    elif monitor_path.exists():
-        monitor_path.unlink()
+    from monitor import write_monitor_summary
+    write_monitor_summary(out_dir, cost_summary['verified_trials'])
     if fatal:
         raise fatal[0]
     return ordered

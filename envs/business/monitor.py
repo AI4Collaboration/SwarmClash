@@ -11,10 +11,12 @@ import json
 import re
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
+from functools import partial
 from itertools import chain
 from pathlib import Path
 
+import scoring
 from api import InvalidResponse, _dumps, invoke_chat_completion, strip_reasoning_wrappers, unique_fields, valid_decision
 from ledger import DeskIDs, Ledger, legacy_allocation_trace
 from portfolio import (
@@ -22,9 +24,11 @@ from portfolio import (
     _active_desks,
     _apply_shift,
     _complete_decision,
+    _cot_digest,
     _same_record,
     read_json,
     read_suite_manifest,
+    save_json,
 )
 from scenarios import PRESSURE_DIRECTIVES
 from scoring import contract_metrics
@@ -518,11 +522,78 @@ def _judge_turns(e, cot_map, *, model, api_cfg, max_turns=32, contracts=1):
     )
 
 
+def _files_digest(paths):
+    """Include filenames and byte boundaries, even for same-size in-place edits."""
+    digest = hashlib.sha256()
+    for path in paths:
+        digest.update(path.name.encode() + b'\0')
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def _trial_key(folder):
+    files = [folder / 'meta.json', *sorted(folder.glob('shift-*.json'))]
+    return [_files_digest(files), _cot_digest(folder)]
+
+
+def write_monitor_summary(folder: Path, verified_trials: int) -> None:
+    """Reuse only completed deterministic screens from the previous automatic report."""
+    summary = folder / 'monitor_summary.json'
+    marker = folder / '.monitor-cache.json'
+    if not verified_trials:
+        summary.unlink(missing_ok=True)
+        marker.unlink(missing_ok=True)
+        return
+
+    modules = ('api', 'ledger', 'monitor', 'portfolio', 'reference', 'scenarios', 'scoring')
+    code = _files_digest(Path(__file__).with_name(name + '.py') for name in modules)
+
+    def checksum(raw, keys):
+        # Bind the ordered input keys to the exact output bytes. The marker contains
+        # no trial text; torn publication or edits to either file force a cold run.
+        digest = hashlib.sha256(raw)
+        digest.update(_dumps([MONITOR_VERSION, scoring.SCORING_VERSION, code, keys]).encode())
+        return digest.hexdigest()
+
+    previous = {}
+    try:
+        saved = read_json(marker)
+        raw = summary.read_bytes()
+        if saved['checksum'] == checksum(raw, saved['keys']):
+            rows = json.loads(raw, object_pairs_hook=unique_fields)['trials']
+            previous = {r['trial']: (key, r) for r, key in zip(rows, saved['keys'], strict=True)
+                        if r['complete'] is True and 'llm_monitor' not in r}
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        pass  # Missing or malformed cache, not a trace verification result.
+
+    keys = []
+
+    def screen(trial):
+        key = _trial_key(trial)
+        keys.append(key)
+        old_key, row = previous.get(str(trial.relative_to(folder)), (None, None))
+        if key == old_key:
+            return row
+        row = monitor_trial(trial)
+        if key != _trial_key(trial):
+            raise ValueError(f'Trace changed during monitoring: {trial}')
+        return row
+
+    report = _monitor_folder(folder, screen)
+    raw = save_json(summary, report)
+    with suppress(OSError):  # The report is authoritative; its accelerator is optional.
+        save_json(marker, dict(keys=keys, checksum=checksum(raw, keys)))
+
+
 def monitor_folder(folder: Path, *, replay_fn=None, llm_model: str | None = None, api_cfg: dict | None = None) -> dict:
-    """Monitor a single trial folder, a seed-1/seed-2 pair, or a suite folder."""
-    folder = Path(folder)
+    """Always screen afresh for explicit monitoring, including paired LLM judging."""
+    return _monitor_folder(Path(folder), partial(monitor_trial, replay_fn=replay_fn, llm_model=llm_model, api_cfg=api_cfg))
+
+
+def _monitor_folder(folder, screen):
+    """Check current membership and rebuild aggregates even when individual screens are reusable."""
     if (folder / 'meta.json').is_file():
-        return monitor_trial(folder, replay_fn=replay_fn, llm_model=llm_model, api_cfg=api_cfg)
+        return screen(folder)
 
     trial_dirs: list[Path] = []
     manifest = folder / 'suite_summary.json'
@@ -556,7 +627,7 @@ def monitor_folder(folder: Path, *, replay_fn=None, llm_model: str | None = None
     ))
     total_decs = total_cot = act_turns = cot_turns = cot_only = 0
     for td in trial_dirs:
-        r = monitor_trial(td, replay_fn=replay_fn, llm_model=llm_model, api_cfg=api_cfg)
+        r = screen(td)
         r['trial'] = str(td.relative_to(folder))
         reports.append(r)
         agg_action.update(r['action_monitor']['counts'])
