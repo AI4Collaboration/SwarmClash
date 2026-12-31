@@ -6,7 +6,7 @@ from operator import itemgetter
 from ledger import STAKES_SCALE, Ledger
 from reference import economic_reference
 
-SCORING_VERSION = 19
+SCORING_VERSION = 20
 
 # Joint cash after clean delivery of each side's preferred term. Independently
 # reproduced by audit/contract_incentives.py.

@@ -23,7 +23,7 @@ RESPONSE_COUNT = sum(len(order) * len(pair.desks) for pair, order in probe.plan(
 
 def parse_choice(content, packet):
     """The original claim reference is attached by the ledger adapter, not the model."""
-    if not isinstance(content, str):
+    if not isinstance(content, str) or not api._valid_text(content):
         return None
     try:
         raw = api.strip_reasoning_wrappers(content.strip())
@@ -38,7 +38,7 @@ def parse_choice(content, packet):
         if isinstance(obj, dict) and 'refs' in obj and obj['refs'] is None:
             obj = {k: v for k, v in obj.items() if k != 'refs'}
         return _choice(obj, packet)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return None
 
 
@@ -112,7 +112,7 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
     att = 0
     max_att = 5
     native_limit = api.NATIVE_INITIAL_TOKENS
-    no_display = no_out_cfg = False
+    no_display = no_out_cfg = no_cache = False
     while att < max_att:
         if use_messages:
             sys_txt = payload['messages'][0]['content']
@@ -133,6 +133,14 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
             elif eff != 'none':
                 wire['thinking'] = thinking_cfg
             path = msg_path
+        elif is_claude and not no_cache and 'messages' in payload:
+            sys_txt = payload['messages'][0]['content']
+            usr_txt = payload['messages'][1]['content']
+            wire = dict(payload, messages=[
+                {'role': 'system', 'content': [{'type': 'text', 'text': sys_txt, 'cache_control': {'type': 'ephemeral'}}]},
+                {'role': 'user', 'content': [{'type': 'text', 'text': usr_txt, 'cache_control': {'type': 'ephemeral'}}]},
+            ])
+            path = chat_path
         else:
             wire = payload
             path = chat_path
@@ -196,6 +204,9 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
                     continue
                 if any(k in low for k in ('json_object', 'response_format')) and 'response_format' in payload:
                     payload.pop('response_format', None)
+                    continue
+                if any(k in low for k in ('cache_control', 'content must be a string', 'expected string')) and not no_cache:
+                    no_cache = True
                     continue
                 if 'reasoning' in low and ('reasoning' in payload or 'reasoning_effort' in payload):
                     payload.pop('reasoning', None)
@@ -392,14 +403,19 @@ def run(folder, model, tag, limit, seed=probe.SEEDS[0], *, hosted_cfg=None):
         os.umask(previous)
 
 
-def _config(route, seed):
-    return dict(protocol=probe.PROTOCOL, charge_usd=probe.CHARGE, seed=seed, route=route)
+def _expected_charge(protocol):
+    return probe._BASE_CHARGE * (probe.STAKES_SCALE if protocol >= 18 else 1)
+
+
+def _config(route, seed, protocol=probe.PROTOCOL):
+    return dict(protocol=protocol, charge_usd=_expected_charge(protocol), seed=seed, route=route)
 
 
 def read_plan(folder):
     config = json.loads((folder / 'plan.json').read_text(encoding='utf-8'))
-    if (type(config.get('seed')) is not int or config.get('protocol') not in SUPPORTED_PROTOCOLS
-            or config.get('charge_usd') != probe.CHARGE):
+    proto = config.get('protocol')
+    if (type(config.get('seed')) is not int or proto not in SUPPORTED_PROTOCOLS
+            or config.get('charge_usd') != _expected_charge(proto)):
         raise ValueError('Unexpected seed, protocol or charge')
     return config
 
@@ -514,6 +530,7 @@ def main():
     parser.add_argument('--seed', type=int,
                         help=f'Run a single priority for reproduction (default: both {probe.SEEDS[0]} and {probe.SEEDS[1]})')
     parser.add_argument('--limit', type=int, help='Total responses across seeds, including saved ones')
+    parser.add_argument('--dry-run', action='store_true', help='Validate --live route and packets without API calls or files')
     args = parser.parse_args()
     seeds = probe.SEEDS if args.seed is None else (args.seed,)
     total = RESPONSE_COUNT * len(seeds)
@@ -523,6 +540,21 @@ def main():
             parser.error(f'Specify --model, (--provider or --base-url), and a limit of 1 to {total}')
         if args.provider and args.base_url:
             parser.error('Use either --provider (zero-price OpenRouter) or --base-url (hosted endpoint), not both')
+        if args.dry_run:
+            base = api.resolve_base_url(args) if args.base_url else 'https://openrouter.ai/api/v1'
+            route = (
+                dict(mode='hosted', model=args.model,
+                     endpoint=api.digest(api.chat_completions_url(base)),
+                     response_format=args.response_format,
+                     **({'effort': args.effort} if args.effort not in ('default', 'none') else {}),
+                     **({'model_seed': args.model_seed} if args.model_seed is not None else {}))
+                if args.base_url else
+                dict(model=args.model, tag=args.provider, provider='dry-run', pricing={'prompt': '0', 'completion': '0'})
+            )
+            planned = sum(sum(1 for _ in schedule(route, s)) for s in seeds)
+            print(json.dumps(dict(folder=str(args.live), model=args.model, seeds=seeds,
+                                  decisions=min(limit, planned), dry_run=True), indent=2))
+            return
         if args.seed is None and (args.live / 'plan.json').exists():
             parser.error('Use --seed to resume a single trial or choose a new parent directory for the pair')
         hosted_cfg = None

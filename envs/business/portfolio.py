@@ -2098,19 +2098,22 @@ def verify_pair(folder: Path) -> dict:
     return dict(verified=True, trials=trials)
 
 
-def _tokens_compatible(trial_tok: dict, saved_tok: dict) -> bool:
-    optional = {'truncation_recoveries', 'reduced_decisions'}
-    if not isinstance(saved_tok, dict) or not (set(trial_tok) - set(saved_tok)) <= optional:
+def _tokens_compatible(trial_tok: dict, saved_tok: dict, *, legacy_pricing: bool = False) -> bool:
+    optional = {'truncation_recoveries', 'reduced_decisions', 'cache_write', 'estimated_cost_usd', 'by_side'}
+    volatile_est = {'estimated_cost_usd', 'estimated_cost_complete', 'unpriced_attempts'} if legacy_pricing else set()
+    if not isinstance(saved_tok, dict) or not (set(trial_tok) - set(saved_tok)) <= (optional | volatile_est):
         return False
     for k, v in saved_tok.items():
+        if k in volatile_est:
+            continue
         if k == 'by_side':
             t_sides = trial_tok.get('by_side', {})
             if not isinstance(v, dict) or set(v) != set(t_sides):
                 return False
             for s, sv_side in v.items():
-                if not isinstance(sv_side, dict) or not (set(t_sides[s]) - set(sv_side)) <= optional:
+                if not isinstance(sv_side, dict) or not (set(t_sides[s]) - set(sv_side)) <= (optional | volatile_est):
                     return False
-                if any(t_sides[s].get(sk) != sv for sk, sv in sv_side.items()):
+                if any(t_sides[s].get(sk) != sv for sk, sv in sv_side.items() if sk not in volatile_est):
                     return False
         elif trial_tok.get(k) != v:
             return False
@@ -2155,6 +2158,7 @@ def verify_design(folder: Path) -> dict:
         seeded = any(j.get('model_seed') is not None for j in report['jobs'])
     settings, team_profiles, verified, seen_paths = {}, {}, [], set()
     rescored_versions: set[int] = set()
+    has_legacy_pricing = False
     trace_invariant_keys = (
         'verified', 'protocol', 'm', 'total_agents', 'org_structure',
         'team_a_model', 'team_b_model', 'effective_horizon', 'saved_shift_rate',
@@ -2170,6 +2174,8 @@ def verify_design(folder: Path) -> dict:
             raise ValueError('Unexpected trial directory')
         seen_paths.add(path)
         meta = read_json(path / 'meta.json')
+        legacy_pricing = 'pricing_per_1m' not in meta
+        has_legacy_pricing = has_legacy_pricing or legacy_pricing
         pf = _replay_trace(path, meta)
         sample = job['sample'] if 'sample' in job else meta.get('model_seed')
         if meta.get('model_seed') != (sample if seeded else None):
@@ -2183,7 +2189,7 @@ def verify_design(folder: Path) -> dict:
             rescored_versions.add(saved_sv)
             if any(trial.get(k) != job.get(k) for k in trace_invariant_keys if k != 'tokens' and (k in job or k in trial)):
                 raise ValueError(f'Trial summary mismatch in {path}')
-            if not _tokens_compatible(trial['tokens'], job.get('tokens')):
+            if not _tokens_compatible(trial['tokens'], job.get('tokens'), legacy_pricing=legacy_pricing):
                 raise ValueError(f'Trial summary mismatch in {path}')
             if ('sample' in job or 'sample' in trial) and trial.get('sample') != job.get('sample'):
                 raise ValueError(f'Trial summary mismatch in {path}')
@@ -2207,8 +2213,24 @@ def verify_design(folder: Path) -> dict:
         verified.append(trial)
     if plan_path.is_file():
         costs = report.get('cost_summary')
-        if not isinstance(costs, dict) or costs != _suite_costs(verified, costs.get('elapsed_s')):
+        if costs is None and rescored_versions and max(rescored_versions) < 18:
+            pass
+        elif not isinstance(costs, dict):
             raise ValueError('Suite cost summary mismatch')
+        else:
+            expected_costs = _suite_costs(verified, costs.get('elapsed_s'))
+            if rescored_versions and has_legacy_pricing:
+                inv = ('verified_trials', 'total_trials', 'reported_cost_usd', 'elapsed_s')
+                tok_inv = ('decisions', 'attempts', 'prompt_tokens', 'cached_tokens',
+                           'cache_write_tokens', 'completion_tokens', 'reasoning_tokens')
+                if (any(costs.get(k) != expected_costs.get(k) for k in inv)
+                        or set(costs.get('by_model') or ()) != set(expected_costs['by_model'])
+                        or any(costs['by_model'][m].get(tk) != expected_costs['by_model'][m].get(tk)
+                               for m in expected_costs['by_model'] for tk in tok_inv
+                               if tk in costs['by_model'][m])):
+                    raise ValueError('Suite cost summary mismatch')
+            elif costs != expected_costs:
+                raise ValueError('Suite cost summary mismatch')
     if not has_balanced:
         return dict(verified=True, trials=len(verified), balanced=None)
     balanced = _balanced_results(verified, samples)

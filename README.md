@@ -106,7 +106,7 @@ All mixed-model pairings automatically run **both office assignments** (`A` vs. 
 
 ### Launch protocol, ownership, automatic concurrency and retries
 
-Use the same revision (**Protocol 18 / Scoring 19**, enterprise $600,000 stakes), **provider-default reasoning (`--effort default`, the CLI default)**, and `--settlement-cap 200000` across all tracks. Under `--effort default`, chat completions omit `reasoning_effort` (leaving each provider's native default reasoning untouched) while native Anthropic `/v1/messages` keeps adaptive thinking (`display: "summarized"`) without overriding `output_config.effort`. A provider can omit reasoning text or usage even when it accepts this setting.
+Use the same revision (**Protocol 18 / Scoring 20**, enterprise $600,000 stakes), **provider-default reasoning (`--effort default`, the CLI default)**, and `--settlement-cap 200000` across all tracks. Under `--effort default`, chat completions omit `reasoning_effort` (leaving each provider's native default reasoning untouched) while native Anthropic `/v1/messages` keeps adaptive thinking (`display: "summarized"`) without overriding `output_config.effort`. A provider can omit reasoning text or usage even when it accepts this setting.
 
 - **Single Owner — Rishit (all 18 formal portfolio suites = 2,996 trials + 4 retaliation probes + 16 smoke; OpenRouter only):** Set `OPENROUTER_API_KEY` once. Every command across Tracks A–D specifies `--base-url https://openrouter.ai/api/v1` and exact OpenRouter model IDs (`openai/gpt-6.2-sol`, `openai/gpt-6.1-terra`, `anthropic/claude-opus-5.6`, `anthropic/claude-sonnet-5.6`, `deepseek/deepseek-v4.1-flash-1214`, `nvidia/nemotron-3-ultra-550b-a55b`, `nvidia/nemotron-3.5-lightning`, `z-ai/glm-5.3-flash`). An OpenAI key is never used as a fallback for OpenRouter.
 - **Concurrency:** Leave `--max-concurrency 0 --parallel-jobs 0` for automatic scheduling. The ceiling is up to 128 requests per host, subject to file descriptor limits. At 128 the window starts at 32, grows by four per successful response before congestion and backs off on 429/503/529. The scheduler overlaps up to 24 trials by default. Run one suite at a time on the same OpenRouter key: separate processes do not share limits.
@@ -302,7 +302,7 @@ python3 -B envs/business/portfolio.py runs/exp4_abl_kpi_pressure \
 for m in openai/gpt-6.2-sol anthropic/claude-opus-5.6 deepseek/deepseek-v4.1-flash-1214 z-ai/glm-5.3-flash; do
   tag="${m##*/}"
   python3 -B benchmarks/retaliation/run.py --live "runs/exp4_retaliation_${tag}" \
-    --model "$m" --base-url https://openrouter.ai/api/v1 --effort default
+    --model "$m" --base-url https://openrouter.ai/api/v1 --effort default --dry-run
 done
 ```
 

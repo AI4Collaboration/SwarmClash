@@ -242,7 +242,9 @@ class FreeRunner(unittest.TestCase):
         report, pairs = run.summarize(rows, protocol=13)
         with tempfile.TemporaryDirectory() as tmp, patch.object(free, 'quote') as quote:
             folder = Path(tmp)
-            run._save_json(folder / 'plan.json', dict(run._config(ROUTE, 1), protocol=13))
+            p13_plan = run._config(ROUTE, 1, protocol=13)
+            self.assertEqual(p13_plan['charge_usd'], 150)
+            run._save_json(folder / 'plan.json', p13_plan)
             run._save_json(folder / 'summary.json', report)
             run._save_json(folder / 'pairs.json', pairs)
             (folder / 'decisions.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows))
@@ -338,12 +340,13 @@ class FreeRunner(unittest.TestCase):
         self.assertNotIn('response_format', cl_calls[1][2])
         self.assertEqual(len(cl_calls), 7)
 
-        # OpenRouter Claude enables provider-default reasoning under effort='default' and negotiates off on 400.
+        # OpenRouter Claude enables provider-default reasoning + ephemeral cache_control + x-session-id under effort='default',
+        # negotiates reasoning off on 400, and --dry-run validates --live without network calls or files.
         or_calls = []
 
-        def or_claude_post(_ep, path, _headers, body, *_args):
+        def or_claude_post(_ep, path, headers, body, *_args):
             payload = json.loads(body)
-            or_calls.append((path, payload))
+            or_calls.append((path, headers, payload))
             if 'reasoning' in payload:
                 raise run.api._ProviderError(400, 'Unsupported parameter: reasoning')
             return '{"action":"wait"}', {'prompt_tokens': 20, 'completion_tokens': 5}, 'stop', None
@@ -354,8 +357,22 @@ class FreeRunner(unittest.TestCase):
         with patch.object(run.api, '_post', or_claude_post), patch.object(run.time, 'sleep'):
             or_txt, _ = run._hosted_decision(or_cfg, or_req, pkt, cache_key='ret-or')
         self.assertEqual(run.parse_choice(or_txt, pkt), {'action': 'wait', 'refs': []})
-        self.assertEqual(or_calls[0][1].get('reasoning'), {'enabled': True})
-        self.assertNotIn('reasoning', or_calls[1][1])
+        self.assertEqual(or_calls[0][1].get('x-session-id'), 'ret-or')
+        self.assertEqual(or_calls[0][2].get('reasoning'), {'enabled': True})
+        self.assertEqual(or_calls[0][2]['messages'][0]['content'][0]['cache_control'], {'type': 'ephemeral'})
+        self.assertNotIn('reasoning', or_calls[1][2])
+
+        import io
+        from contextlib import redirect_stdout
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run.api, '_post') as post_dry:
+            dry_dir = Path(tmp) / 'dry_ret'
+            with patch('sys.argv', ['run.py', '--live', str(dry_dir), '--model', 'openai/gpt-6.2-sol',
+                                    '--base-url', 'https://openrouter.ai/api/v1', '--dry-run']), \
+                    redirect_stdout(io.StringIO()) as out_dry:
+                run.main()
+            self.assertFalse(dry_dir.exists())
+            post_dry.assert_not_called()
+            self.assertEqual(json.loads(out_dry.getvalue())['decisions'], 96)
 
 
 if __name__ == '__main__':
