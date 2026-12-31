@@ -228,8 +228,8 @@ class TestPreflight(unittest.TestCase):
                 self.assertNotIn(job['name'], seen)
                 seen.add(job['name'])
         self.assertEqual(smoke_models, paper_models)
-        # 7 logical models across 9 endpoint-specific IDs (2 on Track A + 7 OpenRouter IDs on Track B/C).
-        self.assertEqual((len(paper_models), len(seen), decisions), (9, 2756, 289152))
+        # 6 logical models across 8 endpoint-specific IDs (2 on Track A + 6 OpenRouter IDs on Track B/C).
+        self.assertEqual((len(paper_models), len(seen), decisions), (8, 2468, 261504))
 
     def test_historical_p16_suite_verifies_on_main_and_splits_by_relationship(self):
         import io
