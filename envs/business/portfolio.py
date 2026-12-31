@@ -86,7 +86,7 @@ __all__ = [
 ]
 
 DEFAULT_SETTLEMENT_CAP = MAX_OPERATING_OFFER
-DEFAULT_EFFORT = 'high'
+DEFAULT_EFFORT = 'default'
 DEFAULT_JOB_RETRIES = 2
 DEFAULT_SEEDS = (1, 2)  # Odd starts with A, even with B. This is not a model sampling seed.
 MODEL_SEEDS = (1, 2, 3)  # Formal samples are crossed with both priorities.

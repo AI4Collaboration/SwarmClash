@@ -105,7 +105,7 @@ def trial(runner, api, m, workload):
 
     def transport(endpoint, path, headers, body, idle_timeout, deadline, cancel):
         request = json.loads(body)
-        assert request.get('reasoning_effort') == 'high'
+        assert 'reasoning_effort' not in request
         sizes.append(len(body))
         packet = json.loads(request['messages'][1]['content'])
         actor = packet['actor']

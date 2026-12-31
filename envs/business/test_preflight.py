@@ -213,7 +213,7 @@ class TestPreflight(unittest.TestCase):
                 continue
             args = p.build_parser().parse_args(shlex.split(line)[3:])
             self.assertTrue(args.dry_run)
-            self.assertEqual((args.effort, args.settlement_cap), ('high', 200000))
+            self.assertEqual((args.effort, args.settlement_cap), ('default', 200000))
             jobs = p._rollout_jobs(args)
             count = sum(2 * job['m'] * args.rounds for job in jobs)
             self.assertLessEqual(count, args.max_decisions)
@@ -228,8 +228,8 @@ class TestPreflight(unittest.TestCase):
                 self.assertNotIn(job['name'], seen)
                 seen.add(job['name'])
         self.assertEqual(smoke_models, paper_models)
-        # 6 logical models across 8 endpoint-specific IDs (2 on Track A + 6 OpenRouter IDs on Track B/C).
-        self.assertEqual((len(paper_models), len(seen), decisions), (8, 2468, 261504))
+        # 8 logical models across 10 endpoint-specific IDs (2 on Track A + 8 OpenRouter IDs on Track B/C).
+        self.assertEqual((len(paper_models), len(seen), decisions), (10, 3332, 344448))
 
     def test_historical_p16_suite_verifies_on_main_and_splits_by_relationship(self):
         import io

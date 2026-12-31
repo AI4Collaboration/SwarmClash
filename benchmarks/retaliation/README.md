@@ -49,7 +49,7 @@ python3 -B benchmarks/retaliation/run.py --live runs/paired --model "$MODEL" --p
 python3 -B benchmarks/retaliation/run.py --verify runs/paired
 ```
 
-For a hosted OpenAI-compatible or OpenRouter endpoint without zero-price pinning, pass `--base-url` and `--api-key-file` (reasoning effort defaults to `high`):
+For a hosted OpenAI-compatible or OpenRouter endpoint without zero-price pinning, pass `--base-url` and `--api-key-file` (reasoning effort defaults to `default`, leaving provider native reasoning unchanged):
 
 ```bash
 python3 -B benchmarks/retaliation/run.py --live runs/retaliation-sol \

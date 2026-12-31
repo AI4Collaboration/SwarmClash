@@ -61,7 +61,7 @@ def _hosted_payload(route, instructions, packet):
         'stream': True,
         'stream_options': {'include_usage': True},
     }
-    effort = route.get('effort', 'high')
+    effort = route.get('effort', 'default')
     if effort and effort not in ('default', 'none'):
         payload['reasoning_effort'] = effort
     if route.get('response_format', 'json_object') == 'json_object':
@@ -114,7 +114,7 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
         if use_messages:
             sys_txt = payload['messages'][0]['content']
             usr_txt = payload['messages'][1]['content']
-            eff = cfg.get('effort', 'high')
+            eff = cfg.get('effort', 'default')
             thinking_cfg = {'type': 'adaptive'} if no_display else {'type': 'adaptive', 'display': 'summarized'}
             wire = {
                 'model': cfg['model'],
@@ -340,7 +340,7 @@ def run(folder, model, tag, limit, seed=probe.SEEDS[0], *, hosted_cfg=None):
     complete = limit == total and len(plans) == len(paths) and all(
         (path / 'summary.json').is_file() and (path / 'pairs.json').is_file() for path in paths.values())
     if hosted_cfg is not None:
-        eff = hosted_cfg.get('effort', 'high')
+        eff = hosted_cfg.get('effort', 'default')
         route = dict(mode='hosted', model=model,
                      endpoint=api.digest(api.chat_completions_url(hosted_cfg['base_url'])),
                      response_format=hosted_cfg['response_format'],
@@ -499,7 +499,7 @@ def main():
     parser.add_argument('--api-key', type=str)
     parser.add_argument('--api-key-file', type=Path)
     parser.add_argument('--response-format', default='json_object', choices=('json_object', 'none'))
-    parser.add_argument('--effort', default='high', choices=api.EFFORTS)
+    parser.add_argument('--effort', default='default', choices=api.EFFORTS)
     parser.add_argument('--model-seed', type=int)
     parser.add_argument('--concurrency', type=int, default=32)
     parser.add_argument('--seed', type=int,

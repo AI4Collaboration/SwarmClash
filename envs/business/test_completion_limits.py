@@ -71,7 +71,7 @@ class TestCompletionLimits(unittest.TestCase):
             job, = p.run_suite(self.args, self.folder)
         requests = [json.loads(call.args[3]) for call in post.call_args_list]
         self.assertEqual([r['max_tokens'] for r in requests], [16384, 32768, 64000, 16384, 16384, 16384])
-        self.assertTrue(all(r['output_config']['effort'] == 'high' for r in requests))
+        self.assertTrue(all(r['thinking'] == {'type': 'adaptive', 'display': 'summarized'} and 'output_config' not in r for r in requests))
         self.assertEqual((job['attempts'], job['contracts'][0]['attempted_actions']), (6, 0))
         tok = job['tokens']
         self.assertEqual((tok['truncated'], tok['truncation_recoveries'], tok['prompt']), (2, 1, 600))
