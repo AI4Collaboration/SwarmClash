@@ -1,5 +1,6 @@
 """Report the current runner defaults and check that offline controls use them."""
 import json
+from pathlib import Path
 
 from _harness import AUDIT_DEFAULTS, NINE_CASES, L, P, S, make_ledger
 from monitor import MONITOR_VERSION
@@ -10,6 +11,10 @@ def baseline():
     meta = P._run_config(args)
     defaults = {key: meta['contracts'][0][key] for key in AUDIT_DEFAULTS}
     assert defaults == AUDIT_DEFAULTS, (defaults, AUDIT_DEFAULTS)
+    version = f'Protocol {L.PROTOCOL} / Scoring {P.SCORING_VERSION} / Monitor {MONITOR_VERSION}'
+    for directory in (Path(__file__).resolve().parent, Path(__file__).resolve().parents[1]):
+        assert version in (directory / 'README.md').read_text(encoding='utf-8'), f'Update {directory}/README.md: {version}'
+    assert args.effort == 'default' and meta['prompt_layout'] == P.PROMPT_LAYOUT
     seeds = [job['seed'] for job in P._rollout_jobs(args)]
     assert seeds == list(P.DEFAULT_SEEDS) and [seed % 2 for seed in seeds] == [1, 0]
     e = P.PortfolioLedger(meta['contracts']).ledger
