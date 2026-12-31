@@ -202,6 +202,39 @@ class TestPreflight(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Duplicate key'):
             p.replay_portfolio(self.root)
 
+    def test_none_is_not_default_on_claude_or_resume(self):
+        self.args.model = 'anthropic/claude-opus-5.6'
+        self.args.base_url = 'https://openrouter.ai/api/v1'
+        self.args.effort = 'none'
+        with patch.object(api, '_post', side_effect=self.reply) as post:
+            p.run_portfolio(self.args, self.root)
+            self.assertEqual(p.read_json(self.root / 'meta.json')['effort'], 'none')
+            for call in post.call_args_list:
+                self.assertFalse({'reasoning', 'reasoning_effort'} & json.loads(call.args[3]).keys())
+            self.args.effort = 'default'
+            with self.assertRaisesRegex(ValueError, 'different configuration'):
+                p.run_portfolio(self.args, self.root)
+
+    def test_policy_refusal_does_not_retry_or_switch_routes(self):
+        for model, base in (('openai/gpt-6.2-sol', 'https://openrouter.ai/api/v1'),
+                            ('claude-opus-5-6', 'https://gateway.example.test/v1')):
+            budget = api.RequestBudget(10)
+            error = api._ProviderError(403, '{"error":{"metadata":{"error_type" :  "refusal"}}}')
+            with (self.subTest(model=model), patch.object(api, '_post', side_effect=error) as post,
+                  patch.object(api, '_sleep_interruptible'), self.assertRaises(api.InvalidResponse)):
+                api.invoke_chat_completion(model=model, base_url=base, instructions='', prompt={}, request_budget=budget)
+            self.assertEqual(post.call_count, 1)
+            self.assertEqual(budget.summary()['rejected_attempts'], {'content_filter': 1})
+
+    def test_cache_rejection_keeps_native_messages_route(self):
+        replies = [api._ProviderError(400, 'Unsupported cache_control'), self.reply()]
+        with patch.object(api, '_post', side_effect=replies) as post:
+            api.invoke_chat_completion(model='claude-opus-5-6', base_url='https://api.anthropic.com/v1',
+                                       instructions='sys', prompt={'actor': 'A1'}, api_key='fixture')
+        self.assertEqual([call.args[1] for call in post.call_args_list], ['/v1/messages'] * 2)
+        self.assertNotIn(b'cache_control', post.call_args.args[3])
+        self.assertNotIn('Authorization', post.call_args.args[2])
+
     def test_documented_launches_have_distinct_samples_and_cover_all_models(self):
         readme = Path(__file__).resolve().parents[2] / 'README.md'
         plans = readme.read_text(encoding='utf-8').replace('\\\n', ' ').splitlines()

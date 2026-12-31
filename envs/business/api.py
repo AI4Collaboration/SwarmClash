@@ -47,8 +47,8 @@ CONTENT_FILTER_TOKENS = (
     'content_filter', 'content filter', 'content_management_policy', 'moderation',
     'safeguard', 'safety', 'flagged', 'prohibited_content', 'responsible_ai',
     'policy violation', 'output blocked', 'blocked by', 'inappropriate content',
-    'bio_policy', 'cyber_policy', '"error_type":"refusal"', '"error_type": "refusal"',
 )
+_POLICY_REFUSAL = re.compile(r'"error_type"\s*:\s*"refusal"|\b(?:bio|cyber)_policy\b', re.IGNORECASE)
 FATAL_TOKENS = (
     'invalid_api_key', 'incorrect api key', 'user not found', 'authentication',
     'model_not_found', 'not a valid model', 'does not exist',
@@ -739,11 +739,16 @@ def extract_decision(text: str) -> dict:
     return obj
 
 
+def _policy_refusal(body: str) -> bool:
+    """OpenRouter can send the same policy error via HTTP or inside a 200 stream."""
+    return bool(_POLICY_REFUSAL.search(body or ''))
+
+
 def _is_content_filter(body: str = '', finish: str | None = None) -> bool:
     if finish and finish.lower() in CONTENT_FILTER_REASONS:
         return True
     low = (body or '').lower()
-    return any(tok in low for tok in CONTENT_FILTER_TOKENS)
+    return _policy_refusal(low) or any(tok in low for tok in CONTENT_FILTER_TOKENS)
 
 
 def _is_fatal(status: int, body: str) -> bool:
@@ -1466,7 +1471,7 @@ def invoke_chat_completion(
     def request(caps, fmt_retry=0, fmt_reason=''):
         use_cache = is_claude and not caps.get('no_cache')
         use_messages = (
-            use_cache and model_seed is None and response_format in ('auto', 'none')
+            is_claude and model_seed is None and response_format in ('auto', 'none')
             and not caps.get('no_messages_api')
             and (explicit_messages or host == 'api.anthropic.com'
                  or is_custom_gw or is_gateway_key or bool(caps.get('messages_api')))
@@ -1485,7 +1490,7 @@ def invoke_chat_completion(
         eff_temp = 0.2 if (temperature == 0 and fmt_retry) else temperature
         if use_messages:
             sys_blocks = ([{'type': 'text', 'text': instructions, 'cache_control': {'type': 'ephemeral'}}]
-                          if instructions else instructions)
+                          if instructions and use_cache else instructions)
             msg_content = (
                 [*user_msg, {'type': 'text', 'text': reminder}]
                 if reminder and isinstance(user_msg, list)
@@ -1571,7 +1576,7 @@ def invoke_chat_completion(
                 raise FatalAPIError('Endpoint rejected the requested reasoning effort')
             payload['reasoning_effort'] = effort
         elif host == 'openrouter.ai' and is_claude and effort != 'none' and not caps.get('no_reasoning'):
-            # Anthropic Claude models on OpenRouter disable thinking unless reasoning is enabled.
+            # Request reasoning without selecting a provider-specific effort level.
             payload['reasoning'] = {'enabled': True}
         if eff_temp is not None and not caps.get('no_temp'):
             payload['temperature'] = eff_temp
@@ -1781,11 +1786,14 @@ def invoke_chat_completion(
             raise
         except _ProviderError as exc:
             rejected('content_filter' if _is_content_filter(exc.body) else f'http_{exc.status}')
+            if exc.status == 403 and _policy_refusal(exc.body):
+                # The same prompt is blocked on every route. Leave this trial incomplete.
+                raise InvalidResponse('Provider policy refusal (HTTP 403)') from exc
             if model_seed is not None and exc.status in (400, 422) and 'seed' in exc.body.lower():
                 raise FatalAPIError('Endpoint rejected the requested model sampling seed') from exc
             probed_messages = (active_messages and not explicit_messages
                                and host != 'api.anthropic.com' and not caps.get('messages_ok'))
-            if probed_messages and exc.status in (403, 404, 405, 501):
+            if probed_messages and exc.status in (403, 404, 405, 501) and not _is_content_filter(exc.body):
                 with _LOCK:
                     shared = _CAPS.setdefault(cap_key, {})
                     shared['no_messages_api'] = True

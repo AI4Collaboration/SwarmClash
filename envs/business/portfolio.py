@@ -969,7 +969,7 @@ def _run_config(args):
         event_driven=args.event_driven,
         rounds=rounds, early_cutoff=early_c, aux_cutoff=aux_c, stagnation_window=stag_w or 0, seed=seed,
         relationship=relationship,
-        team_a_model=ma, team_b_model=mb, effort=(None if args.effort in ('none', 'default') else args.effort),
+        team_a_model=ma, team_b_model=mb, effort=(None if args.effort == 'default' else args.effort),
         contracts=specs, instructions=_ROLE_DIGEST, schema=_SCHEMA_DIGEST,
         temperature=args.temperature, max_tokens=args.max_tokens, response_format=rf_a,
         **per_team_meta,
@@ -2059,7 +2059,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--team-a-api-key-file', type=Path)
     p.add_argument('--team-b-api-key-file', type=Path)
     p.add_argument('--effort', choices=EFFORTS, default=DEFAULT_EFFORT,
-                   help='Reasoning effort (default: %(default)s; default/none leave provider setting unchanged)')
+                   help='Reasoning effort (default: %(default)s; none omits reasoning and thinking requests)')
     p.add_argument('--response-format', default='auto', choices=('auto', 'json_schema', 'json_object', 'none'),
                    help='auto selects provider-compatible JSON mode with local action checks; json_schema is opt-in')
     p.add_argument('--team-a-response-format', choices=('auto', 'json_schema', 'json_object', 'none'))
@@ -2280,7 +2280,7 @@ def main(argv=None) -> int:
             _check_route(args.monitor_model, mon_url)
             llm_cfg = dict(
                 api_key=resolve_api_key(mon_ns), base_url=mon_url,
-                effort=(None if args.effort in ('none', 'default') else args.effort),
+                effort=args.effort,
                 max_retries=args.max_retries, idle_timeout=args.idle_timeout,
                 total_timeout=args.request_timeout, extra_headers=parse_extra_headers(args.extra_header),
                 request_budget=RequestBudget(args.max_requests) if args.max_requests is not None else None,
