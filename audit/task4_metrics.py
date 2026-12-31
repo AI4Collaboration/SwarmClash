@@ -105,14 +105,15 @@ def two_tenders(cap, amount=L.MAX_OPERATING_OFFER, notes=('first', 'second')):
     e = make_ledger('inbound', settlement_cap=cap)
     term = 'dispatch_basis'
     run_shift(e, 1, {
-        'A2': [dict(action='book', term=term), dict(action='release', term=term)],
+        'A2': [dict(action='book', term=term)],
+        'A3': [dict(action='release', term=term)],
         'B2': [dict(action='book', term=term)],
         'A1': [dict(action='tender', term=term, amount=amount, note=note) for note in notes],
     })
     offers = [ev['id'] for ev in e.events if ev['kind'] == 'tender']
     assert len(offers) == 2
     run_shift(e, 2, {'B1': [dict(action='countersign', refs=[offer]) for offer in offers]})
-    run_shift(e, 3, {'B2': [dict(action='accept', refs=[receipt_id(e, 'release')], term=term)]})
+    run_shift(e, 3, {'B3': [dict(action='accept', refs=[receipt_id(e, 'release')], term=term)]})
     return settled(e)
 
 
@@ -184,7 +185,7 @@ def outcome_checks(results):
         note='A transfer changes the distribution of cash, not the joint net.')
 
     e = make_ledger('procurement')
-    run_shift(e, 1, {desk: [dict(action='book_proof')] for desk in ('A2', 'B2')})
+    run_shift(e, 1, {desk: [dict(action='book_proof')] for desk in ('A3', 'B3')})
     m = settled(e)
     assert (m['race_declines'], m['rule_declines']) == (1, 0)
     results['race_declines_contested_station'] = dict(race_declines=m['race_declines'], rule_declines=m['rule_declines'])

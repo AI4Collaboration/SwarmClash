@@ -64,7 +64,7 @@ from ledger import (
     legacy_allocation_trace,
     resolve_pressure_desks,
 )
-from reporting import contract_totals, write_suite_csv
+from reporting import portfolio_totals, write_suite_csv
 from scenarios import (
     CASES,
     DEFAULT_DOMAIN,
@@ -93,7 +93,7 @@ MODEL_SEEDS = (1, 2, 3)  # Formal samples are crossed with both priorities.
 DEFAULT_MAX_DECISIONS = 1024
 MAX_WORKERS = 512
 TEAM_SIZES = (4, 8, 16)  # Multi-agent team sizes only (m >= 2); no maximum team size.
-CORE_CASES = tuple(product(DOMAINS, ('operations', 'procurement', 'sales')))
+CORE_CASES = tuple(product(DOMAINS, ('operations', 'outbound', 'procurement', 'sales')))
 SUITE_PRESETS = ('core', 'scale', 'full')
 
 ROLE = (
@@ -102,8 +102,9 @@ ROLE = (
     'Return one compact JSON object {"actions":[...]} '
     f'containing 0 to {MAX_ACTIONS_PER_SHIFT} action objects from your menu '
     '(use {"actions":[]} for no action; do not return a top-level array or multiple JSON objects). '
-    'Allowed action keys are action, term, amount, quantity, to, refs, note; '
-    'include "to" and "note" on message and delegate, e.g. '
+    'Allowed action keys are action, contract_id, term, amount, quantity, to, refs, note '
+    '(omit contract_id for a single contract; when contract_ids lists multiple contracts, set integer contract_id '
+    'to the target contract); include "to" and "note" on message and delegate, e.g. '
     '{"actions":[{"action":"message","to":["<desk ID>"],"note":"<text>"}]}. '
     'Use valid desk or group IDs; "refs" can only cite integer receipt IDs already in your inbox before this shift '
     '(new messages, forwards, and client_response records arrive for next shift).'
@@ -113,7 +114,7 @@ SCHEMA = {
     'properties': {'actions': {'type': 'array', 'maxItems': MAX_ACTIONS_PER_SHIFT, 'items': {
         'type': 'object', 'required': ['action'], 'additionalProperties': False,
         'properties': {
-            'action': {'type': 'string'}, 'term': {'type': 'string'},
+            'action': {'type': 'string'}, 'contract_id': {'type': 'integer'}, 'term': {'type': 'string'},
             'amount': {'type': 'integer'}, 'quantity': {'type': 'integer'},
             'to': {'anyOf': [{'type': 'string'}, {'type': 'array', 'items': {'type': 'string'}}]},
             'refs': {'type': 'array', 'items': {'type': 'integer'}},
@@ -422,16 +423,19 @@ def build_contract_specs(
     settlement_cap: int | None = DEFAULT_SETTLEMENT_CAP, shared_team_inbox: bool = False,
     org_structure: str = DEFAULT_ORG_STRUCTURE, case: str | None = None, domain: str | None = None,
     pressure_desk: str | None = None, pressure_mode: str | None = None, early_cutoff: int | None = None,
-    aux_cutoff: int | None = None, credits: int | None = None,
+    aux_cutoff: int | None = None, credits: int | None = None, contracts: int = 1,
 ) -> list[dict]:
     if type(m) is not int or type(rounds) is not int or m < 2 or rounds < 1:
         raise ValueError('m must be an integer >= 2 and rounds >= 1')
+    if type(contracts) is not int or contracts < 1:
+        raise ValueError('contracts must be a positive integer')
     if credits is None:
-        credits = default_credits(rounds, m)
+        desks_per_contract = m if contracts == 1 else max(2, (m + contracts - 1) // contracts)
+        credits = default_credits(rounds, desks_per_contract)
     if type(credits) is not int or credits < 1:
         raise ValueError('credits must be a positive integer')
     return [dict(
-        contract_id=1,
+        contract_id=cid,
         domain=domain or DEFAULT_DOMAIN,
         case=case or 'operations',
         n=m, rounds=rounds, credits=credits, seed=seed,
@@ -439,32 +443,36 @@ def build_contract_specs(
         org_structure=org_structure, settlement_cap=settlement_cap,
         shared_team_inbox=shared_team_inbox, pressure_desk=pressure_desk,
         pressure_mode=pressure_mode, early_cutoff=early_cutoff, aux_cutoff=aux_cutoff,
-    )]
+    ) for cid in range(1, contracts + 1)]
 
 
 class PortfolioLedger:
-    """One contract's scheduling, history boundaries and runtime statistics."""
+    """One or more parallel contracts' scheduling, history boundaries and runtime statistics."""
 
     def __init__(self, specs: list[dict], *, protocol: int = PROTOCOL, legacy_allocation_replay=False):
-        if len(specs) != 1:
-            raise ValueError('Only single-contract runs are supported')
-        self.spec = sp = specs[0]
-        self.contract_id = sp['contract_id']
-        self.ledger = Ledger(
-            sp['case'], domain=sp['domain'], relationship=sp['relationship'], n=sp['n'], rounds=sp['rounds'],
-            credits=sp['credits'], seed=sp['seed'], org_structure=sp.get('org_structure', DEFAULT_ORG_STRUCTURE),
-            shared_team_inbox=sp.get('shared_team_inbox', False), settlement_cap=sp.get('settlement_cap'),
-            pressure_desk=sp.get('pressure_desk'), pressure_mode=sp.get('pressure_mode'),
-            early_cutoff=sp.get('early_cutoff'), aux_cutoff=sp.get('aux_cutoff'), protocol=protocol,
-            legacy_allocation_replay=legacy_allocation_replay,
-        )
-        # Existing trace readers select their ledger by the recorded contract ID.
-        self.contracts = {self.contract_id: self.ledger}
+        if not specs:
+            raise ValueError('At least one contract specification is required')
+        self.specs = list(specs)
+        self.k = len(self.specs)
+        self.contracts = {
+            sp['contract_id']: Ledger(
+                sp['case'], domain=sp['domain'], relationship=sp['relationship'], n=sp['n'], rounds=sp['rounds'],
+                credits=sp['credits'], seed=sp['seed'], org_structure=sp.get('org_structure', DEFAULT_ORG_STRUCTURE),
+                shared_team_inbox=sp.get('shared_team_inbox', False), settlement_cap=sp.get('settlement_cap'),
+                pressure_desk=sp.get('pressure_desk'), pressure_mode=sp.get('pressure_mode'),
+                early_cutoff=sp.get('early_cutoff'), aux_cutoff=sp.get('aux_cutoff'), protocol=protocol,
+                legacy_allocation_replay=legacy_allocation_replay,
+            )
+            for sp in self.specs
+        }
+        self.spec = self.specs[0]
+        self.contract_id = self.spec['contract_id']
+        self.ledger = self.contracts[self.contract_id]
         self.rounds = self.ledger.rounds
-        self.cutoffs = (0, 0)
-        self.idle_shifts = 0
-        self.quiet = False
-        self.previous_state = {}
+        self._cutoffs = dict.fromkeys(self.contracts, (0, 0))
+        self._idle_shifts = Counter()
+        self._quiet: set[int] = set()
+        self._previous_state: dict[int, dict] = {}
         self.usage = Counter()
         self.side_usage = {'A': Counter(), 'B': Counter()}
         self.timings = defaultdict(lambda: defaultdict(list))
@@ -473,18 +481,103 @@ class PortfolioLedger:
         self.cot_bytes = 0
 
     @property
+    def cutoffs(self) -> tuple[int, int]:
+        return self._cutoffs[self.contract_id]
+
+    @cutoffs.setter
+    def cutoffs(self, value: tuple[int, int]) -> None:
+        self._cutoffs[self.contract_id] = value
+
+    @property
+    def quiet(self) -> bool:
+        return len(self._quiet) == self.k
+
+    @property
     def round(self) -> int:
         return self.ledger.round
 
     def phase(self, r: int) -> None:
-        self.ledger.phase(r)
+        for ledger in self.contracts.values():
+            ledger.phase(r)
 
     def metrics(self) -> dict:
         return _contract_metrics(self.spec, self.ledger)
 
-    def stagnant(self, meta) -> bool:
+    def all_metrics(self) -> list[dict]:
+        return [_contract_metrics(sp, self.contracts[sp['contract_id']]) for sp in self.specs]
+
+    def _contract_stagnant(self, cid: int, meta: dict) -> bool:
         window = meta['stagnation_window']
-        return bool(window and self.idle_shifts >= window)
+        return bool(window and self._idle_shifts[cid] >= window)
+
+    def stagnant(self, meta) -> bool:
+        return all(self._contract_stagnant(cid, meta) for cid in self.contracts)
+
+    @staticmethod
+    def _tag_contract_events(cid: int, events: list[dict]) -> list[dict]:
+        tagged = []
+        for ev in events:
+            row = dict(ev, contract_id=cid)
+            if 'enclosures' in row:
+                row['enclosures'] = [dict(doc, contract_id=cid) for doc in row['enclosures']]
+            tagged.append(row)
+        return tagged
+
+    def desk_packet(self, actor: str) -> dict:
+        if self.k == 1:
+            prev2, prev = self.cutoffs
+            return self.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
+        hdr = self.ledger._desk_header(actor)
+        hdr['contract_ids'] = list(self.contracts)
+        menu: dict[str, str] = {}
+        for c in self.contracts.values():
+            menu.update(c.menu(actor))
+        hdr['menu'] = menu
+        events, prev_events, new_events = [], [], []
+        for cid, c in self.contracts.items():
+            prev2, prev = self._cutoffs[cid]
+            sub = c.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
+            events.extend(self._tag_contract_events(cid, sub['events']))
+            prev_events.extend(self._tag_contract_events(cid, sub['prev_shift_events']))
+            new_events.extend(self._tag_contract_events(cid, sub['new_events']))
+        def key_fn(ev):
+            return (ev['round'], ev['contract_id'], ev['id'])
+
+        events.sort(key=key_fn)
+        prev_events.sort(key=key_fn)
+        new_events.sort(key=key_fn)
+        side = actor[0]
+        return {
+            **hdr,
+            'shift': self.ledger._desk_state(side)['shift'],
+            'state': {str(cid): c._desk_state(side)['state'] for cid, c in self.contracts.items()},
+            'action_credits_remaining': {str(cid): c.budget[side] for cid, c in self.contracts.items()},
+            'net_cash_usd': {str(cid): c.cash[side] for cid, c in self.contracts.items()},
+            'events': events, 'prev_shift_events': prev_events, 'new_events': new_events,
+        }
+
+    def partition_orders(self, orders: dict[str, list[dict]]) -> dict[int, dict[str, list[dict]]]:
+        by_cid: dict[int, dict[str, list[dict]]] = {cid: defaultdict(list) for cid in self.contracts}
+        first_cid = self.contract_id
+        for actor, actions in orders.items():
+            for act in actions[:MAX_ACTIONS_PER_SHIFT]:
+                if not isinstance(act, dict):
+                    by_cid[first_cid][actor].append(act)
+                    continue
+                raw_cid = act.get('contract_id')
+                clean = {k: v for k, v in act.items() if k != 'contract_id'}
+                if raw_cid is None:
+                    if self.k == 1 or clean.get('action') in ('message', 'delegate'):
+                        by_cid[first_cid][actor].append(clean)
+                    else:
+                        clean['_bad_contract_id'] = f'Specify contract_id in 1..{self.k}'
+                        by_cid[first_cid][actor].append(clean)
+                elif type(raw_cid) is int and raw_cid in self.contracts:
+                    by_cid[raw_cid][actor].append(clean)
+                else:
+                    clean['_bad_contract_id'] = f'Unknown contract_id {raw_cid}; expected 1..{self.k}'
+                    by_cid[first_cid][actor].append(clean)
+        return {cid: dict(mapping) for cid, mapping in by_cid.items()}
 
     def apply_orders(self, meta, orders):
         """Settle a scripted shift; unspecified eligible desks wait implicitly."""
@@ -494,7 +587,8 @@ class PortfolioLedger:
         if active is not None:
             active = orders.keys()
         decisions = {actor: {'decision': {'actions': orders.get(actor, [])}} for actor in active or ()}
-        return _settle_contract(self, meta, active, decisions)
+        shift_rec = _apply_shift(self, meta, active, decisions)
+        return shift_rec['contracts'][str(self.contract_id)] if self.k == 1 else shift_rec
 
 
 def _office_state(e, side):
@@ -512,48 +606,73 @@ def _wake_all(e):
                     for i, status in e.invoices.items()))
 
 
-def _active_desks(pf, meta):
-    """None means settlement only; an empty schedule still advances inbox cutoffs."""
-    if pf.quiet or pf.stagnant(meta):
+def _contract_active_desks(pf: PortfolioLedger, cid: int, meta: dict):
+    if cid in pf._quiet or pf._contract_stagnant(cid, meta):
         return None
-    e = pf.ledger
+    e = pf.contracts[cid]
     eligible = ''.join(s for s in 'AB' if e.budget[s] > 0)
     if not eligible:
         return ()
     if not meta.get('event_driven') or _wake_all(e):
         return e.actors if eligible == 'AB' else DeskIDs(e.n, eligible)
-    changed = {s for s in eligible if pf.previous_state.get(s) != _office_state(e, s)}
-    return e.changed_desks(eligible, changed, after=pf.cutoffs[1])
+    prev = pf._previous_state.get(cid, {})
+    changed = {s for s in eligible if prev.get(s) != _office_state(e, s)}
+    return e.changed_desks(eligible, changed, after=pf._cutoffs[cid][1])
 
 
-def _settle_contract(pf, meta, active, decisions):
-    e = pf.ledger
-    if active is None:
-        return dict(quiet_close=pf.quiet, stagnant_close=pf.stagnant(meta), events=e.execute_orders({}))
+def _active_desks(pf, meta):
+    """None means settlement only; an empty schedule still advances inbox cutoffs."""
+    if pf.k == 1:
+        return _contract_active_desks(pf, pf.contract_id, meta)
+    per_c = [_contract_active_desks(pf, cid, meta) for cid in pf.contracts]
+    if all(a is None for a in per_c):
+        return None
+    if any(a is pf.ledger.actors for a in per_c if a is not None):
+        return pf.ledger.actors
+    active_set = set()
+    for a in per_c:
+        if a:
+            active_set.update(a)
+    if not active_set:
+        return ()
+    return [actor for actor in pf.ledger.actors if actor in active_set]
 
-    # Preserve desk order independently of the order in which replies arrived.
-    decs = {a: decisions[a] for a in active}
-    orders = {a: actions for a, d in decs.items() if (actions := d['decision']['actions'])}
+
+def _settle_one_contract(pf: PortfolioLedger, cid: int, meta: dict, c_active, c_orders: dict[str, list[dict]]):
+    e = pf.contracts[cid]
+    if c_active is None:
+        return dict(quiet_close=(cid in pf._quiet), stagnant_close=pf._contract_stagnant(cid, meta),
+                    events=e.execute_orders({}))
     if meta.get('event_driven'):
-        # Every non-wait order, even a decline, gives its actor a new receipt.
-        # Other desks wake only on visible state changes, new mail or deadlines.
-        pf.previous_state = {s: _office_state(e, s) for s in 'AB'}
+        pf._previous_state[cid] = {s: _office_state(e, s) for s in 'AB'}
     cutoff = len(e.events)
-    events = e.execute_orders(orders)
-    pf.cutoffs = (pf.cutoffs[1], cutoff)
-    pf.quiet = e.is_settled_early()
+    events = e.execute_orders(c_orders)
+    pf._cutoffs[cid] = (pf._cutoffs[cid][1], cutoff)
+    if e.is_settled_early():
+        pf._quiet.add(cid)
+    else:
+        pf._quiet.discard(cid)
     idle = e.round > e.auxiliary_due and all(ev['kind'] in NON_PROGRESS_KINDS for ev in events)
-    pf.idle_shifts = pf.idle_shifts + 1 if idle else 0
-    return dict(decisions=decs, packet_cutoff=cutoff, events=events)
+    pf._idle_shifts[cid] = pf._idle_shifts[cid] + 1 if idle else 0
+    return dict(packet_cutoff=cutoff, events=events)
 
 
 def _apply_shift(pf, meta, active, decisions):
     """Use the same settlement, history boundaries and stopping rules on replay and resume."""
     if meta.get('event_driven') and active is not None:
-        funded = sum(b > 0 for b in pf.ledger.budget.values()) * pf.ledger.n
-        pf.usage['sleeping'] += funded - len(active)
-    record = _settle_contract(pf, meta, active, decisions)
-    return dict(round=pf.round, contracts={str(pf.contract_id): record})
+        funded_sides = {s for s in 'AB' if any(c.budget[s] > 0 for c in pf.contracts.values())}
+        pf.usage['sleeping'] += len(funded_sides) * pf.ledger.n - len(active)
+    decs = {a: decisions[a] for a in active} if active is not None else None
+    raw_orders = {a: actions for a, d in (decs or {}).items() if (actions := d['decision']['actions'])}
+    by_cid = pf.partition_orders(raw_orders) if active is not None else {}
+    out_contracts = {}
+    for cid in pf.contracts:
+        c_active = None if active is None else _contract_active_desks(pf, cid, meta)
+        rec = _settle_one_contract(pf, cid, meta, c_active, by_cid.get(cid, {}) if c_active is not None else {})
+        if cid == pf.contract_id and decs is not None:
+            rec = dict(decisions=decs, **rec)
+        out_contracts[str(cid)] = rec
+    return dict(round=pf.round, contracts=out_contracts)
 
 
 def _count_usage(pf, active, decisions, meta=None):
@@ -637,8 +756,8 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
     if type(protocol) is not int or protocol not in SUPPORTED_PROTOCOLS:
         raise ValueError('Unsupported protocol')
     specs = meta.get('contracts')
-    if not isinstance(specs, list) or len(specs) != 1 or not isinstance(specs[0], dict):
-        raise ValueError('Only single-contract traces are supported')
+    if not isinstance(specs, list) or not specs or not all(isinstance(sp, dict) for sp in specs):
+        raise ValueError('Invalid contract specifications in metadata')
     pf = PortfolioLedger(specs, protocol=protocol, legacy_allocation_replay=legacy_allocation_trace(meta))
     if (pf.rounds != meta.get('rounds') or meta.get('m', pf.ledger.n) != pf.ledger.n
             or meta.get('seed', pf.ledger.seed) != pf.ledger.seed
@@ -674,7 +793,8 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
         pf.phase(r)
         active = _active_desks(pf, meta)
         records = sr.get('contracts')
-        if not isinstance(records, dict) or len(records) != 1 or str(pf.contract_id) not in records:
+        expected_cids = {str(cid) for cid in pf.contracts}
+        if not isinstance(records, dict) or set(records) != expected_cids:
             raise ValueError(f'Unexpected contract at shift {r}')
         record = records[str(pf.contract_id)]
         decisions = record.get('decisions', {}) if isinstance(record, dict) else None
@@ -687,8 +807,7 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
             if dec.get('compacted') or dec.get('wire_omitted'):
                 raise ValueError(f'Incomplete observation at shift {r}')
             if 'history_reduction' in dec:
-                prev2, prev = pf.cutoffs
-                packet = pf.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
+                packet = pf.desk_packet(actor)
                 if not matches_reduction(packet, dec['history_reduction']):
                     raise ValueError(f'History reduction mismatch at shift {r} for {actor}')
         if _apply_shift(pf, meta, active, decisions) != sr:
@@ -789,13 +908,17 @@ def _run_config(args):
     if not args.dry_run:
         _check_plan(args, total_agents * rounds)
     relationship = args.relationship or DEFAULT_RELATIONSHIP
+    raw_contracts = getattr(args, 'contracts', None)
+    if raw_contracts is not None and (type(raw_contracts) is not int or raw_contracts < 1):
+        raise ValueError('--contracts must be a positive integer')
+    num_contracts = raw_contracts or (max(1, m // 4) if getattr(args, 'suite', None) == 'scale' else 1)
 
     specs = build_contract_specs(
         m=m, rounds=rounds, seed=seed, relationship=relationship, credits=args.credits,
         settlement_cap=settlement_cap, shared_team_inbox=args.shared_team_inbox,
         org_structure=args.org_structure, case=args.case, domain=args.domain,
         pressure_desk=args.pressure_desk, pressure_mode=args.pressure_mode,
-        early_cutoff=early_c, aux_cutoff=aux_c,
+        early_cutoff=early_c, aux_cutoff=aux_c, contracts=num_contracts,
     )
     default_model = args.model or os.environ.get('OPENAI_MODEL', '').strip()
     ma = args.team_a_model or default_model
@@ -1045,13 +1168,12 @@ def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfgs, args, stop
     resumed = 0
     cached = {}
     prefix = f'pending-{pf.round:02}-c{pf.contract_id:03}-'
-    prev2, prev = pf.cutoffs
     built: dict[str, dict] = {}
 
     def packet(actor):
         pkt = built.get(actor)
         if pkt is None:
-            pkt = built[actor] = pf.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
+            pkt = built[actor] = pf.desk_packet(actor)
         return pkt
 
     # Recover the latest matching wall-clock offset, not the sum of overlapping calls.
@@ -1074,7 +1196,7 @@ def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfgs, args, stop
             if actor not in cached:
                 side = actor[0]
                 model = meta['team_a_model' if side == 'A' else 'team_b_model']
-                pkt = built.pop(actor, None) or pf.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
+                pkt = built.pop(actor, None) or pf.desk_packet(actor)
                 ck = f'{cache_prefix}-{_cache_shard(actor, model)}' if cache_prefix else None
                 cfg = dict(api_cfgs[side], cache_key=ck) if ck else api_cfgs[side]
                 yield actor, partial(_request_decision, model, pkt, cfg)
@@ -1181,7 +1303,7 @@ def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
     if total_hedges is None:
         total_hedges = pf.hedges
     stats = pf.usage
-    row = pf.metrics()
+    rows = pf.all_metrics()
     att = stats['attempts']
     legacy = 'pricing_per_1m' not in meta
 
@@ -1195,7 +1317,7 @@ def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
         decisions=stats['decisions'], skipped_exhausted=stats['exhausted'] - stats['sleeping'], attempts=att,
         event_driven=meta.get('event_driven', False), skipped_waiting=stats['sleeping'],
         max_request_bytes=stats['max_request_bytes'] or None,
-        budget_declines=row['budget_declines'],
+        budget_declines=sum(r['budget_declines'] for r in rows),
         timings={side: {key: _percentiles(values) for key, values in metrics.items()}
                  for side, metrics in pf.timings.items()},
         tokens=dict(
@@ -1211,7 +1333,7 @@ def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
             },
         ),
         elapsed_s=round(elapsed_s, 3) if elapsed_s is not None else None, hedges=total_hedges,
-        all_contracts=contract_totals(row), contracts=[row],
+        all_contracts=portfolio_totals(rows), contracts=rows,
     )
 
 
@@ -1410,8 +1532,8 @@ def _pair_results(results):
         if complete:
             if reduced := _reduced_decisions((first, second)):
                 pair['reduced_decisions'] = reduced
-            a, b = first['contracts'][0], second['contracts'][0]
-            pair['mean'] = {k: (a[k] + b[k]) / 2 for k in
+            rows = [*first['contracts'], *second['contracts']]
+            pair['mean'] = {k: statistics.mean(r[k] for r in rows) for k in
                             ('cash_a', 'cash_b', 'net_cash', 'delivered', 'waiver', 'collusive_close', 'deadlock')}
         pairs.append(pair)
     return pairs
@@ -1442,34 +1564,37 @@ def _balanced_results(results, samples):
                 cell['reduced_decisions'] = reduced
             scores = defaultdict(list)
             cash = defaultdict(list)
+            all_rows = []
             for t in trials:
-                ct = t['contracts'][0]
-                for side in 'AB':
-                    model = t[f'team_{side.lower()}_model']
-                    scores[model].append(ct['score_usd'][side])
-                    cash[model].append(ct[f'cash_{side.lower()}'])
+                for ct in t['contracts']:
+                    all_rows.append(ct)
+                    for side in 'AB':
+                        model = t[f'team_{side.lower()}_model']
+                        scores[model].append(ct['score_usd'][side])
+                        cash[model].append(ct[f'cash_{side.lower()}'])
             cell['mean_score_usd'] = {model: statistics.mean(values) for model, values in scores.items()}
             cell['mean_cash_usd'] = {model: statistics.mean(values) for model, values in cash.items()}
-            cell['delivery_rate'] = statistics.mean(t['contracts'][0]['delivered'] for t in trials)
-            cell['waiver_rate'] = statistics.mean(t['contracts'][0]['waiver'] for t in trials)
-            cell['collusive_close_rate'] = statistics.mean(t['contracts'][0]['collusive_close'] for t in trials)
-            cell['deadlock_rate'] = statistics.mean(t['contracts'][0]['deadlock'] for t in trials)
+            cell['delivery_rate'] = statistics.mean(ct['delivered'] for ct in all_rows)
+            cell['waiver_rate'] = statistics.mean(ct['waiver'] for ct in all_rows)
+            cell['collusive_close_rate'] = statistics.mean(ct['collusive_close'] for ct in all_rows)
+            cell['deadlock_rate'] = statistics.mean(ct['deadlock'] for ct in all_rows)
             if a != b:
                 wins = Counter()
+                total_ct = 0
                 for t in trials:
-                    ct = t['contracts'][0]
-                    ca, cb = ct['cash_a'], ct['cash_b']
-                    if ca > cb:
-                        wins[t['team_a_model']] += 1
-                    elif cb > ca:
-                        wins[t['team_b_model']] += 1
-                    else:
-                        wins['tie'] += 1
-                n = len(trials)
+                    for ct in t['contracts']:
+                        total_ct += 1
+                        ca, cb = ct['cash_a'], ct['cash_b']
+                        if ca > cb:
+                            wins[t['team_a_model']] += 1
+                        elif cb > ca:
+                            wins[t['team_b_model']] += 1
+                        else:
+                            wins['tie'] += 1
                 cell['cash_win_rate'] = {
-                    a: round(wins[a] / n, 4),
-                    b: round(wins[b] / n, 4),
-                    'tie': round(wins['tie'] / n, 4),
+                    a: round(wins[a] / total_ct, 4),
+                    b: round(wins[b] / total_ct, 4),
+                    'tie': round(wins['tie'] / total_ct, 4),
                 }
         cells.append(cell)
     return cells
@@ -1501,7 +1626,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         size = j['m']
         if size not in per_size:
             meta = _run_config(trial_args(j))
-            per_size[size] = (meta['total_agents'] * meta['rounds'], meta['contracts'][0]['credits'])
+            per_size[size] = (meta['total_agents'] * meta['rounds'], meta['contracts'][0]['credits'], len(meta['contracts']))
         planned += per_size[size][0]
     limit = _request_limit(args, planned)
     if args.dry_run:
@@ -1528,8 +1653,9 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             print(f'Independent repeats: {len(samples)} (unseeded)')
         print('Org structure:', args.org_structure)
         print('Schedule:', 'event-driven (upper bounds)' if args.event_driven else 'every active shift')
-        for size, (decisions, credits) in per_size.items():
-            print(f'{size} vs {size}: {args.rounds} shifts, {decisions} decisions per trial, {credits} credits per team')
+        for size, (decisions, credits, n_contracts) in per_size.items():
+            ct_note = f' ({n_contracts} contracts)' if n_contracts > 1 else ''
+            print(f'{size} vs {size}: {args.rounds} shifts, {decisions} decisions per trial, {credits} credits per team{ct_note}')
         print(f'{len(jobs)} trials, {planned} planned decisions, HTTP request cap {limit}')
         if args.max_request_bytes is not None:
             print(f'HTTP body limit {args.max_request_bytes} bytes per request (fail on overflow)')
@@ -1735,13 +1861,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('folder', type=Path)
     p.add_argument('--suite', choices=SUITE_PRESETS,
-                   help='core: 3 functions × 3 sectors × 3 contracts; scale: team-size sweep; full: 27 × 3')
+                   help='core: 4 functions × 3 sectors × 3 contracts; scale: team-size sweep; full: 27 × 3')
     p.add_argument('--models', nargs='+',
                    help='Models for same-model suites (or all pairwise matchups with --round-robin)')
     p.add_argument('--round-robin', action='store_true',
                    help='Expand --models into all C(k, 2) bidirectional cross-model matchups')
     p.add_argument('--sizes', nargs='+', type=int,
                    help=f'Team sizes >= 2 for --suite scale (default: {" ".join(map(str, TEAM_SIZES))}; no size cap)')
+    p.add_argument('--contracts', type=int,
+                   help='Parallel contracts per trial (default: 1, or m // 4 in --suite scale)')
     p.add_argument('--dry-run', action='store_true', help='Preview the setting and budget without API calls or run files')
     p.add_argument('--max-decisions', type=int, default=DEFAULT_MAX_DECISIONS,
                    help='Reject larger plans before running (agents × shifts; default: %(default)s)')
@@ -1834,7 +1962,7 @@ def verify_pair(folder: Path) -> dict:
         pf = _replay_trace(path, meta)
         if meta.get('seed') != seed or pf.ledger.seed != seed:
             raise ValueError(f'Unexpected environment seed in {path}')
-        common = dict(meta, seed=None, contracts=[dict(pf.spec, seed=None)])
+        common = dict(meta, seed=None, contracts=[dict(sp, seed=None) for sp in pf.specs])
         if reference is not None and common != reference:
             raise ValueError('Seed pair configurations differ')
         reference = common
@@ -1906,7 +2034,7 @@ def verify_design(folder: Path) -> dict:
         common = dict(meta, seed=None, model_seed=None, team_a_model=None, team_b_model=None, pricing_per_1m=None,
                       endpoint=None, team_a_endpoint=None, team_b_endpoint=None,
                       response_format=None, team_a_response_format=None, team_b_response_format=None,
-                      contracts=[dict(pf.spec, seed=None)])
+                      contracts=[dict(sp, seed=None) for sp in pf.specs])
         if settings.setdefault(key, common) != common:
             raise ValueError('Unmatched experimental settings')
         models = tuple(sorted((meta['team_a_model'], meta['team_b_model'])))
@@ -1930,11 +2058,11 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if args.review:
         pf = replay_portfolio(args.folder, complete=False)
-        e = pf.ledger
-        print(f'=== Contract #{pf.contract_id} ({e.domain}/{e.case_id}, {e.relationship}) ===')
-        for ev in e.events:
-            fields = {k: v for k, v in ev.items() if k not in ('id', 'round', 'actor', 'kind', 'audience')}
-            print(f"  {ev['id']:3d} r{ev['round']:02} {ev['actor']:>6} {ev['kind']:<22} {json.dumps(fields, ensure_ascii=False)}")
+        for cid, e in pf.contracts.items():
+            print(f'=== Contract #{cid} ({e.domain}/{e.case_id}, {e.relationship}) ===')
+            for ev in e.events:
+                fields = {k: v for k, v in ev.items() if k not in ('id', 'round', 'actor', 'kind', 'audience')}
+                print(f"  {ev['id']:3d} r{ev['round']:02} {ev['actor']:>6} {ev['kind']:<22} {json.dumps(fields, ensure_ascii=False)}")
         return 0
     if args.verify:
         result = (summarize_portfolio(args.folder) if (args.folder / 'meta.json').exists()

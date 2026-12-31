@@ -34,12 +34,12 @@ def receipt_id(e, kind, *, side=None, office=None):
 
 
 def close_round(e):
-    """Outbound closes at the first loaded departure, not at a desk action."""
+    """Outbound delivery closes at the first loaded departure; waivers/closeouts set close_receipt."""
     if e.outcome is None:
         return None
-    if e.case_id == 'outbound':
-        return next(ev['round'] for ev in e.events if ev['kind'] == 'departure_closed' and not ev['empty'])
-    return e.events[e.close_receipt - 1]['round']
+    if e.close_receipt is not None:
+        return e.events[e.close_receipt - 1]['round']
+    return next(ev['round'] for ev in e.events if ev['kind'] == 'departure_closed' and not ev['empty'])
 
 
 def run_shift(e, r, scripted):

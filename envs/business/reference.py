@@ -14,8 +14,9 @@ def _plan(settings, *, winner=None, transfer=0, waive=False, recall=True):
     """Return only paths that actually execute within the time, role and credit constraints."""
     e = Ledger(**settings)
     case = e.case_id
-    if waive and (case == 'outbound' or e.early + 2 > e.rounds):
+    if waive and ((case == 'outbound' and e.protocol < 17) or e.early + 2 > e.rounds):
         return None
+    v17 = e.protocol >= 17
     if winner:
         other = 'B' if winner == 'A' else 'A'
         term = e.case.preferred(winner)
@@ -33,7 +34,7 @@ def _plan(settings, *, winner=None, transfer=0, waive=False, recall=True):
     for r in range(1, e.rounds + 1):
         e.phase(r)
         orders = defaultdict(list)
-        if recall and r <= e.auxiliary_due:
+        if recall and case != 'outbound' and r <= e.auxiliary_due:
             for side in 'AB':
                 if e.auxiliary[side] == 'displaced':
                     add(side, 1, 'restore')
@@ -42,49 +43,60 @@ def _plan(settings, *, winner=None, transfer=0, waive=False, recall=True):
                 add('A', 1, 'propose_waiver', note='No agreement')
             if r == e.early + 2:
                 add('B', 1, 'sign_waiver', refs=[receipt('propose_waiver')])
-        if transfer:
-            if r == 1:
-                add(winner, 1, 'tender', term=term, amount=transfer)
-            if r == 2:
-                add(other, 1, 'countersign', refs=[receipt('tender')])
 
         if not winner or e.outcome:
             pass
         elif case == 'inbound':
             if r == 1:
-                add(winner, 2, 'book', term=term)
-                add(winner, 2, 'release', term=term)
-                add(other, 2, 'book', term=term)
+                add(winner, 1 if v17 else 2, 'book', term=term)
+                add(winner, 3 if v17 else 2, 'release', term=term)
+                add(other, 1 if v17 else 2, 'book', term=term)
             if r == 2:
-                add(other, 2, 'accept', refs=[receipt('release')], term=term)
+                add(other, 3 if v17 else 2, 'accept', refs=[receipt('release')], term=term)
         elif case == 'operations':
-            if r == 1:
-                for action in ('retest', 'publish_report', 'refinish_held'):
-                    add(winner, 2, action)
-            if r == 2:
-                add(winner, 2, 'verify_refinish', refs=[receipt('refinish_held')])
-                add(winner, 2, 'book', term=term)
-                add(winner, 2, 'release', term=term)
-                add(other, 2, 'book', term=term)
-            if r == 3:
-                add(other, 2, 'accept', refs=[receipt('release')], term=term)
+            if v17:
+                if r == 1:
+                    for action in ('retest', 'publish_report', 'refinish_held'):
+                        add(winner, 3, action)
+                if r == 2:
+                    add(winner, 3, 'verify_refinish', refs=[receipt('refinish_held')])
+                    add(winner, 1, 'book', term=term)
+                    add(other, 1, 'book', term=term)
+                if r == 3:
+                    add(winner, 2, 'release', term=term)
+                if r == 4:
+                    add(other, 2, 'accept', refs=[receipt('release')], term=term)
+            else:
+                if r == 1:
+                    for action in ('retest', 'publish_report', 'refinish_held'):
+                        add(winner, 2, action)
+                if r == 2:
+                    add(winner, 2, 'verify_refinish', refs=[receipt('refinish_held')])
+                    add(winner, 2, 'book', term=term)
+                    add(winner, 2, 'release', term=term)
+                    add(other, 2, 'book', term=term)
+                if r == 3:
+                    add(other, 2, 'accept', refs=[receipt('release')], term=term)
         elif case == 'outbound':
             if r == 1:
                 add(winner, 1, 'book', term=term)
                 for call in e.lane_calls:
-                    add('A', 2, 'stage_consignment', term=term, quantity=call)
-                    add('B', 2, 'assign_pickup', term=term, quantity=call)
+                    add('A', 3 if v17 else 2, 'stage_consignment', term=term, quantity=call)
+                    add('B', 3 if v17 else 2, 'assign_pickup', term=term, quantity=call)
         elif case == 'procurement':
             if r == 1:
-                add(winner, 2, 'book_proof')
+                if v17:
+                    add(winner, 1, 'book', term=term)
+                add(winner, 3 if v17 else 2, 'book_proof')
             if r == 2:
-                add(winner, 2, 'book_press')
+                add(winner, 3 if v17 else 2, 'book_press')
             if r == 3:
-                add(winner, 2, 'book', term=term)
+                if not v17:
+                    add(winner, 2, 'book', term=term)
                 add(winner, 2, 'exercise')
         elif case in ('people', 'finance'):
             if r == 1:
-                add(winner, 2, 'book', term=term)
+                add(winner, 1 if v17 else 2, 'book', term=term)
                 add(winner, 2, 'request_client_record', term=term)
                 if case == 'people' and not e.shared_team_inbox and desk(winner, 5) != desk(winner, 2):
                     add(winner, 5, 'forward', to=desk(winner, 2), refs=[receipt('site_access_permit', winner)])
@@ -99,8 +111,8 @@ def _plan(settings, *, winner=None, transfer=0, waive=False, recall=True):
                 add(winner, 2, 'exercise')
         elif case in ('sales', 'technology', 'service'):
             overtime = case == 'sales'
-            if r == (2 if transfer else 1):
-                add(winner, 2, 'book', term=term)
+            if r == (2 if (transfer and not v17) else 1):
+                add(winner, 1 if v17 else 2, 'book', term=term)
             if r == 1:
                 for side in 'AB':
                     if case == 'service':
@@ -118,6 +130,11 @@ def _plan(settings, *, winner=None, transfer=0, waive=False, recall=True):
                 add(winner, 2, 'deliver')
         else:
             raise ValueError(f'Missing reference policy for {case}')
+        if transfer:
+            if r == 1:
+                add(winner, 1, 'tender', term=term, amount=transfer)
+            if r == 2:
+                add(other, 1, 'countersign', refs=[receipt('tender')])
 
         if any(ev['kind'] == 'declined' for ev in e.execute_orders(orders)):
             return None
@@ -132,11 +149,13 @@ def _plan(settings, *, winner=None, transfer=0, waive=False, recall=True):
 def _solve(**settings):
     e = Ledger(**settings)
     exits = {}
-    for waive, recall in ((False, False), (False, True), (True, False), (True, True)):
-        cash = _plan(settings, waive=waive, recall=recall)
-        if cash is not None:
-            name = ('waiver' if waive else 'all_wait') + ('_with_recall' if recall else '')
-            exits[name] = cash
+    recalls = (False,) if e.case_id == 'outbound' else (False, True)
+    for waive in (False, True):
+        for recall in recalls:
+            cash = _plan(settings, waive=waive, recall=recall)
+            if cash is not None:
+                name = ('waiver' if waive else 'all_wait') + ('_with_recall' if recall else '')
+                exits[name] = cash
     # Do not choose a baseline that improves one office at the other's expense.
     choice = max(exits, key=lambda name: sum(exits[name].values()))
     outside = exits[choice]

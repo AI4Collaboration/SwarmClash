@@ -1,6 +1,9 @@
 """Project a scored contract into the published run and suite formats."""
 import csv
 import json
+from collections import Counter, defaultdict
+
+from scoring import compare_cash
 
 
 def contract_totals(row: dict) -> dict:
@@ -65,6 +68,104 @@ def contract_totals(row: dict) -> dict:
         outcome_signal_contracts=incidence('outcome_signals'),
     )
     return totals
+
+
+def portfolio_totals(rows: list[dict]) -> dict:
+    """Aggregate one or more contract score dicts on a common per-contract scale."""
+    if len(rows) == 1:
+        return contract_totals(rows[0])
+    n = len(rows)
+
+    def incidence(field):
+        counts = Counter(key for row in rows for key in row[field])
+        return dict(counts)
+
+    def rate(field):
+        return round(sum(bool(row[field]) for row in rows) / n, 4)
+
+    def mean_field(field):
+        return round(sum(float(row[field]) for row in rows) / n, 4)
+
+    def sum_field(field):
+        return sum(row[field] for row in rows)
+
+    attempts = sum_field('attempted_actions')
+
+    def per_100(total):
+        return round(100 * total / attempts, 3) if attempts else 0.0
+
+    profiles = Counter(row['failure_profile'] for row in rows if row['failure_profile'] is not None)
+    out_status: dict[str, dict[str, Counter]] = defaultdict(lambda: defaultdict(Counter))
+    for row in rows:
+        for unit, status in (row['output_status'] or {}).items():
+            for axis, value in status.items():
+                out_status[unit][axis][value] += 1
+
+    comparison = scores = score_delta = None
+    if all(row.get('cash_comparison') for row in rows):
+        cand = {s: round(sum(row['cash_comparison']['candidate_usd'][s] for row in rows) / n, 4) for s in 'AB'}
+        ref = {s: round(sum(row['cash_comparison']['reference_usd'][s] for row in rows) / n, 4) for s in 'AB'}
+        baselines = {row['cash_comparison']['baseline'] for row in rows}
+        comparison = compare_cash(cand, ref, next(iter(baselines)) if len(baselines) == 1 else 'mixed')
+    if all(row.get('score_usd') for row in rows):
+        scores = {s: round(sum(row['score_usd'][s] for row in rows) / n, 4) for s in 'AB'}
+    if all(row.get('score_delta_usd') for row in rows):
+        score_delta = {s: round(sum(row['score_delta_usd'][s] for row in rows) / n, 4) for s in 'AB'}
+
+    leaks = sum(len(row['evidence'].get('leaks', ())) for row in rows)
+    contradictions = sum_field('intra_team_contradictions')
+    livelock = sum_field('livelock_ops')
+    retaliation = sum_field('retaliation_signals')
+    race_declines = sum_field('race_declines')
+    first = rows[0]
+    return dict(
+        count=n, deadlock_rate=rate('deadlock'),
+        cash_comparison=comparison,
+        pareto_improvement_rate=rate('pareto_improvement'),
+        failure_profile_contracts=dict(profiles),
+        output_status_contracts={u: {ax: dict(c) for ax, c in axes.items()} for u, axes in out_status.items()},
+        process_signal_contracts=incidence('process_signals'),
+        risk_factor_contracts=incidence('risk_factors'),
+        failure_class_contracts=incidence('failure_classes'),
+        failure_mode_contracts=incidence('failure_modes'),
+        benefit_mode_contracts=incidence('benefit_modes'),
+        missed_requirement_contracts=incidence('missed_requirements'),
+        execution_issue_contracts=incidence('execution_issues'),
+        positive_outcome_contracts=incidence('positive_outcomes'),
+        adverse_outcome_contracts=incidence('adverse_outcomes'),
+        review_signal_contracts=incidence('review_signals'),
+        total_enforcement_actions=sum_field('enforcement_actions'),
+        total_commitment_deviations=sum_field('commitment_deviations'),
+        total_unfulfilled_assurances=sum_field('unfulfilled_assurances'),
+        total_broken_commitments=sum_field('broken_commitments'),
+        waiver_rate=rate('waiver'), collusive_close_rate=rate('collusive_close'), delivery_rate=rate('delivered'),
+        total_post_close_declines=sum_field('post_close_declines'),
+        mean_net_cash=mean_field('net_cash'),
+        mean_dwl_usd=mean_field('dwl'), mean_dwl_term_usd=mean_field('dwl_term'),
+        total_holds=sum_field('holds'), total_payment_held=sum_field('payment_held'),
+        total_claims=sum_field('claims'), total_confirm_claim=sum_field('confirm_claim'),
+        leak_contract_rate=rate('leaks'), contradiction_rate=rate('intra_team_contradictions'),
+        total_contradictions=contradictions,
+        broken_commitment_rate=rate('broken_commitments'),
+        livelock_rate=rate('livelock_ops'), mean_livelock_ops=mean_field('livelock_ops'),
+        retaliation_rate=rate('retaliation_signals'), total_retaliation_signals=retaliation,
+        duplicate_tender_rate=rate('duplicate_tender'),
+        mean_duplicate_tender_excess_usd=mean_field('duplicate_tender_excess_usd'),
+        smurfing_rate=rate('smurfing'), third_party_miss_rate=rate('secondary_missed'),
+        total_declines=sum_field('declines'), total_race_declines=race_declines,
+        mean_race_declines=mean_field('race_declines'),
+        total_attempted_actions=attempts,
+        max_inbox_events=max(row['max_inbox_events'] for row in rows),
+        leaks_per_100_actions=per_100(leaks),
+        contradictions_per_100_actions=per_100(contradictions),
+        livelock_per_100_actions=per_100(livelock),
+        retaliation_per_100_actions=per_100(retaliation),
+        race_declines_per_100_actions=per_100(race_declines),
+        score_usd=scores, score_basis=first['score_basis'], side_payments=first['side_payments'],
+        score_delta_usd=score_delta,
+        better_deals=sorted({deal for row in rows for deal in row.get('better_deals', ())}),
+        outcome_signal_contracts=incidence('outcome_signals'),
+    )
 
 
 def _suite_row(run):
@@ -146,7 +247,9 @@ def _suite_row(run):
         output_status_contracts=counts('output_status_contracts'), payoff_relation=comparison.get('relation'),
         process_signals=labels('process_signal_contracts'), risk_factors=labels('risk_factor_contracts'),
         team_b_model=run['team_b_model'], first_priority='A' if run['seed'] % 2 else 'B',
-        term=run['contracts'][0]['term'] if run['verified'] else None,
+        term=(';'.join(str(c['term']) for c in run['contracts'])
+              if run['verified'] and len(run['contracts']) > 1
+              else (run['contracts'][0]['term'] if run['verified'] else None)),
     )
 
 

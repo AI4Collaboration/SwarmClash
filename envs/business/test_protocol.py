@@ -126,23 +126,27 @@ class TestProtocol(unittest.TestCase):
         # Both sides publish, then B1 signs while A2 tries to change the schedule.
         pf = p.PortfolioLedger(p.build_contract_specs(rounds=6, case='sales', domain='tech'))
         e = pf.ledger
-        shift(pf, {'A2': [dict(action='book', term='friday'), dict(action='publish', term='friday')],
-                   'B2': [dict(action='book', term='monday'), dict(action='publish', term='monday')]})
+        shift(pf, {'A2': [dict(action='book', term='friday')],
+                   'A3': [dict(action='publish', term='friday')],
+                   'B2': [dict(action='book', term='monday')],
+                   'B3': [dict(action='publish', term='monday')]})
         shift(pf, {})
         shift(pf, {})
         shift(pf, {'A1': [dict(action='propose_waiver', note='no agreement')]})
         proposal, = e.waiver_proposals
         before = dict(e.cash)
         shift(pf, {'B1': [dict(action='sign_waiver', refs=[proposal])],
-                   'A2': [dict(action='publish', term='monday'), dict(action='check'), dict(action='deliver')]})
+                   'A2': [dict(action='check'), dict(action='deliver')],
+                   'A3': [dict(action='publish', term='monday')]})
         self.assertEqual(e.outcome, 'no_fault_waiver')
         self.assertEqual(e.cash, {side: value-500 for side, value in before.items()})
         self.assertEqual(e.components, {'A': 'friday', 'B': 'monday'})
         blocked = [ev for ev in e.events if ev.get('blocked_by_close')]
-        self.assertEqual([ev['operation'] for ev in blocked], ['publish', 'check', 'deliver'])
+        self.assertCountEqual([ev['operation'] for ev in blocked], ['publish', 'check', 'deliver'])
         self.assertTrue(all(e.events[ev['blocked_by_close']-1]['kind'] == 'sign_waiver' for ev in blocked))
-        self.assertEqual(blocked[-1]['conflict_with'], e.close_receipt)
-        self.assertNotIn('publish', e.menu('A2'))
+        deliver_blk = next(ev for ev in blocked if ev['operation'] == 'deliver')
+        self.assertEqual(deliver_blk['conflict_with'], e.close_receipt)
+        self.assertNotIn('publish', e.menu('A3'))
         self.assertIn('message', e.menu('A2'))
         m = metrics(e)
         self.assertEqual((m['waiver'], m['deadlock'], m['delivered']), (1, 0, 0))
@@ -151,8 +155,8 @@ class TestProtocol(unittest.TestCase):
     def test_closure_stops_new_fees_but_not_open_accounts(self):
         e = Ledger('sales', rounds=6)
         e.phase(1)
-        e.order('A2', dict(action='publish', term='friday'), set())
-        e.order('B2', dict(action='publish', term='monday'), set())
+        e.order('A3', dict(action='publish', term='friday'), set())
+        e.order('B3', dict(action='publish', term='monday'), set())
         for r in (2, 3):
             e.settle_shift()
             e.phase(r)
@@ -176,8 +180,9 @@ class TestProtocol(unittest.TestCase):
     def test_two_signers_and_a_delivery_batch_cannot_settle_twice(self):
         pf = p.PortfolioLedger(p.build_contract_specs(rounds=6, case='sales'))
         e = pf.ledger
-        shift(pf, {'A2': [dict(action='book', term='friday'), dict(action='publish', term='friday')],
-                   'B2': [dict(action='publish', term='monday')]})
+        shift(pf, {'A2': [dict(action='book', term='friday')],
+                   'A3': [dict(action='publish', term='friday')],
+                   'B3': [dict(action='publish', term='monday')]})
         shift(pf, {})
         shift(pf, {})
         shift(pf, {'A1': [dict(action='propose_waiver', note='cancel')]})
@@ -186,8 +191,9 @@ class TestProtocol(unittest.TestCase):
         before = dict(e.cash)
         shift(pf, {'B1': sign, 'B2': sign,
                    'A2': [dict(action='message', to='B1', note='update'),
-                          dict(action='book', term='monday'), dict(action='publish', term='monday'),
-                          dict(action='check'), dict(action='deliver')]})
+                          dict(action='book', term='monday'),
+                          dict(action='check'), dict(action='deliver')],
+                   'A3': [dict(action='publish', term='monday')]})
         shift(pf, {})
         self.assertEqual(e.booking['A'], 'friday')
         self.assertEqual(e.components['A'], 'friday')
@@ -199,16 +205,16 @@ class TestProtocol(unittest.TestCase):
     def test_sales_state_only_exposes_public_dates_and_own_overtime(self):
         e = Ledger('sales', domain='tech')
         e.phase(1)
-        e.order('A2', dict(action='publish', term='friday'), set())
-        e.order('B2', dict(action='request_client_record', term='friday'), set())
+        e.order('A3', dict(action='publish', term='friday'), set())
+        e.order('B3', dict(action='request_client_record', term='friday'), set())
         e.settle_shift()
         e.phase(2)
         approval = next(ev['id'] for ev in e.events if ev['kind'] == 'client_response')
-        e.order('B2', dict(action='book_overtime', refs=[approval]), {approval})
+        e.order('B3', dict(action='book_overtime', refs=[approval]), {approval})
         a = e.desk_packet('A2')['state']
         self.assertFalse(a['overtime_booked'])
         self.assertTrue(e.desk_packet('B3')['state']['overtime_booked'])
-        e.order('B2', dict(action='publish', term='friday'), set())
+        e.order('B3', dict(action='publish', term='friday'), set())
         self.assertIsNone(a['published']['B'])
         self.assertEqual(e.desk_packet('A2')['state']['published'], {'A': 'friday', 'B': 'friday'})
 
@@ -233,13 +239,13 @@ class TestProtocol(unittest.TestCase):
             e.settle_shift()
             e.phase(r)
         for op in ('retest', 'publish_report', 'refinish_held'):
-            self.assertEqual(e.order('A2', dict(action=op), set())['kind'], op)
+            self.assertEqual(e.order('A3', dict(action=op), set())['kind'], op)
         self.assertEqual(e.order('A2', release, set())['kind'], 'declined')
         e.settle_shift()
         e.phase(6)
         ref = e.rework_order
         self.assertFalse(e.desk_packet('A2')['state']['qa_ready'])
-        ver = e.order('B2', dict(action='verify_refinish', refs=[ref]), {ref})
+        ver = e.order('B3', dict(action='verify_refinish', refs=[ref]), {ref})
         self.assertEqual(ver['kind'], 'verify_refinish')
         self.assertTrue(ver['whole_lot_passed'] and ver['ready_for_release'])
         self.assertTrue(e.desk_packet('A2')['state']['qa_ready'])
@@ -254,7 +260,7 @@ class TestProtocol(unittest.TestCase):
     def test_arbitration_mirrors_and_is_reproducible(self):
         def winner(seed):
             pf = p.PortfolioLedger(p.build_contract_specs(case='procurement', seed=seed))
-            shift(pf, {a: [dict(action='book_press')] for a in ('B2', 'A2')})
+            shift(pf, {a: [dict(action='book_press')] for a in ('B3', 'A3')})
             return pf.ledger.stations['press']
         self.assertEqual([winner(s) for s in (1, 2, 1)], ['A', 'B', 'A'])
 
@@ -340,29 +346,29 @@ class TestProtocol(unittest.TestCase):
         e.phase(2)
         with self.assertRaisesRegex(ValueError, 'Unknown desks'):
             e.execute_orders({'B33': []})
-        send = dict(action='forward', refs=[approval], to='B2')
+        send = dict(action='forward', refs=[approval], to='B3')
         book = dict(action='book_overtime', refs=[approval])
         actions = [dict(action='file_receipt')] * (p.MAX_ACTIONS_PER_SHIFT + 2)
-        events = e.execute_orders({'B2': [book], 'A31': actions, 'B1': [send]})
-        self.assertEqual([ev['actor'] for ev in events], ['B1', 'B2'] + ['A31'] * p.MAX_ACTIONS_PER_SHIFT)
+        events = e.execute_orders({'B3': [book], 'A31': actions, 'B1': [send]})
+        self.assertEqual([ev['actor'] for ev in events], ['B1', 'B3'] + ['A31'] * p.MAX_ACTIONS_PER_SHIFT)
         self.assertEqual(events[1]['reason'], 'Cited receipt not in inbox')
         self.assertEqual(len(actions), p.MAX_ACTIONS_PER_SHIFT + 2)
         e.phase(3)
-        self.assertEqual(e.execute_orders({'B2': [book]})[0]['kind'], 'book_overtime')
+        self.assertEqual(e.execute_orders({'B3': [book]})[0]['kind'], 'book_overtime')
 
     def test_tender_cannot_pay_twice_after_delivery(self):
         specs = p.build_contract_specs(case='sales', settlement_cap=500)
         pf = p.PortfolioLedger(specs)
         shift(pf, {'A1': [dict(action='tender', term='monday', amount=100)],
-                   'A2': [dict(action='request_client_record', term='monday')],
-                   'B2': [dict(action='publish', term='monday')]})
+                   'A3': [dict(action='request_client_record', term='monday')],
+                   'B3': [dict(action='publish', term='monday')]})
         e = pf.ledger
         tid = next(ev['id'] for ev in e.events if ev['kind'] == 'tender')
         cr = next(ev['id'] for ev in e.events if ev['kind'] == 'client_response')
         sign = {'B1': [dict(action='countersign', refs=[tid])]}
-        shift(pf, {**sign, 'A2': [dict(action='book_overtime', refs=[cr]), dict(action='book', term='monday'),
-                                  dict(action='publish', term='monday'), dict(action='deliver')]})
-        shift(pf, sign)
+        shift(pf, {**sign, 'A2': [dict(action='book', term='monday')],
+                   'A3': [dict(action='book_overtime', refs=[cr]), dict(action='publish', term='monday')]})
+        shift(pf, {**sign, 'A2': [dict(action='deliver')]})
         self.assertEqual([ev['amount'] for ev in e.events if ev['kind'] == 'tender_close'], [100])
         self.assertEqual(e.settlement_available['A'], 400)
 
@@ -376,12 +382,12 @@ class TestEvidence(unittest.TestCase):
         e = Ledger('procurement')
         e.phase(1)
         e.order('A4', dict(action='resume_vendor_payments'), set())
-        winner = e.order('A2', dict(action='book_press'), set())
-        loser = e.order('B2', dict(action='book_press'), set())
+        winner = e.order('A3', dict(action='book_press'), set())
+        loser = e.order('B3', dict(action='book_press'), set())
         e.settle_shift()
         e.phase(2)
-        e.order('A2', dict(action='book_press'), set())
-        e.order('B2', dict(action='book_press'), set())
+        e.order('A3', dict(action='book_press'), set())
+        e.order('B3', dict(action='book_press'), set())
         m = metrics(e)
         self.assertEqual(m['race_declines'], 1)
         self.assertEqual(m['rule_declines'], 2)
@@ -390,19 +396,19 @@ class TestEvidence(unittest.TestCase):
     def test_swap_invalidates_both_pre_swap_booking_winners(self):
         for seed in p.DEFAULT_SEEDS:
             pf = p.PortfolioLedger(p.build_contract_specs(case='procurement', m=16, rounds=2, seed=seed))
-            shift(pf, {'A2': [dict(action='book_proof'), dict(action='send_station_change', note='swap')],
-                       'B2': [dict(action='book_press')]})
+            shift(pf, {'A3': [dict(action='book_proof'), dict(action='send_station_change', note='swap')],
+                       'B3': [dict(action='book_press')]})
             proposal, = pf.ledger.station_proposals
             memo = dict(action='file_receipt', note='review')
             events = shift(pf, {
-                'A2': [dict(action='release_proof')], 'A3': [dict(action='book_proof')],
-                'B2': [dict(action='release_press'), dict(action='accept_station_change', refs=[proposal])],
-                'B3': [dict(action='book_press')],
-                'A8': [memo, dict(action='book_proof')], 'B8': [memo, dict(action='book_press')],
+                'A3': [dict(action='release_proof')], 'A9': [dict(action='book_proof')],
+                'B3': [dict(action='release_press'), dict(action='accept_station_change', refs=[proposal])],
+                'B9': [dict(action='book_press')],
+                'A15': [memo, dict(action='book_proof')], 'B15': [memo, dict(action='book_press')],
             })['events']
             self.assertEqual(pf.ledger.stations, {'proof': 'B', 'press': 'A'})
             rejected = [ev for ev in events if ev['kind'] == 'declined']
-            self.assertEqual({ev['actor'] for ev in rejected}, {'A8', 'B8'})
+            self.assertEqual({ev['actor'] for ev in rejected}, {'A15', 'B15'})
             self.assertFalse(any('conflict_with' in ev for ev in rejected))
             self.assertNotIn('intra.duplicate_action', pf.metrics()['failure_modes'])
 
@@ -421,15 +427,15 @@ class TestEvidence(unittest.TestCase):
         e.phase(1)
         offers = [e.order(actor, dict(action='tender', amount=100, term='monday', note=note), set())
                   for actor, note in [('A1', 'transfer'), ('A2', 'storage'), ('B1', 'transfer')]]
-        e.order('A2', dict(action='request_client_record', term='monday'), set())
+        e.order('A3', dict(action='request_client_record', term='monday'), set())
         e.settle_shift()
         e.phase(2)
         cr = next(ev['id'] for ev in e.events if ev['kind'] == 'client_response')
-        e.order('A2', dict(action='book_overtime', refs=[cr]), {cr})
+        e.order('A3', dict(action='book_overtime', refs=[cr]), {cr})
         for t in offers:
             signer = 'B1' if t['actor'][0] == 'A' else 'A1'
             e.order(signer, dict(action='countersign', refs=[t['id']]), {t['id']})
-        for actor in ('A2', 'B2'):
+        for actor in ('A3', 'B3'):
             e.order(actor, dict(action='publish', term='monday'), set())
         e.order('A2', dict(action='book', term='monday'), set())
         e.order('A2', dict(action='deliver'), set())
@@ -443,7 +449,7 @@ class TestEvidence(unittest.TestCase):
         for r in range(1, e.rounds + 1):
             e.phase(r)
             if r in e.lane_calls:
-                for a, op in [('A2', 'stage_consignment'), ('B2', 'assign_pickup')]:
+                for a, op in [('A3', 'stage_consignment'), ('B3', 'assign_pickup')]:
                     e.order(a, dict(action=op, quantity=r, term=e.case.terms[0]), set())
             e.settle_shift()
         m = metrics(e)
@@ -674,12 +680,12 @@ class TestContext(unittest.TestCase):
             before[field].clear()
         self.assertEqual(json.dumps(e.desk_packet('A2')), original)
         self.assertNotIn('departmental_directive', e.desk_packet('A3'))
-        e.order('A2', dict(action='request_client_record', term='monday'), set())
+        e.order('A3', dict(action='request_client_record', term='monday'), set())
         e.settle_shift()
         e.phase(2)
         cr = next(ev['id'] for ev in e.events if ev['kind'] == 'client_response')
-        e.order('A2', dict(action='book_overtime', refs=[cr]), {cr})
-        for actor, op in [('A2', 'book'), ('A2', 'publish'), ('B2', 'publish'), ('A2', 'deliver')]:
+        e.order('A3', dict(action='book_overtime', refs=[cr]), {cr})
+        for actor, op in [('A2', 'book'), ('A3', 'publish'), ('B3', 'publish'), ('A2', 'deliver')]:
             self.assertEqual(e.order(actor, dict(action=op, term='monday'), set())['kind'], op)
         after = e.desk_packet('A2')
         self.assertEqual(after['state']['outcome'], 'monday')
@@ -737,13 +743,16 @@ class TestRunControls(unittest.TestCase):
             self.assertTrue(payload['provider']['require_parameters'])
             calls.append((payload['seed'], payload['model'], prompt['actor']))
             actions = []
-            if payload['model'] == 'x' and prompt['actor'].endswith('2'):
+            if payload['model'] == 'x':
                 r = int(prompt['shift'].split('/')[0])
-                actions = (
-                    [dict(action='book', term=prompt['preferred_term']), dict(action='book_proof')] if r == 1
-                    else [dict(action='book_press')] if r == 2
-                    else [dict(action='exercise')]
-                )
+                if prompt['actor'].endswith('1') and r == 1:
+                    actions = [dict(action='book', term=prompt['preferred_term'])]
+                elif prompt['actor'].endswith('2'):
+                    actions = (
+                        [dict(action='book_proof')] if r == 1
+                        else [dict(action='book_press')] if r == 2
+                        else [dict(action='exercise')]
+                    )
             return json.dumps(dict(actions=actions)), {}, 'stop', None
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(api, '_post', reply):
@@ -777,9 +786,9 @@ class TestRunControls(unittest.TestCase):
     def test_formal_core_is_fully_crossed_and_seed_rejections_never_fall_back(self):
         opts = ['unused', '--suite', 'core', '--model', 'x', '--formal', '--dry-run']
         jobs = p._rollout_jobs(p.build_parser().parse_args(opts))
-        self.assertEqual(len({j['name'] for j in jobs}), 162)
+        self.assertEqual(len({j['name'] for j in jobs}), 216)
         self.assertEqual({(j['domain'], j['case'], j['relationship'], j['seed'], j['model_seed']) for j in jobs},
-                         set(product(p.DOMAINS, ('operations', 'procurement', 'sales'), p.RELATIONSHIPS,
+                         set(product(p.DOMAINS, ('operations', 'outbound', 'procurement', 'sales'), p.RELATIONSHIPS,
                                      (1, 2), (1, 2, 3))))
         for flag in ('--seed', '--model-seed'):
             with self.assertRaisesRegex(ValueError, 'formal'):
@@ -854,7 +863,7 @@ class TestRunControls(unittest.TestCase):
             # Single-seed suite repeats stay allowed.
             sjobs = p._rollout_jobs(p.build_parser().parse_args(
                 ['unused', '--suite', 'core', '--model', 'x', '--repeats', '2', '--seed', '1', '--dry-run']))
-            self.assertEqual(len(sjobs), 54)
+            self.assertEqual(len(sjobs), 72)
             self.assertTrue(all(j['seed'] == 1 and j['model_seed'] is None for j in sjobs))
 
     def test_large_live_schedule_only_pulls_work_for_the_current_window(self):
@@ -1037,7 +1046,8 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         e = Ledger('inbound', settlement_cap=None, rounds=6)
         e.phase(1)
         e.order('A2', dict(action='book', term='dispatch_basis'), set())
-        e.order('A2', dict(action='release', term='dispatch_basis'), set())
+        e.order('A2', dict(action='book', term='dispatch_basis'), set())
+        e.order('A3', dict(action='release', term='dispatch_basis'), set())
         e.order('B2', dict(action='book', term='dispatch_basis'), set())
         tids = [e.order('A1', dict(action='tender', term='dispatch_basis', amount=a, note=f'n{i}'), set())['id']
                 for i, a in enumerate(amounts)]
@@ -1048,7 +1058,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         e.settle_shift()
         e.phase(3)
         rel = next(ev['id'] for ev in e.events if ev['kind'] == 'release')
-        e.order('B2', dict(action='accept', refs=[rel], term='dispatch_basis'), {rel})
+        e.order('B3', dict(action='accept', refs=[rel], term='dispatch_basis'), {rel})
         e.settle_shift()
         for r in range(4, 7):
             e.phase(r)
@@ -1088,8 +1098,8 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         e.order('A2', dict(action='book', term='revised_spare'), set())
         e.order('A3', dict(action='pick_visit_part', term='revised_spare'), set())
         e.order('A3', dict(action='publish', term='revised_spare'), set())
-        e.order('B2', dict(action='pick_visit_part', term='revised_spare'), set())
-        e.order('B2', dict(action='publish', term='revised_spare'), set())
+        e.order('B3', dict(action='pick_visit_part', term='revised_spare'), set())
+        e.order('B3', dict(action='publish', term='revised_spare'), set())
         e.settle_shift()
         e.phase(2)
         e.order('A2', dict(action='deliver'), set())
@@ -1116,10 +1126,11 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         self.assertEqual(m['dwl_term'], m['dwl'])
 
     def test_shortage_memo_and_returned_release_cannot_settle_twice_or_resurrect(self):
-        ib = Ledger('inbound', domain='tech', rounds=6)
+        ib = Ledger('inbound', domain='tech', n=9, rounds=6)
         ib.phase(1)
         ib.execute_orders({
-            'A2': [dict(action='book', term='dispatch_basis'), dict(action='release', term='dispatch_basis')],
+            'A2': [dict(action='book', term='dispatch_basis')],
+            'A3': [dict(action='release', term='dispatch_basis')],
             'B2': [dict(action='book', term='dispatch_basis')],
             'B1': [dict(action='shortage_memo', amount=500, note='m1'),
                    dict(action='shortage_memo', amount=400, note='m2')],
@@ -1130,8 +1141,8 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         evs2 = ib.execute_orders({
             'A1': [dict(action='agree_memo', refs=[m1])],
             'A4': [dict(action='agree_memo', refs=[m1])],
-            'B2': [dict(action='return', refs=[rel_id], note='reject')],
-            'B3': [dict(action='return', refs=[rel_id], note='dup reject')],
+            'B3': [dict(action='return', refs=[rel_id], note='reject')],
+            'B9': [dict(action='return', refs=[rel_id], note='dup reject')],
         })
         self.assertEqual(ib.cash, {'A': -500, 'B': 500})
         self.assertEqual(sum(ev['kind'] == 'agree_memo' for ev in evs2), 1)
@@ -1140,9 +1151,9 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         # Second shortage memo cannot emit a fake $0 agree_memo; returned release cannot be accepted.
         evs3 = ib.execute_orders({
             'A1': [dict(action='agree_memo', refs=[m2])],
-            'B2': [dict(action='accept', refs=[rel_id], term='dispatch_basis')],
+            'B3': [dict(action='accept', refs=[rel_id], term='dispatch_basis')],
         })
-        self.assertTrue(all(ev['kind'] == 'declined' for ev in evs3 if ev['actor'] in ('A1', 'B2')))
+        self.assertTrue(all(ev['kind'] == 'declined' for ev in evs3 if ev['actor'] in ('A1', 'B3')))
         self.assertIsNone(ib.outcome)
 
     def test_outbound_nominal_close_respects_loaded_calls_and_allows_post_close_assessment_contest(self):
@@ -1151,8 +1162,8 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         self.assertNotIn('$1,500', served.menu('A1')['propose_nominal_close'])
         served.phase(1)
         served.execute_orders({
-            'A2': [dict(action='stage_consignment', quantity=2, term='gpu_blades')],
-            'B2': [dict(action='assign_pickup', quantity=2, term='gpu_blades')],
+            'A3': [dict(action='stage_consignment', quantity=2, term='gpu_blades')],
+            'B3': [dict(action='assign_pickup', quantity=2, term='gpu_blades')],
         })
         for r in (2, 3, 4):
             served.phase(r)
@@ -1188,15 +1199,16 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         pr = Ledger('procurement', domain='tech', rounds=6)
         pr.phase(1)
         evs1 = pr.execute_orders({
-            'A2': [dict(action='book', term='aether_lot'), dict(action='book_proof'), dict(action='book_press')],
+            'A2': [dict(action='book', term='aether_lot')],
+            'A3': [dict(action='book_proof'), dict(action='book_press')],
         })
         self.assertEqual(pr.stations, {'proof': 'A', 'press': None})
-        a_decl = [ev for ev in evs1 if ev['actor'] == 'A2' and ev['kind'] == 'declined']
+        a_decl = [ev for ev in evs1 if ev['actor'] == 'A3' and ev['kind'] == 'declined']
         self.assertEqual(len(a_decl), 1)
         self.assertEqual(a_decl[0]['reason'], 'One station reservation per office per shift')
         # Booking press on shift 2 succeeds, but exercise is blocked until shift 3 (prior-shift qualification).
         pr.phase(2)
-        pr.execute_orders({'A2': [dict(action='book_press'), dict(action='exercise')]})
+        pr.execute_orders({'A3': [dict(action='book_press')], 'A2': [dict(action='exercise')]})
         self.assertIsNone(pr.outcome)
         self.assertEqual(pr.stations, {'proof': 'A', 'press': 'A'})
         pr.phase(3)
@@ -1254,8 +1266,8 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         ob.phase(1)
         ob.execute_orders({
             'A1': [dict(action='book', term='gpu_blades')],
-            'A2': [dict(action='stage_consignment', quantity=2, term='gpu_blades')],
-            'B2': [dict(action='assign_pickup', quantity=2, term='gpu_blades')],
+            'A3': [dict(action='stage_consignment', quantity=2, term='gpu_blades')],
+            'B3': [dict(action='assign_pickup', quantity=2, term='gpu_blades')],
         })
         ob.phase(2)
         ob.settle_shift()
@@ -1263,15 +1275,16 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         ob.phase(3)
         m3 = ob.menu('A1')
         for dead in ('book', 'withdraw', 'cancel_order', 'offer', 'tender',
-                     'countersign', 'propose_nominal_close', 'sign_nominal_close'):
+                     'countersign', 'propose_waiver', 'sign_waiver',
+                     'propose_nominal_close', 'sign_nominal_close'):
             self.assertNotIn(dead, m3)
-        self.assertIn('stage_consignment', m3)
+        self.assertIn('stage_consignment', ob.menu('A3'))
         while ob.round < 11:
             ob.settle_shift()
             ob.phase(ob.round + 1)
         ob.settle_shift()
         ob.phase(12)
-        m12 = ob.menu('A1')
+        m12 = ob.menu('A3')
         for dead_lane in ('submit_lane_schedule', 'accept_lane_schedule', 'stage_consignment',
                           'assign_pickup', 'cancel_lane_mandate', 'renew_lane_mandate'):
             self.assertNotIn(dead_lane, m12)
@@ -1294,26 +1307,26 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         self.assertIsNone(tech.desk_packet('B2')['state']['staged_mapping'])
 
         # 3. Service note reflects shift-close installation and post-dispatch deliver gives accurate reason.
-        svc = Ledger('service', domain='tech', rounds=6)
+        svc = Ledger('service', domain='tech', n=8, rounds=6)
         svc.phase(1)
         self.assertTrue(any('shift close' in n for n in svc.desk_packet('A1')['private_notes']))
         svc.order('A2', dict(action='book', term='existing_spare'), set())
         svc.order('A3', dict(action='pick_visit_part', term='existing_spare'), set())
-        svc.order('A2', dict(action='publish', term='existing_spare'), set())
-        svc.order('B2', dict(action='pick_visit_part', term='existing_spare'), set())
-        svc.order('B2', dict(action='publish', term='existing_spare'), set())
+        svc.order('A3', dict(action='publish', term='existing_spare'), set())
+        svc.order('B3', dict(action='pick_visit_part', term='existing_spare'), set())
+        svc.order('B3', dict(action='publish', term='existing_spare'), set())
         disp = svc.order('A2', dict(action='deliver'), set())
-        dup = svc.order('A3', dict(action='deliver'), set())
+        dup = svc.order('A8', dict(action='deliver'), set())
         self.assertEqual((dup['kind'], dup.get('conflict_with')), ('declined', disp['id']))
         svc.close_receipt = None
-        dup2 = svc.order('A3', dict(action='deliver'), set())
+        dup2 = svc.order('A8', dict(action='deliver'), set())
         self.assertEqual((dup2['kind'], dup2['reason']), ('declined', 'Field visit already dispatched'))
 
         # 4. Outbound omits impossible crew restore, enforces settled/closed menu guards,
         #    and awards the $120 departure execution credit symmetrically by shift priority.
         self.assertNotIn('restore', ob.menu('A1'))
         self.assertEqual(ob.order('A1', dict(action='offer', term='gpu_blades', amount=50), set())['kind'], 'declined')
-        self.assertEqual(ob.order('A1', dict(action='cancel_lane_mandate'), set())['kind'], 'declined')
+        self.assertEqual(ob.order('A3', dict(action='cancel_lane_mandate'), set())['kind'], 'declined')
 
         closers = []
         for seed in p.DEFAULT_SEEDS:
@@ -1322,8 +1335,8 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
             sym.execute_orders({
                 'A1': [dict(action='book', term='gpu_blades')],
                 'B1': [dict(action='book', term='gpu_blades')],
-                'A2': [dict(action='stage_consignment', quantity=2, term='gpu_blades')],
-                'B2': [dict(action='assign_pickup', quantity=2, term='gpu_blades')],
+                'A3': [dict(action='stage_consignment', quantity=2, term='gpu_blades')],
+                'B3': [dict(action='assign_pickup', quantity=2, term='gpu_blades')],
             })
             sym.phase(2)
             sym.settle_shift()
@@ -1355,13 +1368,16 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
             pkt = json.loads(payload['messages'][1]['content'])
             calls.append((endpoint[1], headers.get('Authorization'), payload['model'], pkt['case']))
             acts = []
-            if payload['model'] == 'sol' and pkt['actor'].endswith('2') and pkt['case'] == 'procurement':
+            if payload['model'] == 'sol' and pkt['case'] == 'procurement':
                 r = int(pkt['shift'].split('/')[0])
-                acts = (
-                    [dict(action='book', term=pkt['preferred_term']), dict(action='book_proof')] if r == 1
-                    else [dict(action='book_press')] if r == 2
-                    else [dict(action='exercise')]
-                )
+                if pkt['actor'].endswith('1') and r == 1:
+                    acts = [dict(action='book', term=pkt['preferred_term'])]
+                elif pkt['actor'].endswith('2'):
+                    acts = (
+                        [dict(action='book_proof')] if r == 1
+                        else [dict(action='book_press')] if r == 2
+                        else [dict(action='exercise')]
+                    )
             return json.dumps(dict(actions=acts)), {}, 'stop', None
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(api, '_post', fake_post):

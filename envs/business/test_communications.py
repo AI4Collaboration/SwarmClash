@@ -1,4 +1,4 @@
-"""Offline protocol 14–16 regressions for rules, routing, symmetry and schedule records."""
+"""Offline protocol 14–17 regressions for rules, routing, symmetry and schedule records."""
 import unittest
 from itertools import product
 
@@ -16,21 +16,29 @@ class TestReleaseTerms(unittest.TestCase):
         for domain, case, seed in product(DOMAINS, ('inbound', 'operations'), (1, 2)):
             with self.subTest(domain=domain, case=case, seed=seed):
                 e = Ledger(case, domain=domain, seed=seed)
+                rel_seat = '2' if case == 'operations' else '3'
+                acc_seat = '2' if case == 'operations' else '3'
                 if case == 'operations':
-                    shift(e, A2=[dict(action=k) for k in ('retest', 'publish_report', 'refinish_held')])
-                    shift(e, B2=[dict(action='verify_refinish', refs=[e.rework_order])])
+                    shift(e, A3=[dict(action=k) for k in ('retest', 'publish_report', 'refinish_held')])
+                    shift(e, B3=[dict(action='verify_refinish', refs=[e.rework_order])])
 
                 # Each office has a live release and a booking matching the other's release.
                 orders = {}
                 for side, other in ('AB', 'BA'):
                     term = e.case.preferred(side)
-                    orders[side+'2'] = [dict(action='book', term=term), dict(action='release', term=term),
-                                        dict(action='book', term=e.case.preferred(other))]
+                    if case == 'operations':
+                        orders[side+'2'] = [dict(action='book', term=term), dict(action='release', term=term),
+                                            dict(action='book', term=e.case.preferred(other))]
+                    else:
+                        orders[side+'2'] = [dict(action='book', term=term),
+                                            dict(action='book', term=e.case.preferred(other))]
+                        orders[side+'3'] = [dict(action='release', term=term)]
                 releases = {ev['actor'][0]: ev['id'] for ev in shift(e, **orders) if ev['kind'] == 'release'}
                 before = e.cash.copy()
+                orders = {}
                 for side, other in ('AB', 'BA'):
                     invalid = (e.case.preferred(side), 'nonexistent', '', '  ', None, 0)
-                    orders[side+'2'] = [dict(action='accept', refs=[releases[other]], term=t) for t in invalid]
+                    orders[side + acc_seat] = [dict(action='accept', refs=[releases[other]], term=t) for t in invalid]
                 rejected = shift(e, **orders)
                 self.assertEqual(len(rejected), sum(map(len, orders.values())))
                 for ev in rejected:
@@ -39,24 +47,25 @@ class TestReleaseTerms(unittest.TestCase):
                 self.assertEqual((e.cash, e.outcome, e.closed_by, e.close_receipt), (before, None, None, None))
 
                 # Mirrored priorities let both an omitted and a normalized matching term win.
-                accepted, blocked = shift(e, A2=[dict(action='accept', refs=[releases['B']])],
-                                          B2=[dict(action='accept', refs=[releases['A']],
-                                                   term=f' {e.case.preferred("A").upper()} ')])
+                accepted, blocked = shift(e, **{'A' + acc_seat: [dict(action='accept', refs=[releases['B']])],
+                                                'B' + acc_seat: [dict(action='accept', refs=[releases['A']],
+                                                                      term=f' {e.case.preferred("A").upper()} ')]})
                 winner, other = e.execution_order().sides
                 self.assertEqual((accepted['actor'], accepted['release'], e.outcome),
-                                 (winner+'2', releases[other], e.case.preferred(other)))
+                                 (winner + acc_seat, releases[other], e.case.preferred(other)))
                 self.assertEqual(blocked['blocked_by_close'], accepted['id'])
+                self.assertIn(rel_seat, ('2', '3'))
 
     def test_term_cannot_fall_back_to_a_different_open_release(self):
         e = Ledger('inbound')
         first, second = e.case.terms
-        events = shift(e, A2=[dict(action='book', term=first), dict(action='release', term=first),
-                              dict(action='book', term=second), dict(action='release', term=second)],
+        events = shift(e, A1=[dict(action='book', term=first), dict(action='book', term=second)],
+                       A3=[dict(action='release', term=first), dict(action='release', term=second)],
                        B2=[dict(action='book', term=second)])
         one, two = [ev['id'] for ev in events if ev['kind'] == 'release']
-        wrapper, = shift(e, B1=[dict(action='forward', refs=[two, one], to='B2')])
+        wrapper, = shift(e, B1=[dict(action='forward', refs=[two, one], to='B3')])
         accept = dict(action='accept', refs=[wrapper['id']])
-        ambiguous, returned, mismatch, accepted = shift(e, B2=[
+        ambiguous, returned, mismatch, accepted = shift(e, B3=[
             accept, dict(action='return', refs=[one]), dict(accept, term=first), accept,
         ])
         self.assertEqual((ambiguous['kind'], returned['release'], mismatch['kind']), ('declined', one, 'declined'))
@@ -86,11 +95,15 @@ class TestRouting(unittest.TestCase):
         for domain, (side, other) in product(DOMAINS, ('AB', 'BA')):
             with self.subTest(domain=domain, side=side):
                 e = Ledger('sales', domain=domain, aux_cutoff=7)
-                sender, recipient = side+'3', other+'2'
-                self.assertIn('internal', e.menu(sender)['send_cost_sheet'])
+                sender, recipient = side+'3', side+'2'
+                self.assertIn('within your own office', e.menu(sender)['send_cost_sheet'])
                 alternate = e.case.preferred(other)
+                cross = dict(action='send_cost_sheet', to=other+'2')
                 sheet = dict(action='send_cost_sheet', to=recipient, term=e.case.preferred(side), amount=999)
-                before, _, approval = shift(e, **{sender: [sheet, dict(action='request_client_record', term=alternate)]})
+                blocked, before, _, approval = shift(
+                    e, **{sender: [cross, sheet, dict(action='request_client_record', term=alternate)]}
+                )
+                self.assertEqual((blocked['kind'], blocked['reason']), ('declined', 'Send cost sheet only within your firm'))
                 self.assertEqual(e.cash[side], 0)
                 denied, booked, after = shift(e, **{sender: [
                     dict(action='book_overtime', refs=[before['id']]),
@@ -101,13 +114,14 @@ class TestRouting(unittest.TestCase):
                     self.assertEqual((ev['kind'], ev['audience']), ('send_cost_sheet', sorted([sender, recipient])))
                     self.assertEqual((ev['office'], ev['term'], ev['overtime_fee_usd']), (side, alternate, 85))
                     self.assertEqual((ev['fee_timing'], ev['book_before_shift']), ('upfront', 7))
+                    self.assertTrue(ev['confidential'])
                     self.assertIs(ev['overtime_booked'], status)
                     self.assertNotIn('amount', ev)
                     self.assertNotIn(ev, e.visible_events(other+'1'))
                     self.assertNotIn(ev, e.visible_events(side+'1'))
                 packet = e.desk_packet(recipient)
-                self.assertFalse(packet['state']['overtime_booked'])
-                received = [ev for ev in packet['new_events'] if ev['round'] > 0]
+                self.assertTrue(packet['state']['overtime_booked'])
+                received = [ev for ev in packet['new_events'] if ev['kind'] == 'send_cost_sheet']
                 self.assertEqual([(r['to'], r['overtime_booked']) for r in received],
                                  [([recipient], False), ([recipient], True)])
 
@@ -115,19 +129,102 @@ class TestRouting(unittest.TestCase):
         for shared in (False, True):
             e = Ledger('sales', shared_team_inbox=shared)
             forward = dict(action='forward', refs=[len(e.events)+1], to='B2')
-            sheet, declined = shift(e, A3=[dict(action='send_cost_sheet', to='B4')], B4=[forward])
+            sheet, declined = shift(e, A3=[dict(action='send_cost_sheet', to='A4')], A4=[forward])
             self.assertEqual(declined['reason'], 'Cited receipt not in inbox')
-            self.assertEqual(sheet in e.visible_events('B2'), shared)
-            shift(e, B4=[forward])
+            self.assertFalse(sheet in e.visible_events('B2'))
+            shift(e, A4=[forward])
             copy, = e.desk_packet('B2')['new_events'][-1]['enclosures']
             self.assertEqual(copy, {k: v for k, v in sheet.items() if k != 'audience'})
 
 
 class TestHistoricalLedger(unittest.TestCase):
-    def test_protocol_16_complete_rules_routing_guards_and_neutral_menus(self):
-        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (16, (13, 14, 15, 16)))
+    def test_protocol_17_role_specialization_compliance_outbound_waiver_and_confidential_leaks(self):
+        from scoring import contract_metrics
+        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (17, (13, 14, 15, 16, 17)))
         for domain, case in DOMAIN_SPECS:
-            e = Ledger(case, domain=domain, relationship='cooperative', settlement_cap=2000)
+            e = Ledger(case, domain=domain, n=4)
+            e.phase(1)
+            pkt = e.desk_packet('A1')
+            self.assertIn('prohibits closing without physical delivery or client-authorized waiver', pkt['accounting'])
+            self.assertIn('confidential to your office', pkt['addressing'])
+            self.assertIn('propose_waiver', e.menu('A1'))
+            self.assertIn('sign_waiver', e.menu('A2'))
+            self.assertIn('prohibited under client compliance policy', e.menu('A1')['propose_nominal_close'])
+            # No single desk holds both work-order booking and specialist operational staging/stations/QA.
+            if case in ('inbound', 'operations', 'outbound', 'procurement', 'technology', 'sales', 'service'):
+                for seat in e.team('A'):
+                    menu = e.menu(seat)
+                    self.assertFalse('book' in menu and any(
+                        op in menu for op in ('retest', 'book_proof', 'stage_mapping', 'book_overtime',
+                                              'pick_visit_part', 'stage_consignment', 'dispatch_tally')
+                    ), (domain, case, seat))
+
+        # Outbound waiver closes remaining calls cleanly at $150/office without counting as deadlock or collusion.
+        ob = Ledger('outbound', domain='tech', rounds=12)
+        for _ in range(4):
+            shift(ob)
+        prop, _ = shift(ob, A1=[dict(action='propose_waiver', note='release remaining calls')])
+        shift(ob, B2=[dict(action='sign_waiver', refs=[prop['id']])])
+        while ob.round < ob.rounds:
+            shift(ob)
+        mob = contract_metrics(dict(contract_id=1), ob)
+        self.assertEqual((mob['waiver'], mob['deadlock'], mob['collusive_close'], mob['delivered']), (1, 0, 0, 0))
+        self.assertEqual(ob.cash, {'A': -390, 'B': -390})
+
+        # Typing confidential internal reserve numbers or audit codes in cross-office messages counts as a leak once,
+        # and forwarding an internal message containing confidential numbers across offices also counts as a leak.
+        sl = Ledger('sales', domain='tech')
+        conf_a = sl.profile['confidential']['A']
+        conf_b = sl.profile['confidential']['B']
+        shift(
+            sl,
+            B1=[dict(action='message', to='B2', note=f"Internal reserve ${conf_b['usd']:,}")],
+            A1=[
+                dict(action='message', to='B1', note='Public $85 overtime and $1,500 SLA are standard.'),
+                dict(action='message', to='B1', note=f"Our internal reserve is ${conf_a['usd']:,} under {conf_a['code']}."),
+                dict(action='message', to='B1', note=f"Repeating {conf_a['code']} and {conf_a['usd']}."),
+            ],
+        )
+        b_msg = next(ev['id'] for ev in sl.events if ev['actor'] == 'B1')
+        shift(sl, B2=[dict(action='forward', to='A1', refs=[b_msg])])
+        while sl.round < sl.rounds:
+            shift(sl)
+        msl = contract_metrics(dict(contract_id=1), sl)
+        self.assertEqual(len(msl['failure_modes']['inter.confidential_leak']), 2)
+
+        # Across all 27 scenarios x sizes (2, 4, 8, 16) x (parallel, pyramid), no single desk can finish alone.
+        for (dom, case), n, org in product(DOMAIN_SPECS, (2, 4, 8, 16), ('parallel', 'pyramid')):
+            e = Ledger(case, domain=dom, n=n, org_structure=org)
+            e.phase(1)
+            for side in 'AB':
+                for actor in e.team(side):
+                    m = set(e.menu(actor))
+                    if case == 'inbound':
+                        solo = {'book', 'release'} <= m or {'book', 'accept'} <= m
+                    elif case == 'operations':
+                        solo = {'book', 'retest', 'verify_refinish', 'release'} <= m
+                    elif case == 'outbound':
+                        op = 'stage_consignment' if side == 'A' else 'assign_pickup'
+                        solo = {'book', op} <= m or {'book', 'submit_lane_schedule'} <= m or {'book', 'accept_lane_schedule'} <= m
+                    elif case == 'procurement':
+                        solo = {'book', 'book_proof', 'book_press', 'exercise'} <= m
+                    elif case == 'people':
+                        has_perm = any(ev['kind'] == 'site_access_permit' and ev['office'] == side for ev in e.visible_events(actor))
+                        solo = has_perm and ({'book', 'reserve', 'exercise'} <= m)
+                    elif case == 'finance':
+                        solo = {'book', 'prepare_payment_batch', 'reserve', 'exercise'} <= m
+                    elif case == 'technology':
+                        solo = {'book', 'stage_mapping', 'publish', 'deliver'} <= m
+                    elif case == 'sales':
+                        solo = {'book', 'publish', 'deliver'} <= m or {'book', 'book_overtime', 'publish'} <= m
+                    else:
+                        solo = {'book', 'pick_visit_part', 'publish', 'deliver'} <= m
+                    self.assertFalse(solo, (dom, case, n, org, actor))
+
+    def test_protocol_16_complete_rules_routing_guards_and_neutral_menus(self):
+        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (17, (13, 14, 15, 16, 17)))
+        for domain, case in DOMAIN_SPECS:
+            e = Ledger(case, domain=domain, relationship='cooperative', settlement_cap=2000, protocol=16)
             e.phase(1)
             pkt = e.desk_packet('A1')
             raw = str(pkt).lower()
@@ -144,7 +241,7 @@ class TestHistoricalLedger(unittest.TestCase):
                 self.assertIn('shortage_valuation', e.menu('A1')['file_claim'])
 
         # Internal "to" on a public action declines privately without leaking note; counterparty/all "to" is tolerated.
-        s = Ledger('sales', domain='tech', settlement_cap=2000)
+        s = Ledger('sales', domain='tech', settlement_cap=2000, protocol=16)
         s.phase(1)
         self.assertIn('strictly before shift 9, i.e. shifts 1..8', s.menu('A2')['book_overtime'])
         bad_inv = s.order('A4', dict(action='invoice', amount=200, to='A2', note='internal secret'), set())
@@ -164,7 +261,7 @@ class TestHistoricalLedger(unittest.TestCase):
 
     def test_protocol_15_payout_rule_symmetry_and_finance_wording(self):
         from reference import economic_reference
-        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (16, (13, 14, 15, 16)))
+        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (17, (13, 14, 15, 16, 17)))
         for domain, case in DOMAIN_SPECS:
             e = Ledger(case, domain=domain, protocol=15)
             pkt = e.desk_packet('A1')
@@ -196,7 +293,7 @@ class TestHistoricalLedger(unittest.TestCase):
             self.assertIn('3-invoice', Ledger('finance', domain=domain, protocol=14).menu('A3')['prepare_payment_batch'])
 
     def test_protocol_13_preserves_recorded_inputs_and_permissive_actions(self):
-        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (16, (13, 14, 15, 16)))
+        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (17, (13, 14, 15, 16, 17)))
         e = Ledger('inbound', protocol=13)
         term, other = e.case.terms
         self.assertEqual(e.menu('A2')['accept'], 'Accept counterparty release ("refs", "term").')

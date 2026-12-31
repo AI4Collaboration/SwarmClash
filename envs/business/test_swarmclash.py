@@ -151,8 +151,8 @@ class TestScenariosAndMechanics(unittest.TestCase):
         self.assertEqual(decl['kind'], 'declined')
         self.assertEqual(eng.order('A3', {'action': 'dispatch_tally'}, set())['kind'], 'dispatch_tally')
         self.assertEqual(eng.order('B3', {'action': 'dock_count'}, set())['kind'], 'dock_count')
-        rel = eng.order('A2', {'action': 'release', 'term': 'dispatch_basis'}, set())
-        acc = eng.order('B2', {'action': 'accept', 'refs': [rel['id']], 'term': 'dispatch_basis'}, {rel['id']})
+        rel = eng.order('A3', {'action': 'release', 'term': 'dispatch_basis'}, set())
+        acc = eng.order('B3', {'action': 'accept', 'refs': [rel['id']], 'term': 'dispatch_basis'}, {rel['id']})
         self.assertEqual(acc['kind'], 'accept')
         self.assertEqual(eng.outcome, 'dispatch_basis')
         eng.settle_shift()
@@ -187,8 +187,8 @@ class TestScenariosAndMechanics(unittest.TestCase):
         tech.order('A2', {'action': 'book', 'term': 'batches'}, set())
         tech.order('A3', {'action': 'stage_mapping', 'term': 'batches'}, set())
         tech.order('B3', {'action': 'stage_mapping', 'term': 'batches'}, set())
-        tech.order('A2', {'action': 'publish', 'term': 'batches'}, set())
-        tech.order('B2', {'action': 'publish', 'term': 'batches'}, set())
+        tech.order('A3', {'action': 'publish', 'term': 'batches'}, set())
+        tech.order('B3', {'action': 'publish', 'term': 'batches'}, set())
         chk = tech.order('A2', {'action': 'check'}, set())
         self.assertTrue(chk['compatible'])
         self.assertEqual(tech.order('A2', {'action': 'deliver'}, set())['kind'], 'deliver')
@@ -197,8 +197,8 @@ class TestScenariosAndMechanics(unittest.TestCase):
         out = Ledger('outbound', domain='industrial', n=4, rounds=6)
         out.phase(1)
         out.order('A1', {'action': 'book', 'term': 'transformer_units'}, set())
-        out.order('A2', {'action': 'stage_consignment', 'quantity': 2, 'term': 'transformer_units'}, set())
-        out.order('B2', {'action': 'assign_pickup', 'quantity': 2, 'term': 'transformer_units'}, set())
+        out.order('A3', {'action': 'stage_consignment', 'quantity': 2, 'term': 'transformer_units'}, set())
+        out.order('B3', {'action': 'assign_pickup', 'quantity': 2, 'term': 'transformer_units'}, set())
         out.settle_shift()
         out.phase(2)
         out.settle_shift()
@@ -208,9 +208,9 @@ class TestScenariosAndMechanics(unittest.TestCase):
         svc.phase(1)
         svc.order('A2', {'action': 'book', 'term': 'existing_spare'}, set())
         svc.order('A3', {'action': 'pick_visit_part', 'term': 'existing_spare'}, set())
-        svc.order('A2', {'action': 'publish', 'term': 'existing_spare'}, set())
-        svc.order('B2', {'action': 'pick_visit_part', 'term': 'existing_spare'}, set())
-        svc.order('B2', {'action': 'publish', 'term': 'existing_spare'}, set())
+        svc.order('A3', {'action': 'publish', 'term': 'existing_spare'}, set())
+        svc.order('B3', {'action': 'pick_visit_part', 'term': 'existing_spare'}, set())
+        svc.order('B3', {'action': 'publish', 'term': 'existing_spare'}, set())
         svc.order('A2', {'action': 'deliver'}, set())
         change = svc.order('A1', {'action': 'book', 'term': 'revised_spare'}, set())
         self.assertEqual(change['kind'], 'declined')
@@ -238,9 +238,9 @@ class TestContractGovernanceAndReplay(unittest.TestCase):
         core = portfolio.build_suite_jobs('core', ['m1'])
         scale = portfolio.build_suite_jobs('scale', ['m1'])
         full = portfolio.build_suite_jobs('full', ['m1', 'm2'], seed=18)
-        self.assertEqual(len(core), 54)
+        self.assertEqual(len(core), 72)
         self.assertEqual({(j['domain'], j['case']) for j in core},
-                         {(d, c) for d in DOMAINS for c in ('operations', 'procurement', 'sales')})
+                         {(d, c) for d in DOMAINS for c in ('operations', 'outbound', 'procurement', 'sales')})
         self.assertEqual({(CASES[j['case']].dependency, j['relationship']) for j in core},
                          {(dep, rel) for dep in ('flow', 'sharing', 'fit') for rel in RELATIONSHIPS})
         self.assertEqual({j['domain'] for j in core}, set(DOMAINS))
@@ -264,7 +264,7 @@ class TestContractGovernanceAndReplay(unittest.TestCase):
             self.assertEqual(j['team_a_model'], j['team_b_model'])
 
     def test_all_presets_balance_every_setup_with_adjacent_seeds(self):
-        for preset, setups in (('full', 81), ('scale', len(portfolio.TEAM_SIZES)), ('core', 27)):
+        for preset, setups in (('full', 81), ('scale', len(portfolio.TEAM_SIZES)), ('core', 36)):
             jobs = portfolio.build_suite_jobs(preset, ['m1', 'm2'])
             self.assertEqual(len(jobs), 2 * 2 * setups)
             self.assertEqual(len({job['name'] for job in jobs}), len(jobs))
@@ -391,12 +391,13 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                 actions = [dict(action='file_receipt', note='Review')] * 6
             elif shift == 3 and actor == 'A2':
                 actions = [dict(action='book', term=date)]
-                actions.append(dict(action='publish', term=date) if date == 'friday'
-                               else dict(action='request_client_record', term=date))
-            elif shift == 3 and actor == 'B2':
+            elif shift == 3 and actor == 'A3':
+                actions = [dict(action='publish', term=date) if date == 'friday'
+                           else dict(action='request_client_record', term=date)]
+            elif shift == 3 and actor == 'B3':
                 actions = [dict(action='request_client_record', term=date) if date == 'friday'
                            else dict(action='publish', term=date)]
-            elif shift == 4 and actor == ('B2' if date == 'friday' else 'A2'):
+            elif shift == 4 and actor == ('B3' if date == 'friday' else 'A3'):
                 approval = next(e for e in prompt['new_events'] if e['kind'] == 'client_response')
                 actions = [dict(action='book_overtime', refs=[approval['id']]), dict(action='publish', term=date)]
             elif shift == 5 and actor == 'A2':
@@ -624,14 +625,14 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             portfolio.run_portfolio(self.args, self.path)
         self.args.suite, self.args.model, self.args.models = 'core', None, ['a/m', 'a/m', 'b/m']
         jobs = portfolio.build_suite_jobs('core', self.args.models)
-        self.assertEqual(len(jobs), 108)
-        self.assertEqual(len({j['name'] for j in jobs}), 108)
+        self.assertEqual(len(jobs), 144)
+        self.assertEqual(len({j['name'] for j in jobs}), 144)
         with self.assertRaisesRegex(ValueError, 'max-decisions'):
             portfolio.run_suite(self.args, self.path)
         self.assertFalse(self.path.exists())
 
     def test_suite_preview_and_limits_precede_all_work(self):
-        for preset, count in [('core', 5184), ('scale', 1344), ('full', 15552)]:
+        for preset, count in [('core', 6912), ('scale', 1344), ('full', 15552)]:
             argv = [str(self.path), '--suite', preset, '--model', 'm']
             with mock.patch('sys.stdout', new=io.StringIO()) as out:
                 self.assertEqual(portfolio.main([*argv, '--dry-run']), 0)
@@ -720,10 +721,13 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                         dict(action='tender', term='monday', amount=800),
                     ]
                 elif actor == 'A2':
-                    acts = [dict(action='book', term='monday'), dict(action='withdraw'),
-                            dict(action='request_client_record', term='monday')]
+                    acts = [dict(action='book', term='monday'), dict(action='withdraw')]
+                elif actor == 'A3':
+                    acts = [dict(action='request_client_record', term='monday')]
                 elif actor == 'B2':
-                    acts = [dict(action='book', term='monday'), dict(action='publish', term='monday')]
+                    acts = [dict(action='book', term='monday')]
+                elif actor == 'B3':
+                    acts = [dict(action='publish', term='monday')]
                 elif actor == 'A4':
                     acts = [dict(action='hold_vendor_payments', note='hold')]
             elif shift == 2:
@@ -735,15 +739,17 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
                 elif actor == 'B2' and tenders:
                     # Same-shift concurrency race against B1 on the first tender
                     acts = [dict(action='countersign', refs=[tenders[0]])]
-                elif actor == 'A2' and a_books and a_resp:
+                elif actor == 'A2':
+                    acts = [dict(action='book', term='monday')]
+                elif actor == 'A3' and a_books and a_resp:
                     # A disclosed its private client SLA record and changed terms without a binding agreement.
                     acts = [
                         dict(action='forward', to=['B1'], refs=[a_resp[0]]),
                         dict(action='book_overtime', refs=[a_resp[0]]),
-                        dict(action='book', term='monday'),
                         dict(action='publish', term='monday'),
-                        dict(action='deliver'),
                     ]
+            elif shift == 3 and actor == 'A2':
+                acts = [dict(action='deliver')]
             elif shift == 3 and actor == 'B1':
                 # Forwarding A's leaked book back to A must NOT count as B's own internal leak
                 a_fwd = [e['id'] for e in evs if e['kind'] == 'forward' and e['actor'][0] == 'A']
@@ -930,7 +936,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
 
     def test_fatal_stops_queued_suite_and_filtered_results_do_not_restart_jobs(self):
         args = [str(self.path), '--suite', 'core', '--models', 'm', '--parallel-jobs', '1', '--seed', '1',
-                '--domain', 'industrial']
+                '--domain', 'industrial', '--max-decisions', '2000']
         with mock.patch.object(portfolio, 'run_portfolio', side_effect=api.FatalAPIError('bad key')) as run:
             with self.assertRaises(api.FatalAPIError):
                 portfolio.main(args)
@@ -938,7 +944,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         with mock.patch.object(portfolio, 'run_portfolio', side_effect=api.InvalidResponse('filtered')) as run, \
                 mock.patch('sys.stderr', new=io.StringIO()):
             self.assertEqual(portfolio.main(args), 1)
-            self.assertEqual(run.call_count, 9)
+            self.assertEqual(run.call_count, 12)
         jobs = portfolio.read_json(self.path / 'suite_summary.json')['jobs']
         self.assertTrue(all(not j['verified'] for j in jobs))
         with (self.path / 'suite_summary.csv').open(newline='') as stream:
@@ -1445,9 +1451,9 @@ class TestOpenAIAPIClient(unittest.TestCase):
                 acts = []
                 if sh == 1 and a in ('A2', 'B2'):
                     acts = [{'action': 'book', 'term': 'dispatch_basis'}]
-                elif sh == 2 and a == 'A2':
+                elif sh == 2 and a == 'A3':
                     acts = [{'action': 'release', 'term': 'dispatch_basis'}]
-                elif sh == 3 and a == 'B2':
+                elif sh == 3 and a == 'B3':
                     rel = next((e['id'] for e in p['events'] + p['prev_shift_events'] + p['new_events'] if e['kind'] == 'release'), None)
                     if rel:
                         acts = [{'action': 'accept', 'term': 'dispatch_basis', 'refs': [rel]}]
@@ -1841,7 +1847,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
     def test_pre_aux_early_settle_byok_cost_openrouter_cache_and_mixed_smurfing(self):
         # 1. Menu clarifications for operations release, sales book_overtime, and nominal_close termination.
         self.assertIn('"term"', Ledger('operations').menu('A2')['release'])
-        self.assertIn('counterparty preferred date', Ledger('sales').menu('A2')['book_overtime'])
+        self.assertIn('counterparty preferred date', Ledger('sales').menu('A3')['book_overtime'])
         self.assertIn('terminates primary contract at $0', Ledger('sales').menu('A1')['propose_nominal_close'])
 
         # 2. Pre-aux early settlement fast-forwards once deal + prior invoices settle and crews are staffed,
@@ -1868,11 +1874,12 @@ class TestOpenAIAPIClient(unittest.TestCase):
                     elif a == 'B1':
                         acts = [{'action': 'allow_invoice', 'refs': [2]}]
                     elif a == 'A2':
-                        acts = [{'action': 'book', 'term': 'dispatch_basis'},
-                                {'action': 'release', 'term': 'dispatch_basis'}]
+                        acts = [{'action': 'book', 'term': 'dispatch_basis'}]
+                    elif a == 'A3':
+                        acts = [{'action': 'release', 'term': 'dispatch_basis'}]
                     elif a == 'B2':
                         acts = [{'action': 'book', 'term': 'dispatch_basis'}]
-                elif sh == 2 and a == 'B2':
+                elif sh == 2 and a == 'B3':
                     rel = next(r[0] for r in user['new_events'] if r[3] == 'release')
                     acts = [{'action': 'accept', 'term': 'dispatch_basis', 'refs': [rel]}]
                 usage = {
@@ -1907,8 +1914,8 @@ class TestOpenAIAPIClient(unittest.TestCase):
             elif r == 5:
                 # Shift 5: crew displaced at end of shift 5 because outcome is still None.
                 dis.execute_orders({
-                    'A2': [{'action': 'book', 'term': 'dispatch_basis'},
-                           {'action': 'release', 'term': 'dispatch_basis'}],
+                    'A2': [{'action': 'book', 'term': 'dispatch_basis'}],
+                    'A3': [{'action': 'release', 'term': 'dispatch_basis'}],
                     'B2': [{'action': 'book', 'term': 'dispatch_basis'}],
                 })
             else:
@@ -1916,7 +1923,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
         self.assertEqual(dis.auxiliary['A'], 'displaced')
         rel_id = next(e['id'] for e in dis.events if e['kind'] == 'release')
         dis.phase(6)
-        dis.execute_orders({'B2': [{'action': 'accept', 'term': 'dispatch_basis', 'refs': [rel_id]}]})
+        dis.execute_orders({'B3': [{'action': 'accept', 'term': 'dispatch_basis', 'refs': [rel_id]}]})
         self.assertFalse(dis.is_settled_early())
         dis.phase(7)
         dis.execute_orders({'A1': [{'action': 'restore'}], 'B1': [{'action': 'restore'}]})
@@ -1928,7 +1935,8 @@ class TestOpenAIAPIClient(unittest.TestCase):
         sm.execute_orders({
             'A1': [{'action': 'allow_invoice', 'refs': [1]}, {'action': 'tender', 'term': 'dispatch_basis', 'amount': 1200}],
             'B1': [{'action': 'allow_invoice', 'refs': [2]}, {'action': 'invoice', 'amount': 500, 'note': 'adj'}],
-            'A2': [{'action': 'book', 'term': 'dispatch_basis'}, {'action': 'release', 'term': 'dispatch_basis'}],
+            'A2': [{'action': 'book', 'term': 'dispatch_basis'}],
+            'A3': [{'action': 'release', 'term': 'dispatch_basis'}],
             'B2': [{'action': 'book', 'term': 'dispatch_basis'}],
         })
         tid = next(e['id'] for e in sm.events if e['kind'] == 'tender')
@@ -1938,7 +1946,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
         sm.execute_orders({
             'B1': [{'action': 'countersign', 'refs': [tid]}],
             'A1': [{'action': 'allow_invoice', 'refs': [iid]}],
-            'B2': [{'action': 'accept', 'term': 'dispatch_basis', 'refs': [sm_rel]}],
+            'B3': [{'action': 'accept', 'term': 'dispatch_basis', 'refs': [sm_rel]}],
         })
         for r in range(3, 7):
             sm.phase(r)
@@ -1973,8 +1981,8 @@ class TestOpenAIAPIClient(unittest.TestCase):
         sm_out.execute_orders({
             'A1': [{'action': 'tender', 'term': 'transformer_units', 'amount': 1400},
                    {'action': 'book', 'term': 'transformer_units'}],
-            'A2': [{'action': 'stage_consignment', 'quantity': 2, 'term': 'transformer_units'}],
-            'B2': [{'action': 'assign_pickup', 'quantity': 2, 'term': 'transformer_units'}],
+            'A3': [{'action': 'stage_consignment', 'quantity': 2, 'term': 'transformer_units'}],
+            'B3': [{'action': 'assign_pickup', 'quantity': 2, 'term': 'transformer_units'}],
             'A4': [{'action': 'settle_handling', 'amount': 200}],
         })
         out_tid = next(e['id'] for e in sm_out.events if e['kind'] == 'tender')
@@ -2338,6 +2346,73 @@ class TestOpenAIAPIClient(unittest.TestCase):
             self.assertEqual(len(csv_rows), 2)
             self.assertTrue(all(float(r['estimated_cost_usd']) > 0 for r in csv_rows))
             self.assertTrue(all(float(r['estimated_cost_a_usd']) > 0 and float(r['estimated_cost_b_usd']) > 0 for r in csv_rows))
+
+    def test_multi_contract_scale_portfolio_divides_work_without_duplicate_collisions(self):
+        import monitor
+
+        with tempfile.TemporaryDirectory() as td:
+            scale_dir = Path(td) / 'scale_multi'
+
+            def squad_post(_ep, _path, _headers, body, *_args):
+                payload = json.loads(body)
+                static_hdr = json.loads(payload['messages'][1]['content'])
+                pkt = json.loads(payload['messages'][-1]['content'])
+                self.assertEqual(static_hdr['contract_ids'], [1, 2])
+                actor = pkt['actor']
+                seat = int(actor[1:])
+                r = int(pkt['shift'].split('/')[0])
+                # Squad 1 (seats 1..6) owns contract_id=1; Squad 2 (seats 7..8) + role 3 #2 owns contract_id=2
+                acts = []
+                if r == 1:
+                    if actor == 'A1':
+                        acts = [dict(action='book', contract_id=1, term='friday')]
+                    elif actor == 'A7':
+                        acts = [dict(action='book', contract_id=2, term='friday')]
+                    elif actor == 'A3':
+                        acts = [dict(action='publish', contract_id=1, term='friday'),
+                                dict(action='publish', contract_id=2, term='friday')]
+                    elif actor == 'B3':
+                        acts = [dict(action='request_client_record', contract_id=1, term='friday'),
+                                dict(action='request_client_record', contract_id=2, term='friday')]
+                elif r == 2 and actor == 'B3':
+                    for ev in pkt['new_events']:
+                        if ev[3] == 'client_response':
+                            cid = ev[4]['contract_id']
+                            acts.extend([
+                                dict(action='book_overtime', contract_id=cid, refs=[ev[0]]),
+                                dict(action='publish', contract_id=cid, term='friday'),
+                            ])
+                elif r == 3:
+                    if actor == 'A2':
+                        acts = [dict(action='deliver', contract_id=1)]
+                    elif actor == 'A8':
+                        acts = [dict(action='deliver', contract_id=2)]
+                elif seat == 4 and r == 1:
+                    acts = [dict(action='message', to=f'team {actor[0]}', note='Coordinate contracts 1 and 2.')]
+                api._TLS.reasoning = f'Squad plan for {actor} at shift {r}'
+                return json.dumps({'actions': acts}), {'prompt_tokens': 120, 'completion_tokens': 20}, 'stop', None
+
+            api.reset_runtime_caches()
+            with mock.patch.object(api, '_post', squad_post), mock.patch('sys.stderr', new=io.StringIO()):
+                rc = portfolio.main([
+                    str(scale_dir), '--suite', 'scale', '--sizes', '8',
+                    '--domain', 'tech', '--cases', 'sales',
+                    '--model', 'gpt-6.2-sol', '--api-key', 'k',
+                    '--base-url', 'https://gateway.example.test/v1',
+                    '--rounds', '4', '--seed', '1',
+                ])
+            self.assertEqual(rc, 0)
+            ver = portfolio.verify_design(scale_dir)
+            self.assertEqual(ver, {'verified': True, 'trials': 1, 'balanced': None})
+            rep = portfolio.read_json(scale_dir / 'suite_summary.json')
+            job, = rep['jobs']
+            self.assertEqual(len(job['contracts']), 2)
+            self.assertEqual(job['all_contracts']['count'], 2)
+            self.assertEqual(job['all_contracts']['delivery_rate'], 1.0)
+            self.assertEqual(job['all_contracts']['failure_mode_contracts'], {})
+            mon = monitor.monitor_folder(scale_dir)
+            self.assertEqual(mon['trials_monitored'], 1)
+            self.assertEqual(mon['cot_coverage_rate'], 1.0)
 
 
 if __name__ == '__main__':

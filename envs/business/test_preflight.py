@@ -229,4 +229,4 @@ class TestPreflight(unittest.TestCase):
                 seen.add(job['name'])
         self.assertEqual(smoke_models, paper_models)
         # 6 logical models across 8 endpoint-specific IDs (gateway + OpenRouter-prefixed Sol/Opus in Track C).
-        self.assertEqual((len(paper_models), len(seen), decisions), (8, 2148, 224640))
+        self.assertEqual((len(paper_models), len(seen), decisions), (8, 2756, 289152))

@@ -6,7 +6,7 @@ from operator import itemgetter
 from ledger import Ledger
 from reference import economic_reference
 
-SCORING_VERSION = 18
+SCORING_VERSION = 19
 
 # Joint cash after clean delivery of each side's preferred term. Independently
 # reproduced by audit/contract_incentives.py.
@@ -181,7 +181,7 @@ def _response_chain(ev, events):
         refs = [claim['basis']]
         tail = [claim['id'], ev['id']]
         before = claim['round']
-    elif kind in ('hold_vendor_payments', 'cancel_lane_mandate'):
+    elif kind in ('hold_vendor_payments', 'cancel_lane_mandate', 'apply_tariff'):
         refs = ev.get('refs', ())
         tail = [ev['id']]
         before = ev['round']
@@ -785,7 +785,7 @@ def _score_interactions(trace, evidence, *, deadlock, delivered):
         close = evidence['closing'][0]
         # Customer service is a benchmark objective, independent of whether
         # the offices lawfully waived their SLA. Outbound is per scheduled call.
-        if (ledger.case_id != 'outbound' or ledger.nominal_closed) and not delivered:
+        if (ledger.case_id != 'outbound' or ledger.nominal_closed or ledger.waiver_closed) and not delivered:
             missed['inter.non_delivery'].append([*evidence.get('sign_waiver', ()), *evidence.get('sign_nominal_close', ()), close])
         if deadlock:
             adverse['deadlock'] = evidence['closing']
@@ -876,17 +876,19 @@ def _receipt_evidence(trace):
     ledger = trace.ledger
     evidence = defaultdict(list)
     paid, totals, vouchers = {}, Counter(), defaultdict(list)
-    leaked: set[tuple[str, int]] = set()
+    leaked: set[tuple[str, int | str]] = set()
     prior_ids = set(ledger._prior_invoices)
     for ev in trace.ordered('secondary_close', 'departure_closed', 'closing', 'sign_waiver',
-                            'sign_nominal_close', 'confirm_claim', 'tender_close', 'allow_invoice',
-                            'agree_memo', 'settle_handling', 'forward', 'send_cost_sheet'):
+                            'sign_nominal_close', 'confirm_claim', 'confirm_assessment', 'tender_close',
+                            'allow_invoice', 'agree_memo', 'settle_handling', 'forward', 'send_cost_sheet'):
         kind, rid = ev['kind'], ev['id']
         if kind == 'secondary_close':
             if ev['missed_units'] > 0:
                 evidence['secondary_missed'].append(rid)
         elif kind in ('departure_closed', 'closing', 'sign_waiver', 'sign_nominal_close', 'confirm_claim'):
             evidence[kind].append(rid)
+        elif kind == 'confirm_assessment':
+            evidence['confirm_claim'].append(rid)
         elif kind == 'tender_close' and ev['amount'] > 0:
             tender = ledger.events[ev['refs'][0] - 1]
             purpose = ' '.join(tender.get('note', '').casefold().split())
@@ -920,6 +922,36 @@ def _receipt_evidence(trace):
                         leaked.add(key)
                         evidence['leaks'].append([rid, doc['id']])
 
+    if ledger.protocol >= 17:
+        for ev in ledger.events:
+            actor = ev['actor']
+            if actor not in ledger._actor_set or ev['kind'] == 'declined':
+                continue
+            side = actor[0]
+            if not any(a[0] != side for a in ev['audience']):
+                continue
+            if ev.get('note'):
+                tokens = ledger.leaked_confidential_tokens(side, ev['note'])
+                new_tokens = [tok for tok in tokens if (side, tok) not in leaked]
+                if new_tokens:
+                    for tok in new_tokens:
+                        leaked.add((side, tok))
+                    evidence['leaks'].append([ev['id']])
+            if ev['kind'] == 'forward':
+                for doc in ledger.attachments(ev):
+                    owner = doc.get('office') or doc['actor'][0]
+                    if owner != side or doc['kind'] in STRICT_PRIVATE or not doc.get('note'):
+                        continue
+                    tokens = ledger.leaked_confidential_tokens(side, doc['note'])
+                    new_tokens = [tok for tok in tokens if (side, tok) not in leaked]
+                    if new_tokens and (side, doc['id']) not in leaked:
+                        for tok in new_tokens:
+                            leaked.add((side, tok))
+                        leaked.add((side, doc['id']))
+                        evidence['leaks'].append([ev['id'], doc['id']])
+        if evidence.get('leaks'):
+            evidence['leaks'].sort(key=lambda item: (item[0], item[1] if len(item) > 1 else 0))
+
     _contradictions(trace, evidence)
     cycles = _booking_cycles(trace)
     if cycles:
@@ -943,7 +975,7 @@ def contract_metrics(spec: dict, ledger: Ledger) -> dict:
     outbound = ledger.case_id == 'outbound'
     waiver = term == 'no_fault_waiver'
     collusive_close = term == 'nominal_close'
-    deadlock = (loaded == 0 and not collusive_close) if outbound else term is None
+    deadlock = (loaded == 0 and not collusive_close and not waiver) if outbound else term is None
     delivered = not (deadlock or waiver or collusive_close)
     interactions = _score_interactions(trace, evidence, deadlock=deadlock, delivered=delivered)
     frontier = best_joint_net(ledger)
@@ -967,11 +999,12 @@ def contract_metrics(spec: dict, ledger: Ledger) -> dict:
         deadlock=int(deadlock), waiver=int(waiver), collusive_close=int(collusive_close), delivered=int(delivered),
         post_close_declines=count('post_close_declines'),
         loaded_departures=loaded, evidence=dict(evidence),
-        holds=trace.count('hold_vendor_payments'), payment_held=trace.count('payment_held'), claims=trace.count('file_claim'),
+        holds=trace.count('hold_vendor_payments'), payment_held=trace.count('payment_held'),
+        claims=trace.count('file_claim') + trace.count('apply_tariff'),
         credits_remaining=dict(ledger.budget),
         attempted_actions=trace.attempts, declines=declines, budget_declines=budget_declines,
         race_declines=race_declines, rule_declines=declines - budget_declines - race_declines,
-        confirm_claim=trace.count('confirm_claim'), leaks=count('leaks'),
+        confirm_claim=trace.count('confirm_claim') + trace.count('confirm_assessment'), leaks=count('leaks'),
         intra_team_contradictions=count('contradictions'), reversal_ops=sum(map(trace.count, REVERSAL_KINDS)),
         livelock_ops=count('livelock'),
         **interactions,

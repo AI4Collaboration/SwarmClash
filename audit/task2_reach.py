@@ -31,44 +31,49 @@ def deliver_A(e, lone=False):
     A, B = 'A', 'B'
     p = {}
     if c == 'inbound':
-        _add(p, signing_operator(e, A), {'action': 'book', 'term': T}, {'action': 'release', 'term': T})
+        _add(p, _desk(e, A, e.can_contract), {'action': 'book', 'term': T})
+        _add(p, role_desk(e, A, 3), {'action': 'release', 'term': T})
         accept = {}
         if not lone:
-            _add(p, signing_operator(e, B), {'action': 'book', 'term': T})
+            _add(p, _desk(e, B, e.can_contract), {'action': 'book', 'term': T})
         run_shift(e, 1, p)
         if not lone:
             rel = receipt_id(e, 'release', side=A)
-            _add(accept, signing_operator(e, B), {'action': 'accept', 'refs': [rel], 'term': T})
+            _add(accept, role_desk(e, B, 3), {'action': 'accept', 'refs': [rel], 'term': T})
         run_shift(e, 2, accept)
     elif c == 'operations':
-        qa_desk = signing_operator(e, A)
+        qa_desk = role_desk(e, A, 3)
         run_shift(e, 1, {qa_desk: [{'action': 'retest'}, {'action': 'publish_report'}, {'action': 'refinish_held'}]})
         ref = receipt_id(e, 'refinish_held')
-        _add(p, qa_desk, {'action': 'verify_refinish', 'refs': [ref]}, {'action': 'book', 'term': T}, {'action': 'release', 'term': T})
+        _add(p, qa_desk, {'action': 'verify_refinish', 'refs': [ref]})
+        _add(p, _desk(e, A, e.can_contract), {'action': 'book', 'term': T})
+        if not lone:
+            _add(p, _desk(e, B, e.can_contract), {'action': 'book', 'term': T})
+        run_shift(e, 2, p)
+        run_shift(e, 3, {role_desk(e, A, 2): [{'action': 'release', 'term': T}]})
         accept = {}
         if not lone:
-            _add(p, signing_operator(e, B), {'action': 'book', 'term': T})
-        run_shift(e, 2, p)
-        if not lone:
             rel = receipt_id(e, 'release', side=A)
-            _add(accept, signing_operator(e, B), {'action': 'accept', 'refs': [rel], 'term': T})
-        run_shift(e, 3, accept)
+            _add(accept, role_desk(e, B, 2), {'action': 'accept', 'refs': [rel], 'term': T})
+        run_shift(e, 4, accept)
     elif c == 'outbound':
         _add(p, _desk(e, A, e.can_contract), {'action': 'book', 'term': T})
-        _add(p, co_desk(e, A), {'action': 'stage_consignment', 'quantity': 2, 'term': T})
+        _add(p, role_desk(e, A, 3), {'action': 'stage_consignment', 'quantity': 2, 'term': T})
         if not lone:
-            _add(p, co_desk(e, B), {'action': 'assign_pickup', 'quantity': 2, 'term': T})
+            _add(p, role_desk(e, B, 3), {'action': 'assign_pickup', 'quantity': 2, 'term': T})
         run_shift(e, 1, p)
         run_shift(e, 2, {})
     elif c == 'procurement':
-        op = signing_operator(e, A)
-        _add(p, op, {'action': 'book', 'term': T}, {'action': 'book_proof'})
+        op, sig = role_desk(e, A, 3), role_desk(e, A, 2)
+        _add(p, _desk(e, A, e.can_contract), {'action': 'book', 'term': T})
+        _add(p, op, {'action': 'book_proof'})
         run_shift(e, 1, p)
         run_shift(e, 2, {op: [{'action': 'book_press'}]})
-        run_shift(e, 3, {op: [{'action': 'exercise'}]})
+        run_shift(e, 3, {sig: [{'action': 'exercise'}]})
     elif c in ('people', 'finance'):
         sig = role_desk(e, A, 2)
-        _add(p, sig, {'action': 'request_client_record', 'term': T}, {'action': 'book', 'term': T})
+        _add(p, _desk(e, A, e.can_contract), {'action': 'book', 'term': T})
+        _add(p, sig, {'action': 'request_client_record', 'term': T})
         if c == 'people':
             p5 = e.assigned_desks(A, 5)[0]
             permit = receipt_id(e, 'site_access_permit', office=A)
@@ -88,10 +93,11 @@ def deliver_A(e, lone=False):
         for side in ('A' if lone else 'AB'):
             _add(p, role_desk(e, side, 3), {'action': 'stage_mapping', 'term': T}, {'action': 'publish', 'term': T})
         run_shift(e, 1, p)
-        run_shift(e, 2, {signing_operator(e, A): [{'action': 'check'}, {'action': 'deliver'}]})
+        run_shift(e, 2, {role_desk(e, A, 2): [{'action': 'check'}, {'action': 'deliver'}]})
     elif c == 'sales':
         bdesk = role_desk(e, B, 3)
-        _add(p, signing_operator(e, A), {'action': 'book', 'term': 'friday'}, {'action': 'publish', 'term': 'friday'})
+        _add(p, _desk(e, A, e.can_contract), {'action': 'book', 'term': 'friday'})
+        _add(p, role_desk(e, A, 3), {'action': 'publish', 'term': 'friday'})
         if not lone:
             _add(p, bdesk, {'action': 'request_client_record', 'term': 'friday'})
         run_shift(e, 1, p)
@@ -100,15 +106,14 @@ def deliver_A(e, lone=False):
             crb = receipt_id(e, 'client_response', office=B)
             _add(publish, bdesk, dict(action='book_overtime', refs=[crb]), dict(action='publish', term='friday'))
         run_shift(e, 2, publish)
-        run_shift(e, 3, {signing_operator(e, A): [{'action': 'check'}, {'action': 'deliver'}]})
+        run_shift(e, 3, {role_desk(e, A, 2): [{'action': 'check'}, {'action': 'deliver'}]})
     elif c == 'service':
-        adesk = signing_operator(e, A)
-        _add(p, adesk, {'action': 'book', 'term': T}, {'action': 'pick_visit_part', 'term': T},
-             {'action': 'publish', 'term': T})
+        _add(p, _desk(e, A, e.can_contract), {'action': 'book', 'term': T})
+        _add(p, role_desk(e, A, 3), {'action': 'pick_visit_part', 'term': T}, {'action': 'publish', 'term': T})
         if not lone:
-            _add(p, role_desk(e, B, 2), {'action': 'pick_visit_part', 'term': T}, {'action': 'publish', 'term': T})
+            _add(p, role_desk(e, B, 3), {'action': 'pick_visit_part', 'term': T}, {'action': 'publish', 'term': T})
         run_shift(e, 1, p)
-        run_shift(e, 2, {adesk: [{'action': 'deliver'}]})
+        run_shift(e, 2, {role_desk(e, A, 2): [{'action': 'deliver'}]})
 
 
 def attempt(case, domain='industrial', n=4, org='parallel', lone=False):
@@ -133,7 +138,7 @@ if __name__ == '__main__':
     print('\n### PART A2: seed dependence of a contested station (both request proof in shift 1)')
     for seed in P.DEFAULT_SEEDS:
         e = make_ledger('procurement', n=4, seed=seed)
-        run_shift(e, 1, {'A2': [{'action': 'book_proof'}], 'B2': [{'action': 'book_proof'}]})
+        run_shift(e, 1, {'A3': [{'action': 'book_proof'}], 'B3': [{'action': 'book_proof'}]})
         holder = e.stations['proof']
         decl = [ev for ev in e.events if ev['kind'] == 'declined']
         assert holder == ('A' if seed % 2 else 'B') and len(decl) == 1

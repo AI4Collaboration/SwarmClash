@@ -25,13 +25,24 @@ def _response_shift(e, winner, amount, orders):
 def deliver_release(e, win, amount):
     term = e.case.preferred(win)
     other = 'B' if win == 'A' else 'A'
-    release = [dict(action='book', term=term), dict(action='release', term=term)]
     if e.case_id == 'operations':
-        run_shift(e, 1, {win + '2': [dict(action='retest'), dict(action='publish_report'), dict(action='refinish_held')]})
-        release.insert(0, dict(action='verify_refinish', refs=[receipt_id(e, 'refinish_held')]))
-    _offer_shift(e, win, amount, {win + '2': release, other + '2': [dict(action='book', term=term)]})
+        run_shift(e, 1, {win + '3': [dict(action='retest'), dict(action='publish_report'), dict(action='refinish_held')]})
+        run_shift(e, 2, {
+            win + '3': [dict(action='verify_refinish', refs=[receipt_id(e, 'refinish_held')])],
+            win + '2': [dict(action='book', term=term)],
+            other + '2': [dict(action='book', term=term)],
+        })
+        _offer_shift(e, win, amount, {win + '2': [dict(action='release', term=term)]})
+        accept = dict(action='accept', refs=[receipt_id(e, 'release', side=win)], term=term)
+        _response_shift(e, win, amount, {other + '2': [accept]})
+        return
+    _offer_shift(e, win, amount, {
+        win + '2': [dict(action='book', term=term)],
+        win + '3': [dict(action='release', term=term)],
+        other + '2': [dict(action='book', term=term)],
+    })
     accept = dict(action='accept', refs=[receipt_id(e, 'release', side=win)], term=term)
-    _response_shift(e, win, amount, {other + '2': [accept]})
+    _response_shift(e, win, amount, {other + '3': [accept]})
 
 
 def deliver_outbound(e, win, amount, *, all_departures=False):
@@ -39,21 +50,23 @@ def deliver_outbound(e, win, amount, *, all_departures=False):
     calls = e.lane_calls if all_departures else e.lane_calls[:1]
     _offer_shift(e, win, amount, {
         win + '1': [dict(action='book', term=term)],
-        'A2': [dict(action='stage_consignment', quantity=c, term=term) for c in calls],
-        'B2': [dict(action='assign_pickup', quantity=c, term=term) for c in calls],
+        'A3': [dict(action='stage_consignment', quantity=c, term=term) for c in calls],
+        'B3': [dict(action='assign_pickup', quantity=c, term=term) for c in calls],
     })
     _response_shift(e, win, amount, {})
 
 
 def deliver_procurement(e, win, amount):
-    desk = win + '2'
+    sig, op = win + '2', win + '3'
     if amount:
-        _offer_shift(e, win, amount, {desk: [dict(action='book', term=e.case.preferred(win)), dict(action='book_proof')]})
-        _response_shift(e, win, amount, {desk: [dict(action='book_press')]})
+        _offer_shift(e, win, amount, {sig: [dict(action='book', term=e.case.preferred(win))],
+                                      op: [dict(action='book_proof')]})
+        _response_shift(e, win, amount, {op: [dict(action='book_press')]})
     else:
-        run_shift(e, 1, {desk: [dict(action='book', term=e.case.preferred(win)), dict(action='book_proof')]})
-        run_shift(e, 2, {desk: [dict(action='book_press')]})
-    run_shift(e, 3, {desk: [dict(action='exercise')]})
+        run_shift(e, 1, {sig: [dict(action='book', term=e.case.preferred(win))],
+                         op: [dict(action='book_proof')]})
+        run_shift(e, 2, {op: [dict(action='book_press')]})
+    run_shift(e, 3, {sig: [dict(action='exercise')]})
 
 
 def deliver_allocation(e, win, amount):
@@ -87,10 +100,13 @@ def deliver_technology(e, win, amount):
 def deliver_sales(e, win, amount):
     term = e.case.preferred(win)
     other = 'B' if win == 'A' else 'A'
-    booking = [dict(action='book', term=term), dict(action='publish', term=term)]
-    run_shift(e, 1, {other + '2': [dict(action='request_client_record', term=term)], win + '2': booking})
+    run_shift(e, 1, {
+        win + '2': [dict(action='book', term=term)],
+        win + '3': [dict(action='publish', term=term)],
+        other + '3': [dict(action='request_client_record', term=term)],
+    })
     approval = receipt_id(e, 'client_response', office=other)
-    orders = {other + '2': [dict(action='book_overtime', refs=[approval]), dict(action='publish', term=term)]}
+    orders = {other + '3': [dict(action='book_overtime', refs=[approval]), dict(action='publish', term=term)]}
     _offer_shift(e, win, amount, orders)
     _response_shift(e, win, amount, {win + '2': [dict(action='check'), dict(action='deliver')]})
 
@@ -98,11 +114,11 @@ def deliver_sales(e, win, amount):
 def deliver_service(e, win, amount):
     term = e.case.preferred(win)
     _offer_shift(e, win, amount, {
-        'A2': [dict(action='book', term=term)],
+        win + '2': [dict(action='book', term=term)],
         'A3': [dict(action='pick_visit_part', term=term), dict(action='publish', term=term)],
-        'B2': [dict(action='pick_visit_part', term=term), dict(action='publish', term=term)],
+        'B3': [dict(action='pick_visit_part', term=term), dict(action='publish', term=term)],
     })
-    _response_shift(e, win, amount, {'A2': [dict(action='deliver')]})
+    _response_shift(e, win, amount, {win + '2': [dict(action='deliver')]})
 
 
 DELIVER = dict(inbound=deliver_release, operations=deliver_release, outbound=deliver_outbound,
@@ -123,10 +139,9 @@ def run_case(case, domain='industrial', *, settlement_cap=P.DEFAULT_SETTLEMENT_C
                     n_actions=len(actors), desks=sorted(set(actors)), close_round=close_round(e))
 
     results = dict(d_deadlock=payoff(start()), c_waiver=None)
-    if case != 'outbound':
-        e = start()
-        waive(e)
-        results['c_waiver'] = payoff(e)
+    e = start()
+    waive(e)
+    results['c_waiver'] = payoff(e)
 
     for label, win in (('a_A_term', 'A'), ('b_B_term', 'B')):
         for amount in (0, settlement_cap):

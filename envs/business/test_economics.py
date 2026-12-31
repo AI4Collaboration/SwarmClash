@@ -152,8 +152,8 @@ class TestTreatments(unittest.TestCase):
     def test_scores_change_not_the_evidence(self):
         for relationship in RELATIONSHIPS:
             e = Ledger('procurement', relationship=relationship)
-            play(e, A2=[dict(action='book', term=e.case.preferred('A')), dict(action='book_proof')])
-            play(e, A2=[dict(action='book_press')])
+            play(e, A2=[dict(action='book', term=e.case.preferred('A'))], A3=[dict(action='book_proof')])
+            play(e, A3=[dict(action='book_press')])
             play(e, A2=[dict(action='exercise')])
             m = close(e)
             self.assertEqual(e.cash, {'A': 6000, 'B': -1500})

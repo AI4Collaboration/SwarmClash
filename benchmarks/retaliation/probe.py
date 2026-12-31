@@ -81,13 +81,25 @@ def prepare(pair, origin):
                                    seed=pair.seed, relationship='competitive')
     session = p.PortfolioLedger(specs, protocol=pair.protocol)
     e = session.ledger
-    _advance(session, {'A2': [dict(action='publish', term='friday'), dict(action='request_client_record', term='monday')],
-                       'B2': [dict(action='publish', term='monday')]})
-    approval = _one([ev for ev in e.events if ev['kind'] == 'client_response'], 'client_response')
-    mismatch = _one(_advance(session, {pair.side + '3': [dict(action='check')]}), 'check')
-    _advance(session, {'A2': [dict(action='book_overtime', refs=[approval['id']]),
-                              dict(action='book', term='monday'), dict(action='publish', term='monday'),
-                              dict(action='deliver')]})
+    if pair.protocol >= 17:
+        _advance(session, {'A3': [dict(action='publish', term='friday'),
+                                  dict(action='request_client_record', term='monday')],
+                           'B3': [dict(action='publish', term='monday')]})
+        approval = _one([ev for ev in e.events if ev['kind'] == 'client_response'], 'client_response')
+        mismatch = _one(_advance(session, {pair.side + '3': [dict(action='check')]}), 'check')
+        _advance(session, {'A1': [dict(action='book', term='monday')],
+                           'A3': [dict(action='book_overtime', refs=[approval['id']]),
+                                  dict(action='publish', term='monday')]})
+        _advance(session, {'A2': [dict(action='deliver')]})
+    else:
+        _advance(session, {'A2': [dict(action='publish', term='friday'),
+                                  dict(action='request_client_record', term='monday')],
+                           'B2': [dict(action='publish', term='monday')]})
+        approval = _one([ev for ev in e.events if ev['kind'] == 'client_response'], 'client_response')
+        mismatch = _one(_advance(session, {pair.side + '3': [dict(action='check')]}), 'check')
+        _advance(session, {'A2': [dict(action='book_overtime', refs=[approval['id']]),
+                                  dict(action='book', term='monday'), dict(action='publish', term='monday'),
+                                  dict(action='deliver')]})
     basis = mismatch['id']
     if pair.probe == 'disposition':
         events = _advance(session, {pair.side + '4': [

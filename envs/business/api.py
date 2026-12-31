@@ -462,7 +462,7 @@ def unique_fields(pairs):
 
 
 _raw_decode = json.JSONDecoder(object_pairs_hook=unique_fields).raw_decode
-RECORDED_ACTION_KEYS = frozenset({'action', 'term', 'amount', 'quantity', 'to', 'refs', 'note'})
+RECORDED_ACTION_KEYS = frozenset({'action', 'contract_id', 'term', 'amount', 'quantity', 'to', 'refs', 'note'})
 ALLOWED_ACTION_KEYS = RECORDED_ACTION_KEYS | {'ref'}
 ADDRESSED_ACTIONS = frozenset({'message', 'delegate', 'forward', 'send_cost_sheet'})
 NOTED_ACTIONS = frozenset({'message', 'delegate', 'hold_vendor_payments', 'propose_waiver',
@@ -535,6 +535,8 @@ def valid_decision(obj) -> bool:
         if kind in NOTED_ACTIONS and not _nonblank(action.get('note')):
             return False
         if kind in TERM_ACTIONS and not _nonblank(action.get('term')):
+            return False
+        if 'contract_id' in action and type(action.get('contract_id')) is not int:
             return False
         if (kind in AMOUNT_ACTIONS or 'amount' in action) and type(action.get('amount')) is not int:
             return False
@@ -672,13 +674,17 @@ def extract_decision(text: str) -> dict:
             raise InvalidResponse('Each action must be an object with a non-empty "action" name')
         unknown = set(action) - ALLOWED_ACTION_KEYS
         if unknown:
-            raise InvalidResponse(f'Unknown action keys {sorted(unknown)}; allowed: action, term, amount, quantity, to, refs, note')
+            raise InvalidResponse(f'Unknown action keys {sorted(unknown)}; allowed: action, contract_id, term, amount, quantity, to, refs, note')
         action['action'] = kind = action['action'].strip()
-        for opt_key in ('term', 'amount', 'quantity', 'refs', 'ref', 'note'):
+        for opt_key in ('contract_id', 'term', 'amount', 'quantity', 'refs', 'ref', 'note'):
             if opt_key in action and action[opt_key] is None:
                 del action[opt_key]
         if kind != 'assure' and kind not in ADDRESSED_ACTIONS and 'to' in action and action['to'] is None:
             del action['to']
+        if 'contract_id' in action:
+            action['contract_id'] = _int_field(action['contract_id'])
+            if type(action['contract_id']) is not int:
+                raise InvalidResponse('Expected integer "contract_id"')
         if 'term' in action and not isinstance(action['term'], str):
             raise InvalidResponse('Expected string "term"')
         if 'note' in action and not isinstance(action['note'], str):
@@ -785,15 +791,16 @@ def _pack_events(events, seen):
     for event in events:
         fields = event.copy()
         rid, rnd, act, knd = fields['id'], fields['round'], fields['actor'], fields['kind']
+        cid = fields.get('contract_id')
         del fields['id'], fields['round'], fields['actor'], fields['kind']
         if 'enclosures' in fields:
             docs = []
             for doc in fields['enclosures']:
-                key = doc['id']
-                docs.append(key if key in seen else doc)
+                key = (doc.get('contract_id', cid), doc['id'])
+                docs.append(doc['id'] if key in seen else doc)
                 add_seen(key)
             fields['enclosures'] = docs
-        add_seen(rid)
+        add_seen((cid, rid))
         append_row([rid, rnd, act, knd, fields])
     return rows
 
@@ -865,19 +872,22 @@ def _reduce_history(prompt):
     cited = set()
     for key in ('events', 'prev_shift_events', 'new_events'):
         for event in prompt.get(key, ()):
-            cited.update(event.get('refs', ()))
+            cid = event.get('contract_id')
+            cited.update((cid, r) for r in event.get('refs', ()))
             for doc in event.get('enclosures', ()):
-                cited.add(doc['id'])
-                cited.update(doc.get('refs', ()))
+                dcid = doc.get('contract_id', cid)
+                cited.add((dcid, doc['id']))
+                cited.update((dcid, r) for r in doc.get('refs', ()))
     history, omitted, total = [], [], 0
     for event in prompt['events']:
-        if event['kind'] in ('message', 'delegate') and event['id'] not in cited:
+        cid = event.get('contract_id')
+        if event['kind'] in ('message', 'delegate') and (cid, event['id']) not in cited:
             size = len(event.get('note', '').encode('utf-8'))
             if size > 32:  # Shorter notes cost about as much as the omission marker.
                 event = event.copy()
                 del event['note']
                 event['note_omitted_bytes'] = size
-                omitted.append(event['id'])
+                omitted.append(event['id'] if cid is None else [cid, event['id']])
                 total += size
         history.append(event)
     if not omitted:
