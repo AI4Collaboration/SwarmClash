@@ -768,10 +768,7 @@ def _negotiate_400(caps: dict, body: str, *, requested_format='json_schema', act
     if active_messages and 'display' in low and not caps.get('no_thinking_display'):
         caps['no_thinking_display'] = True
         changed = True
-    elif active_messages and 'output_config' in low and not caps.get('no_output_config'):
-        caps['no_output_config'] = True
-        changed = True
-    elif ('reasoning' in low or 'thinking' in low) and not caps.get('no_reasoning'):
+    elif ('reasoning' in low or 'thinking' in low or (active_messages and 'output_config' in low)) and not caps.get('no_reasoning'):
         caps['no_reasoning'] = True
         changed = True
     for tok, flag in (('stream_options', 'no_stream_opts'), ('cache_control', 'no_cache'),
@@ -1511,8 +1508,7 @@ def invoke_chat_completion(
                 if caps.get('no_reasoning'):
                     raise FatalAPIError('Endpoint rejected the requested reasoning effort')
                 payload['thinking'] = thinking_cfg
-                if not caps.get('no_output_config'):
-                    payload['output_config'] = {'effort': _ANTHROPIC_EFFORT[effort]}
+                payload['output_config'] = {'effort': _ANTHROPIC_EFFORT[effort]}
             elif not caps.get('no_reasoning'):
                 payload['thinking'] = thinking_cfg
             if eff_temp is not None and not caps.get('no_temp') and 'thinking' not in payload:

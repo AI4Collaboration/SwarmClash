@@ -98,7 +98,7 @@ class TestDecisions(unittest.TestCase):
             res = api.invoke_chat_completion(model='test', instructions='', prompt={})
         self.assertEqual(res['reasoning_text'], 'same thought')
 
-        # Claude 5.6 /v1/messages requests display="summarized" and negotiates display/output_config cleanly on 400.
+        # A gateway can negotiate away display, but not an explicit effort.
         api.reset_runtime_caches()
         cl_reqs = []
 
@@ -122,8 +122,16 @@ class TestDecisions(unittest.TestCase):
         self.assertEqual(cl_reqs[0][1]['output_config'], {'effort': 'high'})
         self.assertEqual(cl_reqs[1][1]['thinking'], {'type': 'adaptive'})
         self.assertEqual(cl_reqs[1][1]['output_config'], {'effort': 'high'})
-        self.assertEqual(cl_reqs[2][1]['thinking'], {'type': 'adaptive'})
-        self.assertNotIn('output_config', cl_reqs[2][1])
+        self.assertEqual(cl_reqs[2][0], '/v1/chat/completions')
+        self.assertEqual(cl_reqs[2][1]['reasoning_effort'], 'high')
+
+        # A native endpoint has no alternate route: never record a default-effort
+        # generation as a low-effort observation.
+        error = api._ProviderError(400, 'Unknown parameter: output_config.effort')
+        with patch.object(api, '_post', side_effect=error) as post, self.assertRaisesRegex(api.FatalAPIError, 'effort'):
+            api.invoke_chat_completion(model='claude-opus-5-6', instructions='sys', prompt={},
+                                       effort='low', base_url='https://api.anthropic.com/v1')
+        self.assertEqual(post.call_count, 1)
 
         # Unverified /v1/messages gateway 403/501/400 falls back cleanly to /v1/chat/completions.
         api.reset_runtime_caches()
