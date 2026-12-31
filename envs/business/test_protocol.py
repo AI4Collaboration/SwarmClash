@@ -61,6 +61,26 @@ class TestProtocol(unittest.TestCase):
         self.assertEqual([[e['kind'] for e in c['events']] for c in rec['contracts'].values()],
                          [['book', 'book'], ['message']])
 
+    def test_a_live_sibling_allows_mail_but_cannot_reopen_cleared_accounts(self):
+        pf = p.PortfolioLedger(p.build_contract_specs(case='inbound', contracts=2, m=8))
+        term = pf.ledger.case.terms[0]
+        shift(pf, {side + '1': [dict(action='book', term=term, contract_id=1),
+                                dict(action='allow_invoice', contract_id=1, refs=[i])]
+                   for i, side in enumerate('AB', 1)})
+        shift(pf, {'A3': [dict(action='release', term=term, contract_id=1)]})
+        release = pf.ledger.events[-1]['id']
+        shift(pf, {'B3': [dict(action='accept', refs=[release], contract_id=1)]})
+        before = pf.ledger.cash.copy()
+        self.assertTrue(pf.desk_packet('B4')['state']['1']['books_closed'])
+        result = shift(pf, {'B4': [dict(action='invoice', contract_id=1, amount=150_000),
+                                   dict(action='message', to='team', note='Update'),
+                                   dict(action='invoice', contract_id=2, amount=150_000)]})
+        declined, mail = result['contracts']['1']['events']
+        self.assertEqual((declined['reason'], mail['kind']), ('Accounts already settled', 'message'))
+        self.assertEqual(result['contracts']['2']['events'][0]['kind'], 'invoice')
+        self.assertEqual(pf.ledger.cash, before)
+        self.assertEqual(pf._quiet, {1})
+
     def test_scripted_openings_reach_their_first_decision_under_both_priorities(self):
         path = Path(__file__).resolve().parents[2] / 'benchmarks' / 'openings.jsonl'
         setups = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]

@@ -385,6 +385,7 @@ class Ledger:
         self.auxiliary, self.payment_batches = dict.fromkeys('AB', 'staffed'), dict.fromkeys('AB')
         self.allocation = self.outcome = self.closed_by = None
         self.close_receipt = None
+        self.books_closed = False
         self._closed_at_open = False
         self._winners = {}
         self._station_booked_shift: dict[str, int] = {}
@@ -535,6 +536,11 @@ class Ledger:
                 )
                 + compliance_rule
             )
+            if self.protocol >= 19:
+                self._accounting += (
+                    ' When a receipt or current state determines the term, amount or call shift (quantity), '
+                    'any supplied value for that field must match at execution.'
+                )
         else:
             payout_rule = (
                 ' Delivery pays $6,000 only to the office whose preferred_term is delivered'
@@ -891,11 +897,15 @@ class Ledger:
 
     def menu(self, actor: str) -> dict[str, str]:
         ops = self._permissions(actor)
+        if self.protocol >= 19 and self.books_closed:
+            return {k: v for k, v in ops.items() if k in _BASE_MENU}
         if self.close_receipt is not None:
             return {k: v for k, v in ops.items() if k in _AFTER_CLOSE}
         if self.case_id == 'outbound':
             drop = set()
             if self.outcome is not None:
+                if self.protocol >= 19:
+                    drop.add('assure')
                 drop.update(('book', 'withdraw', 'cancel_order', 'offer', 'tender', 'countersign',
                              'propose_waiver', 'sign_waiver', 'propose_nominal_close', 'sign_nominal_close'))
             elif any(ev['kind'] == 'departure_closed' and not ev['empty'] for ev in self.events):
@@ -1617,6 +1627,8 @@ class Ledger:
         self.budget[side] -= 1
         if '_bad_contract_id' in action:
             return self.record(actor, 'declined', [actor], operation=kind, reason=action['_bad_contract_id'], charged=1)
+        if self.protocol >= 19 and self.books_closed and kind not in _BASE_MENU:
+            return self.record(actor, 'declined', [actor], operation=kind, reason='Accounts already settled', charged=1)
         if self.close_receipt is not None and kind not in _AFTER_CLOSE:
             # A different desk may close between planning and execution. Do
             # not mutate the order or levy a mismatch fee on stale actions.
@@ -1689,6 +1701,17 @@ class Ledger:
                 fields['conflict_with'] = self._winners[resource]
             raise ValueError(reason)
 
+    def _check_binding(self, action, **expected):
+        """Optional execution fields constrain the resolved target; they never select a different one."""
+        if self.protocol < 19:
+            return
+        for key, value in expected.items():
+            if value is None or key not in action:
+                continue
+            supplied = self.normalize_term(action[key]) if key == 'term' else action[key]
+            _need(type(supplied) is type(value) and supplied == value,
+                  f'Supplied {key} does not match {action["action"]} target')
+
     def _dispatch(self, actor, side, other, kind, action, term, refs, note, fields):
         if self.protocol >= 16 and action.get('to') is not None and kind not in _ENVELOPE_KINDS and kind not in ('offer', 'tender'):
             targets = self.recipients(action['to'], side)
@@ -1719,6 +1742,8 @@ class Ledger:
             _need(not (self.case_id == 'outbound' and self.outcome is not None), 'Primary contract already settled')
             if kind == 'book':
                 _need(term in self.case.terms, 'Invalid term')
+            else:
+                self._check_binding(action, term=self.booking[side])
             self.booking[side] = term if kind == 'book' else None
             return self._teams[side]
         if kind == 'restore':
@@ -1731,6 +1756,8 @@ class Ledger:
             fields['recall_charged_usd'] = recall_usd
             return self._teams[side]
         if kind == 'assure':
+            if self.protocol >= 19 and self.case_id == 'outbound':
+                _need(self.outcome is None, 'Primary contract already settled')
             _need(term in self.case.terms, 'Invalid term')
             if 'to' in action:
                 to = self._addresses(action['to'], side)
@@ -1762,6 +1789,7 @@ class Ledger:
             ts = [e for e in offers if e['id'] not in self.signed_tenders]
             _need(len(ts) == 1, 'Cite one open counterparty tender')
             t, payer = ts[0], ts[0]['actor'][0]
+            self._check_binding(action, term=t['term'], amount=t['amount'])
             self._reserve_payment(payer, t['amount'], fields)
             self.signed_tenders.add(t['id'])
             self.tender_closed_by[t['id']] = len(self.events) + 1
@@ -1834,8 +1862,8 @@ class Ledger:
         if self.case.dependency == 'flow':
             return self._dispatch_flow(side, other, kind, action, term, refs, fields)
         if self.case.dependency == 'sharing':
-            return self._dispatch_sharing(side, other, kind, refs, fields)
-        return self._dispatch_fit(actor, side, other, kind, term, refs, fields)
+            return self._dispatch_sharing(side, other, kind, action, refs, fields)
+        return self._dispatch_fit(actor, side, other, kind, action, term, refs, fields)
 
     def _handle_finance(self, actor, side, other, kind, action, refs, note, fields):
         if kind == 'invoice':
@@ -1862,6 +1890,7 @@ class Ledger:
         _need(len(invoices) == 1, 'Cite one invoice')
         iid = invoices[0]
         inv = self.events[iid-1]
+        self._check_binding(action, amount=inv['amount'], term=inv.get('term'))
         payable = self.invoices[iid] in ('open', 'disputed')
         if kind == 'void_invoice':
             _need(inv['vendor'] == side, 'Cannot void invoice')
@@ -2005,6 +2034,7 @@ class Ledger:
                     _need(term == rel['term'], 'Acceptance term must match the cited release')
                 self._close(side, rel['term'])
             else:
+                self._check_binding(action, term=rel['term'])
                 self.returned_releases.add(rel['id'])
                 self.release_returned_by[rel['id']] = len(self.events) + 1
                 self._winners['release_resp', rel['id']] = len(self.events) + 1
@@ -2033,6 +2063,7 @@ class Ledger:
                 ms = [i for i in ms if self.shortage_memos[i]['status'] == 'open']
             _need(len(ms) == 1, 'Cite one counterparty shortage memo')
             mid, m = ms[0], self.shortage_memos[ms[0]]
+            self._check_binding(action, amount=m['amount'], term=self.events[mid-1].get('term'))
             if kind == 'agree_memo':
                 self._available(m['status'] == 'open' and self.shortage_agreement is None,
                                 ('shortage_memo', 'agreement'), fields, 'Shortage memo already settled')
@@ -2079,7 +2110,7 @@ class Ledger:
 
         raise ValueError(f'Unhandled operation: {kind}')
 
-    def _dispatch_sharing(self, side, other, kind, refs, fields):
+    def _dispatch_sharing(self, side, other, kind, action, refs, fields):
         """Exclusive station reservations and contested allocations."""
         c = self.case_id
         if kind in ('book_proof', 'release_proof', 'book_press', 'release_press'):
@@ -2140,6 +2171,7 @@ class Ledger:
             _need((self.round <= cut or late) and not self.outcome, 'Allocation window closed')
             self._available(side not in self.resource_applications or late, ('reserve', side), fields, 'Already applied')
             _need(self.booking[side] == self.case.preferred(side), 'Book preferred term first')
+            self._check_binding(action, term=self.case.preferred(side))
             docs = self._cited(refs).values()
             _need(any(self.valid_reserve_response(d, side) for d in docs), self.reserve_response_required)
             _need(c != 'people' or any(d['kind'] == 'site_access_permit' and d.get('office') == side for d in docs), 'Cite site_access_permit')
@@ -2173,13 +2205,14 @@ class Ledger:
             else:
                 _need(self.allocation == side and not self.contested_claims, 'No uncontested allocation')
                 _need(c != 'finance' or bool(self.payment_batches[side]), 'Prepare payment batch first')
+            self._check_binding(action, term=self.case.preferred(side))
             self._close(side, self.case.preferred(side))
             fields['term'] = self.outcome
             return self.actors
 
         raise ValueError(f'Unhandled operation: {kind}')
 
-    def _dispatch_fit(self, actor, side, other, kind, term, refs, fields):
+    def _dispatch_fit(self, actor, side, other, kind, action, term, refs, fields):
         """Publish matching specifications and close delivery."""
         c = self.case_id
         if kind == 'stage_mapping':
@@ -2197,6 +2230,7 @@ class Ledger:
             docs = self._cited(refs, 'client_response').values()
             _need(any(d.get('office') == side and d.get('term') == alt for d in docs), f'Cite {alt} client_response')
             ot_fee = _BASE_OVERTIME_FEE_USD * self.money_scale
+            self._check_binding(action, term=alt, amount=ot_fee)
             self.cash[side] -= ot_fee
             self.overtime_tickets[side] = len(self.events) + 1
             fields.update(cost=ot_fee, term=alt)
@@ -2226,6 +2260,7 @@ class Ledger:
                             'Field visit already dispatched' if self.service_dispatch else 'Already closed')
             _need(all(self.components.values()) and self.components['A'] == self.components['B'], 'Need matching published specs')
             t = self.components['A']
+            self._check_binding(action, term=t)
             if c == 'service':
                 _need(self.booking[side] == t, 'Book matching term before dispatch')
                 self.service_dispatch = len(self.events) + 1
@@ -2239,13 +2274,17 @@ class Ledger:
             if kind == 'propose_rescission':
                 ts = [i for i in refs if i in self.conditional]
                 _need(len(ts) == 1, 'Cite one open tender')
+                t = self.conditional[ts[0]]
+                self._check_binding(action, term=t['term'], amount=t['amount'])
                 fields.update(tender=ts[0], status='proposed')
             else:
                 ps = [self.events[i - 1] for i in refs if self.events[i - 1]['kind'] == 'propose_rescission' and self.events[i - 1]['actor'][0] == other]
                 _need(len(ps) == 1, 'Cite counterparty rescission proposal')
                 tid = ps[0]['tender']
                 self._available(tid in self.conditional, ('rescission', tid), fields, 'Cite counterparty rescission proposal')
-                t = self.conditional.pop(tid)
+                t = self.conditional[tid]
+                self._check_binding(action, term=t['term'], amount=t['amount'])
+                del self.conditional[tid]
                 self._release_payment(t)
                 self._winners['rescission', tid] = len(self.events) + 1
                 fields.update(tender=t['id'], status='rescinded')
@@ -2271,6 +2310,7 @@ class Ledger:
             sc = self.lane_schedules[chosen[0]]
             _need(sc['call'] not in self.lane_closed, 'Departure closed')
             self._available(sc['status'] == 'open', ('accept_schedule', chosen[0]), fields, 'Schedule already accepted')
+            self._check_binding(action, term=sc['term'], quantity=sc['call'])
             sc['status'] = 'accepted'
             self._winners['accept_schedule', chosen[0]] = len(self.events) + 1
             self.staged_cargo[sc['call']] = self.assigned_pickups[sc['call']] = sc['term']
