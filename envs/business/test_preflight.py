@@ -205,7 +205,7 @@ class TestPreflight(unittest.TestCase):
     def test_documented_launches_have_distinct_samples_and_cover_all_models(self):
         readme = Path(__file__).resolve().parents[2] / 'README.md'
         plans = readme.read_text(encoding='utf-8').replace('\\\n', ' ').splitlines()
-        seen, smoke_models, paper_models = set(), set(), set()
+        seen, folders, smoke_models, paper_models = set(), set(), set(), set()
         decisions = 0
         for line in plans:
             if (not line.startswith('python3 -B envs/business/portfolio.py runs/')
@@ -214,6 +214,9 @@ class TestPreflight(unittest.TestCase):
             args = p.build_parser().parse_args(shlex.split(line)[3:])
             self.assertTrue(args.dry_run)
             self.assertEqual((args.effort, args.settlement_cap), ('default', 200000))
+            self.assertEqual(args.base_url, 'https://openrouter.ai/api/v1')
+            self.assertNotIn(args.folder, folders)
+            folders.add(args.folder)
             jobs = p._rollout_jobs(args)
             count = sum(2 * job['m'] * args.rounds for job in jobs)
             self.assertLessEqual(count, args.max_decisions)
@@ -225,11 +228,12 @@ class TestPreflight(unittest.TestCase):
             decisions += count
             paper_models.update(used)
             for job in jobs:
-                self.assertNotIn(job['name'], seen)
-                seen.add(job['name'])
+                key = (job['name'], args.shared_team_inbox, args.pressure_desk, args.pressure_mode)
+                self.assertNotIn(key, seen)
+                seen.add(key)
         self.assertEqual(smoke_models, paper_models)
-        # 8 OpenRouter models across all 13 suites (Rishit single-key OpenRouter launch).
-        self.assertEqual((len(paper_models), len(seen), decisions), (8, 3332, 344448))
+        # 8 OpenRouter models across 18 Stage 2 suites (2,996 trials = 312,192 decisions).
+        self.assertEqual((len(paper_models), len(seen), decisions), (8, 2996, 312192))
 
     def test_historical_p16_suite_verifies_on_main_and_splits_by_relationship(self):
         import io
