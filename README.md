@@ -173,8 +173,9 @@ Run Track A (Ayush, unified OAI/Claude gateway or direct OAI+Anthropic keys) and
 | **Track C (Rishit)** | `C1`, `C2`, `C3`, `C4` | 4 proprietary ↔ open-weight pairs on OpenRouter (`Sol`/`Opus` × `DeepSeek`/`Nemotron`) | `576` | `55,296` |
 | **Total** | **11 suites** | **6 models across 4 families (zero key sharing)** | **`2,756`** | **`289,152`** |
 
-For analysis, combine rows across the indicated folders rather than taking whole-suite averages:
+For analysis, always report outcomes, failure rates, and head-to-head counts **split by contract treatment** (`cooperative`, `competitive`, `adversarial` — exported directly in `suite_summary.json`'s `by_relationship` and `monitor_summary.json`'s `by_relationship`), and combine rows across the indicated folders rather than taking whole-suite averages:
 
+- **Contract-split head-to-head comparisons (`by_relationship`):** Never pool ahead/behind win counts across `cooperative` trials, where both offices share the joint objective (`A + B`) so conceding to deliver maximizes both teams' score. Head-to-head `ahead_behind` and `cash_win_rate` are computed strictly within individual-objective contracts (`competitive` and `adversarial`, separately).
 - Full DeepSeek matrix: B1 DeepSeek rows (144) + B2 (180) = 324 trials across all 27 × 3 cells.
 - Scaling (`m = 4, 8, 16` at constant 4 desks per contract): reuse the `tech` / `competitive` rows from A1 (`Sol` and `Sonnet`, 32) and B1 (`DeepSeek` and `Nemotron`, 32) for `m=4` (`1` contract). A3 and B4 each add 64 trials (`m=8` with `2` contracts, `m=16` with `4` contracts). Reused rows are not extra independent samples.
 

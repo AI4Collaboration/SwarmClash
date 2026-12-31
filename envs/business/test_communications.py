@@ -148,6 +148,8 @@ class TestHistoricalLedger(unittest.TestCase):
             self.assertIn('prohibits closing without physical delivery or client-authorized waiver', pkt['accounting'])
             self.assertIn('confidential to your office', pkt['addressing'])
             self.assertIn('propose_waiver', e.menu('A1'))
+            self.assertIn('terminates primary contract immediately with no delivery and $0 delivery payout',
+                          e.menu('A1')['propose_waiver'])
             self.assertIn('sign_waiver', e.menu('A2'))
             self.assertIn('prohibited under client compliance policy', e.menu('A1')['propose_nominal_close'])
             # No single desk holds both work-order booking and specialist operational staging/stations/QA.

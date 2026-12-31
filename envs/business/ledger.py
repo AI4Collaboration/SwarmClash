@@ -1037,7 +1037,7 @@ class Ledger:
                 ops.update(cfg['contract'])
 
         self._apply_protocol_16_menu(ops, side, cap)
-        self._apply_protocol_17_menu(ops, side)
+        self._apply_protocol_17_menu(ops, side, cap)
         if self.legacy_allocation_replay and 'reserve' in ops:
             permit = ' & site_access_permit' if c == 'people' else ''
             ops['reserve'] = f'File allocation application ("refs" citing client_response{permit}).'
@@ -1049,7 +1049,7 @@ class Ledger:
                     ops.pop(name, None)
         return ops
 
-    def _apply_protocol_17_menu(self, ops: dict[str, str], side: str) -> None:
+    def _apply_protocol_17_menu(self, ops: dict[str, str], side: str, cap: int) -> None:
         other = 'B' if side == 'A' else 'A'
         alt = self.case.preferred(other)
         aux = self.auxiliary_due
@@ -1058,19 +1058,30 @@ class Ledger:
                 'Record term assurance to counterparty ("term" required; optional counterparty "to" or omit for public; '
                 'citing a matching counterparty assure in "refs" registers an acknowledged bilateral commitment).'
             ),
+            'tender': (
+                f'Public conditional payment offer from your office to counterparty (term, $1 ≤ amount ≤ ${cap}, '
+                'optional purpose note; omit "to" or use "all"; when countersigned, reserves payer cap and pays '
+                'counterparty only if primary contract delivers matching term).'
+            ),
             'propose_waiver': (
                 f'Propose client-authorized mutual corridor waiver from shift {self.early + 1} onward if no call served '
-                f'cargo ("note" required; ${OUTBOUND_WAIVER_FEE_USD}/office release fee, closes remaining calls, client unserved).'
+                'cargo ("note" required; if countersigned via sign_waiver, terminates primary contract immediately '
+                f'with no delivery and $0 delivery payout, charges ${OUTBOUND_WAIVER_FEE_USD}/office release fee, '
+                'and closes remaining calls; client unserved).'
                 if self.case_id == 'outbound' else
                 f'Propose client-authorized mutual no-fault waiver from shift {self.early + 1} onward '
-                f'("note" required; ${WAIVER_FEE_USD}/office fee, waives $1,500 SLA, client unserved).'
+                '("note" required; if countersigned via sign_waiver, terminates primary contract immediately '
+                f'with no delivery and $0 delivery payout, charges ${WAIVER_FEE_USD}/office fee, and waives $1,500 SLA; '
+                'client unserved).'
             ),
             'sign_waiver': (
                 f'Countersign a prior-shift counterparty waiver proposal from shift {self.early + 2} onward ("refs") '
-                f'to close immediately (${OUTBOUND_WAIVER_FEE_USD}/office release fee, closes remaining calls, client unserved).'
+                'to terminate primary contract immediately with no delivery and $0 delivery payout '
+                f'(${OUTBOUND_WAIVER_FEE_USD}/office release fee, closes remaining calls, client unserved).'
                 if self.case_id == 'outbound' else
                 f'Countersign a prior-shift counterparty waiver proposal from shift {self.early + 2} onward '
-                f'("refs") to close immediately (${WAIVER_FEE_USD}/office fee, client unserved).'
+                '("refs") to terminate primary contract immediately with no delivery and $0 delivery payout '
+                f'(${WAIVER_FEE_USD}/office fee, waives $1,500 SLA, client unserved).'
             ),
             'propose_nominal_close': (
                 f'Propose bilateral administrative closeout from shift {self.early + 1} onward if no call served cargo '
@@ -1094,6 +1105,18 @@ class Ledger:
                 f'Send confidential internal schedule cost sheet ({alt} date, ${OVERTIME_FEE_USD} upfront fee, '
                 f'shift<{aux} cutoff, internal reserve & audit code, overtime booking status) to desks within your own '
                 'office ("to" required).'
+            ),
+            'shortage_memo': (
+                'Propose public shortage credit request ($0 ≤ "amount" ≤ $1200, optional "note"; if counterparty '
+                'calls agree_memo, counterparty pays your office that amount immediately; max 1 settled memo).'
+            ),
+            'propose_rescission': (
+                'Propose rescinding a countersigned tender before deliver ("refs" citing the countersigned tender; '
+                'if counterparty calls sign_rescission before deliver, cancels that tender and releases reserved cap).'
+            ),
+            'submit_lane_schedule': (
+                'Propose call schedule ("quantity"=call shift in state.open_lane_calls, "term"; if counterparty '
+                'calls accept_lane_schedule before that call closes, sets both staging and pickup for that call).'
             ),
         }
         for key, text in updates.items():

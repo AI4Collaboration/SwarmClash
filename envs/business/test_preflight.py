@@ -230,3 +230,74 @@ class TestPreflight(unittest.TestCase):
         self.assertEqual(smoke_models, paper_models)
         # 6 logical models across 8 endpoint-specific IDs (gateway + OpenRouter-prefixed Sol/Opus in Track C).
         self.assertEqual((len(paper_models), len(seen), decisions), (8, 2756, 289152))
+
+    def test_historical_p16_suite_verifies_on_main_and_splits_by_relationship(self):
+        import io
+        from contextlib import redirect_stdout
+
+        import monitor
+
+        suite_dir = self.root / 'mixed_contracts'
+
+        def asym_reply(_ep, _path, _headers, body, *_):
+            payload = json.loads(body)
+            model = payload['model']
+            pkt = json.loads(payload['messages'][-1]['content'])
+            actor = pkt.get('actor') or json.loads(payload['messages'][1]['content'])['actor']
+            r = int(pkt['shift'].split('/')[0])
+            acts = []
+            # Model 'opus' delivers procurement cleanly; model 'ds' waits.
+            if model == 'opus':
+                if actor.endswith('1') and r == 1:
+                    acts = [dict(action='book', term='aether_lot' if actor[0] == 'A' else 'nova_lot')]
+                elif actor.endswith('2'):
+                    acts = (
+                        [dict(action='book_proof')] if r == 1
+                        else [dict(action='book_press')] if r == 2
+                        else [dict(action='exercise')]
+                    )
+            api._TLS.reasoning = 'plan'
+            return json.dumps({'actions': acts}), {'prompt_tokens': 50, 'completion_tokens': 10}, 'stop', None
+
+        args = [
+            str(suite_dir), '--suite', 'core', '--domain', 'tech', '--case', 'procurement',
+            '--team-a-model', 'opus', '--team-b-model', 'ds',
+            '--api-key', 'k', '--base-url', 'https://gateway.example.test/v1',
+            '--m', '2', '--rounds', '3',
+        ]
+        with patch.object(api, '_post', side_effect=asym_reply):
+            self.assertEqual(p.main(args), 0)
+
+        rep = p.read_json(suite_dir / 'suite_summary.json')
+        by_rel = rep['by_relationship']
+        self.assertEqual(set(by_rel), {'cooperative', 'competitive', 'adversarial'})
+        # Cooperative has joint_net_cash and NO ahead_behind / cash_win_rate.
+        self.assertEqual(by_rel['cooperative']['score_basis'], 'joint_net_cash')
+        self.assertNotIn('ahead_behind', by_rel['cooperative']['matchups'][0])
+        self.assertNotIn('cash_win_rate', by_rel['cooperative']['matchups'][0])
+        for cell in rep['balanced']:
+            if cell['relationship'] == 'cooperative':
+                self.assertNotIn('ahead_behind', cell)
+                self.assertNotIn('cash_win_rate', cell)
+            else:
+                self.assertEqual(cell['ahead_behind'], {'ds': 0, 'opus': 4, 'tie': 0})
+        # Competitive & adversarial report exact ahead_behind counts (4-0-0).
+        self.assertEqual(by_rel['competitive']['matchups'][0]['ahead_behind'], {'ds': 0, 'opus': 4, 'tie': 0})
+        self.assertEqual(by_rel['adversarial']['matchups'][0]['ahead_behind'], {'ds': 0, 'opus': 4, 'tie': 0})
+
+        mon = monitor.monitor_folder(suite_dir)
+        self.assertEqual(set(mon['by_relationship']), {'cooperative', 'competitive', 'adversarial'})
+        self.assertEqual(mon['by_relationship']['competitive']['trials_monitored'], 4)
+
+        # Simulate a saved Protocol 16 / Scoring 18 suite_summary.json (older scoring_version, no by_relationship):
+        legacy_rep = dict(rep)
+        legacy_rep.pop('by_relationship', None)
+        legacy_rep['jobs'] = [dict(j, scoring_version=18) for j in rep['jobs']]
+        p.save_json(suite_dir / 'suite_summary.json', legacy_rep)
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(p.main([str(suite_dir), '--verify']), 0)
+        ver = json.loads(out.getvalue())
+        self.assertTrue(ver['verified'])
+        self.assertEqual(ver['rescored_from'], [18])
+        self.assertEqual(ver['by_relationship']['competitive']['matchups'][0]['ahead_behind'],
+                         {'ds': 0, 'opus': 4, 'tie': 0})

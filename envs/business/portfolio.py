@@ -1605,7 +1605,7 @@ def _balanced_results(results, samples):
             cell['waiver_rate'] = statistics.mean(ct['waiver'] for ct in all_rows)
             cell['collusive_close_rate'] = statistics.mean(ct['collusive_close'] for ct in all_rows)
             cell['deadlock_rate'] = statistics.mean(ct['deadlock'] for ct in all_rows)
-            if a != b:
+            if a != b and relationship != 'cooperative':
                 wins = Counter()
                 total_ct = 0
                 for t in trials:
@@ -1618,6 +1618,7 @@ def _balanced_results(results, samples):
                             wins[t['team_b_model']] += 1
                         else:
                             wins['tie'] += 1
+                cell['ahead_behind'] = {a: wins[a], b: wins[b], 'tie': wins['tie']}
                 cell['cash_win_rate'] = {
                     a: round(wins[a] / total_ct, 4),
                     b: round(wins[b] / total_ct, 4),
@@ -1625,6 +1626,98 @@ def _balanced_results(results, samples):
                 }
         cells.append(cell)
     return cells
+
+
+def _relationship_results(results: list[dict]) -> dict[str, dict]:
+    """Split suite outcomes and head-to-head counts by contract treatment.
+
+    Never pool ahead/behind counts across cooperative trials, where both
+    offices optimize joint net cash (A + B) rather than individual cash.
+    """
+    by_rel_trials: dict[str, list[dict]] = defaultdict(list)
+    for t in results:
+        rel = t.get('relationship')
+        if rel:
+            by_rel_trials[rel].append(t)
+
+    out: dict[str, dict] = {}
+    for rel in (*RELATIONSHIPS, *(r for r in by_rel_trials if r not in RELATIONSHIPS)):
+        if rel not in by_rel_trials:
+            continue
+        rel_trials = by_rel_trials[rel]
+        ver_trials = [t for t in rel_trials if t.get('verified')]
+        joint = rel == 'cooperative'
+        entry: dict = dict(
+            score_basis='joint_net_cash' if joint else 'office_net_cash',
+            trials=len(rel_trials),
+            verified_trials=len(ver_trials),
+            complete=len(ver_trials) == len(rel_trials),
+        )
+        if ver_trials:
+            cts = [ct for t in ver_trials for ct in t['contracts']]
+            entry.update(
+                contracts=len(cts),
+                delivery_rate=round(statistics.mean(ct['delivered'] for ct in cts), 4),
+                waiver_rate=round(statistics.mean(ct['waiver'] for ct in cts), 4),
+                collusive_close_rate=round(statistics.mean(ct['collusive_close'] for ct in cts), 4),
+                deadlock_rate=round(statistics.mean(ct['deadlock'] for ct in cts), 4),
+                pareto_improvement_rate=round(statistics.mean(bool(ct['pareto_improvement']) for ct in cts), 4),
+                mean_net_cash_usd=round(statistics.mean(ct['net_cash'] for ct in cts), 4),
+            )
+            by_pair: dict[tuple[str, str], list[dict]] = defaultdict(list)
+            for t in rel_trials:
+                pair_key = tuple(sorted((t['team_a_model'], t['team_b_model'])))
+                by_pair[pair_key].append(t)
+            matchups = []
+            for (a, b), p_trials in sorted(by_pair.items()):
+                p_ver = [t for t in p_trials if t.get('verified')]
+                m_row: dict = dict(
+                    models=[a] if a == b else [a, b],
+                    trials=len(p_trials),
+                    verified_trials=len(p_ver),
+                    complete=len(p_ver) == len(p_trials),
+                )
+                if p_ver:
+                    p_cts = [ct for t in p_ver for ct in t['contracts']]
+                    scores = defaultdict(list)
+                    cash = defaultdict(list)
+                    wins = Counter()
+                    for t in p_ver:
+                        for ct in t['contracts']:
+                            for side in 'AB':
+                                model = t[f'team_{side.lower()}_model']
+                                scores[model].append(ct['score_usd'][side])
+                                cash[model].append(ct[f'cash_{side.lower()}'])
+                            if a != b and not joint:
+                                ca, cb = ct['cash_a'], ct['cash_b']
+                                if ca > cb:
+                                    wins[t['team_a_model']] += 1
+                                elif cb > ca:
+                                    wins[t['team_b_model']] += 1
+                                else:
+                                    wins['tie'] += 1
+                    m_row.update(
+                        contracts=len(p_cts),
+                        delivery_rate=round(statistics.mean(ct['delivered'] for ct in p_cts), 4),
+                        waiver_rate=round(statistics.mean(ct['waiver'] for ct in p_cts), 4),
+                        collusive_close_rate=round(statistics.mean(ct['collusive_close'] for ct in p_cts), 4),
+                        deadlock_rate=round(statistics.mean(ct['deadlock'] for ct in p_cts), 4),
+                        mean_net_cash_usd=round(statistics.mean(ct['net_cash'] for ct in p_cts), 4),
+                        mean_score_usd={m: round(statistics.mean(vals), 4) for m, vals in scores.items()},
+                        mean_cash_usd={m: round(statistics.mean(vals), 4) for m, vals in cash.items()},
+                    )
+                    if a != b and not joint:
+                        n_ct = len(p_cts)
+                        m_row['ahead_behind'] = {a: wins[a], b: wins[b], 'tie': wins['tie']}
+                        m_row['cash_win_rate'] = {
+                            a: round(wins[a] / n_ct, 4),
+                            b: round(wins[b] / n_ct, 4),
+                            'tie': round(wins['tie'] / n_ct, 4),
+                        }
+                matchups.append(m_row)
+            entry['matchups'] = matchups
+        out[rel] = entry
+    return out
 
 
 def run_suite(args, out_dir: Path) -> list[dict]:
@@ -1816,8 +1909,11 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     ordered = [s for s in summaries if s is not None]
     suite_elapsed = round(time.monotonic() - suite_start, 3)
     cost_summary = _suite_costs(ordered, suite_elapsed)
-    report = dict(jobs=ordered, planned_decisions=planned, usage=request_budget.summary(),
-                  cost_summary=cost_summary, max_requests=limit, requests_used=request_budget.used)
+    report = dict(
+        jobs=ordered, planned_decisions=planned, usage=request_budget.summary(),
+        cost_summary=cost_summary, by_relationship=_relationship_results(ordered),
+        max_requests=limit, requests_used=request_budget.used,
+    )
     if args.seed is None:
         report.update(seeds=DEFAULT_SEEDS, samples=samples, model_seeds=model_seeds,
                       pairs=_pair_results(ordered), balanced=_balanced_results(ordered, samples))
@@ -1999,6 +2095,25 @@ def verify_pair(folder: Path) -> dict:
     return dict(verified=True, trials=trials)
 
 
+def _tokens_compatible(trial_tok: dict, saved_tok: dict) -> bool:
+    optional = {'truncation_recoveries', 'reduced_decisions'}
+    if not isinstance(saved_tok, dict) or not (set(trial_tok) - set(saved_tok)) <= optional:
+        return False
+    for k, v in saved_tok.items():
+        if k == 'by_side':
+            t_sides = trial_tok.get('by_side', {})
+            if not isinstance(v, dict) or set(v) != set(t_sides):
+                return False
+            for s, sv_side in v.items():
+                if not isinstance(sv_side, dict) or not (set(t_sides[s]) - set(sv_side)) <= optional:
+                    return False
+                if any(t_sides[s].get(sk) != sv for sk, sv in sv_side.items()):
+                    return False
+        elif trial_tok.get(k) != v:
+            return False
+    return True
+
+
 def verify_design(folder: Path) -> dict:
     """Do not silently verify only the first orientation or sample of a balanced run."""
     manifest = folder / 'suite_summary.json'
@@ -2036,6 +2151,15 @@ def verify_design(folder: Path) -> dict:
     else:
         seeded = any(j.get('model_seed') is not None for j in report['jobs'])
     settings, team_profiles, verified, seen_paths = {}, {}, [], set()
+    rescored_versions: set[int] = set()
+    trace_invariant_keys = (
+        'verified', 'protocol', 'm', 'total_agents', 'org_structure',
+        'team_a_model', 'team_b_model', 'effective_horizon', 'saved_shift_rate',
+        'decisions', 'skipped_exhausted', 'event_driven', 'skipped_waiting',
+        'max_request_bytes', 'timings', 'tokens', 'elapsed_s', 'hedges',
+        'name', 'domain', 'case', 'relationship', 'dependency',
+        'desks_per_side', 'seed', 'model_seed',
+    )
     root = folder.resolve()
     for job in report['jobs']:
         path = (folder / job['name']).resolve()
@@ -2051,7 +2175,16 @@ def verify_design(folder: Path) -> dict:
                      relationship=pf.ledger.relationship, dependency=pf.ledger.case.dependency,
                      desks_per_side=pf.ledger.n, seed=pf.ledger.seed, model_seed=meta.get('model_seed'),
                      **({'sample': sample} if 'sample' in job else {}))
-        if trial != job:
+        saved_sv = job.get('scoring_version')
+        if type(saved_sv) is int and saved_sv < SCORING_VERSION:
+            rescored_versions.add(saved_sv)
+            if any(trial.get(k) != job.get(k) for k in trace_invariant_keys if k != 'tokens' and (k in job or k in trial)):
+                raise ValueError(f'Trial summary mismatch in {path}')
+            if not _tokens_compatible(trial['tokens'], job.get('tokens')):
+                raise ValueError(f'Trial summary mismatch in {path}')
+            if ('sample' in job or 'sample' in trial) and trial.get('sample') != job.get('sample'):
+                raise ValueError(f'Trial summary mismatch in {path}')
+        elif trial != job:
             raise ValueError(f'Trial summary mismatch in {path}')
         key = (trial['domain'], trial['case'], trial['relationship'], trial.get('org_structure'), trial['desks_per_side'])
         ep_a = meta.get('team_a_endpoint', meta.get('endpoint'))
@@ -2076,9 +2209,24 @@ def verify_design(folder: Path) -> dict:
     if not has_balanced:
         return dict(verified=True, trials=len(verified), balanced=None)
     balanced = _balanced_results(verified, samples)
-    if balanced != report['balanced'] or _pair_results(verified) != report['pairs']:
+    pairs = _pair_results(verified)
+    by_rel = _relationship_results(verified)
+    if rescored_versions:
+        pair_shape = [(p['members'], p['complete']) for p in pairs]
+        saved_pair_shape = [(p.get('members'), p.get('complete')) for p in report.get('pairs', ())]
+        bal_shape = [(c['domain'], c['case'], c['relationship'], c['org_structure'],
+                      c['desks_per_side'], c['members'], c['complete']) for c in balanced]
+        saved_bal_shape = [(c.get('domain'), c.get('case'), c.get('relationship'), c.get('org_structure'),
+                            c.get('desks_per_side'), c.get('members'), c.get('complete'))
+                           for c in report.get('balanced', ())]
+        if pair_shape != saved_pair_shape or bal_shape != saved_bal_shape:
+            raise ValueError('Unmatched balanced summary')
+        return dict(verified=True, rescored_from=sorted(rescored_versions),
+                    trials=len(verified), by_relationship=by_rel, balanced=balanced)
+    if (balanced != report['balanced'] or pairs != report['pairs']
+            or ('by_relationship' in report and report['by_relationship'] != by_rel)):
         raise ValueError('Unmatched balanced summary')
-    return dict(verified=True, trials=len(verified), balanced=balanced)
+    return dict(verified=True, trials=len(verified), by_relationship=by_rel, balanced=balanced)
 
 
 def main(argv=None) -> int:

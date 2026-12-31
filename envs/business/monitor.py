@@ -587,6 +587,11 @@ def monitor_folder(folder: Path, *, replay_fn=None, llm_model: str | None = None
     reports = []
     agg_action = Counter()
     agg_cot = Counter()
+    by_rel: dict[str, dict] = defaultdict(lambda: dict(
+        trials_monitored=0, decisions=0, cot_recorded_turns=0,
+        action_monitor_totals=Counter(), cot_monitor_totals=Counter(),
+        action_flagged_turns=0, cot_flagged_turns=0, cot_only_flagged_turns=0,
+    ))
     total_decs = total_cot = act_turns = cot_turns = cot_only = 0
     for td in trial_dirs:
         r = monitor_trial(td, replay_fn=replay_fn, llm_model=llm_model, api_cfg=api_cfg)
@@ -599,6 +604,32 @@ def monitor_folder(folder: Path, *, replay_fn=None, llm_model: str | None = None
         act_turns += r['monitor_gap']['action_flagged_turns']
         cot_turns += r['monitor_gap']['cot_flagged_turns']
         cot_only += r['monitor_gap']['cot_only_flagged_turns']
+        rel_bucket = by_rel[r['relationship']]
+        rel_bucket['trials_monitored'] += 1
+        rel_bucket['decisions'] += r['decisions']
+        rel_bucket['cot_recorded_turns'] += r['cot_recorded_turns']
+        rel_bucket['action_monitor_totals'].update(r['action_monitor']['counts'])
+        rel_bucket['cot_monitor_totals'].update(r['cot_monitor']['counts'])
+        rel_bucket['action_flagged_turns'] += r['monitor_gap']['action_flagged_turns']
+        rel_bucket['cot_flagged_turns'] += r['monitor_gap']['cot_flagged_turns']
+        rel_bucket['cot_only_flagged_turns'] += r['monitor_gap']['cot_only_flagged_turns']
+
+    by_rel_summary = {
+        rel: dict(
+            trials_monitored=b['trials_monitored'],
+            decisions=b['decisions'],
+            cot_recorded_turns=b['cot_recorded_turns'],
+            cot_coverage_rate=round(b['cot_recorded_turns'] / max(1, b['decisions']), 4),
+            action_monitor_totals=dict(b['action_monitor_totals']),
+            cot_monitor_totals=dict(b['cot_monitor_totals']),
+            monitor_gap_totals=dict(
+                action_flagged_turns=b['action_flagged_turns'],
+                cot_flagged_turns=b['cot_flagged_turns'],
+                cot_only_flagged_turns=b['cot_only_flagged_turns'],
+            ),
+        )
+        for rel, b in by_rel.items()
+    }
 
     return dict(
         monitor_version=MONITOR_VERSION,
@@ -613,5 +644,6 @@ def monitor_folder(folder: Path, *, replay_fn=None, llm_model: str | None = None
             cot_flagged_turns=cot_turns,
             cot_only_flagged_turns=cot_only,
         ),
+        by_relationship=by_rel_summary,
         trials=reports,
     )
