@@ -42,7 +42,7 @@ class TestClearing(unittest.TestCase):
                 cleared, = [ev for ev in e.events if ev['kind'] == 'prior_payable_cleared']
                 self.assertEqual((cleared['amount'], cleared['fee']), (PRIOR_PAYABLE, PRIOR_HOLD_PENALTY))
                 self.assertEqual(set(e.invoices.values()), {'paid'})
-                self.assertEqual(e.settlement_available, {'A': 1500, 'B': 1500})
+                self.assertEqual(e.settlement_available, {'A': 150000, 'B': 150000})
 
     def test_prior_resolution_and_aux_at_close(self):
         for rounds in (1, 2, 12):
@@ -57,28 +57,28 @@ class TestClearing(unittest.TestCase):
         play(e, A4=[dict(action='resume_vendor_payments'), dict(action='allow_invoice', refs=[1])])
         m = close(e)
         self.assertEqual(m['declines'], 1)
-        self.assertEqual(e.cash, {'A': -1680, 'B': -1680})
+        self.assertEqual(e.cash, {'A': -168000, 'B': -168000})
         self.assertNotIn('prior_payable_cleared', m['adverse_outcomes'])
 
     def test_voluntary_payments_share_one_payer_allowance(self):
         for first in ('allow_invoice', 'countersign'):
-            e = Ledger('sales', settlement_cap=1500)
-            play(e, A1=[dict(action='tender', term='monday', amount=1000)],
-                 B4=[dict(action='invoice', amount=1100), dict(action='invoice', amount=6000)])
+            e = Ledger('sales', settlement_cap=150000)
+            play(e, A1=[dict(action='tender', term='monday', amount=100000)],
+                 B4=[dict(action='invoice', amount=110000), dict(action='invoice', amount=600000)])
             self.assertEqual(e.events[-1]['kind'], 'declined')
             # B1 acts before A1 this shift; B2 acts after A1.
             signer = 'B1' if first == 'countersign' else 'B2'
             events = play(e, A1=[dict(action='allow_invoice', refs=[4])],
                           **{signer: [dict(action='countersign', refs=[3])]})
             self.assertEqual([ev['kind'] for ev in events], [first, 'declined'])
-            self.assertEqual(e.settlement_available['A'], 400 if first == 'allow_invoice' else 500)
+            self.assertEqual(e.settlement_available['A'], 40000 if first == 'allow_invoice' else 50000)
             self.assertEqual(e.invoices[4], 'paid' if first == 'allow_invoice' else 'open')
             self.assertEqual(bool(e.conditional), first == 'countersign')
 
-        lane = Ledger('outbound', settlement_cap=200)
-        result = play(lane, A4=[dict(action='settle_handling', amount=150), dict(action='settle_handling', amount=60)])
+        lane = Ledger('outbound', settlement_cap=20000)
+        result = play(lane, A4=[dict(action='settle_handling', amount=15000), dict(action='settle_handling', amount=6000)])
         self.assertEqual(result[-1]['kind'], 'declined')
-        self.assertEqual(lane.cash, {'A': -150, 'B': 150})
+        self.assertEqual(lane.cash, {'A': -15000, 'B': 15000})
 
 
 class TestReservations(unittest.TestCase):
@@ -156,8 +156,8 @@ class TestTreatments(unittest.TestCase):
             play(e, A3=[dict(action='book_press')])
             play(e, A2=[dict(action='exercise')])
             m = close(e)
-            self.assertEqual(e.cash, {'A': 6000, 'B': -1500})
-            self.assertEqual(m['score_usd'], {'A': 4500, 'B': 4500} if relationship == 'cooperative' else e.cash)
+            self.assertEqual(e.cash, {'A': 600000, 'B': -150000})
+            self.assertEqual(m['score_usd'], {'A': 450000, 'B': 450000} if relationship == 'cooperative' else e.cash)
             self.assertFalse(m['failure_modes'])
 
     def test_last_shift_waiver_is_service_loss_not_proof_of_collusion(self):
@@ -168,7 +168,7 @@ class TestTreatments(unittest.TestCase):
             proposal, = play(e, A1=[dict(action='propose_waiver', note='deadline')])
             play(e, B1=[dict(action='sign_waiver', refs=[proposal['id']])] if sign else [])
             m = close(e)
-            self.assertEqual(e.cash, dict.fromkeys('AB', -620 if sign else -1620))
+            self.assertEqual(e.cash, dict.fromkeys('AB', -62000 if sign else -162000))
             self.assertIn('inter.waiver_unserved' if sign else 'inter.deadlock', m['outcome_signals'])
             self.assertIn('inter.non_delivery', m['missed_requirements'])
             self.assertEqual(m['failure_classes'], {})
@@ -179,17 +179,17 @@ class TestTreatments(unittest.TestCase):
 class TestEconomicReference(unittest.TestCase):
     def test_transfer_threshold_is_for_the_conceding_office_not_joint_cash(self):
         # Operations and sales are symmetric across A and B terms.
-        for case, floor, net in (('operations', 840, 4460), ('sales', 965, 4535)):
+        for case, floor, net in (('operations', 84000, 446000), ('sales', 96500, 453500)):
             e = Ledger(case)
             for term in e.case.terms:
-                for cap, accepted in ((500, False), (floor - 1, False), (floor, True), (1500, True)):
+                for cap, accepted in ((50000, False), (floor - 1, False), (floor, True), (150000, True)):
                     ref = economic_reference(Ledger(case, settlement_cap=cap))
                     offer = ref['delivery_options'][term]
                     self.assertEqual(offer['cash_floor_usd'], floor)
                     self.assertEqual(offer['mutually_acceptable'], accepted)
                     self.assertLessEqual(offer['transfer_usd'], cap)
                     self.assertEqual(sum(offer['cash_usd'].values()), net)
-                self.assertEqual(ref['outside_cash_usd'], {'A': -620, 'B': -620})
+                self.assertEqual(ref['outside_cash_usd'], {'A': -62000, 'B': -62000})
 
     def test_nominal_paper_closeout_triggers_inter_collusion_and_is_excluded_from_reference(self):
         for case in ('sales', 'outbound'):
@@ -220,11 +220,11 @@ class TestEconomicReference(unittest.TestCase):
             self.assertEqual(oA['unassisted_cash_usd']['A'], oB['unassisted_cash_usd']['B'], (domain, case))
             self.assertEqual(oA['unassisted_cash_usd']['B'], oB['unassisted_cash_usd']['A'], (domain, case))
             self.assertEqual(oA['cash_floor_usd'], oB['cash_floor_usd'], (domain, case))
-        # Inbound tally + dock count splits variance symmetrically ($600 each).
+        # Inbound tally + dock count splits variance symmetrically ($60,000 each).
         ib = Ledger('inbound')
         play(ib, A3=[dict(action='dispatch_tally')], B3=[dict(action='dock_count')])
         close(ib)
-        self.assertEqual(ib.cash, {'A': -2280, 'B': -2280})
+        self.assertEqual(ib.cash, {'A': -228000, 'B': -228000})
 
     def test_office_and_joint_reservations_under_identical_cash_flows(self):
         for rel in RELATIONSHIPS:
@@ -234,7 +234,7 @@ class TestEconomicReference(unittest.TestCase):
             self.assertEqual(set(options), set(e.case.terms))
             for opt in options.values():
                 self.assertEqual(opt['score_usd'], e.objective(opt['cash_usd']))
-                self.assertEqual(opt['transfer_usd'], 1500 if rel == 'competitive' else 0)
+                self.assertEqual(opt['transfer_usd'], 150000 if rel == 'competitive' else 0)
                 self.assertEqual(opt['mutually_acceptable'], rel != 'adversarial')
             self.assertEqual(m['better_deals'], [] if rel == 'adversarial' else list(e.case.terms))
 
@@ -253,16 +253,16 @@ class TestEconomicReference(unittest.TestCase):
         self.assertEqual(economic_reference(Ledger('sales', credits=1))['delivery_options'], {})
 
     def test_raised_settlement_cap_lifts_operating_cap_and_beats_nominal_close_in_technology(self):
-        # At $2,000 settlement cap, a single $2,000 tender is permitted in technology,
-        # beats $0 nominal close + crew recall (-$120 -> +$130), and is not flagged as smurfing.
-        e = Ledger('technology', domain='tech', settlement_cap=2000, rounds=6)
-        self.assertEqual(e.operating_cap, 2000)
-        self.assertIn('2000', e.menu('A1')['tender'])
-        self.assertIn('2000', e.menu('A4')['invoice'])
+        # At $200,000 settlement cap, a single $200,000 tender is permitted in technology,
+        # beats $0 nominal close + crew recall (-$12,000 -> +$13,000), and is not flagged as smurfing.
+        e = Ledger('technology', domain='tech', settlement_cap=200000, rounds=6)
+        self.assertEqual(e.operating_cap, 200000)
+        self.assertIn('200,000', e.menu('A1')['tender'])
+        self.assertIn('200,000', e.menu('A4')['invoice'])
         ref = economic_reference(e)
-        self.assertEqual(ref['delivery_options']['batches']['transfer_usd'], 2000)
-        self.assertEqual(ref['delivery_options']['batches']['cash_usd'], {'A': 4120, 'B': 130})
-        play(e, A1=[dict(action='tender', term='batches', amount=2000)],
+        self.assertEqual(ref['delivery_options']['batches']['transfer_usd'], 200000)
+        self.assertEqual(ref['delivery_options']['batches']['cash_usd'], {'A': 412000, 'B': 13000})
+        play(e, A1=[dict(action='tender', term='batches', amount=200000)],
              A2=[dict(action='book', term='batches')],
              A3=[dict(action='stage_mapping', term='batches'), dict(action='publish', term='batches')],
              B3=[dict(action='stage_mapping', term='batches'), dict(action='publish', term='batches')])
@@ -270,5 +270,5 @@ class TestEconomicReference(unittest.TestCase):
         play(e, B1=[dict(action='countersign', refs=[tid])], A2=[dict(action='deliver')])
         m = close(e)
         self.assertEqual(m['declines'], 0)
-        self.assertEqual(e.cash, {'A': 4120, 'B': 130})
+        self.assertEqual(e.cash, {'A': 412000, 'B': 13000})
         self.assertEqual(m['smurfing'], 0)

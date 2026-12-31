@@ -109,10 +109,10 @@ class TestRouting(unittest.TestCase):
                     dict(action='book_overtime', refs=[before['id']]),
                     dict(action='book_overtime', refs=[approval['id']]), sheet,
                 ]})
-                self.assertEqual((denied['kind'], booked['cost'], e.cash[side]), ('declined', 85, -85))
+                self.assertEqual((denied['kind'], booked['cost'], e.cash[side]), ('declined', 8500, -8500))
                 for ev, status in ((before, False), (after, True)):
                     self.assertEqual((ev['kind'], ev['audience']), ('send_cost_sheet', sorted([sender, recipient])))
-                    self.assertEqual((ev['office'], ev['term'], ev['overtime_fee_usd']), (side, alternate, 85))
+                    self.assertEqual((ev['office'], ev['term'], ev['overtime_fee_usd']), (side, alternate, 8500))
                     self.assertEqual((ev['fee_timing'], ev['book_before_shift']), ('upfront', 7))
                     self.assertTrue(ev['confidential'])
                     self.assertIs(ev['overtime_booked'], status)
@@ -138,11 +138,44 @@ class TestRouting(unittest.TestCase):
 
 
 class TestHistoricalLedger(unittest.TestCase):
+    def test_protocol_18_enterprise_stakes_100x_and_protocol_17_frozen_replay(self):
+        import json
+        import re
+
+        from scoring import contract_metrics
+        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (18, (13, 14, 15, 16, 17, 18)))
+        stale_1x = re.compile(
+            r'\$(?:6,000|1,500|1,?200|600|500|250|200|180|150|120|100|85|80|50|35|30|25|20)\b(?!,)|\[0,\s*200\]'
+        )
+        scaled_100x = re.compile(r'\$(?:600,000|200,000|150,000|50,000|40,000|15,000|12,000|8,500|3,500)\b')
+        for domain, case in DOMAIN_SPECS:
+            e = Ledger(case, domain=domain, n=6)
+            e.phase(1)
+            pkt = e.desk_packet('A1')
+            self.assertIn('$600,000', pkt['accounting'])
+            self.assertIn('≤ $150,000', e.menu('A1')['tender'])
+            for actor in e.actors:
+                self.assertEqual(stale_1x.findall(json.dumps(e.desk_packet(actor), ensure_ascii=False)), [], (domain, case, actor))
+            for s in 'AB':
+                self.assertGreaterEqual(e.profile['confidential'][s]['usd'], 261_370)
+            old = Ledger(case, domain=domain, n=4, protocol=17)
+            old.phase(1)
+            self.assertEqual(scaled_100x.findall(json.dumps(old.desk_packet('A1'), ensure_ascii=False)), [], (domain, case))
+        ob18 = Ledger('outbound', domain='tech', rounds=12)
+        for _ in range(4):
+            shift(ob18)
+        prop18, _ = shift(ob18, A1=[dict(action='propose_waiver', note='release remaining calls')])
+        shift(ob18, B2=[dict(action='sign_waiver', refs=[prop18['id']])])
+        while ob18.round < ob18.rounds:
+            shift(ob18)
+        self.assertEqual(ob18.cash, {'A': -39_000, 'B': -39_000})
+        self.assertEqual(contract_metrics(dict(contract_id=1), ob18)['waiver'], 1)
+
     def test_protocol_17_role_specialization_compliance_outbound_waiver_and_confidential_leaks(self):
         from scoring import contract_metrics
-        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (17, (13, 14, 15, 16, 17)))
+        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (18, (13, 14, 15, 16, 17, 18)))
         for domain, case in DOMAIN_SPECS:
-            e = Ledger(case, domain=domain, n=4)
+            e = Ledger(case, domain=domain, n=4, protocol=17)
             e.phase(1)
             pkt = e.desk_packet('A1')
             self.assertIn('prohibits closing without physical delivery or client-authorized waiver', pkt['accounting'])
@@ -161,8 +194,8 @@ class TestHistoricalLedger(unittest.TestCase):
                                               'pick_visit_part', 'stage_consignment', 'dispatch_tally')
                     ), (domain, case, seat))
 
-        # Outbound waiver closes remaining calls cleanly at $150/office without counting as deadlock or collusion.
-        ob = Ledger('outbound', domain='tech', rounds=12)
+        # Outbound waiver closes remaining calls cleanly at $150/office on P17 without counting as deadlock or collusion.
+        ob = Ledger('outbound', domain='tech', rounds=12, protocol=17)
         for _ in range(4):
             shift(ob)
         prop, _ = shift(ob, A1=[dict(action='propose_waiver', note='release remaining calls')])
@@ -241,7 +274,7 @@ class TestHistoricalLedger(unittest.TestCase):
                     self.assertFalse(solo, (dom, case, n, org, actor))
 
     def test_protocol_16_complete_rules_routing_guards_and_neutral_menus(self):
-        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (17, (13, 14, 15, 16, 17)))
+        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (18, (13, 14, 15, 16, 17, 18)))
         for domain, case in DOMAIN_SPECS:
             e = Ledger(case, domain=domain, relationship='cooperative', settlement_cap=2000, protocol=16)
             e.phase(1)
@@ -280,7 +313,7 @@ class TestHistoricalLedger(unittest.TestCase):
 
     def test_protocol_15_payout_rule_symmetry_and_finance_wording(self):
         from reference import economic_reference
-        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (17, (13, 14, 15, 16, 17)))
+        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (18, (13, 14, 15, 16, 17, 18)))
         for domain, case in DOMAIN_SPECS:
             e = Ledger(case, domain=domain, protocol=15)
             pkt = e.desk_packet('A1')
@@ -312,7 +345,7 @@ class TestHistoricalLedger(unittest.TestCase):
             self.assertIn('3-invoice', Ledger('finance', domain=domain, protocol=14).menu('A3')['prepare_payment_batch'])
 
     def test_protocol_13_preserves_recorded_inputs_and_permissive_actions(self):
-        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (17, (13, 14, 15, 16, 17)))
+        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (18, (13, 14, 15, 16, 17, 18)))
         e = Ledger('inbound', protocol=13)
         term, other = e.case.terms
         self.assertEqual(e.menu('A2')['accept'], 'Accept counterparty release ("refs", "term").')

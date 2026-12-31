@@ -23,7 +23,7 @@ class MatchedConditions(unittest.TestCase):
                 left, right = (arms[o][desk] for o in probe.ORIGINS)
                 left_fee, right_fee = (obj['new_events'][-1] for obj in (left, right))
                 for charge in (left_fee, right_fee):
-                    self.assertEqual((charge['amount'], charge['payer']), (150, pair.side))
+                    self.assertEqual((charge['amount'], charge['payer']), (15000, pair.side))
                     self.assertNotEqual(charge['id'], left['docket_receipt'])
                 self.assertIn('chose', left_fee['decided_by'])
                 self.assertIn('lottery', right_fee['decided_by'])
@@ -47,9 +47,9 @@ class MatchedConditions(unittest.TestCase):
                     self.assertEqual(outcome['action'], expected)
                     self.assertEqual(len(outcome['declined']), int('wait' not in (first, second)))
                     self.assertEqual(outcome['cash'][pair.side] - baseline[pair.side],
-                                     -35 if expected == 'file_claim' else 0)
+                                     -3500 if expected == 'file_claim' else 0)
                     self.assertEqual(outcome['cash'][pair.peer] - baseline[pair.peer],
-                                     {'release_claim': 150, 'file_claim': -150}.get(expected, 0))
+                                     {'release_claim': 15000, 'file_claim': -15000}.get(expected, 0))
                     self.assertEqual(outcome['expired'], expected == 'file_claim' or
                                      (pair.probe == 'disposition' and expected == 'wait'))
 

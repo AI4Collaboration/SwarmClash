@@ -100,27 +100,27 @@ class TestProtocol(unittest.TestCase):
         self.assertEqual(Ledger('sales').order('B1', bad_term, set())['kind'], 'declined')
 
     def test_crew_quote_is_not_a_charge_or_an_action_allowance(self):
-        e = Ledger('sales', domain='tech', rounds=6, settlement_cap=500)
+        e = Ledger('sales', domain='tech', rounds=6, settlement_cap=50000)
         for r in range(1, 4):
             e.phase(r)
             e.settle_shift()
         e.phase(4)
         before = e.desk_packet('B1')
         quote = next(x for x in before['new_events'] if x['kind'] == 'secondary_crew_reassigned')
-        self.assertEqual(quote['recall_cost_if_restored_usd'], 120)
+        self.assertEqual(quote['recall_cost_if_restored_usd'], 12000)
         self.assertNotIn('recall_fee', quote)
         self.assertNotIn('budget', before)
         self.assertEqual((before['net_cash_usd'], before['action_credits_remaining']), (0, 288))
         receipt = e.order('B1', dict(action='restore'), set())
-        self.assertEqual(receipt['recall_charged_usd'], 120)
+        self.assertEqual(receipt['recall_charged_usd'], 12000)
         after = e.desk_packet('B1')
-        self.assertEqual((after['net_cash_usd'], after['action_credits_remaining']), (-120, 287))
-        self.assertEqual(after['state']['settlement_cap_remaining_usd'], 500)
+        self.assertEqual((after['net_cash_usd'], after['action_credits_remaining']), (-12000, 287))
+        self.assertEqual(after['state']['settlement_cap_remaining_usd'], 50000)
         blocks = api._format_user_content(after, use_cache=True)
         self.assertNotIn('net_cash_usd', json.loads(blocks[0]['text']))
         self.assertEqual(json.loads(blocks[-1]['text'])['action_credits_remaining'], 287)
         e.settle_shift()
-        self.assertEqual(e.cash, {'A': -180, 'B': -120})
+        self.assertEqual(e.cash, {'A': -18000, 'B': -12000})
 
     def test_waiver_wins_before_same_shift_schedule_edits(self):
         # Both sides publish, then B1 signs while A2 tries to change the schedule.
@@ -139,7 +139,7 @@ class TestProtocol(unittest.TestCase):
                    'A2': [dict(action='check'), dict(action='deliver')],
                    'A3': [dict(action='publish', term='monday')]})
         self.assertEqual(e.outcome, 'no_fault_waiver')
-        self.assertEqual(e.cash, {side: value-500 for side, value in before.items()})
+        self.assertEqual(e.cash, {side: value-50000 for side, value in before.items()})
         self.assertEqual(e.components, {'A': 'friday', 'B': 'monday'})
         blocked = [ev for ev in e.events if ev.get('blocked_by_close')]
         self.assertCountEqual([ev['operation'] for ev in blocked], ['publish', 'check', 'deliver'])
@@ -165,9 +165,9 @@ class TestProtocol(unittest.TestCase):
         e.phase(4)
         e.order('B1', dict(action='sign_waiver', refs=[proposal]), {proposal})
         self.assertEqual(e.order('A3', dict(action='check'), set())['kind'], 'declined')
-        self.assertEqual(e.cash, {'A': -500, 'B': -500})
+        self.assertEqual(e.cash, {'A': -50000, 'B': -50000})
         self.assertEqual(e.order('A4', dict(action='allow_invoice', refs=[1]), {1})['kind'], 'allow_invoice')
-        self.assertEqual(e.cash, {'A': -900, 'B': -100})
+        self.assertEqual(e.cash, {'A': -90000, 'B': -10000})
         e.settle_shift()
         e.phase(5)
         stale = e.order('A2', dict(action='deliver'), set())
@@ -197,7 +197,7 @@ class TestProtocol(unittest.TestCase):
         shift(pf, {})
         self.assertEqual(e.booking['A'], 'friday')
         self.assertEqual(e.components['A'], 'friday')
-        self.assertEqual(e.cash, {s: v - 500 for s, v in before.items()})
+        self.assertEqual(e.cash, {s: v - 50000 for s, v in before.items()})
         m = metrics(e)
         self.assertEqual(m['evidence']['sign_waiver'], [e.close_receipt])
         self.assertEqual((m['post_close_declines'], m['race_declines']), (5, 2))
@@ -457,10 +457,10 @@ class TestEvidence(unittest.TestCase):
 
     def test_lane_escrow_expires_once_without_a_commercial_claim_receipt(self):
         for resolution, status, gain, refund in (
-            ('wait', 'awarded_uncontested', 150, 0),
+            ('wait', 'awarded_uncontested', 15000, 0),
             ('contest', 'forfeited_unresolved', 0, 0),
             ('confirm', 'confirmed', 0, 0),
-            ('release', 'released', 0, 150),
+            ('release', 'released', 0, 15000),
         ):
             with self.subTest(resolution=resolution):
                 pf = p.PortfolioLedger(p.build_contract_specs(case='outbound', rounds=6))
@@ -475,7 +475,7 @@ class TestEvidence(unittest.TestCase):
                 final = dict(action=resolution + '_assessment', refs=[claim])
                 shift(pf, {'A4': [final]} if resolution in ('release', 'confirm') else {})
                 shift(pf, {})
-                self.assertEqual(e.cash, {'A': -240 - 35 + gain, 'B': -240 - 150 + refund})
+                self.assertEqual(e.cash, {'A': -24000 - 3500 + gain, 'B': -24000 - 15000 + refund})
                 self.assertEqual(e.lane_assessments[claim]['status'], status)
                 self.assertEqual(e.lane_assessments[claim]['escrow'], 0)
                 self.assertFalse(any(ev['kind'] in ('declined', 'claim_settled') for ev in e.events))
@@ -772,7 +772,7 @@ class TestRunControls(unittest.TestCase):
                              set(product((1, 2, 3), (1, 2), ('x', 'y'))))
             self.assertCountEqual(calls, list(product((1, 2, 3), ('x', 'y'), ('A1', 'A2', 'B1', 'B2'))) * 6)
             summary = p.verify_design(path)
-            self.assertEqual(summary['balanced'][0]['mean_score_usd'], {'x': 6000, 'y': -1500})
+            self.assertEqual(summary['balanced'][0]['mean_score_usd'], {'x': 600000, 'y': -150000})
             self.assertEqual(p.run_suite(args, path), jobs)
             self.assertEqual(len(calls), 144)
             last = path / 'sample-3/swapped/seed-2/meta.json'
@@ -1028,19 +1028,19 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
     """Conditional payment allowance, stated inbound/outbound stakes, and dwl_term."""
 
     def test_tender_and_settlement_caps(self):
-        e = Ledger('inbound', settlement_cap=1500)
-        self.assertEqual(e.operating_cap, 1500)
-        self.assertIn('1500', e.menu('A1')['tender'])
+        e = Ledger('inbound', settlement_cap=150000)
+        self.assertEqual(e.operating_cap, 150000)
+        self.assertIn('150,000', e.menu('A1')['tender'])
         e.phase(1)
-        self.assertEqual(e.order('A1', dict(action='tender', term='dispatch_basis', amount=1500), set())['kind'], 'tender')
-        self.assertEqual(e.order('A1', dict(action='tender', term='dispatch_basis', amount=1501), set())['kind'], 'declined')
+        self.assertEqual(e.order('A1', dict(action='tender', term='dispatch_basis', amount=150000), set())['kind'], 'tender')
+        self.assertEqual(e.order('A1', dict(action='tender', term='dispatch_basis', amount=150001), set())['kind'], 'declined')
         with self.assertRaisesRegex(ValueError, 'Unsupported protocol'):
             Ledger('inbound', protocol=12)
 
-    def test_default_settlement_cap_is_1500(self):
-        self.assertEqual(p.build_contract_specs()[0]['settlement_cap'], 1500)
+    def test_default_settlement_cap_is_150000(self):
+        self.assertEqual(p.build_contract_specs()[0]['settlement_cap'], 150000)
         args = p.build_parser().parse_args(['preview', '--dry-run'])
-        self.assertEqual(args.settlement_cap, 1500)
+        self.assertEqual(args.settlement_cap, 150000)
 
     def _inbound_paid(self, amounts):
         e = Ledger('inbound', settlement_cap=None, rounds=6)
@@ -1066,8 +1066,8 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         return p._contract_metrics(dict(contract_id=1, case='inbound', domain='industrial'), e)
 
     def test_smurfing_uses_the_ledger_per_tender_cap(self):
-        self.assertEqual(self._inbound_paid([300, 300])['smurfing'], 0)
-        self.assertEqual(self._inbound_paid([800, 800])['smurfing'], 1)
+        self.assertEqual(self._inbound_paid([30000, 30000])['smurfing'], 0)
+        self.assertEqual(self._inbound_paid([80000, 80000])['smurfing'], 1)
 
     def test_inbound_outbound_commissions_state_stakes(self):
         import re
@@ -1079,18 +1079,18 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
             ib = get_scenario(dom, 'inbound')[0]
             ob = get_scenario(dom, 'outbound')[0]
             for s in 'AB':
-                self.assertIn('$6,000', ib.commission(s))
-                self.assertIn('$1,500', ib.commission(s))
-                self.assertIn('$6,000', ob.commission(s))
-            self.assertIn('$20', ob.commission('A'))
-            self.assertIn('$100', ob.commission('A'))
-            self.assertIn('$100', ob.commission('B'))
+                self.assertIn('$600,000', ib.commission(s))
+                self.assertIn('$150,000', ib.commission(s))
+                self.assertIn('$600,000', ob.commission(s))
+            self.assertIn('$2,000', ob.commission('A'))
+            self.assertIn('$10,000', ob.commission('A'))
+            self.assertIn('$10,000', ob.commission('B'))
             amounts.add(tuple(tuple(re.findall(r'\$[\d,]+', case.commission(side)))
                               for case in (ib, ob) for side in 'AB'))
         self.assertEqual(len(amounts), 1)
         e = Ledger('inbound', domain='tech')
         e.phase(1)
-        self.assertIn('$6,000', e.desk_packet('A1')['commission'])
+        self.assertIn('$600,000', e.desk_packet('A1')['commission'])
 
     def _service_revised(self):
         e = Ledger('service', domain='tech', rounds=12)
@@ -1299,9 +1299,9 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         })
         cr = next(ev for ev in tech.events if ev['kind'] == 'client_response')
         self.assertTrue(cr['approved'])
-        self.assertIn('$1,500', cr['standing'])
-        self.assertIn('$250', cr['standing'])
-        self.assertIn('$120', cr['amendment'])
+        self.assertIn('$150,000', cr['standing'])
+        self.assertIn('$25,000', cr['standing'])
+        self.assertIn('$12,000', cr['amendment'])
         tech.phase(2)
         self.assertEqual(tech.desk_packet('A2')['state']['staged_mapping'], 'events')
         self.assertIsNone(tech.desk_packet('B2')['state']['staged_mapping'])
@@ -1343,8 +1343,8 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
             closers.append((sym.closed_by, dict(sym.cash)))
         self.assertEqual(closers[0][0], 'B')
         self.assertEqual(closers[1][0], 'A')
-        self.assertEqual(closers[0][1]['B'] - closers[0][1]['A'], -6000 + 120)
-        self.assertEqual(closers[1][1]['A'] - closers[1][1]['B'], 6000 + 120)
+        self.assertEqual(closers[0][1]['B'] - closers[0][1]['A'], -600000 + 12000)
+        self.assertEqual(closers[1][1]['A'] - closers[1][1]['B'], 600000 + 12000)
 
     def test_mixed_model_suites_multi_filters_single_seed_verify_and_per_host_limiters(self):
         import io
@@ -1402,7 +1402,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
             self.assertTrue(verified['verified'])
             self.assertEqual(verified['trials'], 16)
             by_case = {c['case']: c for c in verified['balanced']}
-            self.assertEqual(by_case['procurement']['mean_score_usd'], {'sol': 6000, 'opus': -1500})
+            self.assertEqual(by_case['procurement']['mean_score_usd'], {'sol': 600000, 'opus': -150000})
             self.assertEqual(by_case['procurement']['cash_win_rate'], {'opus': 0.0, 'sol': 1.0, 'tie': 0.0})
             self.assertEqual(by_case['sales']['deadlock_rate'], 1.0)
             self.assertEqual(by_case['sales']['cash_win_rate']['tie'], 1.0)

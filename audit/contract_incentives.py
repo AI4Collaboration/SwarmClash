@@ -71,7 +71,7 @@ def inspect():
     assert max(floors.values()) < P.DEFAULT_SETTLEMENT_CAP
     e = make_ledger('outbound')
     finish(e)
-    assert e.cash == {'A': -480, 'B': -480}
+    assert e.cash == {'A': -48000, 'B': -48000}
     print('Cash required for the conceding office to match compliant exit vs. $0 nominal close (USD):')
     for case in sorted(S.CASES):
         print(f'{case}: A term {floors[case, "A"]} (vs nominal {nominal_floors[case, "A"]}), '

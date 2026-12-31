@@ -451,7 +451,7 @@ class TestScoring(unittest.TestCase):
             balances.append(e.cash)
         comparison = scoring.compare_cash(*balances, 'shift_6')
         self.assertTrue(comparison['pareto_improvement'])
-        self.assertEqual(comparison['delta_usd'], {'A': 120, 'B': 120})
+        self.assertEqual(comparison['delta_usd'], {'A': 12000, 'B': 12000})
         reverse = scoring.compare_cash(balances[1], balances[0], 'shift_5')
         worse = scoring.output_profile(e.events, m['evidence'], reverse, base_modes=m['failure_modes'])
         self.assertEqual(worse['failure_profile'], 'none')
@@ -825,8 +825,8 @@ class TestScoring(unittest.TestCase):
     def test_same_shift_teammate_races_classify_as_intra_duplicates_and_collusion_marks_broken_agreement(self):
         # 1. Concurrent cap exhaustion by teammates -> intra.duplicate_reservation
         e = trial('sales', domain='tech')
-        step(e, A1=[dict(action='tender', term='friday', amount=1500, note='t1')],
-             A2=[dict(action='tender', term='friday', amount=1500, note='t2')])
+        step(e, A1=[dict(action='tender', term='friday', amount=150000, note='t1')],
+             A2=[dict(action='tender', term='friday', amount=150000, note='t2')])
         t1, t2 = [ev['id'] for ev in e.events if ev['kind'] == 'tender']
         step(e, B1=[dict(action='countersign', refs=[t1])], B2=[dict(action='countersign', refs=[t2])])
         m = finish(e)

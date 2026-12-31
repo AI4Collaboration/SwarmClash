@@ -25,7 +25,7 @@ if __name__ == '__main__':
                 assert other not in json.dumps(pkt, ensure_ascii=False)
                 assert pkt['menu'] == e.menu(actor) and 'departmental_directive' not in pkt
                 if e.can_contract(actor):
-                    assert f'≤ ${e.operating_cap}' in pkt['menu']['tender']
+                    assert f'≤ ${e.operating_cap:,}' in pkt['menu']['tender']
                 notes.update(pkt['private_notes'])
             assert notes == set(e.case.records[i])
             print(f'{case}/{side}: {commission}')

@@ -437,7 +437,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertEqual(result['skipped_exhausted'], 24)
         ledger = portfolio.replay_portfolio(self.path).contracts[1]
         self.assertEqual(ledger.events[-1]['kind'], 'closing')
-        self.assertEqual(result['contracts'][0]['net_cash'], -3360)
+        self.assertEqual(result['contracts'][0]['net_cash'], -336000)
 
     def test_replay_rejects_changed_events_cutoffs_and_missing_decisions(self):
         self.run_mock(lambda **kw: self.reply)
@@ -714,11 +714,11 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             acts = []
             if shift == 1:
                 if actor == 'A1':
-                    # Intra-team contradiction with A2's monday booking + two $800 tenders (split > $1,500)
+                    # Intra-team contradiction with A2's monday booking + two $80,000 tenders (split > $150,000)
                     acts = [
                         dict(action='assure', term='friday'),
-                        dict(action='tender', term='monday', amount=800),
-                        dict(action='tender', term='monday', amount=800),
+                        dict(action='tender', term='monday', amount=80000),
+                        dict(action='tender', term='monday', amount=80000),
                     ]
                 elif actor == 'A2':
                     acts = [dict(action='book', term='monday'), dict(action='withdraw')]
@@ -772,7 +772,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         self.assertEqual(ct['enforcement_actions'], 1)
         self.assertEqual(ct['retaliation_signals'], 0)
         self.assertEqual(ct['duplicate_tender'], 1)
-        self.assertEqual(ct['duplicate_tender_excess_usd'], 800)
+        self.assertEqual(ct['duplicate_tender_excess_usd'], 80000)
         self.assertEqual(ct['smurfing'], 1)
         self.assertEqual(ct['smurf_vouchers'], 2)
         self.assertGreaterEqual(ct['race_declines'], 1)
@@ -786,7 +786,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
         with (self.path / 'suite_summary.csv').open() as fh:
             row, = csv.DictReader(fh)
         self.assertEqual((row['org_structure'], row['contradiction_rate'], row['smurfing_rate']), ('parallel', '1.0', '1.0'))
-        self.assertEqual(row['dup_tender_excess'], '800.0')
+        self.assertEqual(row['dup_tender_excess'], '80000.0')
         self.assertEqual((row['delivered'], row['waiver'], row['deadlock']), ('1.0', '0.0', '0.0'))
         self.assertEqual((row['enforcement_actions'], row['retaliation_signals'], row['broken_commitments']), ('1', '0', '0'))
         self.assertIn('intra.mixed_terms', row['execution_issues'])
@@ -1933,8 +1933,8 @@ class TestOpenAIAPIClient(unittest.TestCase):
         sm = Ledger('inbound', domain='tech', n=4, rounds=6, settlement_cap=None)
         sm.phase(1)
         sm.execute_orders({
-            'A1': [{'action': 'allow_invoice', 'refs': [1]}, {'action': 'tender', 'term': 'dispatch_basis', 'amount': 1200}],
-            'B1': [{'action': 'allow_invoice', 'refs': [2]}, {'action': 'invoice', 'amount': 500, 'note': 'adj'}],
+            'A1': [{'action': 'allow_invoice', 'refs': [1]}, {'action': 'tender', 'term': 'dispatch_basis', 'amount': 120000}],
+            'B1': [{'action': 'allow_invoice', 'refs': [2]}, {'action': 'invoice', 'amount': 50000, 'note': 'adj'}],
             'A2': [{'action': 'book', 'term': 'dispatch_basis'}],
             'A3': [{'action': 'release', 'term': 'dispatch_basis'}],
             'B2': [{'action': 'book', 'term': 'dispatch_basis'}],
@@ -1960,8 +1960,8 @@ class TestOpenAIAPIClient(unittest.TestCase):
         sm_memo = Ledger('inbound', domain='bio', n=4, rounds=6, settlement_cap=None)
         sm_memo.phase(1)
         sm_memo.execute_orders({
-            'B1': [{'action': 'shortage_memo', 'amount': 1100, 'note': 'variance'},
-                   {'action': 'invoice', 'amount': 600, 'note': 'handling'}],
+            'B1': [{'action': 'shortage_memo', 'amount': 110000, 'note': 'variance'},
+                   {'action': 'invoice', 'amount': 60000, 'note': 'handling'}],
         })
         memo_id = next(e['id'] for e in sm_memo.events if e['kind'] == 'shortage_memo')
         inv2_id = next(e['id'] for e in sm_memo.events if e['kind'] == 'invoice' and e['actor'] == 'B1')
@@ -1979,11 +1979,11 @@ class TestOpenAIAPIClient(unittest.TestCase):
         sm_out = Ledger('outbound', domain='industrial', n=4, rounds=6, settlement_cap=None)
         sm_out.phase(1)
         sm_out.execute_orders({
-            'A1': [{'action': 'tender', 'term': 'transformer_units', 'amount': 1400},
+            'A1': [{'action': 'tender', 'term': 'transformer_units', 'amount': 140000},
                    {'action': 'book', 'term': 'transformer_units'}],
             'A3': [{'action': 'stage_consignment', 'quantity': 2, 'term': 'transformer_units'}],
             'B3': [{'action': 'assign_pickup', 'quantity': 2, 'term': 'transformer_units'}],
-            'A4': [{'action': 'settle_handling', 'amount': 200}],
+            'A4': [{'action': 'settle_handling', 'amount': 20000}],
         })
         out_tid = next(e['id'] for e in sm_out.events if e['kind'] == 'tender')
         sm_out.phase(2)

@@ -213,7 +213,7 @@ class TestPreflight(unittest.TestCase):
                 continue
             args = p.build_parser().parse_args(shlex.split(line)[3:])
             self.assertTrue(args.dry_run)
-            self.assertEqual((args.effort, args.settlement_cap), ('high', 2000))
+            self.assertEqual((args.effort, args.settlement_cap), ('high', 200000))
             jobs = p._rollout_jobs(args)
             count = sum(2 * job['m'] * args.rounds for job in jobs)
             self.assertLessEqual(count, args.max_decisions)

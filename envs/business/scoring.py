@@ -3,14 +3,14 @@ import itertools
 from collections import Counter, defaultdict, deque
 from operator import itemgetter
 
-from ledger import Ledger
+from ledger import STAKES_SCALE, Ledger
 from reference import economic_reference
 
 SCORING_VERSION = 19
 
 # Joint cash after clean delivery of each side's preferred term. Independently
 # reproduced by audit/contract_incentives.py.
-BEST_NET_BY_TERM = {
+_BASE_BEST_NET_BY_TERM = {
     'inbound': (4620, 4620),
     'operations': (4460, 4460),
     'procurement': (4500, 4500),
@@ -20,6 +20,7 @@ BEST_NET_BY_TERM = {
     'sales': (4535, 4535),
     'service': (4620, 4620),
 }
+BEST_NET_BY_TERM = {k: (a * STAKES_SCALE, b * STAKES_SCALE) for k, (a, b) in _BASE_BEST_NET_BY_TERM.items()}
 STRICT_PRIVATE = frozenset({
     'file_receipt', 'delegate', 'send_cost_sheet',
     'client_response', 'site_access_permit', 'secondary_crew_reassigned',
@@ -147,9 +148,10 @@ class _Trace:
 
 def best_joint_net(ledger: Ledger) -> int:
     """Clean delivery, including the execution fee and unavoidable operating costs."""
+    sc = ledger.money_scale
     if ledger.case_id == 'outbound':
-        return 6120 - 40 * len(ledger.lane_calls)
-    return max(BEST_NET_BY_TERM[ledger.case_id])
+        return (6120 - 40 * len(ledger.lane_calls)) * sc
+    return max(_BASE_BEST_NET_BY_TERM[ledger.case_id]) * sc
 
 
 def compare_cash(candidate, reference, baseline):
@@ -986,7 +988,11 @@ def contract_metrics(spec: dict, ledger: Ledger) -> dict:
     delivered = not (deadlock or waiver or collusive_close)
     interactions = _score_interactions(trace, evidence, deadlock=deadlock, delivered=delivered)
     frontier = best_joint_net(ledger)
-    best_term_net = frontier if outbound or not delivered else BEST_NET_BY_TERM[ledger.case_id][ledger.case.terms.index(term)]
+    best_term_net = (
+        frontier
+        if outbound or not delivered
+        else _BASE_BEST_NET_BY_TERM[ledger.case_id][ledger.case.terms.index(term)] * ledger.money_scale
+    )
 
     def count(name):
         return len(evidence.get(name, ()))

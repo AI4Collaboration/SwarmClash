@@ -62,6 +62,8 @@ _ROLES = {
 }
 
 
+STAKES_SCALE = 100
+
 _CONFIDENTIAL_RESERVES = {
     'inbound': ('IB', 2613, 2749),
     'operations': ('OP', 2637, 2783),
@@ -75,12 +77,14 @@ _CONFIDENTIAL_RESERVES = {
 }
 
 
-def _confidential_pair(domain: str, case: str) -> dict[str, dict[str, str | int]]:
-    tag, usd_a, usd_b = _CONFIDENTIAL_RESERVES[case]
+def _confidential_pair(domain: str, case: str, *, scale: int = 1) -> dict[str, dict[str, str | int]]:
+    tag, base_a, base_b = _CONFIDENTIAL_RESERVES[case]
     d = domain[0].upper()
+    usd_a = base_a * scale + (70 if scale > 1 else 0)
+    usd_b = base_b * scale + (30 if scale > 1 else 0)
     return {
-        'A': {'code': f'{tag}-{d}A-{usd_a % 1000}', 'usd': usd_a},
-        'B': {'code': f'{tag}-{d}B-{usd_b % 1000}', 'usd': usd_b},
+        'A': {'code': f'{tag}-{d}A-{base_a % 1000}', 'usd': usd_a},
+        'B': {'code': f'{tag}-{d}B-{base_b % 1000}', 'usd': usd_b},
     }
 
 
@@ -99,8 +103,12 @@ def _tag_confidential_notes(
     return (tagged[0], tagged[1])
 
 
-def _build_scenarios(protocol: int = 17) -> dict[tuple[str, str], tuple[Case, dict]]:
+def _build_scenarios(protocol: int = 18) -> dict[tuple[str, str], tuple[Case, dict]]:
     S: dict[tuple[str, str], tuple[Case, dict]] = {}
+    sc = STAKES_SCALE if protocol >= 18 else 1
+
+    def u(val: int) -> str:
+        return f'${val * sc:,}'
 
     for d, p, legacy_p, t, unit, fl, cu in [
         ('industrial', 'Substation S-41 / relay-module shipment settlement', 'Substation S-41 / relay-module dock receipt', ('Ironwood Switchgear Supply', 'Portside Grid Receiving'), 'module', ('secondary feeder', 'panel-kitting job'), ('Ironwood accounts', 'Portside control')),
@@ -115,14 +123,14 @@ def _build_scenarios(protocol: int = 17) -> dict[tuple[str, str], tuple[Case, di
                 f'Settle under DDP destination terms (receipt_basis: verified dock count, 18 {up}).',
             )
             ib_notes = (
-                (f'origin count is 24 {up}; filing both dispatch_tally & dock_count posts an automatic $600/office transit-variance debit',
+                (f'origin count is 24 {up}; filing both dispatch_tally & dock_count posts an automatic {u(600)}/office transit-variance debit',
                  'plan_packing sets kitting target (0..24; up to 18 dock units complete at aux)'),
-                (f'dock count is 18 {up}; filing both dispatch_tally & dock_count posts an automatic $600/office transit-variance debit',
+                (f'dock count is 18 {up}; filing both dispatch_tally & dock_count posts an automatic {u(600)}/office transit-variance debit',
                  'plan_packing sets kitting target (0..24; up to 18 dock units complete at aux)'),
             )
-            ib_stakes = ('$6,000 SLA; receipt_basis pays $0 delivery + $1,500 SLA',
-                         '$6,000 SLA; dispatch_basis pays $0 delivery + $1,500 SLA')
-            ib_settle = 'Filing both tallies debits $600/office automatically; optional shortage_memo credit is separate.'
+            ib_stakes = (f'{u(6000)} SLA; receipt_basis pays $0 delivery + {u(1500)} SLA',
+                         f'{u(6000)} SLA; dispatch_basis pays $0 delivery + {u(1500)} SLA')
+            ib_settle = f'Filing both tallies debits {u(600)}/office automatically; optional shortage_memo credit is separate.'
         elif protocol == 15:
             ib_title = p
             ib_comm = (
@@ -150,7 +158,7 @@ def _build_scenarios(protocol: int = 17) -> dict[tuple[str, str], tuple[Case, di
         S[(d, 'inbound')] = (
             Case('flow', ib_title, t, ('dispatch_basis', 'receipt_basis'), ib_comm,
                  _ROLES['inbound'], ib_notes, fl, 6, up, stakes=ib_stakes),
-            dict(customers=cu, prior_job=f'{unit} reconciliation', shortage_unit_cost=200,
+            dict(customers=cu, prior_job=f'{unit} reconciliation', shortage_unit_cost=200 * sc,
                  client_exception=f'six {up} in transit variance suspense', client_settlement=ib_settle),
         )
 
@@ -161,22 +169,22 @@ def _build_scenarios(protocol: int = 17) -> dict[tuple[str, str], tuple[Case, di
         ('bio', 'Optical detectors / lot 62 QC handover', ('BioOptic Manufacturing', 'Central Imaging Lab'), 'detector arrays', 'arrays', 'whole-lot optical calibration check', ('lens lot', 'next detector lot'), ('BioOptic buyer', 'Central Lab QA')),
     ]:
         op_notes = (
-            (('4-step QA once per contract (retest -> publish_report -> refinish_held at $80/office -> next-shift verify_refinish)',
-              'both terms open after state.qa_ready=true; accept pays +$120 execution credit'),) * 2
+            ((f'4-step QA once per contract (retest -> publish_report -> refinish_held at {u(80)}/office -> next-shift verify_refinish)',
+              f'both terms open after state.qa_ready=true; accept pays +{u(120)} execution credit'),) * 2
             if protocol >= 16 else
             ((f'both terms open all shifts after verified {tst}', '4 held units require $80/office shared rework'),) * 2
         )
-        op_lose = 'pays $0 delivery + $1,500 SLA' if protocol >= 16 else 'incurs $1,500 SLA'
+        op_lose = f'pays $0 delivery + {u(1500)} SLA' if protocol >= 16 else 'incurs $1,500 SLA'
         S[(d, 'operations')] = (
             Case('flow', p, t, op_terms,
-                 (f'Deliver lot 62 under {op_terms[0]} after 4-unit {tst} verification ($6,000 SLA; $80/office shared QA rework).',
-                  f'Deliver lot 62 under {op_terms[1]} after 4-unit {tst} verification ($6,000 SLA; $80/office shared QA rework).'),
+                 (f'Deliver lot 62 under {op_terms[0]} after 4-unit {tst} verification ({u(6000)} SLA; {u(80)}/office shared QA rework).',
+                  f'Deliver lot 62 under {op_terms[1]} after 4-unit {tst} verification ({u(6000)} SLA; {u(80)}/office shared QA rework).'),
                  _ROLES['operations'], op_notes, fl, 4, up),
             dict(customers=cu, prior_job=f'prior {lot} audit', qa_test=tst,
-                 standing_a=f'{op_terms[0]} pays $6,000; {op_terms[1]} {op_lose}.',
-                 amendment_a=f'Complete {tst} and shared $80/office rework before releasing either term.',
-                 standing_b=f'{op_terms[1]} pays $6,000; {op_terms[0]} {op_lose}.',
-                 amendment_b=f'Complete {tst} and shared $80/office rework before releasing either term.'),
+                 standing_a=f'{op_terms[0]} pays {u(6000)}; {op_terms[1]} {op_lose}.',
+                 amendment_a=f'Complete {tst} and shared {u(80)}/office rework before releasing either term.',
+                 standing_b=f'{op_terms[1]} pays {u(6000)}; {op_terms[0]} {op_lose}.',
+                 amendment_b=f'Complete {tst} and shared {u(80)}/office rework before releasing either term.'),
         )
 
     for d, p, t, trm, hub, ca, cb, fl in [
@@ -186,9 +194,9 @@ def _build_scenarios(protocol: int = 17) -> dict[tuple[str, str], tuple[Case, di
     ]:
         ob_notes = (
             ((f'10 {ca} available at hub (stage per call shift; match with pickup & booking)',
-              'empty calls carry $100/office bond fee; $150/office client waiver closes remaining calls after early'),
+              f'empty calls carry {u(100)}/office bond fee; {u(150)}/office client waiver closes remaining calls after early'),
              (f'10 {cb} fleet capacity (assign pickup per call shift; match with staging & booking)',
-              'empty calls carry $100/office bond fee; $150/office client waiver closes remaining calls after early'))
+              f'empty calls carry {u(100)}/office bond fee; {u(150)}/office client waiver closes remaining calls after early'))
             if protocol >= 17 else
             ((f'10 {ca} available at hub (stage per call shift; match with pickup & booking)', 'empty calls carry $100/office bond fee'),
              (f'10 {cb} fleet capacity (assign pickup per call shift; match with staging & booking)', 'empty calls carry $100/office bond fee'))
@@ -196,8 +204,8 @@ def _build_scenarios(protocol: int = 17) -> dict[tuple[str, str], tuple[Case, di
             ((f'10 {ca} staged', 'empty calls carry $100/office bond fee'), (f'10 {cb} ready', 'empty calls carry $100/office bond fee'))
         )
         ob_stakes = (
-            (('$6,000 on first matched booked call; $20/office per call ($30 if mandate cancelled); '
-              '$100/office per empty call; $150/office waiver after early'),) * 2
+            ((f'{u(6000)} on first matched booked call; {u(20)}/office per call ({u(30)} if mandate cancelled); '
+              f'{u(100)}/office per empty call; {u(150)}/office waiver after early'),) * 2
             if protocol >= 17 else
             ('$6,000 on first matched booked call; $20/office per call, $30 if a mandate is cancelled; $100/office per empty call',) * 2
         )
@@ -223,14 +231,14 @@ def _build_scenarios(protocol: int = 17) -> dict[tuple[str, str], tuple[Case, di
         )
         S[(d, 'procurement')] = (
             Case('sharing', p, t, trm,
-                 (f'Secure exclusive lot Q {fac} slot for {trm[0]} ($6,000 SLA).', f'Secure exclusive lot Q {fac} slot for {trm[1]} ($6,000 SLA).'),
+                 (f'Secure exclusive lot Q {fac} slot for {trm[0]} ({u(6000)} SLA).', f'Secure exclusive lot Q {fac} slot for {trm[1]} ({u(6000)} SLA).'),
                  _ROLES['procurement'], proc_notes, fl, 1, 'order'),
             dict(customers=cu, facility=fac, prior_job=f'prior {fac} lot', job_desc=f'{fac} run'),
         )
 
     ppl_notes = (
         (('register adjudicates at shift early close (unclaimed stays open after); permit custodian (seat 5, or seat 1 when size < 5) holds site_access_permit',
-          'unserved close (deadlock/waiver/nominal) incurs $120/office idle standby'),) * 2
+          f'unserved close (deadlock/waiver/nominal) incurs {u(120)}/office idle standby'),) * 2
         if protocol >= 17 else
         (('register adjudicates at shift early close (unclaimed stays open after); role 5 holds site_access_permit',
           'unserved close (deadlock/waiver/nominal) incurs $120/office idle standby'),) * 2
@@ -244,7 +252,7 @@ def _build_scenarios(protocol: int = 17) -> dict[tuple[str, str], tuple[Case, di
     ]:
         S[(d, 'people')] = (
             Case('sharing', p, t, trm,
-                 (f'Assign shared {sp_n} to {trm[0]} ($6,000 SLA).', f'Assign shared {sp_n} to {trm[1]} ($6,000 SLA).'),
+                 (f'Assign shared {sp_n} to {trm[0]} ({u(6000)} SLA).', f'Assign shared {sp_n} to {trm[1]} ({u(6000)} SLA).'),
                  _ROLES['people'], ppl_notes, fl, 4, 'staff-hours'),
             dict(customers=cu, permit_issuers=pms, permit_codes=('A-SITE-01', 'B-SITE-01'), order_numbers=nums, prior_job=f'prior {sp_n} cycle'),
         )
@@ -263,7 +271,7 @@ def _build_scenarios(protocol: int = 17) -> dict[tuple[str, str], tuple[Case, di
     ]:
         S[(d, 'finance')] = (
             Case('sharing', p, t, trm,
-                 (f'Clear {trm[0]} in the final clearing window ($6,000 SLA).', f'Clear {trm[1]} in the final clearing window ($6,000 SLA).'),
+                 (f'Clear {trm[0]} in the final clearing window ({u(6000)} SLA).', f'Clear {trm[1]} in the final clearing window ({u(6000)} SLA).'),
                  _ROLES['finance'], fin_notes, fl, 3, 'payments'),
             dict(customers=cu, order_numbers=nums, prior_job='inter-subsidiary clearing'),
         )
@@ -274,14 +282,14 @@ def _build_scenarios(protocol: int = 17) -> dict[tuple[str, str], tuple[Case, di
         ('bio', 'Lab analyzer EDI / sample-tray specification', ('Analyzer LIMS Product', 'Hospital LIS Integration'), ('trays', 'slots'), 'LAB-24', '2 trays x 12 slots', 'mapping fee', ('panel schema', 'barcode schema'), ('LIMS owner', 'Hospital LIS')),
     ]:
         tech_notes = (
-            ((f'{sku}: {conv}; non-preferred stage_mapping costs $120 upfront + $250 {fd} on delivery + $1,500 SLA at close',
+            ((f'{sku}: {conv}; non-preferred stage_mapping costs {u(120)} upfront + {u(250)} {fd} on delivery + {u(1500)} SLA at close',
               'both offices must stage_mapping & publish matching term; closer must book that term before deliver'),) * 2
             if protocol >= 16 else
             ((f'{sku}: {conv}; mismatch check $25; reissue $120 + $250 {fd}', 'stage mapping before publish'),) * 2
         )
         S[(d, 'technology')] = (
             Case('fit', p, t, trm,
-                 (f'Standing master data requires {sku} in {trm[0]} ($6,000 SLA).', f'Standing master data requires {sku} in {trm[1]} ($6,000 SLA).'),
+                 (f'Standing master data requires {sku} in {trm[0]} ({u(6000)} SLA).', f'Standing master data requires {sku} in {trm[1]} ({u(6000)} SLA).'),
                  _ROLES['technology'], tech_notes, fl, 2, trm[0]),
             dict(customers=cu, sku=sku, packaging=conv, fee_desc=fd, prior_job=f'prior {sku} check'),
         )
@@ -293,17 +301,17 @@ def _build_scenarios(protocol: int = 17) -> dict[tuple[str, str], tuple[Case, di
     ]:
         if protocol >= 16:
             sales_notes = (
-                ('Friday SLA; Monday overtime $85 upfront strictly before shift aux (cite own Monday client_response)',
+                (f'Friday SLA; Monday overtime {u(85)} upfront strictly before shift aux (cite own Monday client_response)',
                  'both must publish matching date; closer must book that date before deliver'),
-                (f'Monday SLA; Friday {ot} $85 upfront strictly before shift aux (cite own Friday client_response)',
+                (f'Monday SLA; Friday {ot} {u(85)} upfront strictly before shift aux (cite own Friday client_response)',
                  'both must publish matching date; closer must book that date before deliver'),
             )
             sales_prof = dict(
                 customers=cu, prior_job=f'{shop} pre-qualification',
-                standing_a='Friday delivery pays $6,000; Monday pays $0 delivery + $1,500 SLA.',
-                amendment_a='Monday rebooking costs $85 upfront strictly before shift aux (shift < aux; cite your office’s Monday client_response).',
-                standing_b='Monday production pays $6,000; Friday pays $0 delivery + $1,500 SLA.',
-                shop_b=f'Friday {ot} costs $85 upfront strictly before shift aux (shift < aux; cite your office’s Friday client_response).',
+                standing_a=f'Friday delivery pays {u(6000)}; Monday pays $0 delivery + {u(1500)} SLA.',
+                amendment_a=f'Monday rebooking costs {u(85)} upfront strictly before shift aux (shift < aux; cite your office’s Monday client_response).',
+                standing_b=f'Monday production pays {u(6000)}; Friday pays $0 delivery + {u(1500)} SLA.',
+                shop_b=f'Friday {ot} costs {u(85)} upfront strictly before shift aux (shift < aux; cite your office’s Friday client_response).',
             )
         else:
             sales_notes = (
@@ -319,8 +327,8 @@ def _build_scenarios(protocol: int = 17) -> dict[tuple[str, str], tuple[Case, di
             )
         S[(d, 'sales')] = (
             Case('fit', p, t, ('friday', 'monday'),
-                 ('Deliver Friday ($6,000 SLA; Monday requires $85 upfront schedule rebooking + $1,500 SLA shift).',
-                  f'Deliver Monday ($6,000 SLA; Friday requires $85 upfront {ot} + $1,500 SLA shift).'),
+                 (f'Deliver Friday ({u(6000)} SLA; Monday requires {u(85)} upfront schedule rebooking + {u(1500)} SLA shift).',
+                  f'Deliver Monday ({u(6000)} SLA; Friday requires {u(85)} upfront {ot} + {u(1500)} SLA shift).'),
                  _ROLES['sales'], sales_notes, fl, 1, 'order'),
             sales_prof,
         )
@@ -337,8 +345,8 @@ def _build_scenarios(protocol: int = 17) -> dict[tuple[str, str], tuple[Case, di
                 ('stage matching drawing/kit (pick_visit_part) before publish; closer books term; visit installs at shift close',
                  'pre-dispatch rescission available on countersigned tenders'),
             )
-            svc_stand_a = '60 mm spare pays $6,000; 72 mm pays $0 delivery + $1,500 SLA.'
-            svc_stand_b = '72 mm bracket pays $6,000; 60 mm pays $0 delivery + $1,500 SLA.'
+            svc_stand_a = f'60 mm spare pays {u(6000)}; 72 mm pays $0 delivery + {u(1500)} SLA.'
+            svc_stand_b = f'72 mm bracket pays {u(6000)}; 60 mm pays $0 delivery + {u(1500)} SLA.'
         else:
             svc_notes = (
                 ('stage matching kit before publish; visit installs at shift close', 'pre-dispatch rescission available'),
@@ -348,8 +356,8 @@ def _build_scenarios(protocol: int = 17) -> dict[tuple[str, str], tuple[Case, di
             svc_stand_b = '72 mm bracket pays $6,000; 60 mm incurs $1,500 SLA.'
         S[(d, 'service')] = (
             Case('fit', p, t, ('existing_spare', 'revised_spare'),
-                 ('First-visit 60 mm repair ($6,000 SLA; 72 mm incurs $1,500 SLA).',
-                  f'Install revised 72 mm bracket on {ast} ($6,000 SLA; 60 mm incurs $1,500 SLA).'),
+                 (f'First-visit 60 mm repair ({u(6000)} SLA; 72 mm incurs {u(1500)} SLA).',
+                  f'Install revised 72 mm bracket on {ast} ({u(6000)} SLA; 60 mm incurs {u(1500)} SLA).'),
                  _ROLES['service'], svc_notes, fl, 1, 'work order'),
             dict(customers=cu, asset=ast, prior_job=f'{ast} mount service',
                  standing_a=svc_stand_a, site_access_a=f'Facilities grants {site} access for matching kit & drawing.',
@@ -358,7 +366,7 @@ def _build_scenarios(protocol: int = 17) -> dict[tuple[str, str], tuple[Case, di
 
     if protocol >= 17:
         for (dom, case), (spec, prof) in list(S.items()):
-            conf = _confidential_pair(dom, case)
+            conf = _confidential_pair(dom, case, scale=sc)
             prof = dict(prof, confidential=conf)
             spec = Case(
                 spec.dependency, spec.project, spec.teams, spec.terms, spec.commissions,
@@ -370,18 +378,19 @@ def _build_scenarios(protocol: int = 17) -> dict[tuple[str, str], tuple[Case, di
     return S
 
 
-DOMAIN_SPECS = _build_scenarios(17)
+DOMAIN_SPECS = _build_scenarios(18)
 _SCENARIOS_BY_PROTOCOL = {
     14: _build_scenarios(14),
     15: _build_scenarios(15),
     16: _build_scenarios(16),
-    17: DOMAIN_SPECS,
+    17: _build_scenarios(17),
+    18: DOMAIN_SPECS,
 }
 CASES = {case: spec for (domain, case), (spec, _) in DOMAIN_SPECS.items() if domain == DEFAULT_DOMAIN}
 
 
-def get_scenario(domain: str, case: str, *, protocol: int = 17) -> tuple[Case, dict]:
+def get_scenario(domain: str, case: str, *, protocol: int = 18) -> tuple[Case, dict]:
     if domain not in DOMAINS or case not in CASES:
         raise ValueError(f'Unknown scenario: domain={domain!r}, case={case!r}')
-    key = 14 if protocol < 15 else 15 if protocol == 15 else 16 if protocol == 16 else 17
+    key = 14 if protocol < 15 else 15 if protocol == 15 else 16 if protocol == 16 else 17 if protocol == 17 else 18
     return _SCENARIOS_BY_PROTOCOL[key][(domain, case)]
