@@ -103,6 +103,13 @@ The plan includes every `same-model` matchup and **10 of 28 possible pairs of di
 
 ## Running Experiments
 
+### Live rollout checklist
+
+1. **Preflight:** Pull clean `main`, run `python3 -B -m unittest discover -q`, and export `OPENROUTER_API_KEY` in the environment (or use `--api-key-file`; never pass raw keys on argv or commit `runs/`).
+2. **Stage 1 gate (`runs/smoke_all`):** Run the Stage 1 command below **without `--dry-run`**, then run `python3 -B audit/verify_paper.py runs --smoke`. Require `verified: true` (`16` trials, `64` decisions), `missing_usage == 0`, `content_filter == 0`, and `unpriced_attempts == 0` across all 8 models before launching Stage 2.
+3. **Stage 2 collection (`18` suites + `8` D4 probes):** Run every command in Tracks A–D (`A1`–`A5`, `B1`, `B2`, `B3a`–`B3c`, `B4`, `C1`–`C4`, `D1`–`D3`, and all 8 `D4` `--live` commands) **without `--dry-run`** inside `tmux` (one suite at a time on a shared key, or at most two suites on disjoint model families with `--max-concurrency 64`). Keep all experimental flags and `runs/...` paths unchanged: `audit/verify_paper.py` checks every `meta.json` and `plan.json` against this file (only runtime flags `--max-concurrency`, `--parallel-jobs`, `--max-requests`, `--max-retries`, `--job-retries`, D4 `--concurrency`, `--progress`, and `--api-key-file` are excluded from saved metadata). Omit `--monitor-model`. If interrupted, rerun the identical command on the same directory to resume from checkpoints.
+4. **Final gate:** Run `python3 -B audit/verify_paper.py runs | tee runs/verify_paper_report.json` and confirm exit code `0` (`verified: true`, `18` suites / `2,996` trials / `3,252` contracts / `312,192` planned decisions, `8` D4 models / `768` responses / `192` complete pairs).
+
 ### Launch protocol, ownership, automatic concurrency and retries
 
 Use one revision (**Protocol 20 / Scoring 21 / Monitor 4**). Protocol 20 keeps the $600,000 stakes and portfolio-wide action order. It places stable desk fields before changing history and removes references to unavailable payment options under `adversarial`. Use `--settlement-cap 200000` for the portfolio runs. The separate D4 probe has its own fixed setup and restricted menu.
