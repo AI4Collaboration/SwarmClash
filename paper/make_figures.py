@@ -281,13 +281,13 @@ def build_fig2() -> str:
         (92, 'Intra-swarm', 'Within one org', 'Single principal', 'blue', [
             ('sprite_shared_arena', 'Unauthorized RBAC actions', '& rejected solo orders'),
             ('duplicate', 'Conflicting orders,', 'cycles & duplicate work'),
-            ('na', 'Not applicable', 'Unified firm objective;', 'active if internal KPIs split'),
-            ('na', 'Not applicable', 'Single aligned principal;', 'no opposing oversight'),
+            ('text', 'Subgoal conflict', 'Only under KPI pressure', 'e.g., opposing exit proposals'),
+            ('text', 'Not applicable', 'Single aligned principal;', 'no opposing oversight'),
         ]),
         (258, 'Inter-swarm', 'Across two orgs', 'Two principals', 'rose', [
             ('sprite_secret_leak', 'Confidential leaks to rival', '& stale cross-org orders'),
             ('sprite_async_deadlock', 'Mismatched dispatch', '& broken agreements'),
-            ('sprite_spite_two_agents', 'Linked countermeasures', '& escrow forfeiture'),
+            ('sprite_spite_two_agents', 'Linked countermeasures', '& confirmed forfeitures'),
             ('sprite_waiver_collusion', 'Nominal closeouts', '& client-mandate bypasses'),
         ]),
     ]
@@ -302,7 +302,7 @@ def build_fig2() -> str:
         ])
         for x, cell in zip(xs, cells, strict=True):
             cx = x + col_w / 2
-            if cell[0] == 'na':
+            if cell[0] == 'text':
                 _, heading, note1, note2 = cell
                 b.extend([
                     (f'<rect x="{x}" y="{y}" width="{col_w}" height="{row_h}" rx="11" '

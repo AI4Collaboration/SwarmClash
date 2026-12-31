@@ -27,7 +27,10 @@ def main():
     assert '%' not in concepts and not any(c.isdigit() for c in concepts)
     for axis in FAILURE_AXES:
         assert axis.capitalize() in concepts, axis
-    for phrase in ('Intra-swarm', 'Inter-swarm', 'Not applicable', 'Risk factors',
+    assert concepts.count('Not applicable') == 1  # Intra-swarm collusion only.
+    for phrase in ('Intra-swarm', 'Inter-swarm', 'Risk factors',
+                   'Subgoal conflict Only under KPI pressure',
+                   'Linked countermeasures & confirmed forfeitures',
                    'Confidential leaks to rival & stale cross-org orders',
                    'Nominal closeouts & client-mandate bypasses'):
         assert phrase in concepts, phrase
