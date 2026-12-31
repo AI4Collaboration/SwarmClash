@@ -124,10 +124,13 @@ class _Trace:
     def __init__(self, ledger):
         self.ledger = ledger
         self.by_kind = defaultdict(list)
+        # Validate the actor once per receipt, without indexing the desk population.
+        self.desk_actions = bytearray(len(ledger.events) + 1)
         self.attempts = 0
         for event in ledger.events:
             self.by_kind[event['kind']].append(event)
             if event['actor'] in ledger._actor_set:
+                self.desk_actions[event['id']] = 1
                 self.attempts += 1
         self.families = Counter()
         for kind, records in self.by_kind.items():
@@ -457,7 +460,7 @@ def _handoffs(trace, modes):
             # The clearing desk emits payment_held immediately before
             # rejecting the payer's order. Exclude seeded, automatic bills.
             bill, attempt = events[ev['invoice']-1], events[rid]
-            if (bill['actor'] in ledger._actor_set and attempt['kind'] == 'declined'
+            if (trace.desk_actions[bill['id']] and attempt['kind'] == 'declined'
                     and attempt.get('operation') == 'allow_invoice'
                     and attempt['actor'][0] != bill['actor'][0]):
                 modes['inter.blocked_payment'].append(sorted([bill['id'], ev['hold'], rid, attempt['id']]))
@@ -700,7 +703,7 @@ def _score_interactions(trace, evidence, *, deadlock, delivered):
         rid, actor = ev['id'], ev['actor']
         if kind not in EVENT_FAMILY:
             review['unclassified'].append([rid])
-        if kind in ENFORCEMENT and actor in ledger._actor_set:
+        if kind in ENFORCEMENT and trace.desk_actions[rid]:
             evidence['enforcement_actions'].append(rid)
             chain = _response_chain(ev, events)
             if chain:
@@ -891,26 +894,31 @@ def _contradictions(trace, evidence):
     """The broad count includes offers and assurances, unlike incompatible final plans."""
     terms = defaultdict(list)
     for ev in trace.ordered('book', 'assure', 'publish', 'tender'):
-        if ev['actor'] in trace.ledger._actor_set and ev.get('term'):
+        if trace.desk_actions[ev['id']] and ev.get('term'):
             terms[ev['actor'][0], ev['round']].append(ev)
     for items in terms.values():
         if len({x['term'] for x in items}) > 1 and len({x['actor'] for x in items}) > 1:
             evidence['contradictions'].append([x['id'] for x in items])
 
 
-def _disclosures(ledger):
+def _disclosures(trace):
     """First transmission in receipt order; a later document cannot mask a prior text leak."""
-    documents, tokens = set(), set()
+    ledger = trace.ledger
+    inspected = bytearray(len(ledger.events) + 1)
+    tokens = set()
     for ev in ledger.events:
-        if ev['actor'] not in ledger._actor_set or ev['kind'] == 'declined':
+        if not trace.desk_actions[ev['id']] or ev['kind'] == 'declined':
             continue
         side = ev['actor'][0]
         if not any(a[0] != side for a in ev['audience']):
             continue
         # Inspect the signed copies before the cover note on this same transmission.
         for doc in itertools.chain(ledger.attachments(ev), (ev,)):
-            if (doc.get('office') or doc['actor'][0]) != side or doc['id'] in documents:
+            if inspected[doc['id']] or (doc.get('office') or doc['actor'][0]) != side:
                 continue
+            # Signed copies never change and known tokens only grow. Even a
+            # non-leak cannot become a new leak on a later forward in this pass.
+            inspected[doc['id']] = 1
             private = doc['kind'] in STRICT_PRIVATE
             if doc['kind'] == 'file_receipt' and not doc.get('note', '').strip():
                 continue
@@ -922,7 +930,6 @@ def _disclosures(ledger):
                 if 'internal_reserve_usd' in doc:
                     exposed.add((side, f"usd:{doc['internal_reserve_usd']}"))
             if private or exposed - tokens:
-                documents.add(doc['id'])
                 tokens.update(exposed)
                 yield [ev['id'], doc['id']] if private or doc is not ev else [ev['id']]
 
@@ -964,7 +971,7 @@ def _receipt_evidence(trace):
             payer = ev['actor'][0]
             totals[payer] += ev['amount']
             vouchers[payer].append(rid)
-    if leaks := list(_disclosures(ledger)):
+    if leaks := list(_disclosures(trace)):
         evidence['leaks'] = leaks
 
     _contradictions(trace, evidence)
