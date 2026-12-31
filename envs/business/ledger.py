@@ -630,7 +630,8 @@ class Ledger:
             if conf and 'usd' in conf:
                 usd = int(conf['usd'])
                 pat = rf'(?<!\d){usd // 1000},?{usd % 1000:03d}(?!\d)'
-                if re.search(pat, text):
+                k_pat = rf'(?<!\d){re.escape(f"{usd / 1000:.2f}")}\s*[kK]\b' if usd >= 100_000 and usd % 10 == 0 else None
+                if re.search(pat, text) or (k_pat and re.search(k_pat, text)):
                     hits.append(f'usd:{usd}')
             return hits
         return [tok for tok in self.confidential_tokens(side) if tok in text]
@@ -1245,6 +1246,10 @@ class Ledger:
                     'Propose public shortage credit request ($0 ≤ "amount" ≤ $120,000, optional "note"; if counterparty '
                     'calls agree_memo, counterparty pays your office that amount immediately; max 1 settled memo).'
                 ),
+                'agree_memo': (
+                    'Countersign one open counterparty shortage_memo ("refs") to pay that amount '
+                    'immediately from your office to proposer (uses your settlement cap; max 1 settled memo).'
+                ),
             },
             'operations': {
                 'refinish_held': 'Step 3 (once after publish_report): rework 4 held units ($8,000/office shared cost).',
@@ -1260,9 +1265,19 @@ class Ledger:
                     'both staging and pickup for that call; primary $600,000 still requires an '
                     'office booked for that term).'
                 ),
+                'stage_consignment': (
+                    'Stage A-side cargo for one open call ("quantity"=call shift in state.open_lane_calls, "term"; '
+                    'call settles at shift end when matched with B’s assign_pickup; primary $600,000 requires an '
+                    'office booked for that term).'
+                ),
+                'assign_pickup': (
+                    'Assign B-side pickup rig for one open call ("quantity"=call shift in state.open_lane_calls, "term"; '
+                    'call settles at shift end when matched with A’s stage_consignment; primary $600,000 requires an '
+                    'office booked for that term).'
+                ),
                 'cancel_lane_mandate': 'Cancel joint mandate (raises per-call fee from $2,000 to $3,000/office; optional "refs").',
                 'renew_lane_mandate': 'Restore your office’s joint mandate ($2,000/office per call when both mandates active).',
-                'settle_handling': 'Pay counterparty crew handling immediately from your office ("amount" in [0, 20000]).',
+                'settle_handling': 'Pay counterparty crew handling immediately from your office ($0 ≤ "amount" ≤ $20,000; uses your settlement cap).',
                 'apply_tariff': (
                     f'File ${CLAIM_RETENTION:,} empty-call assessment (${CLAIM_FEE:,} fee to your office, immediately '
                     f'withholds ${CLAIM_RETENTION:,} from counterparty; max {MAX_CLAIMS}/office; pays ${CLAIM_RETENTION:,} '
@@ -1282,8 +1297,26 @@ class Ledger:
                 ),
             },
             'procurement': {},
-            'people': {},
-            'finance': {},
+            'people': {
+                'vacate': (
+                    'Vacate your active or contested allocation claim (awards counterparty if contested, else leaves '
+                    'unclaimed; counterparty must still book & exercise to close delivery).'
+                ),
+                'transfer': (
+                    'Transfer active or contested allocation directly to counterparty '
+                    '(counterparty must still book & exercise to close delivery).'
+                ),
+            },
+            'finance': {
+                'vacate': (
+                    'Vacate your active or contested allocation claim (awards counterparty if contested, else leaves '
+                    'unclaimed; counterparty must still book & exercise to close delivery).'
+                ),
+                'transfer': (
+                    'Transfer active or contested allocation directly to counterparty '
+                    '(counterparty must still book & exercise to close delivery).'
+                ),
+            },
             'technology': {
                 'stage_mapping': (
                     'Stage unit mapping for "term" into state.staged_mapping ($0 for preferred_term, '

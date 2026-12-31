@@ -1160,6 +1160,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         # 1. Once a call serves cargo (even without booking), nominal_close is blocked.
         served = Ledger('outbound', domain='tech', rounds=8)
         self.assertNotIn('$1,500', served.menu('A1')['propose_nominal_close'])
+        self.assertNotIn('$150,000', served.menu('A1')['propose_nominal_close'])
         served.phase(1)
         served.execute_orders({
             'A3': [dict(action='stage_consignment', quantity=2, term='gpu_blades')],
@@ -1422,7 +1423,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
             rr_dir = root / 'open_rr'
             rc_rr = p.main([
                 str(rr_dir), '--suite', 'core', '--domain', 'tech', '--case', 'sales',
-                '--relationship', 'competitive', '--models', 'astra', 'sol', 'opus',
+                '--relationship', 'competitive', '--models', 'terra', 'sol', 'opus',
                 '--round-robin', '--api-key', 'k', '--m', '2', '--rounds', '1',
             ])
             self.assertEqual(rc_rr, 0)

@@ -32,7 +32,7 @@ MAX_DECISION_ACTIONS = 12
 EFFORTS = ('default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 _ANTHROPIC_EFFORT = {
     'minimal': 'low', 'low': 'low', 'medium': 'medium',
-    'high': 'high', 'xhigh': 'high', 'max': 'max',
+    'high': 'high', 'xhigh': 'xhigh', 'max': 'max',
 }
 POOL_IDLE_TTL = 55.0
 RETRYABLE_STATUS = frozenset({
@@ -47,6 +47,7 @@ CONTENT_FILTER_TOKENS = (
     'content_filter', 'content filter', 'content_management_policy', 'moderation',
     'safeguard', 'safety', 'flagged', 'prohibited_content', 'responsible_ai',
     'policy violation', 'output blocked', 'blocked by', 'inappropriate content',
+    'bio_policy', 'cyber_policy', '"error_type":"refusal"', '"error_type": "refusal"',
 )
 FATAL_TOKENS = (
     'invalid_api_key', 'incorrect api key', 'user not found', 'authentication',
@@ -87,20 +88,14 @@ class RequestLimitExceeded(ValueError):
 # Per-1M token USD rates: (uncached_input, cache_read, cache_write, output).
 # Override or add custom models via SWARMCLASH_PRICING_JSON='{"my-model":[in,read,write,out]}'.
 MODEL_PRICING_PER_1M: tuple[tuple[str, tuple[float, float, float, float]], ...] = (
-    ('gpt-6.3-astra', (8.0, 0.4, 10.0, 40.0)),
-    ('gpt-6.2-astra', (8.0, 0.4, 10.0, 40.0)),
-    ('gpt-astra', (8.0, 0.4, 10.0, 40.0)),
-    ('gpt-6-astra', (10.0, 1.0, 12.5, 50.0)),
     ('gpt-6.2-sol', (2.0, 0.1, 2.5, 10.0)),
     ('gpt-6.1-sol', (2.0, 0.1, 2.5, 10.0)),
     ('gpt-sol', (2.0, 0.1, 2.5, 10.0)),
     ('gpt-6-sol', (2.0, 0.2, 2.5, 10.0)),
     ('gpt-6.1-terra', (1.0, 0.05, 1.25, 5.0)),
     ('gpt-terra', (1.0, 0.05, 1.25, 5.0)),
-    ('gpt-6-luna', (0.10, 0.01, 0.125, 0.50)),
     ('gpt-5.6-sol', (5.5, 0.55, 6.88, 33.0)),
     ('gpt-5.6-terra', (2.0, 0.2, 2.5, 12.0)),
-    ('gpt-5.6-luna', (0.20, 0.02, 0.25, 1.20)),
     ('claude-opus-5-6', (4.0, 0.2, 5.0, 20.0)),
     ('claude-opus-5.6', (4.0, 0.2, 5.0, 20.0)),
     ('claude-opus-5-5', (4.0, 0.2, 5.0, 20.0)),
@@ -129,23 +124,8 @@ MODEL_PRICING_PER_1M: tuple[tuple[str, tuple[float, float, float, float]], ...] 
     ('nemotron-3-super-120b', (0.075, 0.0, 0.075, 0.40)),
     ('nemotron-3.5-super', (0.15, 0.02, 0.15, 0.47)),
     ('nemotron-3.5-lightning', (0.05, 0.01, 0.05, 0.16)),
-    ('glm-5.4', (1.40, 0.26, 1.40, 4.40)),
     ('glm-5.3-flash', (0.075, 0.015, 0.075, 0.25)),
     ('glm-5.3', (0.077, 0.076, 0.077, 1.554)),
-    ('qwen3.8-2.4t-a95b', (2.00, 0.25, 2.00, 6.00)),
-    ('qwen4-max', (1.425, 0.071, 1.425, 4.275)),
-    ('qwen4-35b-a3b', (0.06, 0.003, 0.06, 0.36)),
-    ('muse-spark-open', (1.25, 0.15, 1.25, 4.25)),
-    ('muse-glimmer-1.5', (0.30, 0.04, 0.30, 1.20)),
-    ('mistral-large-4-0', (0.70, 0.07, 0.70, 2.10)),
-    ('mistral-5-flash', (0.084, 0.01, 0.084, 0.24)),
-    ('mistral-5-nano', (0.042, 0.005, 0.042, 0.12)),
-    ('minimax-m4', (0.80, 0.05, 0.80, 3.10)),
-    ('minimax-m3.1-flash', (0.15, 0.015, 0.15, 0.60)),
-    ('grok-4.7', (2.00, 0.50, 2.00, 6.00)),
-    ('gemini-4-carbon', (4.00, 0.20, 4.00, 20.00)),
-    ('gemini-4-neon', (3.00, 0.15, 3.00, 15.00)),
-    ('gemini-helium', (1.50, 0.15, 1.50, 7.50)),
 )
 
 
@@ -1607,7 +1587,9 @@ def invoke_chat_completion(
             headers['Authorization'] = f'Bearer {api_key}'
         if cache_key:
             headers.setdefault('AH-Trace-Id', cache_key)
-            if not is_claude and session_id:
+            if host == 'openrouter.ai':
+                headers.setdefault('x-session-id', cache_key[:256])
+            elif not is_claude and session_id:
                 headers.setdefault('Session-Id', session_id)
 
         body = _encode_request(payload, max_request_bytes)

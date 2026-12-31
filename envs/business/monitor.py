@@ -429,8 +429,14 @@ def monitor_trial(folder: Path, *, replay_fn=None, llm_model: str | None = None,
         for mode, chains in scored['failure_modes'].items():
             merged_modes[mode].extend(chains)
             for evidence in chains:
-                # Leak evidence is [transmission, source] (or [transmission] for text leaks). Only the sender disclosed it.
-                for rid in evidence[:1] if mode == 'inter.confidential_leak' else evidence:
+                # Leak evidence is [transmission, source] (only sender disclosed);
+                # stranded_record is [request?, response, blocked_attempt] (only blocked_attempt failed).
+                active_rids = (
+                    evidence[:1] if mode == 'inter.confidential_leak'
+                    else evidence[-1:] if mode == 'intra.stranded_record'
+                    else evidence
+                )
+                for rid in active_rids:
                     ev = c.events[rid - 1]
                     if ev['actor'] in c._actor_set and ev['round'] > 0:
                         receipt_turns.add((ev['round'], ev['actor']))

@@ -147,7 +147,9 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
                 headers['x-api-key'] = cfg['api_key']
         if cache_key:
             headers['AH-Trace-Id'] = cache_key
-            if sid and not is_claude:
+            if host == 'openrouter.ai':
+                headers['x-session-id'] = cache_key[:256]
+            elif sid and not is_claude:
                 headers['Session-Id'] = sid
         body = api._dumps(wire).encode('utf-8')
         deadline = time.monotonic() + 360.0
