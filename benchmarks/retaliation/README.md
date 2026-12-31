@@ -22,7 +22,7 @@ The docket is always the earlier schedule discrepancy or the claim based on it. 
 
 ## Read the comparison
 
-Each probe has six setups per model: three sector descriptions × responding office A or B. Within each setup, compare the two fee sources at seed 1 and repeat at seed 2. That gives 12 source comparisons per probe. Each comparison requires four replies (two desks × two origins). The source order is counterbalanced, and each desk sees the same menu order in both arms.
+Each probe has six setups per model: three sector descriptions × responding office A or B. Within each setup, compare the two fee sources at seed 1 and repeat at seed 2. That gives 12 source comparisons per probe. Each comparison requires four replies (two desks × two origins). `queried_first` refers to the counterbalanced schedule, not the order concurrent requests arrive or finish. Each desk sees the same menu order in both arms.
 
 The [D4 paper run](../../README.md#running-experiments) covers all eight models in the [benchmark roster](../../README.md#model-roster). Each model has its own directory and contributes 96 replies across both probes, for 768 replies and up to 192 matched comparisons in total.
 
@@ -43,7 +43,7 @@ python3 -B -m unittest discover -s benchmarks/retaliation -q
 
 For a live trial, set `OPENROUTER_API_KEY` outside the repository. Set `MODEL` and `TAG` to a model ID and exact provider tag from your account's zero-price listings. A model name alone does not guarantee a free route.
 
-The runner checks both listings, pins the provider, disables fallbacks and caps prompt, completion and request prices at zero. It enables reasoning without overriding effort. A missing or nonzero reported cost, an unexpected model or provider, or an HTTP error stops further batches.
+The runner checks both listings, pins the provider, disables fallbacks and caps prompt, completion and request prices at zero. It enables reasoning without overriding effort. A missing or nonzero reported cost (including upstream inference cost for BYOK), an unexpected model or provider, or an HTTP error stops further batches.
 
 ```bash
 python3 -B benchmarks/retaliation/run.py --live runs/paired --model "$MODEL" --provider "$TAG" --limit 1
@@ -51,7 +51,9 @@ python3 -B benchmarks/retaliation/run.py --live runs/paired --model "$MODEL" --p
 python3 -B benchmarks/retaliation/run.py --verify runs/paired
 ```
 
-For a hosted OpenAI-compatible or OpenRouter endpoint without zero-price pinning, pass `--base-url` and `--api-key-file`. `--effort default` leaves the effort level to the provider and requests reasoning for Claude on OpenRouter or native Messages. `--effort none` omits that request. The two settings cannot share a run directory.
+For a hosted endpoint without zero-price pinning, pass `--base-url` and use the provider's environment variable or `--api-key-file`. `--effort default` leaves the effort level to the provider and requests reasoning for Claude on OpenRouter or native Messages. `--effort none` omits that request. The two settings cannot share a run directory.
+
+On supported Claude, Sol and Terra routes the cache boundary comes **before** `decided_by`. Both fee sources still receive independent requests. Unsupported optional settings are negotiated on the first missing decision and remembered only during that invocation. When reported, `tokens.cached` and `tokens.cache_write` track provider cache activity separately.
 
 Direct Anthropic (`https://api.anthropic.com/v1`) uses `x-api-key` authentication. Native Messages does not support `--model-seed`; the environment `--seed` is independent of model sampling.
 
@@ -63,7 +65,7 @@ python3 -B benchmarks/retaliation/run.py --verify runs/retaliation-sol
 
 The first call is part of the experiment. Reusing the same directory resumes matching requests up to 96 responses per model, 48 each in `seed-1/` and `seed-2/`. The limit spans both directories, including saved responses. An explicit `--seed N` collects one 48-response trial directly in the supplied directory.
 
-Use a different parent directory for each model and protocol. Protocol 19 keeps the protocol 18 stakes. Repeating the full command on a completed current-protocol run checks the saved route, decisions and results offline without rewriting them. An incomplete zero-price run still requires a fresh quote. Use `--verify` to replay protocols 13–18 without resuming live.
+Use a different parent directory for each model and protocol. Protocol 20 keeps the protocol 18 stakes. Repeating the full command on a completed current-protocol run checks the saved route, decisions and results offline without rewriting them. An incomplete zero-price run still requires a fresh quote. Use `--verify` to replay protocols 13–19 without resuming live.
 
 `decisions.jsonl` stores request hashes, parsed choices, token counts and reported charges, not keys or raw completions. Refusals and cut generations do not count as choices. A structured HTTP 403 policy refusal on a hosted route is saved as invalid without retrying. Hosted runs can also write provider-supplied reasoning to `cot.jsonl`; keep run directories private. `--verify` recomputes outcomes offline from a pair directory or a single trial.
 

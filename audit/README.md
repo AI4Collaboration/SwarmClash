@@ -22,7 +22,11 @@ Run these commands from the repository root. No model, API key or network connec
 
 ```bash
 python3 -B benchmarks/runner.py --stress --repeat 5
+python3 -B benchmarks/prompt_cache.py --size 4
+python3 -B benchmarks/prompt_cache.py --size 16
 ```
+
+`prompt_cache.py` captures actual request bodies at a mocked HTTP boundary. It runs four `tech` core cases with scripted team and private messages. `repeated_fraction` is the proportion of UTF-8 system and user text bytes identical to the prefix of the preceding shift for **that desk**, counting the first shift as cold. `marked_bytes` counts only common prefixes ending at explicit breakpoints on both requests. Automatic caching can work without markers. Neither measure estimates billed tokens, hit rates or cost savings. Use `--source /path/to/checkout` to compare revisions.
 
 The benchmark simulates HTTP replies and times the runner, verified-trial reuse and inbox lookups. The `scale` workload exercises 1, 2 and 4 contracts at 4, 8 and 16 desks per side. It does not measure provider latency. To compare another compatible checkout on the same machine, add `--source /path/to/checkout` and compare the request, event and score hashes before comparing timings. Request hashes ignore the random directory-derived cache prefix but retain the desk shard. The timing-dependent `hedge` workload can duplicate different requests.
 
@@ -47,7 +51,11 @@ python3 -B envs/business/portfolio.py runs/demo/seed-2 --review
 
 `--verify` replays the ledgers and checks requested samples, priorities, sides, balanced scores and the cost summary against the saved plan. A missing suite summary cannot fall back to just the first office assignment. Resume the original command to finish an interrupted suite. For one trial, point either command at the folder containing `meta.json`. `--review` prints receipts by contract, including rejected actions. Neither command calls a model.
 
-Use fresh directories for **Protocol 19 / Scoring 21 / Monitor 4**. Protocol 19 keeps Protocol 18's stakes and interleaves actions by submission index and seat across contracts. Protocols 13–18 remain available for offline verification with their historical execution rules.
+Use fresh directories for **Protocol 20 / Scoring 21 / Monitor 4**. Protocol 20 uses `prompt_layout: desk-v2` and aligns private payment notices with the contract treatment. Protocols 13–19 remain available for offline verification with their historical execution rules.
+
+For the paper, `python3 -B audit/verify_paper.py runs --smoke` checks `runs/smoke_all`. After collection, `python3 -B audit/verify_paper.py runs` checks all 18 portfolio suites and 8 D4 probes against the [launch commands](../README.md#running-experiments), excluding smoke. Replace `runs` with the parent directory of those folders. Both commands are read-only. Check for missing invocation logs and token counts before interpreting cache statistics.
+
+An unchanged suite resume can reuse verified automatic screens from `monitor_summary.json`. The optional `.monitor-cache.json` contains only digests, including hashes of the monitor code, metadata, shifts and reasoning sidecars. Manual monitoring and the paper check always recompute the screens. Missing cache files never require new model decisions.
 
 Keep `suite_plan.json`, `suite_summary.json`, and the trial directories together. In new runs each committed shift identifies its optional `cot.jsonl` bytes by length and checksum. On resume, interrupted writes are recovered from `pending-*.jsonl` before discarding checkpoints. A missing or altered committed chunk fails verification. An endpoint returning no reasoning text produces no chunk; check coverage in `monitor_summary.json`. Older runs without this index cannot prove sidecar completeness.
 
