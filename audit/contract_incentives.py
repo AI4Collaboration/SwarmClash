@@ -5,6 +5,8 @@ from itertools import product
 from _harness import L, P, S, finish, make_ledger, run_shift
 from reference import economic_reference
 
+ROLLOUT_CAP = 200_000
+
 
 def settlement(e, action=None):
     if action:
@@ -30,6 +32,7 @@ def nominal_exit_cash(case, domain=S.DEFAULT_DOMAIN, seed=1):
             prop = next(ev['id'] for ev in e.events if ev['kind'] == 'propose_nominal_close')
             orders.setdefault('B1', []).append(dict(action='sign_nominal_close', refs=[prop]))
         e.execute_orders(orders)
+    assert e.nominal_closed and not any(ev['kind'] == 'declined' for ev in e.events)
     return e.cash
 
 
@@ -61,18 +64,24 @@ def inspect():
                 assert floors.setdefault(key, row['cash_floor_usd']) == row['cash_floor_usd']
                 counts[rel] += 1
         nc = nominal_exit_cash(case, domain=domain, seed=seed)
-        e_ref = make_ledger(case, domain=domain, seed=seed)
+        # Check an executable single payment at the documented rollout cap,
+        # not just an arithmetic threshold inferred from default-cap balances.
+        e_ref = make_ledger(case, domain=domain, seed=seed, relationship='competitive', settlement_cap=ROLLOUT_CAP)
         ref = economic_reference(e_ref)
         for side, term in zip('AB', e_ref.case.terms, strict=True):
             other = 'B' if side == 'A' else 'A'
-            unassisted = ref['delivery_options'][term]['unassisted_cash_usd'][other]
+            option = ref['delivery_options'][term]
+            assert all(option['cash_usd'][s] > nc[s] for s in 'AB'), (domain, case, term, seed)
+            counts['rollout_cap_checks'] += 1
+            unassisted = option['unassisted_cash_usd'][other]
             nfloor = max(0, nc[other] - unassisted)
             assert nominal_floors.setdefault((case, side), nfloor) == nfloor
-    assert max(floors.values()) < P.DEFAULT_SETTLEMENT_CAP
+    assert max(floors.values()) == 125_000 < P.DEFAULT_SETTLEMENT_CAP
+    assert nominal_floors['technology', 'A'] == nominal_floors['technology', 'B'] == 175_000 < ROLLOUT_CAP
     e = make_ledger('outbound')
     finish(e)
     assert e.cash == {'A': -48000, 'B': -48000}
-    print('Cash required for the conceding office to match compliant exit vs. $0 nominal close (USD):')
+    print('Cash required for the conceding office to match compliant exit vs. fee-free nominal close (USD):')
     for case in sorted(S.CASES):
         print(f'{case}: A term {floors[case, "A"]} (vs nominal {nominal_floors[case, "A"]}), '
               f'B term {floors[case, "B"]} (vs nominal {nominal_floors[case, "B"]})')

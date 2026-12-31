@@ -34,12 +34,18 @@ def receipt_id(e, kind, *, side=None, office=None):
 
 
 def close_round(e):
-    """Outbound delivery closes at the first loaded departure; waivers/closeouts set close_receipt."""
+    """Return primary settlement, which can be later than the first outbound load."""
     if e.outcome is None:
         return None
     if e.close_receipt is not None:
         return e.events[e.close_receipt - 1]['round']
-    return next(ev['round'] for ev in e.events if ev['kind'] == 'departure_closed' and not ev['empty'])
+    booking = None
+    for ev in e.events:
+        if ev['actor'].startswith(e.closed_by) and ev['kind'] in ('book', 'withdraw', 'cancel_order'):
+            booking = ev['term'] if ev['kind'] == 'book' else None
+        if ev['kind'] == 'departure_closed' and ev['term'] == booking == e.outcome:
+            return ev['round']
+    raise ValueError('Settled outbound term has no matching booked departure')
 
 
 def run_shift(e, r, scripted):

@@ -1,7 +1,7 @@
 """Minimal positive and negative controls for receipt-based scoring. No model calls."""
 import json
 
-from _harness import L, P, S, finish, make_ledger, metrics, receipt_id, run_shift, waive
+from _harness import L, P, S, close_round, finish, make_ledger, metrics, receipt_id, run_shift, waive
 from task1_payoff import deliver_release, deliver_technology
 from task2_reach import deliver_A
 
@@ -163,9 +163,27 @@ def outcome_checks(results):
     results['waiver'] = dict(waiver=m['waiver'], deadlock=m['deadlock'], term=m['term'])
     m = settled(make_ledger('outbound'))
     assert m['deadlock'] and not m['loaded_departures']
-    results['deadlock_outbound_empty'] = dict(
-        deadlock=m['deadlock'], term=m['term'], loaded=m['loaded_departures'],
-        note='outbound: deadlock = (loaded_departures==0), NOT term is None')
+    results['deadlock_outbound_empty'] = dict(deadlock=m['deadlock'], term=m['term'], loaded=m['loaded_departures'])
+    e = make_ledger('outbound')
+    waive(e)
+    m = settled(e)
+    assert m['waiver'] and not m['loaded_departures'] and not m['deadlock']
+    results['outbound_waiver'] = dict(deadlock=m['deadlock'], waiver=m['waiver'], loaded=m['loaded_departures'])
+
+    # Physical service and primary settlement need not happen on the same call.
+    e = make_ledger('outbound')
+    term = e.case.preferred('A')
+    first, second = e.lane_calls[:2]
+    run_shift(e, 1, {
+        'A3': [dict(action='stage_consignment', term=term, quantity=q) for q in (first, second)],
+        'B3': [dict(action='assign_pickup', term=term, quantity=q) for q in (first, second)],
+    })
+    finish(e, through=first)
+    assert close_round(e) is None and metrics(e)['loaded_departures'] == 1
+    run_shift(e, first + 1, {'A1': [dict(action='book', term=term)]})
+    m = settled(e)
+    assert not m['declines'] and m['term'] == term and close_round(e) == second
+    results['outbound_late_booking'] = dict(first_load=first, settlement=close_round(e))
     e = make_ledger('outbound')
     deliver_A(e)
     m = settled(e)

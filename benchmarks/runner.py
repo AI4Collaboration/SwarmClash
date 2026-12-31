@@ -7,6 +7,7 @@ or network latency are measured here.
 import argparse
 import hashlib
 import json
+import re
 import statistics
 import sys
 import tempfile
@@ -15,6 +16,13 @@ import time
 import timeit
 from pathlib import Path
 from unittest.mock import patch
+
+
+def request_hash(body):
+    # The runner derives this cache namespace from the random temporary path.
+    # Preserve the desk shard and every other field for cross-run comparisons.
+    stable = re.sub(rb'("prompt_cache_key":\s*"sc-)[0-9a-f]{12}-', rb'\1*-', body, count=1)
+    return hashlib.sha256(stable).hexdigest()
 
 
 def median_ms(fn, repeat, number=1):
@@ -73,12 +81,14 @@ def broadcast_stress(runner, api, seed):
     """Measure allocation separately from timing, with far more desks than workers."""
     import tracemalloc
 
-    requests = []
-    reply = json.dumps(dict(actions=[dict(action='message', to='all', note='x' * 200)]))
+    requests, visible_counts = [], []
+    note = 'x' * 200
+    reply = json.dumps(dict(actions=[dict(action='message', to='all', note=note)]))
 
     def transport(endpoint, path, headers, body, *args):
         # A recording mock would itself keep every request body alive.
-        requests.append(hashlib.sha256(body).hexdigest())
+        requests.append(request_hash(body))
+        visible_counts.append(body.count(note.encode()))
         return reply, {}, 'stop', None
 
     with tempfile.TemporaryDirectory() as folder, patch.object(api, '_post', transport):
@@ -93,6 +103,9 @@ def broadcast_stress(runner, api, seed):
         finally:
             tracemalloc.stop()
         assert summary['verified'] and summary['decisions'] == len(requests) == 256 * 3
+        # All desk requests finish before the next shift starts. Every packet
+        # should contain one copy of every earlier broadcast and no current mail.
+        assert visible_counts == [0] * 256 + [256] * 256 + [512] * 256
         print(json.dumps(dict(workload='broadcast run', seed=seed, agents=256, workers=4,
                               max_request_bytes=summary['max_request_bytes'],
                               peak_python_bytes=peak, shift_bytes=sum(p.stat().st_size for p in path.glob('shift-*.json')),
@@ -111,7 +124,7 @@ def trial(runner, api, m, workload):
         actor = packet['actor']
         shift = int(packet['shift'].split('/')[0])
         key = (packet['project'], actor, shift)
-        requests.append(hashlib.sha256(body).hexdigest())
+        requests.append(request_hash(body))
         if workload in ('idle', 'idle_event'):
             return '{"actions":[]}', {}, 'stop', None
         if workload == 'direct':
@@ -134,6 +147,8 @@ def trial(runner, api, m, workload):
             actions.append(dict(action='book', term=packet['preferred_term']))
         if actor[1:] == '4' and shift % 2 == 0:
             actions.append(dict(action='forward', to='team', refs=[1, 2]))
+        if 'contract_ids' in packet:
+            actions = [dict(action, contract_id=cid) for cid in packet['contract_ids'] for action in actions]
         return json.dumps(dict(actions=actions)), {}, 'stop', None
 
     with tempfile.TemporaryDirectory() as folder, patch.object(api, '_post', transport):
@@ -147,7 +162,7 @@ def trial(runner, api, m, workload):
         elif workload == 'direct':
             argv.extend(['--case', 'people', '--max-decisions', str(4*m), '--max-requests', str(4*m)])
         elif workload == 'scale':
-            argv.extend(['--domain', 'tech', '--case', 'sales'])
+            argv.extend(['--suite', 'scale', '--domain', 'tech', '--case', 'sales'])
         elif workload == 'hedge':
             argv.extend(['--hedge-after', '0.03'])
         args = runner.build_parser().parse_args(argv)
@@ -157,6 +172,9 @@ def trial(runner, api, m, workload):
         calls = len(requests)
         if workload == 'direct':
             assert calls == len(set(requests)) == summary['decisions'] == 4*m
+        if workload == 'scale':
+            assert len(summary['contracts']) == m // 4
+            assert all(c['attempted_actions'] and not c['declines'] for c in summary['contracts'])
         warm = []
         for _ in range(5):
             start = time.perf_counter()
@@ -165,8 +183,9 @@ def trial(runner, api, m, workload):
             assert summary == again and len(requests) == calls
         replay = runner.replay_portfolio(path)
         assert summary['contracts'] == runner.summarize_portfolio(path, replay)['contracts']
-        events = [replay.ledger.events]
-        return cold, statistics.median(warm), calls, runner.digest(sorted(requests)), runner.digest(events), max(sizes)
+        events = [c.events for c in replay.contracts.values()]
+        return (cold, statistics.median(warm), calls, runner.digest(sorted(requests)), runner.digest(events),
+                runner.digest(summary['contracts']), max(sizes))
 
 
 def main():
@@ -187,17 +206,19 @@ def main():
         workloads.extend((m, 'direct') for m in (128, 1024, 4096))
     for m, workload in workloads:
         samples = [trial(portfolio, api, m, workload) for _ in range(args.repeat)]
-        cold, warm, calls, prompts, events, body_bytes = zip(*samples, strict=True)
-        assert len(set(events)) == 1
+        cold, warm, calls, prompts, events, scores, body_bytes = zip(*samples, strict=True)
+        assert len(set(events)) == len(set(scores)) == 1
+        if workload != 'hedge':  # Timing can affect which tail requests are duplicated.
+            assert len(set(prompts)) == 1
         if workload == 'idle':
             idle = events[0], min(calls)
         elif workload == 'idle_event':
             assert events[0] == idle[0] and max(calls) < idle[1]
-        print(json.dumps(dict(workload=workload, desks_per_side=m, agents=2*m,
+        print(json.dumps(dict(workload=workload, desks_per_side=m, agents=2*m, contracts=m//4 if workload == 'scale' else 1,
                               cold_ms=round(statistics.median(cold), 3),
                               us_per_request=round(statistics.median(t*1000/c for t, c in zip(cold, calls, strict=True)), 1),
                               resume_ms=round(statistics.median(warm), 3), requests=calls, max_body_bytes=max(body_bytes),
-                              prompt_hash=sorted(set(prompts)), event_hash=events[0])), flush=True)
+                              prompt_hash=sorted(set(prompts)), event_hash=events[0], score_hash=scores[0])), flush=True)
 
     # Six directly addressed receipts per desk, visible in the shared office inbox.
     ledger = portfolio.Ledger('sales', domain='tech', shared_team_inbox=True, n=max(sizes))
