@@ -106,18 +106,37 @@ def _save_json(path: Path, data) -> None:
 
 
 class _HostedSession:
-    """One invocation, one hosted route. Share capabilities and prefill signals, never replies."""
+    """One invocation, one hosted route. Share capabilities, cooldowns and prefill signals, never replies."""
 
     def __init__(self, model):
         # Invalid local pricing JSON is not a retryable provider response.
         self.pricing = {model: api.model_pricing(model)}
         self._lock = threading.Lock()
         self._prefills = {}
+        self._cooldown_until = 0.0
         self.flags = frozenset()
 
     def learn(self, flag):
         with self._lock:
             self.flags = self.flags.union((flag,))
+
+    def wait_cooldown(self):
+        with self._lock:
+            until = self._cooldown_until
+            delay = until - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+            if time.monotonic() < until:
+                with self._lock:
+                    if self._cooldown_until == until:
+                        self._cooldown_until = 0.0
+
+    def note_cooldown(self, delay):
+        with self._lock:
+            now = time.monotonic()
+            until = max(self._cooldown_until, now + delay)
+            self._cooldown_until = until
+            return until - now, until
 
     def prefill(self, key):
         with self._lock:
@@ -126,8 +145,8 @@ class _HostedSession:
                 leader = api.RequestCancellation()
                 leader.prefill_event = self._prefills[key] = threading.Event()
                 return leader
-        # The streaming reader signals at message_start / first delta, not at
-        # the end of reasoning. Don't stall a pair on an unresponsive route.
+        # The streaming reader signals at message_start / first SSE event, not
+        # at the end of reasoning. Don't stall a pair on an unresponsive route.
         ready.wait(timeout=2)
         return None
 
@@ -241,6 +260,8 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None, *, session=None):
     if (is_claude or gpt) and payload.get('messages') and 'cache_control' not in session.flags:
         cached_messages = _cached_messages(payload['messages'], openai=gpt)
     while True:
+        session.wait_cooldown()
+        own_until = None
         flags = session.flags
         use_messages = prefer_messages and 'no_messages' not in flags
         use_cache = cached_messages is not None and 'cache_control' not in flags
@@ -292,8 +313,14 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None, *, session=None):
                 headers['Session-Id'] = sid
         body = api._dumps(wire).encode('utf-8')
         leader = None
-        if use_cache and not attempts and cache_key and isinstance(messages[1]['content'], list):
-            leader = session.prefill((cache_key, api.digest(messages[1]['content'][0]['text'])))
+        if stream and not attempts and cache_key and messages and len(messages) > 1:
+            u_content = messages[1].get('content')
+            shared_prefix = (
+                u_content[0]['text'] if isinstance(u_content, list) and u_content
+                else u_content.rpartition('"decided_by":')[0] if isinstance(u_content, str) else ''
+            )
+            if shared_prefix:
+                leader = session.prefill((cache_key, api.digest(shared_prefix)))
         deadline = time.monotonic() + 360.0
         api._TLS.reasoning = ''
         try:
@@ -339,14 +366,19 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None, *, session=None):
                     continue
             if api._is_fatal(exc.status, exc.body):
                 raise api.FatalAPIError(str(exc)) from exc
-            if exc.status not in api.RETRYABLE_STATUS and not api._is_content_filter(exc.body):
+            filtered = api._is_content_filter(exc.body)
+            if exc.status not in api.RETRYABLE_STATUS and not filtered:
                 raise api.FatalAPIError(str(exc)) from exc
             is_rl = exc.status in (429, 529)
             if is_rl:
                 max_retries = max(max_retries, 6)
             if retries >= max_retries:
+                if filtered:
+                    return None, response_stats({}, 'content_filter')
                 raise
             delay = api._retry_delay(exc.retry_after, retries, rate_limited=is_rl)
+            if is_rl:
+                delay, own_until = session.note_cooldown(delay)
         except (*api.TRANSPORT_ERRORS, OSError, api.InvalidResponse, json.JSONDecodeError):
             if retries >= max_retries:
                 if last_reply is not None:
@@ -356,6 +388,10 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None, *, session=None):
             delay = api._retry_delay(None, retries)
         retries += 1
         time.sleep(delay)
+        if own_until is not None and time.monotonic() < own_until:
+            with session._lock:
+                if session._cooldown_until == own_until:
+                    session._cooldown_until = 0.0
 
 
 def schedule(route, seed=probe.SEEDS[0], *, protocol=probe.PROTOCOL):
@@ -595,7 +631,7 @@ def _run_locked(folder, route, limit, seed, pace, hosted_cfg, session):
         shard = f"ret-{api.digest(route['model'])}-{seed}"
 
         def send(key, req, pkt):
-            return _hosted_decision(hosted_cfg, req, pkt, cache_key=f"{shard}-{key['pair']}", session=session)
+            return _hosted_decision(hosted_cfg, req, pkt, cache_key=f"{shard}-{key['pair']}-{key['desk']}", session=session)
     else:
         print('Verified zero-price route:', route['model'], route['tag'], route['pricing'], flush=True)
         workers = 4

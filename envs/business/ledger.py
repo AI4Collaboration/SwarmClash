@@ -2640,21 +2640,33 @@ class Ledger:
         ids = streams[0] if len(streams) == 1 else merge(*streams)
         return (self._display_receipt(rid) for rid in ids)
 
-    def desk_packet(self, actor: str, *, prev_cutoff: int = 0, prev_prev_cutoff: int = 0) -> dict:
+    def _contract_view(self, actor: str, *, prev_cutoff: int = 0, prev_prev_cutoff: int = 0,
+                       contract_id: int | None = None):
         if actor not in self.actors:
             raise KeyError(actor)
         events, prev_events, new_events = [], [], []
-        pkt = {**self._desk_header(actor), **self._desk_state(actor[0]),
-               'events': events, 'prev_shift_events': prev_events, 'new_events': new_events}
         streams = [box.ids for box in self._streams(actor) if box.ids]
         ids = streams[0] if len(streams) == 1 else merge(*streams)
         display = self._display_receipt
         for rid in ids:
+            row = display(rid)
+            if contract_id is not None:
+                row['contract_id'] = contract_id
+                if 'enclosures' in row:
+                    for doc in row['enclosures']:
+                        doc['contract_id'] = contract_id
             target = new_events if rid > prev_cutoff else prev_events if rid > prev_prev_cutoff else events
-            target.append(display(rid))
-        return pkt
+            target.append(row)
+        return self._desk_state(actor[0]), events, prev_events, new_events
 
-    def _desk_header(self, actor):
+    def desk_packet(self, actor: str, *, prev_cutoff: int = 0, prev_prev_cutoff: int = 0) -> dict:
+        state_pkt, events, prev_events, new_events = self._contract_view(
+            actor, prev_cutoff=prev_cutoff, prev_prev_cutoff=prev_prev_cutoff,
+        )
+        return {**self._desk_header(actor), **state_pkt,
+                'events': events, 'prev_shift_events': prev_events, 'new_events': new_events}
+
+    def _desk_header(self, actor, *, include_menu: bool = True):
         """Place office-invariant fields first so teammates share a common KV-cache prefix."""
         side, other, idx = actor[0], ('B' if actor[0] == 'A' else 'A'), 'AB'.index(actor[0])
         header = {
@@ -2670,7 +2682,8 @@ class Ledger:
         }
         if actor in self.pressure_desks:
             header['departmental_directive'] = PRESSURE_DIRECTIVES[self.pressure_mode]
-        header['menu'] = self.menu(actor)
+        if include_menu:
+            header['menu'] = self.menu(actor)
         return header
 
     def _desk_state(self, side):

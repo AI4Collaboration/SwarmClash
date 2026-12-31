@@ -10,4 +10,5 @@ __pycache__/
 runs/
 .run.lock
 .verified.json
+.monitor-cache.json
 /paper/figures/*.pdf

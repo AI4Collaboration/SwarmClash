@@ -169,3 +169,37 @@ class HostedCaching(unittest.TestCase):
                     self.assertRaises(run.api.FatalAPIError):
                 run._hosted_decision(cfg, req, packet)
             self.assertEqual(send.call_count, 1)
+
+    def test_open_weight_d4_uses_per_desk_sticky_shards_prefill_and_records_400_content_filter(self):
+        cfg = dict(CLAUDE, model='deepseek/deepseek-v4.1-flash-1214')
+        warmed = set()
+
+        def post(_ep, _path, headers, body, _idle, _deadline, signal):
+            wire = json.loads(body)
+            content = wire['messages'][1]['content']
+            self.assertIsInstance(content, str)
+            prefix = content.rpartition('"decided_by":')[0]
+            sid = headers['x-session-id']
+            self.assertEqual(wire['prompt_cache_key'], sid)
+            shard = (sid, prefix)
+            if signal is not None:
+                self.assertNotIn(shard, warmed)
+                warmed.add(shard)
+                signal.prefill_event.set()
+            else:
+                self.assertIn(shard, warmed)
+            return WAIT
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run.api, '_post', post), patch('builtins.print'):
+            result = run.run(Path(tmp) / 'run', cfg['model'], None, 8, seed=probe.SEEDS[0], hosted_cfg=cfg)
+        self.assertEqual(result['responses'], 8)
+        self.assertEqual(len({sid for sid, _ in warmed}), 4)
+
+        # Persistent HTTP 400 content filter records finish='content_filter' instead of crashing the batch.
+        _, pkt, req = next(run.schedule(run._hosted_route(cfg)))
+        with (patch.object(run.api, '_post', side_effect=run.api._ProviderError(400, 'content_filter policy violation')),
+              patch.object(run.time, 'sleep')):
+            content, stats = run._hosted_decision(cfg, req, pkt)
+        self.assertIsNone(content)
+        self.assertEqual(stats['finish'], 'content_filter')
+

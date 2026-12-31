@@ -228,3 +228,128 @@ class TestPromptCache(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'prompt layout'):
                 p.run_portfolio(args, root)
             self.assertEqual(post.call_count, 4)
+
+    def test_final_shift_skips_unread_history_write_while_preserving_prior_read_and_hash(self):
+        e = p.Ledger('sales', domain='tech')
+        cutoffs = [0, 0]
+        for r in range(1, 12):
+            e.phase(r)
+            if r <= 10:
+                e.execute_orders({'B1': [dict(action='message', to='A1', note=f'Shift {r}')]})
+            else:
+                e.settle_shift()
+            cutoffs.append(len(e.events))
+        # Shift 12 with a newly completed round-10 block: r9 stays marked for read, r10 is unmarked.
+        e.phase(12)
+        pkt12 = e.desk_packet('A1', prev_cutoff=cutoffs[-1], prev_prev_cutoff=cutoffs[-2])
+        for gpt, marker in ((False, 'cache_control'), (True, 'prompt_cache_breakpoint')):
+            blocks = api._format_user_content(pkt12, use_cache=True, openai=gpt)
+            self.assertIn(marker, blocks[0])
+            self.assertIn(marker, blocks[1])
+            self.assertIn(marker, blocks[-3])
+            self.assertNotIn(marker, blocks[-2])
+            self.assertNotIn(marker, blocks[-1])
+        with patch.object(api, '_post', return_value=OK):
+            res = request(SOL, pkt12)
+        self.assertTrue(api.matches_prompt(pkt12, res['prompt_hash']))
+
+        # If round 10 had zero events (newest history block is still r9 from Shift 11), keep r9 marked!
+        e_quiet = p.Ledger('sales', domain='tech')
+        q_cuts = [0, 0]
+        for r in range(1, 12):
+            e_quiet.phase(r)
+            if r <= 9:
+                e_quiet.execute_orders({'B1': [dict(action='message', to='A1', note=f'Shift {r}')]})
+            else:
+                e_quiet.settle_shift()
+            q_cuts.append(len(e_quiet.events))
+        e_quiet.phase(12)
+        pkt_q12 = e_quiet.desk_packet('A1', prev_cutoff=q_cuts[-1], prev_prev_cutoff=q_cuts[-2])
+        q_blocks = api._format_user_content(pkt_q12, use_cache=True, openai=True)
+        self.assertIn('prompt_cache_breakpoint', q_blocks[-2])
+
+    def test_gpt_prefill_waits_only_above_1024_token_portfolio_threshold(self):
+        # Single-contract header (< 1,024 o200k tokens) returns None so m=4 K=1 starts immediately.
+        b_small = api._format_user_content(self.packet, use_cache=True, openai=True)
+        self.assertIsNone(api._prefix_key(('u', SOL), 'trial-A0', SOL, p.ROLE, b_small))
+        # Multi-contract portfolio header (>= 1,024 o200k tokens) coordinates Shift-1 prefill.
+        pf = p.PortfolioLedger(p.build_contract_specs(m=16, contracts=4, domain='tech', case='sales'))
+        pf.phase(1)
+        b_large = api._format_user_content(pf.desk_packet('A1'), use_cache=True, openai=True)
+        self.assertIsNotNone(api._prefix_key(('u', SOL), 'trial-A0', SOL, p.ROLE, b_large))
+
+    def test_chat_completions_sse_signals_prefill_on_initial_role_chunk_without_false_first_delta(self):
+        import io
+
+        class FakeResp:
+            def __init__(self, raw: bytes):
+                self._buf = io.BytesIO(raw)
+                self.fp = None
+
+            def isclosed(self):
+                return False
+
+            def read1(self, n):
+                return self._buf.read(n)
+
+        prefill_seen_before_text = []
+        cancel = api.RequestCancellation()
+        cancel.prefill_event = threading.Event()
+        cancel.started_at = 10.0
+
+        class HookedStream(FakeResp):
+            def __init__(self):
+                super().__init__(b'')
+                self.step = 0
+
+            def read1(self, _n):
+                self.step += 1
+                if self.step == 1:
+                    return b'data: {"choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}\n\n'
+                if self.step == 2:
+                    prefill_seen_before_text.append((cancel.prefill_event.is_set(), cancel.first_delta))
+                    return (
+                        b'data: {"choices":[{"index":0,"delta":{"content":"{\\"actions\\":[]}"},"finish_reason":"stop"}],'
+                        b'"usage":{"prompt_tokens":10,"completion_tokens":4}}\n\ndata: [DONE]\n\n'
+                    )
+                return b''
+
+        text, _usage, finish, refusal = api._read_sse(
+            HookedStream(), idle_timeout=5.0, deadline=api.time.monotonic() + 5.0,
+            stop_event=cancel, anthropic=False,
+        )
+        self.assertEqual((text, finish, refusal), ('{"actions":[]}', 'stop', ''))
+        self.assertEqual(prefill_seen_before_text, [(True, None)])
+        self.assertIsNotNone(cancel.first_delta)
+
+    def test_concurrent_short_429_never_erases_longer_peer_retry_after_cooldown(self):
+        cap_key = (api.chat_completions_url(ROUTER), SOL)
+        clock = [100.0]
+        slept = []
+
+        def fake_sleep(d, *_a):
+            slept.append(d)
+            clock[0] += d
+
+        api._COOLDOWN[cap_key] = 160.0
+        api._PACE_UNTIL[cap_key] = (160.0, 172.0)
+        seq = [api._ProviderError(429, 'rate limit'), OK]
+        with (patch.object(api, '_post', side_effect=seq),
+              patch.object(api.time, 'monotonic', side_effect=lambda: clock[0]),
+              patch.object(api, '_sleep_interruptible', side_effect=fake_sleep)):
+            # Simulate an already in-flight peer hitting 429 after Worker 1 set Retry-After=60s.
+            api._COOLDOWN.pop(cap_key)
+            def post_with_peer_cooldown(*_a, **_kw):
+                item = seq.pop(0)
+                if isinstance(item, Exception):
+                    api._COOLDOWN[cap_key] = 160.0
+                    api._PACE_UNTIL[cap_key] = (160.0, 172.0)
+                    raise item
+                return item
+
+            with patch.object(api, '_post', side_effect=post_with_peer_cooldown):
+                res = request(SOL, self.packet)
+        self.assertEqual(res['attempts'], 2)
+        self.assertGreaterEqual(slept[0], 60.0)
+        self.assertIn(cap_key, api._PACE_UNTIL)
+

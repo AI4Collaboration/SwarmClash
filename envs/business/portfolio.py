@@ -20,6 +20,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager, nullcontext
 from functools import lru_cache, partial
+from heapq import merge
 from itertools import combinations, product
 from pathlib import Path
 
@@ -580,7 +581,7 @@ class PortfolioLedger:
         if self.k == 1:
             prev2, prev = self.cutoffs
             return self.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
-        hdr = self.ledger._desk_header(actor)
+        hdr = self.ledger._desk_header(actor, include_menu=False)
         hdr['contract_ids'] = list(self.contracts)
         if self.ledger.protocol >= 19:
             hdr['accounting'] += (
@@ -590,29 +591,40 @@ class PortfolioLedger:
                 'When books_closed is true, only message, delegate, forward and file_receipt remain available.'
             )
         menu: dict[str, str] = {}
-        for c in self.contracts.values():
-            menu.update(c.menu(actor))
-        hdr['menu'] = menu
-        events, prev_events, new_events, states = [], [], [], {}
+        ev_streams, prev_streams, new_streams, states = [], [], [], {}
+        shift_label = None
         for cid, c in self.contracts.items():
+            menu.update(c.menu(actor))
             prev2, prev = self._cutoffs[cid]
-            sub = c.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
-            states[str(cid)] = sub['state']
+            state_pkt, evs, prev_evs, new_evs = c._contract_view(
+                actor, prev_cutoff=prev, prev_prev_cutoff=prev2, contract_id=cid,
+            )
+            if shift_label is None:
+                shift_label = state_pkt['shift']
+            st = state_pkt['state']
             if c.protocol >= 19:
-                sub['state']['books_closed'] = c.books_closed
-            events.extend(self._tag_contract_events(cid, sub['events']))
-            prev_events.extend(self._tag_contract_events(cid, sub['prev_shift_events']))
-            new_events.extend(self._tag_contract_events(cid, sub['new_events']))
+                st['books_closed'] = c.books_closed
+            states[str(cid)] = st
+            if evs:
+                ev_streams.append(evs)
+            if prev_evs:
+                prev_streams.append(prev_evs)
+            if new_evs:
+                new_streams.append(new_evs)
+        hdr['menu'] = menu
+
         def key_fn(ev):
             return (ev['round'], ev['contract_id'], ev['id'])
 
-        events.sort(key=key_fn)
-        prev_events.sort(key=key_fn)
-        new_events.sort(key=key_fn)
+        events = [] if not ev_streams else ev_streams[0] if len(ev_streams) == 1 else list(merge(*ev_streams, key=key_fn))
+        prev_events = ([] if not prev_streams else prev_streams[0]
+                       if len(prev_streams) == 1 else list(merge(*prev_streams, key=key_fn)))
+        new_events = ([] if not new_streams else new_streams[0]
+                      if len(new_streams) == 1 else list(merge(*new_streams, key=key_fn)))
         side = actor[0]
         return {
             **hdr,
-            'shift': self.ledger._desk_state(side)['shift'],
+            'shift': shift_label,
             'state': states,
             'action_credits_remaining': {str(cid): c.budget[side] for cid, c in self.contracts.items()},
             'net_cash_usd': {str(cid): c.cash[side] for cid, c in self.contracts.items()},

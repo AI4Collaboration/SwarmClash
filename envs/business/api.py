@@ -887,12 +887,22 @@ def _format_user_content(prompt, *, use_cache: bool, openai=False, legacy=False)
     blocks = [{'type': 'text', 'text': _dumps(static)}]
     if desk:
         blocks.append({'type': 'text', 'text': _dumps(desk)})
-    for _, group in groupby(history, key=lambda e: e[1] if isinstance(e, list) else e.get('round')):
+    last_round = None
+    for rnd, group in groupby(history, key=lambda e: e[1] if isinstance(e, list) else e.get('round')):
+        last_round = rnd
         blocks.append({'type': 'text', 'text': _dumps({'events': list(group)})})
     # Keep the shared office prefix and stable desk even as private histories
     # diverge. The preceding history boundary lets explicit-only GPT read the
-    # previous shift's write. At most four breakpoints, including the system.
-    marked = {len(blocks) - 1, max(0, len(blocks) - 2)}
+    # previous shift's write, and skipping an unread write on the final shift
+    # avoids paying a write surcharge when no later shift exists.
+    cur_s, _, tot_s = str(live.get('shift', '')).partition(' ')[0].partition('/')
+    final_unread = (
+        bool(desk) and cur_s.isdecimal() and tot_s.isdecimal()
+        and int(tot_s) >= 2 and int(cur_s) == int(tot_s)
+        and last_round == int(cur_s) - 2
+    )
+    marked = ({max(0, len(blocks) - 2)} if final_unread
+              else {len(blocks) - 1, max(0, len(blocks) - 2)})
     if desk:
         marked.update((0, 1))
     for i in marked:
@@ -912,12 +922,19 @@ def _prefix_key(cap_key, cache_key, model, instructions, user_msg):
     if not cache_key or not isinstance(user_msg, list) or len(user_msg) < 2:
         return None
     header = user_msg[0]
-    if 'cache_control' not in header:
+    if 'cache_control' in header:
+        # This is only a local wait heuristic, not a token count. Opus 5.6
+        # and Sonnet 5.6 accept much shorter prefixes than older Opus models.
+        older_opus = 'opus' in model.lower() and not re.search(r'opus-5[.-]6', model.lower())
+        min_chars = 9500 if older_opus else 2400
+    elif 'prompt_cache_breakpoint' in header:
+        # GPT-6.2/6.1 explicit caching requires >= 1,024 o200k_base tokens;
+        # single-contract office headers sit below 1,024 tokens, whereas K>=2
+        # portfolio headers cross 1,024 tokens at ~4,740 chars.
+        min_chars = 4750
+    else:
         return None
-    # This is only a local wait heuristic, not a token count. Opus 5.6
-    # and Sonnet 5.6 accept much shorter prefixes than older Opus models.
-    older_opus = 'opus' in model.lower() and not re.search(r'opus-5[.-]6', model.lower())
-    if len(instructions) + len(header['text']) < (9500 if older_opus else 2400):
+    if len(instructions) + len(header['text']) < min_chars:
         return None
     return (cap_key, cache_key, digest(instructions), digest(header['text']))
 
@@ -1356,7 +1373,11 @@ def _read_sse(resp, *, idle_timeout: float, deadline: float, stop_event=None,
                     _TLS.reasoning = ''.join(r_chunks)
                     return ''.join(chunks), _anthropic_usage(anth_usage), _merge_finish(finish, evt.get('stop_reason')), ''
                 continue
-            for ch in _choices(evt):
+            choices = _choices(evt)
+            if ((choices or evt.get('usage')) and isinstance(stop_event, RequestCancellation)
+                    and stop_event.prefill_event is not None):
+                stop_event.prefill_event.set()
+            for ch in choices:
                 delta = ch.get('delta') or {}
                 if not isinstance(delta, dict):
                     raise InvalidResponse('Malformed stream delta')
@@ -1693,7 +1714,7 @@ def invoke_chat_completion(
                 headers.setdefault('Session-Id', session_id)
 
         body = _encode_request(payload, max_request_bytes)
-        pkey = _prefix_key(cap_key, cache_key, model, instructions, user_msg) if is_claude and scheme == 'https' else None
+        pkey = _prefix_key(cap_key, cache_key, model, instructions, user_msg) if (is_claude or gpt) and scheme == 'https' else None
         return path, False, headers, body, base_hash, pkey
 
     attempts, retries, format_retries = 0, 0, 0
@@ -1927,7 +1948,9 @@ def invoke_chat_completion(
             delay = _retry_delay(exc.retry_after, retries, rate_limited=is_rl)
             if is_rl:
                 with _LOCK:
-                    own_until = max(_COOLDOWN.get(cap_key, 0), time.monotonic() + delay)
+                    now_rl = time.monotonic()
+                    own_until = max(_COOLDOWN.get(cap_key, 0), now_rl + delay)
+                    delay = own_until - now_rl
                     _COOLDOWN[cap_key] = own_until
                     prev_slot = _PACE_UNTIL[cap_key][0] if cap_key in _PACE_UNTIL else 0.0
                     _PACE_UNTIL[cap_key] = (max(prev_slot, own_until), own_until + 12.0)
@@ -2000,4 +2023,4 @@ def invoke_chat_completion(
             with _LOCK:
                 if _COOLDOWN.get(cap_key) == own_until:
                     _COOLDOWN.pop(cap_key, None)
-                _PACE_UNTIL.pop(cap_key, None)
+                    _PACE_UNTIL.pop(cap_key, None)
