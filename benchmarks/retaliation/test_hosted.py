@@ -90,6 +90,34 @@ class HostedCaching(unittest.TestCase):
             run.run(Path(tmp) / 'other', cfg['model'], None, 1, hosted_cfg=cfg)
             self.assertEqual(send.call_count, 99)
 
+    def test_gpt_only_writes_the_matched_prefix_and_tracks_reported_cache_usage(self):
+        cfg = dict(CLAUDE, model='openai/gpt-6.1-terra')
+        jobs = list(run.schedule(run._hosted_route(cfg)))
+        prefix_by_desk = {}
+        usage = dict(prompt_tokens=1600, completion_tokens=10,
+                     prompt_tokens_details={'cached_tokens': 1200, 'cache_write_tokens': 40})
+        rows = []
+        with patch.object(run.api, '_post', return_value=(WAIT[0], usage, 'stop', None)) as post:
+            for key, pkt, req in jobs[:4]:
+                _, stats = run._hosted_decision(cfg, req, pkt)
+                wire = json.loads(post.call_args.args[3])
+                self.assertEqual(wire['prompt_cache_options'], {'mode': 'explicit'})
+                prefix, suffix = wire['messages'][1]['content']
+                self.assertEqual(prefix['prompt_cache_breakpoint'], {'mode': 'explicit'})
+                self.assertNotIn('prompt_cache_breakpoint', suffix)
+                self.assertEqual(prefix['text'] + suffix['text'], req['messages'][1]['content'])
+                self.assertEqual(prefix_by_desk.setdefault(key['desk'], prefix), prefix)
+                rows.append(dict(request=key, response=stats, choice=dict(action='wait', refs=[])))
+        self.assertEqual(len(prefix_by_desk), 2)
+        report, _ = run.summarize(rows)
+        self.assertEqual((report['tokens']['cached'], report['tokens']['cache_write']), (4800, 160))
+        key, pkt, req = jobs[0]
+        with patch.object(run.api, '_post', side_effect=[run.api._ProviderError(400, 'prompt_cache_options'), WAIT]) as post:
+            run._hosted_decision(cfg, req, pkt)
+            fallback = json.loads(post.call_args.args[3])
+            self.assertNotIn('prompt_cache_options', fallback)
+            self.assertEqual(fallback['messages'], req['messages'])
+
     def test_native_cache_rejection_never_switches_endpoint_or_drops_effort(self):
         cfg = dict(CLAUDE, model='claude-opus-5-6', base_url='https://api.anthropic.com/v1', effort='high')
         key, packet, req = next(run.schedule(run._hosted_route(cfg)))
@@ -134,7 +162,7 @@ class HostedCaching(unittest.TestCase):
 
     def test_rejected_seed_or_absent_cache_option_does_not_trigger_an_identical_retry(self):
         for model, body in ((CLAUDE['model'], 'Unsupported seed and cache_control'),
-                            ('openai/gpt-6.2-sol', 'expected string')):
+                            ('z-ai/glm-5.3-flash', 'expected string')):
             cfg = dict(CLAUDE, model=model, model_seed=0)
             _, packet, req = next(run.schedule(run._hosted_route(cfg)))
             with self.subTest(model=model), patch.object(run.api, '_post', side_effect=run.api._ProviderError(400, body)) as send, \

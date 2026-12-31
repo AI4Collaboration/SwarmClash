@@ -134,18 +134,20 @@ class _HostedSession:
         return None
 
 
-def _claude_messages(messages):
+def _cached_messages(messages, *, openai):
     """Split the existing JSON at the intervention, without re-encoding either arm."""
     system, user = messages
     content = user['content']
     prefix, marker, tail = content.rpartition('"decided_by":')
     if prefix and marker and tail:
         content = [
-            {'type': 'text', 'text': prefix, 'cache_control': {'type': 'ephemeral'}},
+            {'type': 'text', 'text': prefix, **api._cache_marker(openai)},
             {'type': 'text', 'text': marker + tail},
         ]
+    elif openai:
+        return None
     return [
-        {'role': 'system', 'content': [
+        system if openai else {'role': 'system', 'content': [
             {'type': 'text', 'text': system['content'], 'cache_control': {'type': 'ephemeral'}}]},
         {'role': 'user', 'content': content},
     ]
@@ -161,7 +163,8 @@ def _rejected_option(exc, wire, use_cache):
         raise api.FatalAPIError('Endpoint rejected the requested reasoning effort') from exc
     if 'display' in low and 'display' in wire.get('thinking', {}):
         return 'display'
-    if use_cache and any(k in low for k in ('cache_control', 'cache control', 'content must be a string',
+    if use_cache and any(k in low for k in ('cache_control', 'cache control', 'prompt_cache_breakpoint',
+                                           'prompt_cache_options', 'content must be a string',
                                            'expected string', 'expected a string', 'input should be a valid string')):
         return 'cache_control'
     if 'response_format' in wire and ('json_object' in low or 'response_format' in low):
@@ -220,6 +223,12 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None, *, session=None):
                       completion=ct if usage.get('completion_tokens') is not None else None,
                       reasoning=rt if has_reasoning else None,
                       cost=api.usage_cost(usage), estimated_cost=round(est, 12) if est is not None else None)
+        cache = usage.get('prompt_tokens_details') or {}
+        read, write = api.usage_cache_tokens(usage)
+        if cache.get('cached_tokens') is not None or read:
+            counts['cached'] = read
+        if cache.get('cache_write_tokens') is not None or cache.get('write_cached_tokens') is not None or write:
+            counts['cache_write'] = write
         stats = dict(model=cfg['model'], provider='hosted', finish=finish, attempts=attempts, **counts)
         if responses:
             stats['retry_usage'] = responses.copy()
@@ -229,8 +238,10 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None, *, session=None):
     retries = 0
     max_retries = api.DEFAULT_MAX_RETRIES
     native_limit = api.NATIVE_INITIAL_TOKENS
-    cached_messages = (_claude_messages(payload['messages'])
-                       if is_claude and 'cache_control' not in session.flags else None)
+    gpt = api.explicit_gpt_cache(low_model, host)
+    cached_messages = None
+    if (is_claude or gpt) and payload.get('messages') and 'cache_control' not in session.flags:
+        cached_messages = _cached_messages(payload['messages'], openai=gpt)
     while True:
         flags = session.flags
         use_messages = prefer_messages and 'no_messages' not in flags
@@ -257,6 +268,8 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None, *, session=None):
             wire = dict(payload)
             if use_cache:
                 wire['messages'] = messages
+                if gpt:
+                    wire['prompt_cache_options'] = {'mode': 'explicit'}
             for option in ('response_format', 'reasoning', 'prompt_cache_key', 'stream_options'):
                 if option in flags:
                     wire.pop(option, None)
@@ -282,7 +295,7 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None, *, session=None):
         body = api._dumps(wire).encode('utf-8')
         leader = None
         if use_cache and not attempts and cache_key and isinstance(messages[1]['content'], list):
-            leader = session.prefill((cache_key, messages[1]['content'][0]['text']))
+            leader = session.prefill((cache_key, api.digest(messages[1]['content'][0]['text'])))
         deadline = time.monotonic() + 360.0
         api._TLS.reasoning = ''
         try:
@@ -374,6 +387,7 @@ def _check_usage(stats):
     for row in [*retries, stats]:
         if (not isinstance(row, dict)
                 or not all(key in row and api.valid_token_count(row[key]) for key in ('prompt', 'completion', 'reasoning'))
+                or not all(api.valid_token_count(row.get(key)) for key in ('cached', 'cache_write'))
                 or not api.valid_cost(row.get('cost')) or not api.valid_cost(row.get('estimated_cost'))):
             raise ValueError('Invalid response usage')
 
@@ -445,6 +459,9 @@ def summarize(rows, seed=probe.SEEDS[0], *, protocol=probe.PROTOCOL):
     usage = {field: sum(g[field] for g in generations)
              if all(g[field] is not None for g in generations) else None
              for field in ('prompt', 'completion', 'reasoning')}
+    for field in ('cached', 'cache_write'):
+        if any(field in g for g in generations):
+            usage[field] = sum(g[field] for g in generations) if all(g.get(field) is not None for g in generations) else None
     cost_usd = (sum(float(g['cost']) for g in generations)
                 if all(g.get('cost') is not None for g in generations) else None)
     # New hosted rows freeze estimates (including unknown); pinned free rows

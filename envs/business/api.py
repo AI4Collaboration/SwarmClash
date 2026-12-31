@@ -113,7 +113,7 @@ MODEL_PRICING_PER_1M: tuple[tuple[str, tuple[float, float, float, float]], ...] 
     ('claude-sonnet-latest', (2.0, 0.1, 2.5, 10.0)),
     ('claude-sonnet-5', (2.0, 0.2, 2.5, 10.0)),
     ('claude-sonnet-4', (3.0, 0.3, 3.75, 15.0)),
-    ('deepseek-v4.1-flash-1214', (0.30, 0.006, 0.30, 1.20)),
+    ('deepseek-v4.1-flash-1214', (0.15, 0.003, 0.15, 0.60)),
     ('deepseek-v4.1-flash-1017', (0.04, 0.01, 0.04, 0.30)),
     ('deepseek-v4.1-flash', (0.05, 0.02, 0.05, 0.24)),
     ('deepseek-v4-pro-0813', (1.32, 0.044, 1.32, 3.96)),
@@ -840,6 +840,17 @@ def _desk_prompt(prompt):
             and 'new_events' in prompt and 'menu' in prompt)
 
 
+def explicit_gpt_cache(model, host):
+    """Only opt in for the paper models on endpoints supporting this wire format."""
+    return (host in ('api.openai.com', 'openrouter.ai')
+            and model.lower().removeprefix('openai/') in ('gpt-6.2-sol', 'gpt-6.1-terra'))
+
+
+def _cache_marker(openai):
+    return ({'prompt_cache_breakpoint': {'mode': 'explicit'}} if openai
+            else {'cache_control': {'type': 'ephemeral'}})
+
+
 def _format_user_content(prompt, *, use_cache: bool, openai=False, legacy=False):
     """Order prefixes by lifetime: office, desk, completed shifts, live state."""
     if isinstance(prompt, str):
@@ -885,10 +896,7 @@ def _format_user_content(prompt, *, use_cache: bool, openai=False, legacy=False)
     if desk:
         marked.update((0, 1))
     for i in marked:
-        if openai:
-            blocks[i]['prompt_cache_breakpoint'] = {'mode': 'explicit'}
-        else:
-            blocks[i]['cache_control'] = {'type': 'ephemeral'}
+        blocks[i].update(_cache_marker(openai))
     if live:
         blocks.append({'type': 'text', 'text': _dumps(live)})
     return blocks
@@ -925,7 +933,11 @@ def _wait_for_prefill(event, deadline, stop_event):
 
 
 def _message_hash(content, *, layout=None):
-    """Reuse the encoded user message instead of serializing the whole packet twice."""
+    """Fingerprint ordered observation blocks without JSON-escaping the full history twice."""
+    if layout in ('desk-blocks', 'desk-gpt'):
+        # Each block is JSON, so a literal NUL is an unambiguous separator.
+        # The layout identifies the marker scheme; no marker contains model input.
+        return layout + ':' + digest('\0'.join(block['text'] for block in content))
     text = content if isinstance(content, str) else _dumps(content)
     kind = 'text' if isinstance(content, str) else 'blocks'
     return f'{layout or kind}:{digest(text)}'
@@ -1522,8 +1534,7 @@ def invoke_chat_completion(
     is_gpt = 'gpt' in low_model
     is_custom_gw = host not in ('api.openai.com', 'openrouter.ai')
     desk = _desk_prompt(prompt)
-    explicit_gpt = (desk and not is_custom_gw and
-                    low_model.removeprefix('openai/') in ('gpt-6.2-sol', 'gpt-6.1-terra'))
+    explicit_gpt = desk and explicit_gpt_cache(model, host)
     exec_start = deadline = None
     is_gateway_key = (api_key or '').startswith('ah-')
     session_id = _session_uuid(cache_key) if cache_key else None

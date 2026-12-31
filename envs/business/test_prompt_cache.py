@@ -140,6 +140,16 @@ class TestPromptCache(unittest.TestCase):
             self.assertIsInstance(payload['messages'][1]['content'], str)
             self.assertNotIn('prompt_cache_options', payload)
 
+    def test_public_deepseek_fallback_is_secondary_to_frozen_or_reported_prices(self):
+        model = 'deepseek/deepseek-v4.1-flash-1214'
+        usage = dict(prompt_tokens=1000, completion_tokens=100,
+                     prompt_tokens_details={'cached_tokens': 800})
+        with patch.dict(api.os.environ, SWARMCLASH_PRICING_JSON=''):
+            self.assertAlmostEqual(api.estimate_usage_cost(model, usage), 0.0000924)
+            frozen = {model: [0.30, 0.006, 0.30, 1.20]}
+            self.assertAlmostEqual(api.estimate_usage_cost(model, usage, pricing=frozen), 0.0001848)
+            self.assertEqual(api.estimate_usage_cost(model, dict(usage, cost=0.02), pricing=frozen), 0.02)
+
     def test_reuse_encoding_on_format_retry_and_rebuild_after_context_limit(self):
         with (patch.object(api, '_post', side_effect=[('bad', {}, 'stop', None), OK]) as post,
               patch.object(api, '_sleep_interruptible'),
