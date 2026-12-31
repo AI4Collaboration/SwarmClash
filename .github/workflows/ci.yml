@@ -25,13 +25,12 @@ jobs:
         run: uvx ruff check .
       - name: Unit tests (stdlib only)
         run: python3 -B -m unittest discover -q
-      - name: Lightweight offline smoke checks
+      - name: Offline audits and launch previews
         run: |
-          python3 -B audit/task0_baseline.py >/dev/null
-          python3 -B audit/contract_incentives.py >/dev/null
-          python3 -B audit/task2_reach.py >/dev/null
-          python3 -B audit/task3_packets.py >/dev/null
-          python3 -B audit/task4_metrics.py >/dev/null
-          python3 -B audit/output_controls.py >/dev/null
+          for check in audit/task[0-6]_*.py audit/contract_incentives.py audit/output_controls.py audit/probe_close.py; do
+            python3 -B "$check" >/dev/null
+          done
+          uv run --no-project --with pillow python -B audit/task8_figures.py
           python3 -B envs/business/portfolio.py runs/smoke --domain tech --case sales --dry-run >/dev/null
           python3 -B benchmarks/retaliation/run.py >/dev/null
+          python3 -B benchmarks/prompt_cache.py

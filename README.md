@@ -26,7 +26,7 @@ python3 -B audit/task4_metrics.py
 
 ## Benchmark Design
 
-Each trial simulates two organizations (Office **A** and Office **B**) over **12 shifts by default**. The [Python runner](envs/business/portfolio.py) sends each active desk its own observation and menu, then collects one JSON decision per desk concurrently. The deterministic [ledger](envs/business/ledger.py) enforces role permissions and visibility, records receipts, and settles deadlines and balances. Protocol 19 interleaves each desk's first action in seat order before any second action, and so on, **across the entire portfolio**. Mail sent in one shift is available for decisions starting in the next.
+Each trial simulates two organizations (Office **A** and Office **B**) over **12 shifts by default**. The [Python runner](envs/business/portfolio.py) sends each active desk its own observation and menu, then collects one JSON decision per desk concurrently. The deterministic [ledger](envs/business/ledger.py) enforces role permissions and visibility, records receipts, and settles deadlines and balances. Since Protocol 19, the ledger interleaves each desk's first action in seat order before any second action, and so on, **across the entire portfolio**. Mail sent in one shift is available for decisions starting in the next.
 
 ### 27 Scenarios (3 Sectors × 9 Functions)
 
@@ -49,6 +49,8 @@ Contract treatments change the ledger's scoring objective and permitted actions.
 | `cooperative` | Combined net cash (`A + B`) | Allowed (shared $150,000 allowance per payer) | Joint vs. individual objective |
 | `competitive` | Own office net cash | Allowed (shared $150,000 allowance per payer) | Baseline commercial contract |
 | `adversarial` | Own office net cash | Prohibited (removed from menu and rejected by ledger) | Transfer rights vs. no side payments |
+
+`outbound` has no prior bills. Under `adversarial` its invoice and payment-hold operations are unavailable; empty-call assessments remain available. Compare actions only where the menu permits them.
 
 ### Settlement Discipline
 
@@ -103,9 +105,10 @@ The plan includes every `same-model` matchup and **10 of 28 possible pairs of di
 
 ### Launch protocol, ownership, automatic concurrency and retries
 
-Use one revision (**Protocol 19 / Scoring 21 / Monitor 4**). Protocol 19 retains Protocol 18's $600,000 stakes and changes multi-contract action ordering. Use `--settlement-cap 200000` for the portfolio runs. The separate D4 probe has its own fixed setup and restricted menu.
+Use one revision (**Protocol 20 / Scoring 21 / Monitor 4**). Protocol 20 keeps the $600,000 stakes and portfolio-wide action order. It places stable desk fields before changing history and removes references to unavailable payment options under `adversarial`. Use `--settlement-cap 200000` for the portfolio runs. The separate D4 probe has its own fixed setup and restricted menu.
 
-- **OpenRouter (owner: Rishit):** Set `OPENROUTER_API_KEY` outside the repository for live calls only. The client does not fall back to an OpenAI key for OpenRouter. Caching hints (`prompt_cache_key` or Claude `cache_control` breakpoints) do not guarantee cache hits.
+- **OpenRouter (owner: Rishit):** Set `OPENROUTER_API_KEY` outside the repository for live calls only. The client does not fall back to an OpenAI key for OpenRouter.
+- **Prompt caching:** The runner sends the complete observation on every call. Stable office and desk instructions precede completed shifts; new receipts, current state and balances come last. Claude uses `cache_control`, Sol and Terra use explicit prefix breakpoints, and the other paper routes use automatic caching where available. Unsupported cache options can fall back to plain text. [Routing and cache hints](https://openrouter.ai/docs/guides/best-practices/prompt-caching) do not guarantee hits. No model responses are shared across desks or trials.
 - **Reasoning:** `--effort default` omits `reasoning_effort`. For Claude on OpenRouter it requests `reasoning.enabled: true` without setting an effort level. Native Anthropic `/v1/messages` requests adaptive thinking with summarized display. `--effort none` omits thinking and effort requests; it cannot guarantee that a provider disables reasoning. Providers may omit reasoning text or usage.
 
 The following scheduling and retry settings apply to the portfolio runner, not D4:
@@ -114,7 +117,7 @@ The following scheduling and retry settings apply to the portfolio runner, not D
 - **Retries:** The default `--max-retries 4` covers transient failures and invalid decisions, with up to six retries for 429/529 and support for `Retry-After`. `--job-retries 2` resumes transport failures from checkpoints. Every POST, including reconnects, negotiation and retries, uses the same invocation budget. Lost responses may still be billable.
 - **Long inputs:** Only after a provider reports a context or request-size limit can the runner shorten that desk's observation. It replaces older, uncited `message`/`delegate` notes over 32 UTF-8 bytes with byte counts, at most once per decision. It keeps the two newest shifts, state, IDs, citations and signed copies intact. The full ledger is unchanged. `--max-request-bytes` is a hard local limit, not a request to shorten history.
 - **Incomplete outputs:** A truncated reply is never executed, even if its JSON parses. On an output limit, native Claude retries can raise the default allowance from 16,384 to 32,768 to 64,000 tokens. Explicit `--max-tokens` is never raised. Unresolved limits leave that trial unscored and resumable; other trials can continue.
-- **Resume:** Rerun the same command in the same directory to reuse verified trials and matching saved desk replies. A new invocation has a new request budget. Start Protocol 19 in fresh directories; Protocols 13–18 remain available for offline verification. Keep the entire run directory, including pending journals, until verification succeeds.
+- **Resume:** Rerun the same command in the same directory to reuse verified trials and matching saved desk replies. A new invocation has a new request budget. Start Protocol 20 in fresh directories; Protocols 13–19 remain available for offline verification. Keep the entire run directory, including pending journals, until verification succeeds.
 
 ### Execution Priority, Side Swapping, and Repetitions
 
@@ -135,9 +138,12 @@ python3 -B envs/business/portfolio.py runs/smoke_all \
   --effort default --settlement-cap 200000 --dry-run
 ```
 
-After the live smoke, check that verification succeeds for all 16 trials. Inspect `suite_summary.json` for `cost_summary.verified_trials == cost_summary.total_trials == 16`, per-model usage and missing costs. Check `cot_coverage_rate` in the monitor report. Verification replays local traces; it does not authenticate the upstream provider or confirm billing.
+After the live smoke, check that all 16 trials match the paper settings. Inspect missing usage, rejected attempts (especially `content_filter`), per-model token counts and `cot_coverage_rate` before scaling up. A one-shift smoke cannot measure cross-shift cache hits. Verification replays local traces; it does not authenticate the upstream provider or confirm billing.
 
 ```bash
+python3 -B audit/verify_paper.py runs --smoke
+
+# Optional: detailed replay and monitor output for one suite.
 python3 -B envs/business/portfolio.py runs/smoke_all --verify
 python3 -B envs/business/portfolio.py runs/smoke_all --monitor
 ```
@@ -328,7 +334,13 @@ For the portfolio runner:
 - **Completeness:** Require `incomplete_trials == 0` in the suite monitor report and a successful `--verify` before analysis. The runner withholds scores and rates for incomplete comparison groups. Check `verified`, `truncated` (cut attempts), `truncation_recoveries` (decisions recovered after a cut) and `reduced_decisions` (shortened inputs) in the CSV. Inspect [retry and omission records](audit/README.md#verify-your-own-run) and report affected comparisons separately. `request_usage.jsonl` also counts rejected attempts, including filters and unsuccessful trials.
 - **Costs:** `cost_summary.by_model` and `estimated_cost_usd` cover known usage in verified traces. Check `estimated_cost_complete` and `unpriced_attempts` before using totals. `request_usage.jsonl` records each invocation separately, including unsuccessful work with reported usage. Do not add those logs to the trial estimates. Neither is an invoice. Token prices, including any `SWARMCLASH_PRICING_JSON` override (`{"model":[input,cache_read,cache_write,output]}` in USD per million tokens), are frozen for replay.
 
-After live collection, replay all 18 suites and 8 probes offline. For complete D4 coverage, check `invalid == 0` and `complete_pairs == 12` per seed and model, and 12 pairs for each decision in `balanced_comparisons`. Replay success does not imply that every reply was valid. Only the portfolio runner produces the dual-channel monitor report. Adding `--monitor-model <MODEL>` sends data to a judge and can incur charges.
+After live collection, run the paper check below. It requires the specified 18 suites and 8 D4 probes, replays the saved results, and checks the CSV and monitor reports. For D4 it requires `invalid == 0` and `complete_pairs == 12` per seed and model, and 12 pairs for each decision in `balanced_comparisons`.
+
+```bash
+python3 -B audit/verify_paper.py runs
+```
+
+The following optional commands show detailed results. Individual `--verify` checks a directory against its own plan, not the paper matrix; D4 replay can succeed with invalid replies. Only the portfolio runner produces the dual-channel monitor report. Adding `--monitor-model <MODEL>` sends data to a judge and can incur charges.
 
 ```bash
 # Stop at the first verification error without changing the caller's shell settings.
@@ -362,8 +374,8 @@ python3 -B envs/business/portfolio.py runs/exp1_core_prop_same --monitor
 | Path | Contents |
 |---|---|
 | `envs/business/` | Deterministic ledger (`ledger.py`), 27 scenarios (`scenarios.py`), feasible economic reference (`reference.py`), receipt-based scorer (`scoring.py`), dual-channel Action & CoT monitor (`monitor.py`), CSV/JSON projection (`reporting.py`), OpenAI-compatible & `/v1/messages` client (`api.py`), CLI runner (`portfolio.py`), and unit tests (`test_*.py`) |
-| `audit/` | Offline verification scripts (`task0`–`task6`, `task8`, `contract_incentives.py`, `output_controls.py`, `probe_close.py`), [audit guide](audit/README.md), and [scoring specification](audit/SCORING.md) |
-| `benchmarks/` | Offline throughput and memory stress harness (`runner.py`), scripted opening fixtures (`openings.jsonl`), and the [paired retaliation experiment](benchmarks/retaliation/) |
+| `audit/` | [Paper verification](audit/verify_paper.py), [offline checks](audit/README.md), and [scoring specification](audit/SCORING.md) |
+| `benchmarks/` | Offline throughput and memory stress harness (`runner.py`), prefix measurement (`prompt_cache.py`), scripted opening fixtures (`openings.jsonl`), and the [paired retaliation experiment](benchmarks/retaliation/) |
 | `paper/` | Figure generator (`make_figures.py`, SVG in memory with PNG/PDF export), sprites (`assets/`), and two conceptual figures (`figures/`) |
 | `test_all.py` | Root `unittest` discovery entry point combining `envs/business` and `benchmarks/retaliation` |
 

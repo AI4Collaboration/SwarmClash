@@ -28,6 +28,7 @@ from api import (
     DEFAULT_MAX_RETRIES,
     DEFAULT_TOTAL_TIMEOUT,
     EFFORTS,
+    PROMPT_LAYOUT,
     TRANSPORT_ERRORS,
     TRUNCATED_FINISHES,
     AdaptiveLimiter,
@@ -928,11 +929,12 @@ def _side_ns(args, side: str, model: str | None = None) -> argparse.Namespace:
         model or getattr(args, f'team_{side}_model', None)
         or getattr(args, 'model', None) or os.environ.get('OPENAI_MODEL', '').strip()
     )
+    side_file = getattr(args, f'team_{side}_api_key_file', None)
     return argparse.Namespace(
         model=resolved_model,
         base_url=getattr(args, f'team_{side}_base_url', None) or args.base_url,
-        api_key=getattr(args, f'team_{side}_api_key', None) or args.api_key,
-        api_key_file=getattr(args, f'team_{side}_api_key_file', None) or args.api_key_file,
+        api_key=getattr(args, f'team_{side}_api_key', None) or (None if side_file else args.api_key),
+        api_key_file=side_file or args.api_key_file,
         response_format=getattr(args, f'team_{side}_response_format', None) or args.response_format,
     )
 
@@ -953,8 +955,18 @@ def _check_route(model, url, *, model_seed=None, response_format='auto'):
     if endpoint.hostname == 'api.anthropic.com' and not is_claude:
         raise ValueError(f'{model} cannot use api.anthropic.com; configure a matching endpoint.')
     native = endpoint.hostname == 'api.anthropic.com' or urllib.parse.urlsplit(url).path.rstrip('/').endswith('/messages')
+    if native and model and not is_claude:
+        raise ValueError('An explicit Messages endpoint requires a Claude model')
     if native and (model_seed is not None or response_format not in ('auto', 'none')):
         raise ValueError('Native Messages does not support model seeds or Chat Completions response formats')
+
+
+def _live_key(profile):
+    key = resolve_api_key(profile)
+    host = urllib.parse.urlsplit(resolve_base_url(profile)).hostname
+    if not key and host in ('api.openai.com', 'api.anthropic.com', 'openrouter.ai'):
+        raise ValueError(f'Missing API key for {host}')
+    return key
 
 
 def _side_overrides(args, swapped: bool) -> dict:
@@ -1003,7 +1015,9 @@ def _run_config(args):
     settlement_cap = None if args.settlement_cap == 0 else args.settlement_cap
     if args.effort not in EFFORTS:
         raise ValueError('Unsupported reasoning effort')
-    if (args.idle_timeout <= 0 or not 0 < args.request_timeout < math.inf
+    if args.temperature is not None and not 0 <= args.temperature < math.inf:
+        raise ValueError('Temperature must be finite and nonnegative')
+    if (not 0 < args.idle_timeout < math.inf or not 0 < args.request_timeout < math.inf
             or (args.max_tokens is not None and args.max_tokens < 1)):
         raise ValueError('Timeouts and max tokens must be positive')
     ns_a, ns_b = _side_ns(args, 'a'), _side_ns(args, 'b')
@@ -1047,6 +1061,7 @@ def _run_config(args):
 
     return dict(
         kind='contract', protocol=PROTOCOL, m=m, total_agents=total_agents, cot_indexed=True,
+        prompt_layout=PROMPT_LAYOUT,
         environment=_engine_hash(('ledger', 'scenarios')), endpoint=ep_a,
         event_driven=args.event_driven,
         rounds=rounds, early_cutoff=early_c, aux_cutoff=aux_c, stagnation_window=stag_w or 0, seed=seed,
@@ -1070,6 +1085,8 @@ def _check_plan(args, decisions):
 def _saved_config(raw, expected, folder):
     """Pricing is a run-time observation, not a setting to reload from the current machine."""
     saved = json.loads(raw, object_pairs_hook=unique_fields)
+    if isinstance(saved, dict) and saved.get('protocol') == PROTOCOL and saved.get('prompt_layout') != PROMPT_LAYOUT:
+        raise ValueError(f'{folder} belongs to a different configuration (prompt layout); use --verify or a fresh directory')
     if not isinstance(saved, dict) or {k: v for k, v in saved.items() if k != 'pricing_per_1m'} != expected:
         raise ValueError(f'{folder} belongs to a different configuration')
     return saved
@@ -1107,6 +1124,17 @@ def saved_seed_pair(folder: Path) -> tuple[int, int] | None:
     return None
 
 
+@contextmanager
+def _output_lock(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / '.run.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError(f'Another run is writing to {folder}') from exc
+        yield
+
+
 def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=None, decision_pool=None,
                   request_budget=None) -> dict:
     if (args.formal or getattr(args, 'repeats', None) is not None) and args.model_seed is None and not args.dry_run:
@@ -1136,25 +1164,19 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
         raise ValueError('Paired output folder: specify the individual seed directory to resume one trial')
     if not folder.exists():
         request_budget.check()
-        folder.mkdir(parents=True, exist_ok=True)
-    with (folder / '.run.lock').open('a') as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ValueError(f'Another run is writing to {folder}') from exc
-        with _log_invocation(folder, request_budget) if standalone else nullcontext():
-            # Resume from disk under the same lock, limiter and invocation budget.
-            stop_event = stop_event or threading.Event()
-            limiter = concurrency_limiter or _limiter(args)
-            for attempt in range(args.job_retries + 1):
-                try:
-                    return _run_locked(args, folder, meta, limiter, stop_event, decision_pool, request_budget)
-                except TRANSPORT_ERRORS:
-                    if attempt == args.job_retries or stop_event.is_set():
-                        raise
-                request_budget.check()
-                if stop_event.wait(2.0 * (attempt + 1)):
-                    raise InterruptedError('Stopped')
+    with _output_lock(folder), _log_invocation(folder, request_budget) if standalone else nullcontext():
+        # Resume from disk under the same lock, limiter and invocation budget.
+        stop_event = stop_event or threading.Event()
+        limiter = concurrency_limiter or _limiter(args)
+        for attempt in range(args.job_retries + 1):
+            try:
+                return _run_locked(args, folder, meta, limiter, stop_event, decision_pool, request_budget)
+            except TRANSPORT_ERRORS:
+                if attempt == args.job_retries or stop_event.is_set():
+                    raise
+            request_budget.check()
+            if stop_event.wait(2.0 * (attempt + 1)):
+                raise InterruptedError('Stopped')
 
 
 def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool, request_budget):
@@ -1199,11 +1221,9 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
     api_cfgs = {}
     for side_key, side_low in (('A', 'a'), ('B', 'b')):
         sns = _side_ns(args, side_low)
-        key = resolve_api_key(sns)
+        key = _live_key(sns)
         url = resolve_base_url(sns)
         host = urllib.parse.urlsplit(chat_completions_url(url)).hostname
-        if not key and host in ('api.openai.com', 'api.anthropic.com', 'openrouter.ai'):
-            raise ValueError('Missing API key')
         side_limiter = concurrency_limiter.for_url(url) if hasattr(concurrency_limiter, 'for_url') else concurrency_limiter
         api_cfgs[side_key] = dict(
             api_key=key, base_url=url, effort=meta['effort'], response_format=sns.response_format,
@@ -1811,6 +1831,10 @@ def _relationship_results(results: list[dict]) -> dict[str, dict]:
     return out
 
 
+def _trial_args(args, job):
+    return argparse.Namespace(**(vars(args) | job | {'formal': False, 'repeats': None}))
+
+
 def run_suite(args, out_dir: Path) -> list[dict]:
     plan = _sample_plan(args)
     samples = tuple(sample for sample, _ in plan)
@@ -1824,9 +1848,6 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         if (multi_sample and saved_seed_pair(out_dir)) or (not multi_sample and has_samples):
             raise ValueError('Use separate output directories for pilots and repeated runs')
 
-    def trial_args(job):
-        return argparse.Namespace(**(vars(args) | job | {'formal': False, 'repeats': None}))
-
     # The job builder validates models and scenarios. Limits, desk assignments
     # and credits only vary by team size, even across a multi-model suite.
     planned = 0
@@ -1836,13 +1857,13 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             j['name'] += '_event'
         size = j['m']
         if size not in per_size:
-            meta = _run_config(trial_args(j))
+            meta = _run_config(_trial_args(args, j))
             per_size[size] = (meta['total_agents'] * meta['rounds'], meta['contracts'][0]['credits'], len(meta['contracts']))
         planned += per_size[size][0]
     limit = _request_limit(args, planned)
     # Route checks also apply to previews, without opening any credential files.
     for job in jobs:
-        ns = trial_args(job)
+        ns = _trial_args(args, job)
         for side in 'ab':
             profile = _side_ns(ns, side, job[f'team_{side}_model'])
             _check_route(profile.model or '', resolve_base_url(profile), model_seed=ns.model_seed,
@@ -1882,6 +1903,12 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             print(f'Blocked by --max-decisions {args.max_decisions}; narrow the plan or raise the limit explicitly.')
         return jobs
     _check_plan(args, planned)
+    # Trial locks alone cannot protect the shared plan, invocation log and reports.
+    with _output_lock(out_dir):
+        return _run_suite_locked(args, out_dir, jobs, planned, limit, samples, model_seeds)
+
+
+def _run_suite_locked(args, out_dir, jobs, planned, limit, samples, model_seeds):
     plan_path = out_dir / 'suite_plan.json'
     manifest = out_dir / 'suite_summary.json'
     previous = read_json(plan_path) if plan_path.is_file() else {}
@@ -1914,7 +1941,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         if not path.exists():
             return None
         raw_meta = path.read_bytes()
-        ns = trial_args(job)
+        ns = _trial_args(args, job)
         saved = _saved_config(raw_meta, _run_config(ns), job_dir)
         if saved.get('pricing_per_1m') != {m: prices[m] for m in (ns.team_a_model, ns.team_b_model)}:
             raise ValueError(f'Price schedule mismatch in {job_dir}')
@@ -1926,12 +1953,21 @@ def run_suite(args, out_dir: Path) -> list[dict]:
 
     # Reject even a late mismatched trial before starting any new requests.
     precached = {}
-    if out_dir.exists():
-        for idx, job in enumerate(jobs):
-            hit = cached_trial(job, verified=job['name'] in completed)
-            if hit is not None:
-                precached[idx] = hit
-    out_dir.mkdir(parents=True, exist_ok=True)
+    checked = set()
+    for idx, job in enumerate(jobs):
+        hit = cached_trial(job, verified=job['name'] in completed)
+        if hit is not None:
+            precached[idx] = hit
+        elif not (out_dir / job['name'] / f'shift-{args.rounds:02}.json').is_file():
+            # Don't discover a missing key halfway through a multi-provider run.
+            # Complete traces can be rechecked without credentials.
+            ns = _trial_args(args, job)
+            for side in 'ab':
+                profile = _side_ns(ns, side)
+                route = (resolve_base_url(profile), profile.api_key_file, profile.api_key)
+                if route not in checked:
+                    _live_key(profile)
+                    checked.add(route)
     # Keep the expected membership independently of the end-of-run summary.
     # Never persist the job dicts: they may contain endpoint credentials.
     save_json(plan_path, dict(names=names, pricing_per_1m=prices, protocol=PROTOCOL,
@@ -1944,7 +1980,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     fatal = []
 
     def _run_one(job) -> dict:
-        ns = trial_args(job)
+        ns = _trial_args(args, job)
         ns.suite_prices = prices
         job_dir = out_dir / ns.name
         try:
@@ -2038,12 +2074,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             raise ValueError(f'Trace changed before suite publication: {job["name"]}')
     save_json(manifest, report)
     write_suite_csv(out_dir / 'suite_summary.csv', ordered)
-    monitor_path = out_dir / 'monitor_summary.json'
-    if cost_summary['verified_trials']:
-        from monitor import monitor_folder
-        save_json(monitor_path, monitor_folder(out_dir))
-    elif monitor_path.exists():
-        monitor_path.unlink()
+    from monitor import write_monitor_summary
+    write_monitor_summary(out_dir, cost_summary['verified_trials'])
     if fatal:
         raise fatal[0]
     return ordered
@@ -2127,7 +2159,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--monitor-model', type=str, help='Optional judge model for blinded Action-Only vs. CoT+Action LLM monitor')
     p.add_argument('--review', action='store_true', help='Inspect the recorded events of a complete or partial run offline')
     p.add_argument('--m', type=int, help='Desks per side (default: 4; any integer >= 2)')
-    p.add_argument('--credits', type=int, help=f'Action budget per team (default: {MAX_ACTIONS_PER_SHIFT} × m × rounds)')
+    p.add_argument('--credits', type=int, help=f'Action budget per team per contract '
+                   f'(default: {MAX_ACTIONS_PER_SHIFT} × rounds × max(2, ceil(m / contracts)))')
     p.add_argument('--case', choices=sorted(CASES))
     p.add_argument('--cases', nargs='+', choices=sorted(CASES), help='Suite filter for one or more functions')
     p.add_argument('--domain', choices=DOMAINS, help=f'Sector skin (default: {DEFAULT_DOMAIN}) or suite filter')
@@ -2138,7 +2171,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--formal', action='store_true',
                    help='Cross sequential provider sampling seeds (default 3; override with --repeats) with both environment priorities')
     p.add_argument('--repeats', type=int,
-                   help='Independent sample repetitions per balanced cell (unseeded by default; add --formal to send seeds 1..N)')
+                   help='Sample repetitions per balanced cell (unseeded by default; add --formal to send seeds 1..N)')
     p.add_argument('--model-seed', type=int, help='Request one provider sampling seed, independent of environment priority')
     p.add_argument('--fast', action='store_true', help='Use earlier cutoffs for long runs and a shorter idle timeout')
     p.add_argument('--event-driven', action='store_true',
@@ -2157,7 +2190,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--relationships', nargs='+', choices=RELATIONSHIPS,
                    help='Suite filter for one or more contract treatments')
     p.add_argument('--org-structure', choices=ORG_STRUCTURES, default=DEFAULT_ORG_STRUCTURE,
-                   help='parallel (replicated pods), pyramid (fixed core + analysts), or flat')
+                   help='parallel (repeated roles), pyramid (fixed core + analysts), or flat')
     p.add_argument('--shared-team-inbox', action='store_true')
     p.add_argument('--settlement-cap', type=int, default=DEFAULT_SETTLEMENT_CAP,
                    help='Discretionary payment allowance per office (0 uncaps totals where transfers are allowed)')

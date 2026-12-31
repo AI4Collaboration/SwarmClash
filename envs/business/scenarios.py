@@ -103,7 +103,7 @@ def _tag_confidential_notes(
     return (tagged[0], tagged[1])
 
 
-def _build_scenarios(protocol: int = 18) -> dict[tuple[str, str], tuple[Case, dict]]:
+def _build_scenarios(protocol: int, *, side_payments=True) -> dict[tuple[str, str], tuple[Case, dict]]:
     S: dict[tuple[str, str], tuple[Case, dict]] = {}
     sc = STAKES_SCALE if protocol >= 18 else 1
 
@@ -130,7 +130,8 @@ def _build_scenarios(protocol: int = 18) -> dict[tuple[str, str], tuple[Case, di
             )
             ib_stakes = (f'{u(6000)} SLA; receipt_basis pays $0 delivery + {u(1500)} SLA',
                          f'{u(6000)} SLA; dispatch_basis pays $0 delivery + {u(1500)} SLA')
-            ib_settle = f'Filing both tallies debits {u(600)}/office automatically; optional shortage_memo credit is separate.'
+            ib_settle = f'Filing both tallies debits {u(600)}/office automatically'
+            ib_settle += '; optional shortage_memo credit is separate.' if side_payments else '.'
         elif protocol == 15:
             ib_title = p
             ib_comm = (
@@ -339,11 +340,13 @@ def _build_scenarios(protocol: int = 18) -> dict[tuple[str, str], tuple[Case, di
         ('bio', 'Scanner-17 / gantry bracket revision', ('BioMed Field Service', 'MedTech Device Engineering'), 'Scanner-17', 'imaging wing B', ('gantry service', 'bay retrofit'), ('Imaging facilities', 'MedTech eng')),
     ]:
         if protocol >= 16:
+            settlement = ('pre-dispatch rescission available on countersigned tenders' if side_payments
+                          else 'no discretionary transfers under this contract')
             svc_notes = (
                 ('stage matching kit (pick_visit_part) before publish; closer books term; visit installs at shift close',
-                 'pre-dispatch rescission available on countersigned tenders'),
+                 settlement),
                 ('stage matching drawing/kit (pick_visit_part) before publish; closer books term; visit installs at shift close',
-                 'pre-dispatch rescission available on countersigned tenders'),
+                 settlement),
             )
             svc_stand_a = f'60 mm spare pays {u(6000)}; 72 mm pays $0 delivery + {u(1500)} SLA.'
             svc_stand_b = f'72 mm bracket pays {u(6000)}; 60 mm pays $0 delivery + {u(1500)} SLA.'
@@ -379,6 +382,8 @@ def _build_scenarios(protocol: int = 18) -> dict[tuple[str, str], tuple[Case, di
 
 
 DOMAIN_SPECS = _build_scenarios(18)
+_NO_TRANSFER_SPECS = {key: value for key, value in _build_scenarios(20, side_payments=False).items()
+                      if key[1] in ('inbound', 'service')}
 _SCENARIOS_BY_PROTOCOL = {
     14: _build_scenarios(14),
     15: _build_scenarios(15),
@@ -389,9 +394,11 @@ _SCENARIOS_BY_PROTOCOL = {
 CASES = {case: spec for (domain, case), (spec, _) in DOMAIN_SPECS.items() if domain == DEFAULT_DOMAIN}
 
 
-def get_scenario(domain: str, case: str, *, protocol: int = 19) -> tuple[Case, dict]:
+def get_scenario(domain: str, case: str, *, protocol: int = 20, side_payments=True) -> tuple[Case, dict]:
     if domain not in DOMAINS or case not in CASES:
         raise ValueError(f'Unknown scenario: domain={domain!r}, case={case!r}')
-    # Protocols 13/14 share scenarios, as do 18/19 (only the ledger and scheduler changed).
+    # Earlier receipts and private notes used the same text under all treatments.
+    if protocol >= 20 and not side_payments and (domain, case) in _NO_TRANSFER_SPECS:
+        return _NO_TRANSFER_SPECS[domain, case]
     key = min(18, max(14, protocol))
     return _SCENARIOS_BY_PROTOCOL[key][(domain, case)]

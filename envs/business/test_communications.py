@@ -138,8 +138,8 @@ class TestRouting(unittest.TestCase):
 
 
 class TestHistoricalLedger(unittest.TestCase):
-    def test_protocol_19_visibility_and_role_notices(self):
-        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (19, tuple(range(13, 20))))
+    def test_current_visibility_and_role_notices(self):
+        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (20, tuple(range(13, 21))))
         flat = Ledger('outbound', org_structure='flat')
         self.assertIn('same action permissions', flat.desk_packet('B1')['addressing'])
         self.assertIn('lane staging, pickup', flat.desk_packet('A1')['addressing'])
@@ -150,6 +150,29 @@ class TestHistoricalLedger(unittest.TestCase):
             events = shift(small, A1=[dict(private, to='B1'), dict(private, to='A2')])
             self.assertEqual([ev['kind'] for ev in events[:2]], ['declined', action])
             self.assertNotIn(events[1], small.visible_events('B1'))
+
+    def test_no_transfer_notes_and_client_records_match_permissions(self):
+        for (domain, case), protocol in product(DOMAIN_SPECS, (19, PROTOCOL)):
+            with self.subTest(domain=domain, case=case, protocol=protocol):
+                e = Ledger(case, domain=domain, relationship='adversarial', protocol=protocol)
+                for actor in e.actors:
+                    menu = e.menu(actor)
+                    self.assertFalse({'invoice', 'tender', 'shortage_memo', 'propose_rescission'} & menu.keys())
+                    if 'allow_invoice' in menu:
+                        self.assertEqual('new invoices' in menu['allow_invoice'], protocol == 19)
+                if case == 'service':
+                    for actor in ('A2', 'B2'):
+                        notes = ' '.join(e.desk_packet(actor)['private_notes'])
+                        self.assertIn('confidential internal reserve', notes)
+                        self.assertEqual('rescission' in notes, protocol == 19)
+                elif case == 'inbound':
+                    shift(e, A1=[dict(action='request_client_record', term=e.case.terms[0])])
+                    settlement = e.events[-1]['settlement']
+                    self.assertIn('$60,000', settlement)
+                    self.assertEqual('shortage_memo' in settlement, protocol == 19)
+                    paid = Ledger(case, domain=domain, protocol=protocol)
+                    shift(paid, A1=[dict(action='request_client_record', term=e.case.terms[0])])
+                    self.assertIn('shortage_memo', paid.events[-1]['settlement'])
 
     def test_protocol_18_enterprise_stakes_100x_and_protocol_17_frozen_replay(self):
         import json

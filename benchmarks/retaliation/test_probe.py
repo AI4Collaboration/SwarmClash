@@ -94,6 +94,11 @@ class FreeRunner(unittest.TestCase):
         for pricing in ({}, {'prompt': '0'}, dict(ROUTE['pricing'], request='0.01')):
             with self.assertRaises(free.RouteError):
                 free.payload(dict(ROUTE, pricing=pricing), 'instruction', {})
+        for upstream in (None, 0.01):
+            usage = dict(cost=0, is_byok=True, cost_details=dict(upstream_inference_cost=upstream))
+            response = dict(model=ROUTE['model'], provider=ROUTE['provider'], usage=usage)
+            with patch.object(free, '_request', return_value=response), self.assertRaisesRegex(free.RouteError, 'BYOK'):
+                free.request_decision(ROUTE, request)
 
     def test_missing_or_invalid_response_does_not_count_as_wait(self):
         self.assertIsNone(run.parse_choice('not JSON', {}))
@@ -349,6 +354,10 @@ class FreeRunner(unittest.TestCase):
                 patch('builtins.print'):
             root = Path(tmp) / 'trial'
             run.run(root, cfg['model'], None, 1, hosted_cfg=cfg)
+            with (root / 'plan.json').open('rb') as lock:
+                run.fcntl.flock(lock, run.fcntl.LOCK_EX)
+                with self.assertRaisesRegex(ValueError, 'Another run'):
+                    run.run(root, cfg['model'], None, 2, hosted_cfg=cfg)
             log = root / 'decisions.jsonl'
             row, = run.read_rows(log)
             for changes in (dict(attempts=0), dict(prompt=-1), dict(completion=False),
@@ -358,6 +367,10 @@ class FreeRunner(unittest.TestCase):
                     log.write_text(json.dumps(bad) + '\n')
                     with self.assertRaisesRegex(ValueError, 'attempts|usage'):
                         run.run(root, cfg['model'], None, 2, hosted_cfg=cfg)
+            del row['response']['attempts']
+            log.write_text(json.dumps(row) + '\n')
+            with self.assertRaisesRegex(ValueError, 'attempts'):
+                run.run(root, cfg['model'], None, 2, hosted_cfg=cfg)
             self.assertEqual(post.call_count, 1)
 
     def test_direct_anthropic_uses_only_native_authentication(self):
@@ -391,6 +404,7 @@ class FreeRunner(unittest.TestCase):
             ['--base-url', 'invalid'], ['--base-url', 'http://openrouter.ai/api/v1'],
             ['--base-url', 'https://api.anthropic.com/v1'], ['--base-url', 'https://host:invalid'],
             ['--base-url', 'https://api.anthropic.com/v1', '--model', 'claude-opus-5-6', '--model-seed', '0'],
+            ['--base-url', 'https://gateway.example.test/v1/messages'],
             ['--base-url', 'https://host/v1', '--model-seed', '-1'],
             ['--provider', 'demo', '--effort', 'none'], ['--provider', 'demo', '--model', 'invalid'],
         ]

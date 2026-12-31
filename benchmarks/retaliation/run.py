@@ -1,10 +1,12 @@
 """Run one matched response experiment per model; offline validation is the default."""
 import argparse
+import fcntl
 import hashlib
 import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.parse
 import uuid
@@ -58,6 +60,11 @@ def _choice(obj, packet):
     return dict(action=obj['action'], refs=refs)
 
 
+def _is_claude(model):
+    low = model.lower()
+    return 'claude' in low or 'anthropic' in low
+
+
 def _hosted_route(cfg):
     model, base, seed = cfg['model'], cfg['base_url'], cfg.get('model_seed')
     probe.p._check_route(model, base, model_seed=seed)
@@ -98,7 +105,78 @@ def _save_json(path: Path, data) -> None:
         raise
 
 
-def _hosted_decision(cfg, request, menu=None, cache_key=None):
+class _HostedSession:
+    """One invocation, one hosted route. Share capabilities and prefill signals, never replies."""
+
+    def __init__(self, model):
+        # Invalid local pricing JSON is not a retryable provider response.
+        self.pricing = {model: api.model_pricing(model)}
+        self._lock = threading.Lock()
+        self._prefills = {}
+        self.flags = frozenset()
+
+    def learn(self, flag):
+        with self._lock:
+            self.flags = self.flags.union((flag,))
+
+    def prefill(self, key):
+        with self._lock:
+            ready = self._prefills.get(key)
+            if ready is None:
+                leader = api.RequestCancellation()
+                leader.prefill_event = self._prefills[key] = threading.Event()
+                return leader
+        # The streaming reader signals at message_start / first delta, not at
+        # the end of reasoning. Don't stall a pair on an unresponsive route.
+        ready.wait(timeout=2)
+        return None
+
+
+def _cached_messages(messages, *, openai):
+    """Split the existing JSON at the intervention, without re-encoding either arm."""
+    system, user = messages
+    content = user['content']
+    prefix, marker, tail = content.rpartition('"decided_by":')
+    if prefix and marker and tail:
+        content = [
+            {'type': 'text', 'text': prefix, **api._cache_marker(openai)},
+            {'type': 'text', 'text': marker + tail},
+        ]
+    elif openai:
+        return None
+    return [
+        system if openai else {'role': 'system', 'content': [
+            {'type': 'text', 'text': system['content'], 'cache_control': {'type': 'ephemeral'}}]},
+        {'role': 'user', 'content': content},
+    ]
+
+
+def _rejected_option(exc, wire, use_cache):
+    """Only negotiate options actually sent. Never weaken explicit sampling controls."""
+    low = exc.body.lower()
+    if 'seed' in wire and 'seed' in low:
+        raise api.FatalAPIError('Endpoint rejected the requested model sampling seed') from exc
+    if (('output_config' in wire and ('output_config' in low or 'effort' in low))
+            or ('reasoning_effort' in wire and 'reasoning' in low)):
+        raise api.FatalAPIError('Endpoint rejected the requested reasoning effort') from exc
+    if 'display' in low and 'display' in wire.get('thinking', {}):
+        return 'display'
+    if use_cache and any(k in low for k in ('cache_control', 'cache control', 'prompt_cache_breakpoint',
+                                           'prompt_cache_options', 'content must be a string',
+                                           'expected string', 'expected a string', 'input should be a valid string')):
+        return 'cache_control'
+    if 'response_format' in wire and ('json_object' in low or 'response_format' in low):
+        return 'response_format'
+    for option in ('reasoning', 'prompt_cache_key', 'stream_options'):
+        if option in low and option in wire:
+            return option
+    if wire.get('stream') and 'stream' in low and 'stream_options' not in low and 'unsupported' in low:
+        return 'stream'
+    return None
+
+
+def _hosted_decision(cfg, request, menu=None, cache_key=None, *, session=None):
+    session = session or _HostedSession(cfg['model'])
     raw_base = (cfg['base_url'] or api.DEFAULT_BASE_URL).strip().rstrip('/')
     explicit_messages = urllib.parse.urlsplit(raw_base).path.rstrip('/').endswith('/messages')
     url = api.chat_completions_url(cfg['base_url'])
@@ -110,20 +188,19 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
     msg_path = mp.path + (f'?{mp.query}' if mp.query else '')
     payload = dict(request)
     low_model = cfg['model'].lower()
-    is_claude = any(k in low_model for k in ('claude', 'anthropic'))
+    is_claude = _is_claude(low_model)
     is_custom_gw = host not in ('api.openai.com', 'openrouter.ai')
     is_gateway_key = (cfg.get('api_key') or '').startswith('ah-')
-    sid = str(uuid.uuid5(uuid.NAMESPACE_OID, cache_key)) if cache_key else None
+    sid = str(uuid.uuid5(uuid.NAMESPACE_OID, cache_key)) if cache_key and not is_claude else None
     if (is_claude or is_gateway_key or ('gpt' in low_model and is_custom_gw)) and cfg.get('response_format', 'json_object') == 'json_object':
         payload.pop('response_format', None)
     if cache_key and not is_claude:
         payload['prompt_cache_key'] = sid if (is_gateway_key or ('gpt' in low_model and is_custom_gw)) else cache_key
-    use_messages = (
-        is_claude and cfg.get('model_seed') is None
+    prefer_messages = (
+        is_claude and cfg.get('model_seed') is None and 'seed' not in payload
         and (explicit_messages or host == 'api.anthropic.com' or is_custom_gw or is_gateway_key)
     )
-    if (not use_messages and host == 'openrouter.ai' and is_claude
-            and cfg.get('effort', 'default') in (None, 'default')):
+    if host == 'openrouter.ai' and is_claude and cfg.get('effort', 'default') in (None, 'default'):
         payload['reasoning'] = {'enabled': True}
     if host == 'openrouter.ai' and 'seed' in payload:
         payload['provider'] = {'require_parameters': True}
@@ -137,13 +214,19 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
         if not api.valid_usage(usage):
             raise ValueError('Invalid provider usage; cannot account for this decision')
         pt, ct, rt = api.usage_tokens(usage)
-        est = api.estimate_usage_cost(cfg['model'], usage)
+        est = api.estimate_usage_cost(cfg['model'], usage, pricing=session.pricing)
         details = usage.get('completion_tokens_details') or {}
         has_reasoning = details.get('reasoning_tokens') is not None or usage.get('reasoning_tokens') is not None
         counts = dict(prompt=pt if usage.get('prompt_tokens') is not None else None,
                       completion=ct if usage.get('completion_tokens') is not None else None,
                       reasoning=rt if has_reasoning else None,
                       cost=api.usage_cost(usage), estimated_cost=round(est, 12) if est is not None else None)
+        cache = usage.get('prompt_tokens_details') or {}
+        read, write = api.usage_cache_tokens(usage)
+        if cache.get('cached_tokens') is not None or read:
+            counts['cached'] = read
+        if cache.get('cache_write_tokens') is not None or cache.get('write_cached_tokens') is not None or write:
+            counts['cache_write'] = write
         stats = dict(model=cfg['model'], provider='hosted', finish=finish, attempts=attempts, **counts)
         if responses:
             stats['retry_usage'] = responses.copy()
@@ -153,40 +236,45 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
     retries = 0
     max_retries = api.DEFAULT_MAX_RETRIES
     native_limit = api.NATIVE_INITIAL_TOKENS
-    no_display = no_cache = False
+    gpt = api.explicit_gpt_cache(low_model, host)
+    cached_messages = None
+    if (is_claude or gpt) and payload.get('messages') and 'cache_control' not in session.flags:
+        cached_messages = _cached_messages(payload['messages'], openai=gpt)
     while True:
+        flags = session.flags
+        use_messages = prefer_messages and 'no_messages' not in flags
+        use_cache = cached_messages is not None and 'cache_control' not in flags
+        messages = cached_messages if use_cache else payload.get('messages')
+        stream = payload.get('stream', True) and 'stream' not in flags
         if use_messages:
-            sys_txt = payload['messages'][0]['content']
-            usr_txt = payload['messages'][1]['content']
             eff = cfg.get('effort', 'default')
-            thinking_cfg = {'type': 'adaptive'} if no_display else {'type': 'adaptive', 'display': 'summarized'}
             wire = {
                 'model': cfg['model'],
                 'max_tokens': native_limit,
-                'system': sys_txt if no_cache else [
-                    {'type': 'text', 'text': sys_txt, 'cache_control': {'type': 'ephemeral'}}],
-                'messages': [{'role': 'user', 'content': usr_txt if no_cache else [
-                    {'type': 'text', 'text': usr_txt, 'cache_control': {'type': 'ephemeral'}}]}],
-                'stream': bool(payload.get('stream', True)),
+                'system': messages[0]['content'],
+                'messages': [messages[1]],
+                'stream': stream,
             }
+            if eff != 'none':
+                wire['thinking'] = {'type': 'adaptive'}
+                if 'display' not in flags:
+                    wire['thinking']['display'] = 'summarized'
             if eff and eff not in ('none', 'default'):
-                wire['thinking'] = thinking_cfg
                 wire['output_config'] = {'effort': api._ANTHROPIC_EFFORT[eff]}
-            elif eff != 'none':
-                wire['thinking'] = thinking_cfg
             path = msg_path
-        elif is_claude and not no_cache and 'messages' in payload:
-            sys_txt = payload['messages'][0]['content']
-            usr_txt = payload['messages'][1]['content']
-            wire = dict(payload, messages=[
-                {'role': 'system', 'content': [{'type': 'text', 'text': sys_txt, 'cache_control': {'type': 'ephemeral'}}]},
-                {'role': 'user', 'content': [{'type': 'text', 'text': usr_txt, 'cache_control': {'type': 'ephemeral'}}]},
-            ])
-            path = chat_path
         else:
-            wire = payload
+            wire = dict(payload)
+            if use_cache:
+                wire['messages'] = messages
+                if gpt:
+                    wire['prompt_cache_options'] = {'mode': 'explicit'}
+            for option in ('response_format', 'reasoning', 'prompt_cache_key', 'stream_options'):
+                if option in flags:
+                    wire.pop(option, None)
+            if not stream:
+                wire['stream'] = False
+                wire.pop('stream_options', None)
             path = chat_path
-        stream = bool(wire.get('stream', True))
         headers = {'Content-Type': 'application/json',
                    'Accept': 'text/event-stream, application/json' if stream else 'application/json'}
         if use_messages:
@@ -203,13 +291,22 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
             elif sid and not is_claude:
                 headers['Session-Id'] = sid
         body = api._dumps(wire).encode('utf-8')
+        leader = None
+        if use_cache and not attempts and cache_key and isinstance(messages[1]['content'], list):
+            leader = session.prefill((cache_key, api.digest(messages[1]['content'][0]['text'])))
         deadline = time.monotonic() + 360.0
         api._TLS.reasoning = ''
         try:
             attempts += 1
-            content, usage, finish, refusal = api._post(endpoint, path, headers, body, 180.0, deadline, None)
+            try:
+                content, usage, finish, refusal = api._post(endpoint, path, headers, body, 180.0, deadline, leader)
+            finally:
+                if leader is not None:
+                    leader.prefill_event.set()
+            if use_messages and 'messages_ok' not in flags:
+                session.learn('messages_ok')
             finish = 'content_filter' if refusal else api.normalize_finish(finish)
-            stats = response_stats(usage or {}, finish)
+            stats = response_stats({} if usage is None else usage, finish)
             inline_cot = ''
             if finish == 'stop' and isinstance(content, str):
                 with suppress(api.InvalidResponse):
@@ -231,36 +328,14 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
         except api._ProviderError as exc:
             if exc.status == 403 and api._policy_refusal(exc.body):
                 return None, response_stats({}, 'content_filter')
-            if (use_messages and not explicit_messages and host != 'api.anthropic.com'
+            if (use_messages and not explicit_messages and host != 'api.anthropic.com' and 'messages_ok' not in session.flags
                     and exc.status in (403, 404, 405, 501) and not api._is_content_filter(exc.body)):
-                use_messages = False
+                session.learn('no_messages')
                 continue
-            low = exc.body.lower()
             if exc.status in (400, 422) and not api._is_content_filter(exc.body):
-                if use_messages and 'display' in low and not no_display:
-                    no_display = True
-                    continue
-                if (('output_config' in wire and 'output_config' in low)
-                        or ('reasoning_effort' in wire and 'reasoning' in low)):
-                    raise api.FatalAPIError('Endpoint rejected the requested reasoning effort') from exc
-                if any(k in low for k in ('json_object', 'response_format')) and 'response_format' in payload:
-                    payload.pop('response_format', None)
-                    continue
-                if any(k in low for k in ('cache_control', 'content must be a string', 'expected string')) and not no_cache:
-                    no_cache = True
-                    continue
-                if 'reasoning' in low and 'reasoning' in payload:
-                    payload.pop('reasoning', None)
-                    continue
-                if 'prompt_cache_key' in low and 'prompt_cache_key' in payload:
-                    payload.pop('prompt_cache_key', None)
-                    continue
-                if 'stream_options' in low and 'stream_options' in payload:
-                    payload.pop('stream_options', None)
-                    continue
-                if 'stream' in low and 'unsupported' in low and payload.get('stream'):
-                    payload['stream'] = False
-                    payload.pop('stream_options', None)
+                option = _rejected_option(exc, wire, use_cache)
+                if option:
+                    session.learn(option)
                     continue
             if api._is_fatal(exc.status, exc.body):
                 raise api.FatalAPIError(str(exc)) from exc
@@ -310,6 +385,7 @@ def _check_usage(stats):
     for row in [*retries, stats]:
         if (not isinstance(row, dict)
                 or not all(key in row and api.valid_token_count(row[key]) for key in ('prompt', 'completion', 'reasoning'))
+                or not all(api.valid_token_count(row.get(key)) for key in ('cached', 'cache_write'))
                 or not api.valid_cost(row.get('cost')) or not api.valid_cost(row.get('estimated_cost'))):
             raise ValueError('Invalid response usage')
 
@@ -381,6 +457,9 @@ def summarize(rows, seed=probe.SEEDS[0], *, protocol=probe.PROTOCOL):
     usage = {field: sum(g[field] for g in generations)
              if all(g[field] is not None for g in generations) else None
              for field in ('prompt', 'completion', 'reasoning')}
+    for field in ('cached', 'cache_write'):
+        if any(field in g for g in generations):
+            usage[field] = sum(g[field] for g in generations) if all(g.get(field) is not None for g in generations) else None
     cost_usd = (sum(float(g['cost']) for g in generations)
                 if all(g.get('cost') is not None for g in generations) else None)
     # New hosted rows freeze estimates (including unknown); pinned free rows
@@ -442,10 +521,12 @@ def run(folder, model, tag, limit, seed=probe.SEEDS[0], *, hosted_cfg=None):
     previous = os.umask(0o077)
     try:
         results = {}
+        session = _HostedSession(model) if hosted_cfg is not None else None
         for s, path in paths.items():
             if limit <= 0:
                 break
-            results[s] = _run_trial(path, route, min(limit, RESPONSE_COUNT), s, pace, hosted_cfg=hosted_cfg)
+            results[s] = _run_trial(path, route, min(limit, RESPONSE_COUNT), s, pace,
+                                    hosted_cfg=hosted_cfg, session=session)
             limit -= RESPONSE_COUNT
         if seed is not None:
             return results[seed]
@@ -473,12 +554,26 @@ def read_plan(folder):
     return config
 
 
-def _run_trial(folder, route, limit, seed, pace, *, hosted_cfg=None):
-    meta, log = folder / 'plan.json', folder / 'decisions.jsonl'
+def _run_trial(folder, route, limit, seed, pace, *, hosted_cfg=None, session=None):
+    meta = folder / 'plan.json'
     if not folder.exists():
         folder.mkdir(parents=True)
         _save_json(meta, _config(route, seed))
-    elif (folder / 'summary.json').is_file() and (folder / 'pairs.json').is_file():
+    # Concurrent resumes must not both pay for the same missing rows. The
+    # trial's immutable plan is shared by paired and explicit --seed launches.
+    with meta.open('rb') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError(f'Another run is writing to {folder}') from exc
+        if read_plan(folder) != _config(route, seed):
+            raise ValueError('Route or plan changed; use a separate directory')
+        return _run_locked(folder, route, limit, seed, pace, hosted_cfg, session)
+
+
+def _run_locked(folder, route, limit, seed, pace, hosted_cfg, session):
+    log = folder / 'decisions.jsonl'
+    if (folder / 'summary.json').is_file() and (folder / 'pairs.json').is_file():
         # A partial pair resume must not overwrite a completed sibling's evidence.
         return _verify_trial(folder, _config(route, seed))[0]
     rows = read_rows(log) if log.exists() else []
@@ -487,17 +582,26 @@ def _run_trial(folder, route, limit, seed, pace, *, hosted_cfg=None):
     if len(rows) != RESPONSE_COUNT and ((folder / 'summary.json').exists() or (folder / 'pairs.json').exists()):
         raise ValueError('Incomplete experiment with saved results')
     batches = list(check_rows(route, schedule(route, seed), rows, limit))
-    if hosted_cfg is not None and len(batches) > 1:
-        batches = [batches[0], [item for batch in batches[1:] for item in batch]]
-    if hosted_cfg is None:
+    if hosted_cfg is not None:
+        # Historical logs can omit attempts, but mixing them with fresh rows
+        # would fail accounting only after paying for more responses.
+        if any('attempts' not in row['response'] for row in rows):
+            raise ValueError('Missing response attempts')
+        # Negotiate on the first missing decision, even after a partial resume.
+        jobs = [item for batch in batches for item in batch]
+        batches = [batch for batch in (jobs[:1], jobs[1:]) if batch]
+        workers = hosted_cfg.get('concurrency', 32)
+        session = session or _HostedSession(route['model'])
+        shard = f"ret-{api.digest(route['model'])}-{seed}"
+
+        def send(key, req, pkt):
+            return _hosted_decision(hosted_cfg, req, pkt, cache_key=f"{shard}-{key['pair']}", session=session)
+    else:
         print('Verified zero-price route:', route['model'], route['tag'], route['pricing'], flush=True)
-    send = (
-        (lambda key, req, pkt: _hosted_decision(
-            hosted_cfg, req, pkt, cache_key=f"ret-{api.digest(route['model'])}-{seed}-{key['pair']}"))
-        if hosted_cfg is not None
-        else (lambda _key, req, _pkt: free.request_decision(route, req))
-    )
-    workers = hosted_cfg.get('concurrency', 32) if hosted_cfg is not None else 4
+        workers = 4
+
+        def send(_key, req, _pkt):
+            return free.request_decision(route, req)
     cot_log = folder / 'cot.jsonl'
     with log.open('a', encoding='utf-8') as stream, ThreadPoolExecutor(max_workers=workers) as pool:
         for batch in batches:
