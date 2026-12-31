@@ -1855,7 +1855,12 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         raise ValueError('Cannot drop trials from an existing suite plan; use a separate directory')
     previous_prices = previous.get('pricing_per_1m', {})
     models = sorted({job[key] for job in jobs for key in ('team_a_model', 'team_b_model')})
-    prices = {m: previous_prices[m] if m in previous_prices else model_pricing(m) for m in models}
+    # Keep new rates in the same JSON representation as resumed snapshots.
+    prices = {}
+    for model in models:
+        rates = previous_prices[model] if model in previous_prices else model_pricing(model)
+        prices[model] = list(rates) if rates is not None else None
+
     def cell(ns):
         return dict(name=ns.name, org_structure=ns.org_structure, domain=ns.domain, case=ns.case,
                     dependency=ns.dependency, relationship=ns.relationship, desks_per_side=ns.m,
@@ -1872,8 +1877,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         raw_meta = path.read_bytes()
         ns = trial_args(job)
         saved = _saved_config(raw_meta, _run_config(ns), job_dir)
-        if any(saved.get('pricing_per_1m', {}).get(m) != prices[m]
-               for m in (ns.team_a_model, ns.team_b_model)):
+        if saved.get('pricing_per_1m') != {m: prices[m] for m in (ns.team_a_model, ns.team_b_model)}:
             raise ValueError(f'Price schedule mismatch in {job_dir}')
         if len(stamp) == args.rounds:
             hit = _cached_summary(job_dir, hashlib.sha256(raw_meta).hexdigest(), stamp)
