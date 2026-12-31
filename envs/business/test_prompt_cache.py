@@ -94,7 +94,7 @@ class TestPromptCache(unittest.TestCase):
                     old = json.loads(api._format_user_content(pkt, use_cache=False, legacy=True))
                     flat = json.loads(api._format_user_content(pkt, use_cache=False))
                     self.assertEqual(flat, old)
-                    self.assertEqual(list(flat).index('menu') < list(flat).index('new_events'), True)
+                    self.assertLess(list(flat).index('menu'), list(flat).index('new_events'))
                     for gpt in (False, True):
                         blocks = api._format_user_content(pkt, use_cache=True, openai=gpt)
                         self.assertEqual(unpack(blocks), old)
@@ -202,8 +202,10 @@ class TestPromptCache(unittest.TestCase):
         self.assertFalse(api._WARMED_PREFIXES)
 
     def test_previous_layout_verifies_but_cannot_be_mixed_with_new_trials(self):
+        old = p.Ledger('sales', domain='tech', protocol=19)
+        old.phase(1)
         for fingerprint in ('blocks:9cf833f50618aea8', 'text:5ffc0480a9d76435'):
-            self.assertTrue(api.matches_prompt(self.packet, fingerprint))
+            self.assertTrue(api.matches_prompt(old.desk_packet('A1'), fingerprint))
         with tempfile.TemporaryDirectory() as tmp, patch.object(api, '_post', return_value=OK) as post:
             root = Path(tmp)
             args = p.build_parser().parse_args([tmp, '--model', SOL, '--base-url', ROUTER, '--api-key', 'mock',

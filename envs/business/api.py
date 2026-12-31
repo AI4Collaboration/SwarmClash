@@ -836,7 +836,8 @@ def _pack_events(events, seen):
 
 
 def _desk_prompt(prompt):
-    return isinstance(prompt, dict) and 'protocol' in prompt and 'new_events' in prompt and 'menu' in prompt
+    return (isinstance(prompt, dict) and type(prompt.get('protocol')) is int and prompt['protocol'] >= 20
+            and 'new_events' in prompt and 'menu' in prompt)
 
 
 def _format_user_content(prompt, *, use_cache: bool, openai=False, legacy=False):

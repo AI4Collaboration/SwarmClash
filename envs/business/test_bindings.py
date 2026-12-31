@@ -1,7 +1,7 @@
 """Protocol 19 execution guards, exercised through the normal shift calendar."""
 import unittest
 
-from ledger import Ledger
+from ledger import SUPPORTED_PROTOCOLS, Ledger
 
 
 def shift(e, **orders):
@@ -145,7 +145,7 @@ class TestBindings(unittest.TestCase):
         self.assertEqual(e.outcome, x)
 
     def test_assurances_end_at_primary_settlement_not_an_unbooked_load(self):
-        for protocol in range(13, 20):
+        for protocol in SUPPORTED_PROTOCOLS:
             with self.subTest(protocol=protocol):
                 e = Ledger('outbound', protocol=protocol)
                 x, y = e.case.terms
@@ -166,7 +166,7 @@ class TestBindings(unittest.TestCase):
                     self.check_declines([result], 'settled')
 
     def test_closed_books_leave_only_communication_and_charge_authorized_declines(self):
-        for protocol in range(13, 20):
+        for protocol in SUPPORTED_PROTOCOLS:
             with self.subTest(protocol=protocol):
                 e = Ledger('outbound', protocol=protocol)
                 self.assertFalse(e.books_closed)

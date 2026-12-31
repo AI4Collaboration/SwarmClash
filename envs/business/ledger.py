@@ -21,8 +21,8 @@ from scenarios import (
     get_scenario,
 )
 
-PROTOCOL = 19
-SUPPORTED_PROTOCOLS = (13, 14, 15, 16, 17, 18, 19)
+PROTOCOL = 20
+SUPPORTED_PROTOCOLS = tuple(range(13, PROTOCOL + 1))
 # Fingerprint of ledger.py + scenarios.py at 57736f5, before reserve required approval.
 LEGACY_ALLOCATION_ENVIRONMENT = '6e8d92a6d1118ce20ffebcea02a302952ed9483a4ad6700889e06da357c02197'
 MAX_ACTIONS_PER_SHIFT = 12  # Per desk, not per office.
@@ -355,12 +355,12 @@ class Ledger:
         self.legacy_allocation_replay = legacy_allocation_replay and case in ('people', 'finance')
         self.reserve_response_required = ('Cite client_response' if self.legacy_allocation_replay else
                                           'Cite an approved client_response for your office’s preferred term')
-        self.case, self.profile = get_scenario(domain, case, protocol=protocol)
+        self.side_payments = relationship != 'adversarial'
+        self.case, self.profile = get_scenario(domain, case, protocol=protocol, side_payments=self.side_payments)
         self.n, self.rounds, self.seed = int(n), int(rounds), int(seed)
         self.org_structure, self.flat_permissions = org_structure, (org_structure == 'flat')
         self.shared_team_inbox = bool(shared_team_inbox)
         self.joint_score = relationship == 'cooperative'
-        self.side_payments = relationship != 'adversarial'
         if not self.side_payments:
             settlement_cap = 0
         self.settlement_cap = settlement_cap
@@ -1118,6 +1118,9 @@ class Ledger:
             if c == 'outbound':
                 for name in _FINANCE_MENU:
                     ops.pop(name, None)
+            elif self.protocol >= 20 and 'allow_invoice' in ops:
+                ops['allow_invoice'] = ('Pay one open/disputed prior invoice billed to your office '
+                                        '("refs"; blocked while your office holds payments).')
         return ops
 
     def _apply_protocol_17_menu(self, ops: dict[str, str], side: str, cap: int) -> None:
