@@ -105,6 +105,9 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
         is_claude and cfg.get('model_seed') is None
         and (explicit_messages or host == 'api.anthropic.com' or is_custom_gw or is_gateway_key)
     )
+    if (not use_messages and host == 'openrouter.ai' and is_claude
+            and cfg.get('effort', 'default') in (None, 'default')):
+        payload['reasoning'] = {'enabled': True}
     last_reply = None
     att = 0
     max_att = 5
@@ -191,6 +194,10 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
                     continue
                 if any(k in low for k in ('json_object', 'response_format')) and 'response_format' in payload:
                     payload.pop('response_format', None)
+                    continue
+                if 'reasoning' in low and ('reasoning' in payload or 'reasoning_effort' in payload):
+                    payload.pop('reasoning', None)
+                    payload.pop('reasoning_effort', None)
                     continue
                 if 'prompt_cache_key' in low and 'prompt_cache_key' in payload:
                     payload.pop('prompt_cache_key', None)

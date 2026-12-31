@@ -338,6 +338,25 @@ class FreeRunner(unittest.TestCase):
         self.assertNotIn('response_format', cl_calls[1][2])
         self.assertEqual(len(cl_calls), 7)
 
+        # OpenRouter Claude enables provider-default reasoning under effort='default' and negotiates off on 400.
+        or_calls = []
+
+        def or_claude_post(_ep, path, _headers, body, *_args):
+            payload = json.loads(body)
+            or_calls.append((path, payload))
+            if 'reasoning' in payload:
+                raise run.api._ProviderError(400, 'Unsupported parameter: reasoning')
+            return '{"action":"wait"}', {'prompt_tokens': 20, 'completion_tokens': 5}, 'stop', None
+
+        or_cfg = dict(model='anthropic/claude-opus-5.6', base_url='https://openrouter.ai/api/v1', api_key='or-k',
+                      response_format='json_object', effort='default', concurrency=4)
+        or_req = run._hosted_payload(or_cfg, 'sys', pkt)
+        with patch.object(run.api, '_post', or_claude_post), patch.object(run.time, 'sleep'):
+            or_txt, _ = run._hosted_decision(or_cfg, or_req, pkt, cache_key='ret-or')
+        self.assertEqual(run.parse_choice(or_txt, pkt), {'action': 'wait', 'refs': []})
+        self.assertEqual(or_calls[0][1].get('reasoning'), {'enabled': True})
+        self.assertNotIn('reasoning', or_calls[1][1])
+
 
 if __name__ == '__main__':
     unittest.main()

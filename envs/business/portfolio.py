@@ -661,12 +661,14 @@ def _active_desks(pf, meta):
 
 def _settle_one_contract(pf: PortfolioLedger, cid: int, meta: dict, c_active, c_orders: dict[str, list[dict]]):
     e = pf.contracts[cid]
+    cutoff = len(e.events)
     if c_active is None:
+        events = e.execute_orders({})
+        pf._cutoffs[cid] = (pf._cutoffs[cid][1], cutoff)
         return dict(quiet_close=(cid in pf._quiet), stagnant_close=pf._contract_stagnant(cid, meta),
-                    events=e.execute_orders({}))
+                    events=events)
     if meta.get('event_driven'):
         pf._previous_state[cid] = {s: _office_state(e, s) for s in 'AB'}
-    cutoff = len(e.events)
     events = e.execute_orders(c_orders)
     pf._cutoffs[cid] = (pf._cutoffs[cid][1], cutoff)
     if e.is_settled_early():
@@ -1181,9 +1183,10 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
     return _store_summary(folder, config_hash, verified, stamp)
 
 
-def _cache_shard(actor: str, model: str = '') -> str:
-    """Isolate per-desk Codex WebSocket sessions on GPT; share 8-desk office shards elsewhere."""
-    if 'gpt' in model.lower():
+def _cache_shard(actor: str, model: str = '', base_url: str = '') -> str:
+    """Isolate per-desk Codex WebSocket sessions on custom GPT gateways; share 8-desk office shards elsewhere."""
+    host = urllib.parse.urlsplit(chat_completions_url(base_url)).hostname if base_url else ''
+    if 'gpt' in model.lower() and host not in ('api.openai.com', 'openrouter.ai'):
         return actor
     return f'{actor[0]}{(int(actor[1:]) - 1) // 8}'
 
@@ -1224,7 +1227,7 @@ def _collect_shift(pf, active, log_path, saved, pool, meta, api_cfgs, args, stop
                 side = actor[0]
                 model = meta['team_a_model' if side == 'A' else 'team_b_model']
                 pkt = built.pop(actor, None) or pf.desk_packet(actor)
-                ck = f'{cache_prefix}-{_cache_shard(actor, model)}' if cache_prefix else None
+                ck = f'{cache_prefix}-{_cache_shard(actor, model, api_cfgs[side]["base_url"])}' if cache_prefix else None
                 cfg = dict(api_cfgs[side], cache_key=ck) if ck else api_cfgs[side]
                 yield actor, partial(_request_decision, model, pkt, cfg)
 

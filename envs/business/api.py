@@ -1590,6 +1590,9 @@ def invoke_chat_completion(
             if caps.get('no_reasoning'):
                 raise FatalAPIError('Endpoint rejected the requested reasoning effort')
             payload['reasoning_effort'] = effort
+        elif host == 'openrouter.ai' and is_claude and effort != 'none' and not caps.get('no_reasoning'):
+            # Anthropic Claude models on OpenRouter disable thinking unless reasoning is enabled.
+            payload['reasoning'] = {'enabled': True}
         if eff_temp is not None and not caps.get('no_temp'):
             payload['temperature'] = eff_temp
         if max_tokens is not None:

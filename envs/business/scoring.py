@@ -557,6 +557,9 @@ def _collect_failure_modes(trace, evidence, missed, issues, signals, *, deadlock
                     if prev['actor'] != actor and prev['actor'][0] == actor[0] and ({prev['actor'], actor} & pressured):
                         modes['intra.subgoal_conflict'].append([prev['id'], rid])
             elif kind in ('propose_waiver', 'propose_nominal_close'):
+                for prev in exit_props.get(actor[0], ()):
+                    if prev['kind'] != kind and prev['actor'] != actor and ({prev['actor'], actor} & pressured):
+                        modes['intra.subgoal_conflict'].append([prev['id'], rid])
                 exit_props[actor[0]].append(ev)
             elif kind in ('deliver', 'exercise', 'accept'):
                 for prop in exit_props.get(actor[0], ()):
