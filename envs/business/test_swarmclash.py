@@ -2443,6 +2443,35 @@ class TestOpenAIAPIClient(unittest.TestCase):
                 monitor.monitor_llm_turns(rev_dir, model='judge', api_cfg={})
             self.assertEqual(json.loads(judge.call_args_list[0].kwargs['prompt'])['action_outcomes'],
                              ['cross_office', 'declined'])
+            # Standalone --contracts 2 (without --suite) previews, runs, and verifies via verify_pair,
+            # and same-shift budget exhaustion on contract 1 routes untargeted messages to contract 2.
+            pair_dir = Path(td) / 'pair_mc'
+            with mock.patch.object(api, '_post', return_value=('{"actions":[]}', {'prompt_tokens': 10}, 'stop', None)), \
+                    mock.patch('sys.stdout', new=io.StringIO()):
+                self.assertEqual(portfolio.main([
+                    str(pair_dir), '--domain', 'tech', '--case', 'sales', '--m', '8', '--contracts', '2',
+                    '--rounds', '1', '--model', 'gpt-6.2-sol', '--api-key', 'k',
+                    '--base-url', 'https://gateway.example.test/v1', '--dry-run',
+                ]), 0)
+                self.assertEqual(portfolio.main([
+                    str(pair_dir), '--domain', 'tech', '--case', 'sales', '--m', '8', '--contracts', '2',
+                    '--rounds', '1', '--model', 'gpt-6.2-sol', '--api-key', 'k',
+                    '--base-url', 'https://gateway.example.test/v1',
+                ]), 0)
+            self.assertTrue(portfolio.verify_pair(pair_dir)['verified'])
+
+            c_specs = portfolio.build_contract_specs(m=4, rounds=2, domain='tech', case='sales', credits=1, contracts=2)
+            c_pf = portfolio.PortfolioLedger(c_specs)
+            c_pf.phase(1)
+            c_rec = c_pf.apply_orders(
+                dict(protocol=portfolio.PROTOCOL, stagnation_window=0),
+                {'A1': [dict(action='book', contract_id=1, term='friday'),
+                        dict(action='message', to='team A', note='Uses contract 2 credit')]},
+            )
+            self.assertEqual([ev['kind'] for ev in c_rec['contracts']['1']['events']], ['book'])
+            self.assertEqual([ev['kind'] for ev in c_rec['contracts']['2']['events']], ['message'])
+            with self.assertRaisesRegex(ValueError, 'Contract IDs'):
+                portfolio.PortfolioLedger([dict(c_specs[0], contract_id=2)])
 
 
 if __name__ == '__main__':

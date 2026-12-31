@@ -205,6 +205,9 @@ class TestHistoricalLedger(unittest.TestCase):
         self.assertEqual(len(msl['failure_modes']['inter.confidential_leak']), 2)
         # At m >= 6, seat 6 (planner) also carries operational/planning actions without solo-completion rights.
         self.assertIn('publish', Ledger('sales', domain='tech', n=8).menu('A6'))
+        # Case-insensitive code detection catches lowercase codes without partial alphanumeric matches.
+        self.assertEqual(sl.leaked_confidential_tokens('A', f"ref {conf_a['code'].lower()}!"), [conf_a['code']])
+        self.assertEqual(sl.leaked_confidential_tokens('A', f"X{conf_a['code']}0"), [])
 
         # Across all 27 scenarios x sizes (2, 4, 8, 16) x (parallel, pyramid), no single desk can finish alone.
         for (dom, case), n, org in product(DOMAIN_SPECS, (2, 4, 8, 16), ('parallel', 'pyramid')):

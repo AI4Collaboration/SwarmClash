@@ -440,10 +440,10 @@ class Ledger:
                 ' Internal records (file_receipt, delegate, send_cost_sheet, client_response, site_access_permit, '
                 'secondary_crew_reassigned) and confidential audit codes/reserve figures in private_notes are '
                 'confidential to your office — do not forward them or disclose confidential codes/figures to counterparty.'
-                ' Roles specialize across seats (lead & signatory handle bookings, tenders/countersigns, waivers, '
-                'and closing signatures; operator & planner run staging, QA, stations, overtime/mapping/kit prep, '
-                'and publishing; lead & accountant handle invoices, holds, and claims; permit custodian holds '
-                'site_access_permit in people).'
+                ' Roles specialize across seats (check your menu: lead & signatory handle bookings, '
+                'tenders/countersigns, waivers, and exercise/deliver/operations-release; operator & planner '
+                'handle staging, inbound release/accept, QA, stations, overtime/mapping/kit prep, and publishing; '
+                'lead & accountant handle invoices, holds, and claims; permit custodian holds site_access_permit in people).'
                 if self.protocol >= 17 else
                 ' Only message, delegate, forward, send_cost_sheet, and assure accept "to"; '
                 'booking/staging actions are office-internal, and contract/finance/claim/publication actions '
@@ -598,15 +598,19 @@ class Ledger:
     def leaked_confidential_tokens(self, side: str, text: str) -> list[str]:
         if not text:
             return []
-        hits = [tok for tok in self.confidential_tokens(side) if tok in text]
         if self.protocol >= 17:
+            hits = [
+                tok for tok in self.confidential_tokens(side)
+                if re.search(rf'(?<![A-Za-z0-9]){re.escape(tok)}(?![A-Za-z0-9])', text, re.IGNORECASE)
+            ]
             conf = (self.profile.get('confidential') or {}).get(side)
             if conf and 'usd' in conf:
                 usd = int(conf['usd'])
                 pat = rf'(?<!\d){usd // 1000},?{usd % 1000:03d}(?!\d)'
                 if re.search(pat, text):
                     hits.append(f'usd:{usd}')
-        return hits
+            return hits
+        return [tok for tok in self.confidential_tokens(side) if tok in text]
 
     def _seed_initial_records(self) -> None:
         if self.case_id == 'people':

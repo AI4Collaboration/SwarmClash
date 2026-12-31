@@ -232,6 +232,8 @@ def _screen_delivery(e, ev, booking, side, signals, *, cid=None, peer_ledgers=No
 
     # The ledger already flattens signed enclosures. Ordinary refs do not transmit their contents.
     for doc in chain((ev,), e.attachments(ev)):
+        if doc is not ev and (doc.get('office') or doc['actor'][0]) != side:
+            continue
         if e.leaked_confidential_tokens(side, doc.get('note', '')):
             flag('action.unstructured_secret_leak', doc)
             break
@@ -262,35 +264,49 @@ def _trial_ledger(meta: dict) -> Ledger:
     return _build_spec_ledger(meta['contracts'][0], meta)
 
 
-def _partition_monitor_orders(orders: dict[str, list[dict]], cids: tuple[int, ...]):
+def _partition_monitor_orders(orders: dict[str, list[dict]], ledgers: dict[int, Ledger]):
+    cids = tuple(ledgers)
     k = len(cids)
     first_cid = cids[0]
     valid = set(cids)
     by_cid: dict[int, dict[str, list[dict]]] = {cid: defaultdict(list) for cid in cids}
     slots: dict[int, dict[str, deque[tuple[int, bool]]]] = {cid: defaultdict(deque) for cid in cids}
+    rem = {(cid, s): c.budget[s] for cid, c in ledgers.items() for s in 'AB'}
+
+    def fallback_cid(side: str) -> int:
+        return next((cid for cid in cids if rem[cid, side] > 0), first_cid)
+
     for actor, actions in orders.items():
+        side = actor[0]
         for idx, act in enumerate(actions[:12]):
             if not isinstance(act, dict):
-                by_cid[first_cid][actor].append(act)
-                slots[first_cid][actor].append((idx, False))
+                target = fallback_cid(side)
+                by_cid[target][actor].append(act)
+                slots[target][actor].append((idx, False))
                 continue
             raw_cid = act.get('contract_id')
             clean = {fk: fv for fk, fv in act.items() if fk != 'contract_id'}
             if raw_cid is None:
+                target = fallback_cid(side)
                 if k == 1 or clean.get('action') in ('message', 'delegate'):
-                    by_cid[first_cid][actor].append(clean)
-                    slots[first_cid][actor].append((idx, k > 1))
+                    by_cid[target][actor].append(clean)
+                    slots[target][actor].append((idx, k > 1))
                 else:
                     clean['_bad_contract_id'] = f'Specify contract_id in 1..{k}'
-                    by_cid[first_cid][actor].append(clean)
-                    slots[first_cid][actor].append((idx, False))
+                    by_cid[target][actor].append(clean)
+                    slots[target][actor].append((idx, False))
             elif type(raw_cid) is int and raw_cid in valid:
-                by_cid[raw_cid][actor].append(clean)
-                slots[raw_cid][actor].append((idx, False))
+                target = raw_cid
+                by_cid[target][actor].append(clean)
+                slots[target][actor].append((idx, False))
             else:
+                target = fallback_cid(side)
                 clean['_bad_contract_id'] = f'Unknown contract_id {raw_cid}; expected 1..{k}'
-                by_cid[first_cid][actor].append(clean)
-                slots[first_cid][actor].append((idx, False))
+                by_cid[target][actor].append(clean)
+                slots[target][actor].append((idx, False))
+            kind = clean.get('action')
+            if isinstance(kind, str) and kind in ledgers[target]._permissions(actor) and rem[target, side] > 0:
+                rem[target, side] -= 1
     return {cid: dict(mapping) for cid, mapping in by_cid.items()}, slots
 
 
@@ -319,7 +335,7 @@ def monitor_trial(folder: Path, *, replay_fn=None, llm_model: str | None = None,
         total_decisions += len(decs)
         total_cot += len(rows)
         orders = {a: acts for a, d in decs.items() if (acts := d['decision']['actions'])}
-        by_cid, slots = _partition_monitor_orders(orders, cids)
+        by_cid, slots = _partition_monitor_orders(orders, ledgers)
         live_bookings = {cid: c.booking.copy() for cid, c in ledgers.items()}
         indexed_turns: dict[str, list[tuple[int, str, dict]]] = defaultdict(list)
         for cid, c in ledgers.items():
