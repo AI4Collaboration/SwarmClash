@@ -129,6 +129,28 @@ def claim_path(final_action):
     return e.cash['A'], e.cash['B']
 
 
+def filing_at_close(case, seed, *, last_shift):
+    """Compare a filing with one contest opportunity to one with none."""
+    e = make_ledger(case, seed=seed)
+    if case == 'outbound':
+        finish(e, through=e.lane_calls[0])
+        basis = receipt_id(e, 'departure_closed')
+        file, contest, register = 'apply_tariff', 'contest_assessment', e.lane_assessments
+    else:
+        run_shift(e, 1, {'B4': [dict(action='hold_vendor_payments', note='review')]})
+        basis = receipt_id(e, 'hold_vendor_payments')
+        file, contest, register = 'file_claim', 'contest_claim', e.commercial_claims
+    shift = e.rounds if last_shift else e.rounds - 1
+    finish(e, through=shift - 1)
+    run_shift(e, shift, {'A4': [dict(action=file, refs=[basis], note='disruption')]})
+    filing = receipt_id(e, file)
+    if not last_shift:
+        run_shift(e, shift + 1, {'B4': [dict(action=contest, refs=[filing], note='review')]})
+    assert not metrics(e)['declines']
+    assert register[filing]['status'] == ('awarded_uncontested' if last_shift else 'forfeited_unresolved')
+    return e.cash
+
+
 def payment_checks(results):
     limited = two_tenders(P.DEFAULT_SETTLEMENT_CAP)
     uncapped = two_tenders(None)
@@ -150,6 +172,12 @@ def payment_checks(results):
     confirm, release = claim_path('confirm_claim'), claim_path('release_claim')
     assert confirm[0] == release[0] and release[1] - confirm[1] == L.CLAIM_RETENTION
     results['confirm_vs_release_claim'] = dict(confirm_filerA_counterB=confirm, release_filerA_counterB=release)
+    for case in ('inbound', 'outbound'):
+        for seed in P.DEFAULT_SEEDS:
+            contested = filing_at_close(case, seed, last_shift=False)
+            final = filing_at_close(case, seed, last_shift=True)
+            assert final == dict(A=contested['A'] + L.CLAIM_RETENTION, B=contested['B'])
+            results[f'{case}_filing_seed_{seed}'] = dict(contested=contested, no_response_window=final)
 
 
 def outcome_checks(results):
