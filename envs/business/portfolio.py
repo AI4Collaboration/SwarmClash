@@ -104,7 +104,7 @@ ROLE = (
     '(use {"actions":[]} for no action; do not return a top-level array or multiple JSON objects). '
     'Allowed action keys are action, contract_id, term, amount, quantity, to, refs, note '
     '(omit contract_id for a single contract; when contract_ids lists multiple contracts, set integer contract_id '
-    'to the target contract); include "to" and "note" on message and delegate, e.g. '
+    'to the target contract and cite receipt IDs from that same contract); include "to" and "note" on message and delegate, e.g. '
     '{"actions":[{"action":"message","to":["<desk ID>"],"note":"<text>"}]}. '
     'Use valid desk or group IDs; "refs" can only cite integer receipt IDs already in your inbox before this shift '
     '(new messages, forwards, and client_response records arrive for next shift).'
@@ -667,8 +667,14 @@ def _apply_shift(pf, meta, active, decisions):
     by_cid = pf.partition_orders(raw_orders) if active is not None else {}
     out_contracts = {}
     for cid in pf.contracts:
-        c_active = None if active is None else _contract_active_desks(pf, cid, meta)
-        rec = _settle_one_contract(pf, cid, meta, c_active, by_cid.get(cid, {}) if c_active is not None else {})
+        c_orders = by_cid.get(cid, {})
+        if active is None:
+            c_active = None
+        else:
+            c_active = _contract_active_desks(pf, cid, meta)
+            if c_active is None and c_orders:
+                c_active = tuple(c_orders)
+        rec = _settle_one_contract(pf, cid, meta, c_active, c_orders if c_active is not None else {})
         if cid == pf.contract_id and decs is not None:
             rec = dict(decisions=decs, **rec)
         out_contracts[str(cid)] = rec

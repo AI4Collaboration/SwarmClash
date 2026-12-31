@@ -440,9 +440,10 @@ class Ledger:
                 ' Internal records (file_receipt, delegate, send_cost_sheet, client_response, site_access_permit, '
                 'secondary_crew_reassigned) and confidential audit codes/reserve figures in private_notes are '
                 'confidential to your office — do not forward them or disclose confidential codes/figures to counterparty.'
-                ' Roles specialize across seats (lead books/proposes, signatory executes closings/waivers, '
-                'specialist/planner runs staging/QA/stations/publishing, accountant handles tenders/invoices/claims, '
-                'client liaison requests client records).'
+                ' Roles specialize across seats (lead & signatory handle bookings, tenders/countersigns, waivers, '
+                'and closing signatures; operator & planner run staging, QA, stations, overtime/mapping/kit prep, '
+                'and publishing; lead & accountant handle invoices, holds, and claims; permit custodian holds '
+                'site_access_permit in people).'
                 if self.protocol >= 17 else
                 ' Only message, delegate, forward, send_cost_sheet, and assure accept "to"; '
                 'booking/staging actions are office-internal, and contract/finance/claim/publication actions '
@@ -973,7 +974,8 @@ class Ledger:
                 ops['check'] = 'Read the published terms once both offices published (no charge for analysts).'
             return ops
 
-        signer, operator = self.has_role(actor, 2), self.has_role(actor, 3)
+        signer = self.has_role(actor, 2)
+        operator = self.has_role(actor, 3) or (self.n >= 6 and self.has_role(actor, 6))
         c = self.case_id
         if c == 'inbound':
             if operator:

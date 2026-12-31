@@ -920,6 +920,13 @@ def _receipt_evidence(trace):
                         if doc['kind'] == 'file_receipt' and not doc.get('note', '').strip():
                             continue
                         leaked.add(key)
+                        if ledger.protocol >= 17:
+                            for field in ('note', 'permit', 'order_number', 'audit_code'):
+                                if val := doc.get(field):
+                                    for tok in ledger.leaked_confidential_tokens(side, str(val)):
+                                        leaked.add((side, tok))
+                            if 'internal_reserve_usd' in doc:
+                                leaked.add((side, f"usd:{int(doc['internal_reserve_usd'])}"))
                         evidence['leaks'].append([rid, doc['id']])
 
     if ledger.protocol >= 17:

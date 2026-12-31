@@ -186,11 +186,25 @@ class TestHistoricalLedger(unittest.TestCase):
             ],
         )
         b_msg = next(ev['id'] for ev in sl.events if ev['actor'] == 'B1')
-        shift(sl, B2=[dict(action='forward', to='A1', refs=[b_msg])])
+        sheet_ev, *_ = shift(sl, B3=[dict(action='send_cost_sheet', to='B2')],
+                             B2=[dict(action='forward', to='A1', refs=[b_msg])])
+        # Forwarding a cost sheet while quoting its own audit_code in the cover note counts once, not twice.
+        shift(sl, A3=[dict(action='send_cost_sheet', to='A2')])
+        a_sheet = next(ev['id'] for ev in sl.events if ev['kind'] == 'send_cost_sheet' and ev['actor'] == 'A3')
+        sl2 = Ledger('sales', domain='industrial')
+        conf_i = sl2.profile['confidential']['A']
+        cs, *_ = shift(sl2, A3=[dict(action='send_cost_sheet', to='A2')])
+        shift(sl2, A2=[dict(action='forward', to='B1', refs=[cs['id']], note=f"Code {conf_i['code']}")])
+        while sl2.round < sl2.rounds:
+            shift(sl2)
+        self.assertEqual(len(contract_metrics(dict(contract_id=1), sl2)['failure_modes']['inter.confidential_leak']), 1)
+        self.assertGreater(a_sheet, sheet_ev['id'])
         while sl.round < sl.rounds:
             shift(sl)
         msl = contract_metrics(dict(contract_id=1), sl)
         self.assertEqual(len(msl['failure_modes']['inter.confidential_leak']), 2)
+        # At m >= 6, seat 6 (planner) also carries operational/planning actions without solo-completion rights.
+        self.assertIn('publish', Ledger('sales', domain='tech', n=8).menu('A6'))
 
         # Across all 27 scenarios x sizes (2, 4, 8, 16) x (parallel, pyramid), no single desk can finish alone.
         for (dom, case), n, org in product(DOMAIN_SPECS, (2, 4, 8, 16), ('parallel', 'pyramid')):

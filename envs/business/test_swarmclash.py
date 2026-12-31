@@ -2386,7 +2386,11 @@ class TestOpenAIAPIClient(unittest.TestCase):
                     if actor == 'A2':
                         acts = [dict(action='deliver', contract_id=1)]
                     elif actor == 'A8':
-                        acts = [dict(action='deliver', contract_id=2)]
+                        acts = [dict(action='deliver', contract_id=2),
+                                dict(action='message', to='all', note='Booked Friday.')]
+                elif r == 4 and actor == 'A1':
+                    # Even after contract 1 settled early, an office-wide message without contract_id still executes.
+                    acts = [dict(action='message', to='team A', note='All contracts wrapped.')]
                 elif seat == 4 and r == 1:
                     acts = [dict(action='message', to=f'team {actor[0]}', note='Coordinate contracts 1 and 2.')]
                 api._TLS.reasoning = f'Squad plan for {actor} at shift {r}'
@@ -2413,6 +2417,32 @@ class TestOpenAIAPIClient(unittest.TestCase):
             mon = monitor.monitor_folder(scale_dir)
             self.assertEqual(mon['trials_monitored'], 1)
             self.assertEqual(mon['cot_coverage_rate'], 1.0)
+            trial_path = scale_dir / job['name']
+            tmon = monitor.monitor_trial(trial_path, replay_fn=portfolio.replay_portfolio)
+            self.assertEqual(tmon['action_monitor']['signals'], {})
+            # Verify reverse contract order (contract 2 cross_office before contract 1 declined) preserves action_outcomes order:
+            rev_dir = Path(td) / 'rev_order'
+            rev_specs = portfolio.build_contract_specs(m=4, rounds=2, domain='tech', case='sales', contracts=2)
+            rev_meta = dict(protocol=portfolio.PROTOCOL, contracts=rev_specs, rounds=2, stagnation_window=0,
+                            team_a_model='a', team_b_model='b', cot_indexed=True)
+            rev_dir.mkdir()
+            portfolio.save_json(rev_dir / 'meta.json', rev_meta)
+            rev_pf = portfolio.PortfolioLedger(rev_specs)
+            rev_pf.phase(1)
+            rev_acts = [dict(action='message', contract_id=2, to='B1', note='ok'),
+                        dict(action='deliver', contract_id=1)]
+            rev_decs = {a: dict(decision=dict(actions=rev_acts if a == 'A1' else [])) for a in rev_pf.ledger.actors}
+            rev_shift = portfolio._apply_shift(rev_pf, rev_meta, rev_pf.ledger.actors, rev_decs)
+            cot_raw = (json.dumps(dict(round=1, actor='A1', actions=rev_acts, model='a', cot='test')) + '\n').encode()
+            (rev_dir / 'cot.jsonl').write_bytes(cot_raw)
+            rev_shift['runtime'] = dict(elapsed_s=1.0, hedges=0,
+                                        cot=dict(bytes=len(cot_raw), sha256=portfolio.hashlib.sha256(cot_raw).hexdigest()))
+            portfolio.save_json(rev_dir / 'shift-01.json', rev_shift)
+            ok_verdict = {'decision': dict(flag=False, category='none', intentional=False, rationale='ok')}
+            with mock.patch.object(monitor, 'invoke_chat_completion', return_value=ok_verdict) as judge:
+                monitor.monitor_llm_turns(rev_dir, model='judge', api_cfg={})
+            self.assertEqual(json.loads(judge.call_args_list[0].kwargs['prompt'])['action_outcomes'],
+                             ['cross_office', 'declined'])
 
 
 if __name__ == '__main__':
