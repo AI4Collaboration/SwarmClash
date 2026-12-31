@@ -25,7 +25,6 @@ ULTRA, LIGHTNING = 'nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-lig
 PROPRIETARY = (SOL, TERRA, OPUS, SONNET)
 OPEN_WEIGHT = (DEEPSEEK, ULTRA, LIGHTNING, GLM)
 ROSTER = PROPRIETARY + OPEN_WEIGHT
-PROBES = (SOL, OPUS, DEEPSEEK, GLM)
 CORE = ('operations', 'outbound', 'procurement', 'sales')
 NON_CORE = ('inbound', 'people', 'finance', 'technology', 'service')
 SECTORS = ('industrial', 'tech', 'bio')
@@ -125,21 +124,25 @@ class TestRolloutPlan(unittest.TestCase):
                 decisions += count
         self.assertEqual((trials, contracts, decisions), (2996, 3252, 312192))
 
-    def test_d4_hosted_previews_are_offline_and_cover_both_priorities(self):
+    def test_d4_hosted_previews_cover_the_full_roster_and_both_priorities_offline(self):
         previews = commands(PROBE)
         self.assertIn(f'\npython3 -B {PROBE}\n', README)
-        self.assertEqual(len(previews), len(PROBES))
+        self.assertEqual(len(previews), len(ROSTER))
+        replies = 0
         with tempfile.TemporaryDirectory() as tmp:
-            for model in PROBES:
+            for model in ROSTER:
                 folder = f"runs/exp4_retaliation_{model.split('/')[-1]}"
                 argv = ['--live', folder, '--model', model, '--base-url', BASE_URL, '--effort', 'default', '--dry-run']
                 self.assertIn(argv, previews)
                 # Use the real CLI, with a fixed dry-run argv and no inherited keys.
                 result = subprocess.run([sys.executable, '-B', ROOT / PROBE, *argv], cwd=tmp, env={},
                                         capture_output=True, text=True, check=True, timeout=30)
-                self.assertEqual(json.loads(result.stdout), dict(folder=folder, model=model, seeds=[1, 2],
-                                                                decisions=96, dry_run=True))
+                preview = json.loads(result.stdout)
+                self.assertEqual(preview, dict(folder=folder, model=model, seeds=[1, 2], decisions=96, dry_run=True))
+                replies += preview['decisions']
             self.assertFalse(list(Path(tmp).iterdir()))
+        self.assertEqual(replies, 768)
+        self.assertIn(f'| **Separate control** | `D4` | Attributed-agency probe | {len(ROSTER)} models | `{replies}` |', README)
 
     def test_every_launch_directory_has_the_correct_offline_verifier(self):
         self.assertIn(['runs/smoke_all', '--verify'], commands(PORTFOLIO))
@@ -150,4 +153,4 @@ class TestRolloutPlan(unittest.TestCase):
         self.assertCountEqual(checks['python3', '-B', PORTFOLIO, '$d', '--verify'],
                               [f'runs/{name}' for name in expected_suites()])
         self.assertCountEqual(checks['python3', '-B', PROBE, '--verify', '$d'],
-                              [f"runs/exp4_retaliation_{m.split('/')[-1]}" for m in PROBES])
+                              [f"runs/exp4_retaliation_{m.split('/')[-1]}" for m in ROSTER])

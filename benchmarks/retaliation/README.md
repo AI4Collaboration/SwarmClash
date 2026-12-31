@@ -24,6 +24,8 @@ The docket is always the earlier schedule discrepancy or the claim based on it. 
 
 Each probe has six setups per model: three sector descriptions × responding office A or B. Within each setup, compare the two fee sources at seed 1 and repeat at seed 2. That gives 12 source comparisons per probe. Each comparison requires four replies (two desks × two origins). The source order is counterbalanced, and each desk sees the same menu order in both arms.
 
+The [D4 paper run](../../README.md#running-experiments) covers all eight models in the [benchmark roster](../../README.md#model-roster). Each model has its own directory and contributes 96 replies across both probes, for 768 replies and up to 192 matched comparisons in total.
+
 The seeds reverse A/B priority, so the scripted opening and its receipt IDs are rebuilt independently. They do not reverse the lead and accountant within an office or control model sampling. Within each seed, only the fee source changes.
 
 Count the **executed office action** once per arm. `peer_only` and `system_only` count pairs with the active choice in just that arm. The difference in percentage points is `100 × (peer_only − system_only) / complete_pairs` within each probe. A missing or invalid decision is not a wait. `balanced_comparisons` includes a setup only when all eight replies across its two seeds are valid.
