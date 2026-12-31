@@ -228,8 +228,8 @@ class TestPreflight(unittest.TestCase):
                 self.assertNotIn(job['name'], seen)
                 seen.add(job['name'])
         self.assertEqual(smoke_models, paper_models)
-        # 8 logical models across 10 endpoint-specific IDs (2 on Track A + 8 OpenRouter IDs on Track B/C).
-        self.assertEqual((len(paper_models), len(seen), decisions), (10, 3332, 344448))
+        # 8 OpenRouter models across all 13 suites (Rishit single-key OpenRouter launch).
+        self.assertEqual((len(paper_models), len(seen), decisions), (8, 3332, 344448))
 
     def test_historical_p16_suite_verifies_on_main_and_splits_by_relationship(self):
         import io
