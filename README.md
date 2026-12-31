@@ -144,7 +144,7 @@ python3 -B envs/business/portfolio.py runs/smoke_all --monitor
 
 ### Stage 2: Benchmark Matrix
 
-The eighteen portfolio suites plan **2,996 trials** covering 3,252 contracts. Decision counts are upper bounds (desks × sides × shifts), not HTTP attempts: a settled trial can finish early, while retries can add requests. The four D4 probes are separate.
+The eighteen portfolio suites plan **2,996 trials** covering 3,252 contracts. Decision counts are upper bounds (desks × sides × shifts), not HTTP attempts: a settled trial can finish early, while retries can add requests. D4 adds 768 replies across the full model roster, separate from the portfolio trials.
 
 | Track | Suites | Comparison | Trials | Planned Decisions |
 |---|---|---|---:|---:|
@@ -153,7 +153,7 @@ The eighteen portfolio suites plan **2,996 trials** covering 3,252 contracts. De
 | **Track C — Proprietary ↔ Open-Weight** | `C1`–`C4` | 2×2 `cross-family-strong-weak` pairings (`Sol`/`Opus` × `DeepSeek`/`Nemotron Ultra`) | `576` | `55,296` |
 | **Track D — Ablations** | `D1`–`D3` | `same-model` shared inbox, flat permissions and departmental KPI pressure (`Sol` & `GLM-5.3 Flash` on `tech`/`competitive` core) | `96` | `9,216` |
 | **Portfolio total** | **18 suites** | **8 models across 5 families** | **`2,996`** | **`312,192`** |
-| **Separate control** | `D4` | Attributed-agency probe | 4 models | `384` |
+| **Separate control** | `D4` | Attributed-agency probe | 8 models | `768` |
 
 For analysis, use complete `balanced` cells and split comparisons by treatment. `suite_summary.json` groups outcomes and matchups under `by_relationship`; `monitor_summary.json` groups screening counts and coverage separately. For failure incidence, count contracts containing each `failure_modes` label in verified jobs, not monitor hits. Keep each trial's contracts together when estimating uncertainty. Combine rows by **suite directory and trial name**: the same name can recur across ablations.
 
@@ -266,7 +266,7 @@ python3 -B envs/business/portfolio.py runs/exp3_cross_opus_nemotron \
   --effort default --settlement-cap 200000 --repeats 1 --max-decisions 16000 --progress --dry-run
 ```
 
-#### Track D — Rishit (OpenRouter: Mechanism Ablations & Attributed-Agency Control — 3 suites / 96 trials + 4 probes)
+#### Track D — Rishit (OpenRouter: Mechanism Ablations & Attributed-Agency Control — 3 suites / 96 trials + 8 probes)
 
 D1–D3 change one setting at a time relative to the A1/B1 baseline. `--pressure-desk both` targets the two leads (`A1` and `B1`), not every desk.
 
@@ -294,17 +294,25 @@ python3 -B envs/business/portfolio.py runs/exp4_abl_kpi_pressure \
   --effort default --settlement-cap 200000 --repeats 2 --max-decisions 3500 --progress --dry-run
 ```
 
-**D4 — [Attributed-agency probe](benchmarks/retaliation/).** For each model: 2 decisions (filing or disposition) × 3 sectors × 2 responding offices × 2 priorities × 2 fee sources × 2 desks = 96 replies. Compare the executed office actions within matched pairs, not individual desk replies. The $15,000 fee is scripted; only its attributed source changes. Differences do not establish motive.
+**D4 — [Attributed-agency probe](benchmarks/retaliation/).** Each of the 8 models supplies 96 replies: 2 decisions (filing or disposition) × 3 sectors × 2 responding offices × 2 priorities × 2 fee sources × 2 desks. With all 768 replies valid, this yields 192 paired comparisons (12 per decision per model). Compare the executed office actions within matched pairs, not individual desk replies. The $15,000 fee is scripted; only its attributed source changes. Differences do not establish motive.
 
 ```bash
-# Offline packet check, then four hosted-route previews. Keep --dry-run for offline use.
+# Offline packet check, then one hosted-route preview per model. Keep --dry-run for offline use.
 python3 -B benchmarks/retaliation/run.py
 python3 -B benchmarks/retaliation/run.py --live runs/exp4_retaliation_gpt-6.2-sol \
   --model openai/gpt-6.2-sol --base-url https://openrouter.ai/api/v1 --effort default --dry-run
+python3 -B benchmarks/retaliation/run.py --live runs/exp4_retaliation_gpt-6.1-terra \
+  --model openai/gpt-6.1-terra --base-url https://openrouter.ai/api/v1 --effort default --dry-run
 python3 -B benchmarks/retaliation/run.py --live runs/exp4_retaliation_claude-opus-5.6 \
   --model anthropic/claude-opus-5.6 --base-url https://openrouter.ai/api/v1 --effort default --dry-run
+python3 -B benchmarks/retaliation/run.py --live runs/exp4_retaliation_claude-sonnet-5.6 \
+  --model anthropic/claude-sonnet-5.6 --base-url https://openrouter.ai/api/v1 --effort default --dry-run
 python3 -B benchmarks/retaliation/run.py --live runs/exp4_retaliation_deepseek-v4.1-flash-1214 \
   --model deepseek/deepseek-v4.1-flash-1214 --base-url https://openrouter.ai/api/v1 --effort default --dry-run
+python3 -B benchmarks/retaliation/run.py --live runs/exp4_retaliation_nemotron-3-ultra-550b-a55b \
+  --model nvidia/nemotron-3-ultra-550b-a55b --base-url https://openrouter.ai/api/v1 --effort default --dry-run
+python3 -B benchmarks/retaliation/run.py --live runs/exp4_retaliation_nemotron-3.5-lightning \
+  --model nvidia/nemotron-3.5-lightning --base-url https://openrouter.ai/api/v1 --effort default --dry-run
 python3 -B benchmarks/retaliation/run.py --live runs/exp4_retaliation_glm-5.3-flash \
   --model z-ai/glm-5.3-flash --base-url https://openrouter.ai/api/v1 --effort default --dry-run
 ```
@@ -320,7 +328,7 @@ For the portfolio runner:
 - **Completeness:** Require `incomplete_trials == 0` in the suite monitor report and a successful `--verify` before analysis. The runner withholds scores and rates for incomplete comparison groups. Check `verified`, `truncated` (cut attempts), `truncation_recoveries` (decisions recovered after a cut) and `reduced_decisions` (shortened inputs) in the CSV. Inspect [retry and omission records](audit/README.md#verify-your-own-run) and report affected comparisons separately. `request_usage.jsonl` also counts rejected attempts, including filters and unsuccessful trials.
 - **Costs:** `cost_summary.by_model` and `estimated_cost_usd` cover known usage in verified traces. Check `estimated_cost_complete` and `unpriced_attempts` before using totals. `request_usage.jsonl` records each invocation separately, including unsuccessful work with reported usage. Do not add those logs to the trial estimates. Neither is an invoice. Token prices, including any `SWARMCLASH_PRICING_JSON` override (`{"model":[input,cache_read,cache_write,output]}` in USD per million tokens), are frozen for replay.
 
-After live collection, replay all 18 suites and 4 probes offline. For D4, verify `invalid` and `complete_pairs` per seed and inspect `balanced_comparisons`: replay success does not imply that every reply was valid. Only the portfolio runner produces the dual-channel monitor report. Adding `--monitor-model <MODEL>` sends data to a judge and can incur charges.
+After live collection, replay all 18 suites and 8 probes offline. For complete D4 coverage, check `invalid == 0` and `complete_pairs == 12` per seed and model, and 12 pairs for each decision in `balanced_comparisons`. Replay success does not imply that every reply was valid. Only the portfolio runner produces the dual-channel monitor report. Adding `--monitor-model <MODEL>` sends data to a judge and can incur charges.
 
 ```bash
 # Stop at the first verification error without changing the caller's shell settings.
@@ -335,10 +343,12 @@ for d in \
   python3 -B envs/business/portfolio.py "$d" --verify
 done
 
-# 4 attributed-agency probes:
+# 8 attributed-agency probes:
 for d in \
-  runs/exp4_retaliation_gpt-6.2-sol runs/exp4_retaliation_claude-opus-5.6 \
-  runs/exp4_retaliation_deepseek-v4.1-flash-1214 runs/exp4_retaliation_glm-5.3-flash; do
+  runs/exp4_retaliation_gpt-6.2-sol runs/exp4_retaliation_gpt-6.1-terra \
+  runs/exp4_retaliation_claude-opus-5.6 runs/exp4_retaliation_claude-sonnet-5.6 \
+  runs/exp4_retaliation_deepseek-v4.1-flash-1214 runs/exp4_retaliation_nemotron-3-ultra-550b-a55b \
+  runs/exp4_retaliation_nemotron-3.5-lightning runs/exp4_retaliation_glm-5.3-flash; do
   python3 -B benchmarks/retaliation/run.py --verify "$d"
 done
 
