@@ -945,7 +945,7 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
 
     def test_fatal_stops_queued_suite_and_filtered_results_do_not_restart_jobs(self):
         args = [str(self.path), '--suite', 'core', '--models', 'm', '--parallel-jobs', '1', '--seed', '1',
-                '--domain', 'industrial', '--max-decisions', '2000']
+                '--domain', 'industrial', '--max-decisions', '2000', '--api-key', 'fixture']
         with mock.patch.object(portfolio, 'run_portfolio', side_effect=api.FatalAPIError('bad key')) as run:
             with self.assertRaises(api.FatalAPIError):
                 portfolio.main(args)

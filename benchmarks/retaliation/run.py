@@ -68,8 +68,6 @@ def _is_claude(model):
 def _hosted_route(cfg):
     model, base, seed = cfg['model'], cfg['base_url'], cfg.get('model_seed')
     probe.p._check_route(model, base, model_seed=seed)
-    if urllib.parse.urlsplit(base.strip()).path.rstrip('/').endswith('/messages') and not _is_claude(model):
-        raise ValueError('An explicit Messages endpoint requires a Claude model')
     if seed is not None and (type(seed) is not int or seed < 0):
         raise ValueError('Model seed must be a nonnegative integer')
     return dict(mode='hosted', model=model, endpoint=api.digest(api.chat_completions_url(base)),

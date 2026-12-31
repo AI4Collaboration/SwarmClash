@@ -246,6 +246,44 @@ class TestPreflight(unittest.TestCase):
             post.assert_not_called()
         self.assertFalse(list(self.root.iterdir()))
 
+    def test_suite_lock_covers_publication_and_is_released_after_errors(self):
+        with patch.object(api, '_post', side_effect=self.reply) as post:
+            with p._output_lock(self.root), self.assertRaisesRegex(ValueError, 'Another run'):
+                p.run_suite(self.args, self.root)
+            post.assert_not_called()
+            self.assertFalse((self.root / 'suite_plan.json').exists())
+            self.assertTrue(all(row['verified'] for row in p.run_suite(self.args, self.root)))
+
+    def test_preflight_checks_all_live_keys_but_completed_runs_need_none(self):
+        args = p.build_parser().parse_args([
+            str(self.root), '--suite', 'core', '--models', 'gpt-6.2-sol', 'claude-opus-5-6',
+            '--domain', 'tech', '--case', 'sales', '--relationship', 'competitive', '--rounds', '1',
+            '--m', '2', '--parallel-jobs', '1',
+        ])
+        env = {'OPENAI_API_KEY': 'mock', 'ANTHROPIC_BASE_URL': 'https://api.anthropic.com/v1'}
+        with patch.dict(os.environ, env, clear=True), patch.object(api, '_post', side_effect=self.reply) as post:
+            with self.assertRaisesRegex(ValueError, 'Missing API key for api.anthropic.com'):
+                p.run_suite(args, self.root)
+            post.assert_not_called()
+            self.assertFalse((self.root / 'suite_plan.json').exists())
+            os.environ['ANTHROPIC_API_KEY'] = 'mock'
+            jobs = p.run_suite(args, self.root)
+            self.assertTrue(all(j['verified'] for j in jobs))
+            del os.environ['ANTHROPIC_API_KEY'], os.environ['OPENAI_API_KEY']
+            post.reset_mock()
+            self.assertEqual(p.run_suite(args, self.root), jobs)
+            post.assert_not_called()
+
+    def test_team_key_file_overrides_global_inline_key_across_swaps(self):
+        secret_file = self.root / 'fixture.key'
+        secret_file.write_text('other-fixture')
+        self.args.team_b_api_key_file = secret_file
+        self.args.team_b_model = 'gpt-6.1-terra'
+        with patch.object(api, '_post', side_effect=self.reply) as post:
+            p.run_suite(self.args, self.root / 'suite')
+        seen = {(json.loads(c.args[3])['model'], c.args[2]['Authorization']) for c in post.call_args_list}
+        self.assertEqual(seen, {('gpt-6.2-sol', 'Bearer fixture'), ('gpt-6.1-terra', 'Bearer other-fixture')})
+
     def test_missing_or_short_suite_manifest_never_validates_half_a_matchup(self):
         self.args.team_b_model = 'gpt-6.1-terra'
         with patch.object(api, '_post', side_effect=self.reply):
