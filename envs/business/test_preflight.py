@@ -111,6 +111,34 @@ class TestPreflight(unittest.TestCase):
             self.assertEqual(post.call_count, 32)
             self.assertEqual(p.verify_design(self.root)['trials'], 4)
 
+    def test_verified_trial_changed_while_another_runs_cannot_publish_complete_suite(self):
+        self.args.max_requests = 8
+        with patch.object(api, '_post', side_effect=self.reply):
+            first, second = p.run_suite(self.args, self.root)
+        self.assertTrue(first['verified'])
+        self.assertFalse(second['verified'])
+        path = self.root / first['name'] / 'shift-02.json'
+        original = path.read_bytes()
+        manifest = self.root / 'suite_summary.json'
+        previous = manifest.read_bytes()
+
+        def change_cached(*args):
+            if post.call_count == 1:
+                shift = p.read_json(path)
+                shift['contracts']['1']['events'][-1]['cash']['A'] += 1
+                p.save_json(path, shift)
+            return self.reply()
+
+        with (patch.object(api, '_post', side_effect=change_cached) as post,
+              self.assertRaisesRegex(ValueError, 'Trace changed before suite publication')):
+            p.run_suite(self.args, self.root)
+        self.assertEqual(post.call_count, 8)
+        self.assertEqual(manifest.read_bytes(), previous)
+        path.write_bytes(original)
+        with patch.object(api, '_post') as post:
+            self.assertTrue(all(j['verified'] for j in p.run_suite(self.args, self.root)))
+            post.assert_not_called()
+
     def test_single_seed_verification_checks_aggregates_samples_and_prices(self):
         self.args.seed, self.args.suite, self.args.repeats = 1, 'core', 2
         self.args.domain, self.args.case, self.args.relationship = 'tech', 'sales', 'competitive'

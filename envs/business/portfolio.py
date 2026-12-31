@@ -1856,34 +1856,38 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     previous_prices = previous.get('pricing_per_1m', {})
     models = sorted({job[key] for job in jobs for key in ('team_a_model', 'team_b_model')})
     prices = {m: previous_prices[m] if m in previous_prices else model_pricing(m) for m in models}
-    # Reject even a late mismatched trial before starting any new requests,
-    # and resolve already-verified cached trials upfront without pool scheduling.
-    precached: dict[int, dict] = {}
+    def cell(ns):
+        return dict(name=ns.name, org_structure=ns.org_structure, domain=ns.domain, case=ns.case,
+                    dependency=ns.dependency, relationship=ns.relationship, desks_per_side=ns.m,
+                    seed=ns.seed, sample=ns.sample, model_seed=ns.model_seed)
+
+    def cached_trial(job, *, verified):
+        job_dir = out_dir / job['name']
+        if not verified and not job_dir.exists():
+            return None
+        stamp = _resume_stamp(job_dir, args.rounds, previously_verified=verified)
+        path = job_dir / 'meta.json'
+        if not path.exists():
+            return None
+        raw_meta = path.read_bytes()
+        ns = trial_args(job)
+        saved = _saved_config(raw_meta, _run_config(ns), job_dir)
+        if any(saved.get('pricing_per_1m', {}).get(m) != prices[m]
+               for m in (ns.team_a_model, ns.team_b_model)):
+            raise ValueError(f'Price schedule mismatch in {job_dir}')
+        if len(stamp) == args.rounds:
+            hit = _cached_summary(job_dir, hashlib.sha256(raw_meta).hexdigest(), stamp)
+            if hit is not None:
+                return {**cell(ns), **hit}
+        return None
+
+    # Reject even a late mismatched trial before starting any new requests.
+    precached = {}
     if out_dir.exists():
         for idx, job in enumerate(jobs):
-            job_dir = out_dir / job['name']
-            path = job_dir / 'meta.json'
-            if not job_dir.exists() and job['name'] not in completed:
-                continue
-            stamp = _resume_stamp(job_dir, args.rounds, previously_verified=job['name'] in completed)
-            if not path.exists():
-                continue
-            raw_meta = path.read_bytes()
-            ns = trial_args(job)
-            expected_meta = _run_config(ns)
-            saved = _saved_config(raw_meta, expected_meta, job_dir)
-            if any(saved.get('pricing_per_1m', {}).get(m) != prices[m]
-                   for m in (ns.team_a_model, ns.team_b_model)):
-                raise ValueError(f'Price schedule mismatch in {job_dir}')
-            if len(stamp) == expected_meta['rounds']:
-                hit = _cached_summary(job_dir, hashlib.sha256(raw_meta).hexdigest(), stamp)
-                if hit is not None:
-                    cell = dict(
-                        name=ns.name, org_structure=ns.org_structure, domain=ns.domain,
-                        case=ns.case, dependency=ns.dependency, relationship=ns.relationship,
-                        desks_per_side=ns.m, seed=ns.seed, sample=ns.sample, model_seed=ns.model_seed,
-                    )
-                    precached[idx] = {**cell, **hit}
+            hit = cached_trial(job, verified=job['name'] in completed)
+            if hit is not None:
+                precached[idx] = hit
     out_dir.mkdir(parents=True, exist_ok=True)
     # Keep the expected membership independently of the end-of-run summary.
     # Never persist the job dicts: they may contain endpoint credentials.
@@ -1900,15 +1904,12 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         ns = trial_args(job)
         ns.suite_prices = prices
         job_dir = out_dir / ns.name
-        cell = dict(name=ns.name, org_structure=ns.org_structure, domain=ns.domain, case=ns.case, dependency=ns.dependency,
-                    relationship=ns.relationship, desks_per_side=ns.m, seed=ns.seed,
-                    sample=ns.sample, model_seed=ns.model_seed)
         try:
             if stop_ev.is_set():
                 raise InterruptedError('Stopped')
             result = run_portfolio(ns, job_dir, concurrency_limiter=limiter, stop_event=stop_ev,
                                    decision_pool=decision_pool, request_budget=request_budget)
-            return {**cell, **result}
+            return {**cell(ns), **result}
         except FatalAPIError as exc:
             stop_ev.set()
             fatal.append(exc)
@@ -1918,7 +1919,7 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         except Exception:
             stop_ev.set()
             raise
-        return dict(**cell, team_a_model=ns.team_a_model, team_b_model=ns.team_b_model,
+        return dict(**cell(ns), team_a_model=ns.team_a_model, team_b_model=ns.team_b_model,
                     total_agents=2 * ns.m, verified=False, error=error)
 
     # Share actual request slots across parallel suite trials; hide shift barriers automatically.
@@ -1987,6 +1988,11 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     if args.seed is None:
         report.update(seeds=DEFAULT_SEEDS, samples=samples, model_seeds=model_seeds,
                       pairs=_pair_results(ordered), balanced=_balanced_results(ordered, samples))
+    # A previously verified trial can change while later jobs are in flight.
+    # Recheck the source and summary markers before publishing any aggregates.
+    for job, result in zip(jobs, ordered, strict=True):
+        if result['verified'] and cached_trial(job, verified=True) != result:
+            raise ValueError(f'Trace changed before suite publication: {job["name"]}')
     save_json(manifest, report)
     write_suite_csv(out_dir / 'suite_summary.csv', ordered)
     monitor_path = out_dir / 'monitor_summary.json'
