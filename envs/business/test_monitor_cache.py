@@ -107,7 +107,7 @@ class TestMonitorCache(unittest.TestCase):
             monitor.write_monitor_summary(self.folder, 2)
         read = Path.read_bytes
         for filename in ('monitor.py', 'scoring.py'):
-            def changed(path):
+            def changed(path, filename=filename):
                 return read(path) + (b'\n' if path.name == filename else b'')
 
             with (self.subTest(filename=filename), patch.object(Path, 'read_bytes', changed),
