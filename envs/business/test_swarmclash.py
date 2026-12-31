@@ -1624,8 +1624,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
                 s2.close()
 
     def test_cross_desk_prefix_prompt_cache_key_and_anthropic_messages_upgrade(self):
-        # 1. All teammates in an office (even across different roles in parallel org, and across post-close
-        #    menu changes) share a byte-identical static + history + state prefix before "actor".
+        # 1. The office prefix is identical across desks, even after a menu change.
         eng = Ledger('sales', domain='tech', n=4, org_structure='parallel')
         eng.phase(1)
         s_a1 = api._format_user_content(eng.desk_packet('A1'), use_cache=False)
@@ -2368,9 +2367,10 @@ class TestOpenAIAPIClient(unittest.TestCase):
             def squad_post(_ep, _path, _headers, body, *_args):
                 payload = json.loads(body)
                 static_hdr = json.loads(payload['messages'][1]['content'])
+                desk = json.loads(payload['messages'][2]['content'])
                 pkt = json.loads(payload['messages'][-1]['content'])
                 self.assertEqual(static_hdr['contract_ids'], [1, 2])
-                actor = pkt['actor']
+                actor = desk['actor']
                 seat = int(actor[1:])
                 r = int(pkt['shift'].split('/')[0])
                 # Squad 1 (seats 1..6) owns contract_id=1; Squad 2 (seats 7..8) + role 3 #2 owns contract_id=2

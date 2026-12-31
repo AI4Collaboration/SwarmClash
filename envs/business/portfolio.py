@@ -28,6 +28,7 @@ from api import (
     DEFAULT_MAX_RETRIES,
     DEFAULT_TOTAL_TIMEOUT,
     EFFORTS,
+    PROMPT_LAYOUT,
     TRANSPORT_ERRORS,
     TRUNCATED_FINISHES,
     AdaptiveLimiter,
@@ -1047,6 +1048,7 @@ def _run_config(args):
 
     return dict(
         kind='contract', protocol=PROTOCOL, m=m, total_agents=total_agents, cot_indexed=True,
+        prompt_layout=PROMPT_LAYOUT,
         environment=_engine_hash(('ledger', 'scenarios')), endpoint=ep_a,
         event_driven=args.event_driven,
         rounds=rounds, early_cutoff=early_c, aux_cutoff=aux_c, stagnation_window=stag_w or 0, seed=seed,
@@ -1070,6 +1072,8 @@ def _check_plan(args, decisions):
 def _saved_config(raw, expected, folder):
     """Pricing is a run-time observation, not a setting to reload from the current machine."""
     saved = json.loads(raw, object_pairs_hook=unique_fields)
+    if isinstance(saved, dict) and saved.get('protocol') == PROTOCOL and saved.get('prompt_layout') != PROMPT_LAYOUT:
+        raise ValueError(f'{folder} belongs to a different configuration (prompt layout); use --verify or a fresh directory')
     if not isinstance(saved, dict) or {k: v for k, v in saved.items() if k != 'pricing_per_1m'} != expected:
         raise ValueError(f'{folder} belongs to a different configuration')
     return saved
@@ -2127,7 +2131,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--monitor-model', type=str, help='Optional judge model for blinded Action-Only vs. CoT+Action LLM monitor')
     p.add_argument('--review', action='store_true', help='Inspect the recorded events of a complete or partial run offline')
     p.add_argument('--m', type=int, help='Desks per side (default: 4; any integer >= 2)')
-    p.add_argument('--credits', type=int, help=f'Action budget per team (default: {MAX_ACTIONS_PER_SHIFT} × m × rounds)')
+    p.add_argument('--credits', type=int, help=f'Action budget per team per contract '
+                   f'(default: {MAX_ACTIONS_PER_SHIFT} × rounds × max(2, ceil(m / contracts)))')
     p.add_argument('--case', choices=sorted(CASES))
     p.add_argument('--cases', nargs='+', choices=sorted(CASES), help='Suite filter for one or more functions')
     p.add_argument('--domain', choices=DOMAINS, help=f'Sector skin (default: {DEFAULT_DOMAIN}) or suite filter')

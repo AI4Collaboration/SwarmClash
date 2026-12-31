@@ -29,6 +29,7 @@ DEFAULT_MAX_RETRIES = 4
 NATIVE_INITIAL_TOKENS = 16_384
 NATIVE_MAX_TOKENS = 64_000
 MAX_DECISION_ACTIONS = 12
+PROMPT_LAYOUT = 'desk-v2'
 EFFORTS = ('default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 _ANTHROPIC_EFFORT = {
     'minimal': 'low', 'low': 'low', 'medium': 'medium',
@@ -62,7 +63,7 @@ _POOL: dict[tuple[str, str, int], list[tuple[object, float]]] = {}
 _COOLDOWN: dict[tuple[str, str], float] = {}
 _PACE_UNTIL: dict[tuple[str, str], tuple[float, float]] = {}
 _INFLIGHT_PREFIX: dict[tuple, threading.Event] = {}
-_WARMED_PREFIXES: set[tuple] = set()
+_WARMED_PREFIXES: dict[tuple, float] = {}
 
 
 class FatalAPIError(RuntimeError):
@@ -798,6 +799,7 @@ def _negotiate_400(caps: dict, body: str, *, requested_format='json_schema', act
         caps['no_reasoning'] = True
         changed = True
     for tok, flag in (('stream_options', 'no_stream_opts'), ('cache_control', 'no_cache'),
+                      ('prompt_cache_options', 'no_cache'), ('prompt_cache_breakpoint', 'no_cache'),
                       ('content must be a string', 'no_cache'), ('expected string', 'no_cache'),
                       ('prompt_cache_key', 'no_pck'),
                       ('temperature', 'no_temp'), ('max_completion_tokens', 'use_mct'),
@@ -833,8 +835,12 @@ def _pack_events(events, seen):
     return rows
 
 
-def _format_user_content(prompt, *, use_cache: bool):
-    """Keep static office+menu and history before small per-desk/shift tail."""
+def _desk_prompt(prompt):
+    return isinstance(prompt, dict) and 'protocol' in prompt and 'new_events' in prompt and 'menu' in prompt
+
+
+def _format_user_content(prompt, *, use_cache: bool, openai=False, legacy=False):
+    """Order prefixes by lifetime: office, desk, completed shifts, live state."""
     if isinstance(prompt, str):
         return prompt
     if not isinstance(prompt, dict):
@@ -853,19 +859,35 @@ def _format_user_content(prompt, *, use_cache: bool):
         history = _pack_events(history, seen)
         live['new_events'] = _pack_events(live['new_events'], seen)
 
+    # Rebuild this for every observation. In particular, a close can shrink
+    # the menu, and neither permissions nor private notes transfer across desks.
+    desk = {}
+    if not legacy and _desk_prompt(prompt):
+        desk = {k: live.pop(k) for k in ('actor', 'role', 'private_notes', 'departmental_directive', 'menu') if k in live}
     if not use_cache:
+        static.update(desk)
         if history:
             static['events'] = history
         static.update(live)
         return _dumps(static)
 
-    # One immutable block per completed round. Moving a receipt from the most
-    # recent shift into older history must not rewrite the cached JSON prefix.
+    # One immutable block per completed round. The live tail is never marked.
     blocks = [{'type': 'text', 'text': _dumps(static)}]
+    if desk:
+        blocks.append({'type': 'text', 'text': _dumps(desk)})
     for _, group in groupby(history, key=lambda e: e[1] if isinstance(e, list) else e.get('round')):
         blocks.append({'type': 'text', 'text': _dumps({'events': list(group)})})
-    for block in blocks[-2:]:
-        block['cache_control'] = {'type': 'ephemeral'}
+    # Keep the shared office prefix and stable desk even as private histories
+    # diverge. The preceding history boundary lets explicit-only GPT read the
+    # previous shift's write. At most four breakpoints, including the system.
+    marked = {len(blocks) - 1, max(0, len(blocks) - 2)}
+    if desk:
+        marked.update((0, 1))
+    for i in marked:
+        if openai:
+            blocks[i]['prompt_cache_breakpoint'] = {'mode': 'explicit'}
+        else:
+            blocks[i]['cache_control'] = {'type': 'ephemeral'}
     if live:
         blocks.append({'type': 'text', 'text': _dumps(live)})
     return blocks
@@ -877,19 +899,35 @@ def _session_uuid(cache_key: str) -> str:
 
 
 def _prefix_key(cap_key, cache_key, model, instructions, user_msg):
-    """Coalesce concurrent Anthropic prefill writes above minimum cacheable length."""
+    """Coordinate only the common office block, never a desk's generation."""
     if not cache_key or not isinstance(user_msg, list) or len(user_msg) < 2:
         return None
-    texts = [b['text'] for b in user_msg[:-1]]
-    if len(instructions) + sum(map(len, texts)) < (9500 if 'opus' in model.lower() else 2400):
+    header = user_msg[0]
+    if 'cache_control' not in header:
         return None
-    return (cap_key, cache_key, digest(_dumps(texts)))
+    # This is only a local wait heuristic, not a token count. Opus 5.6
+    # and Sonnet 5.6 accept much shorter prefixes than older Opus models.
+    older_opus = 'opus' in model.lower() and not re.search(r'opus-5[.-]6', model.lower())
+    if len(instructions) + len(header['text']) < (9500 if older_opus else 2400):
+        return None
+    return (cap_key, cache_key, digest(instructions), digest(header['text']))
 
 
-def _message_hash(content):
+def _wait_for_prefill(event, deadline, stop_event):
+    """Let the leader reach its first token without tying up a request slot."""
+    until = min(deadline, time.monotonic() + 1.6)
+    while not event.is_set():
+        remaining = _remaining(deadline, stop_event)
+        delay = min(0.2, remaining, until - time.monotonic())
+        if delay <= 0 or event.wait(delay):
+            return
+
+
+def _message_hash(content, *, layout=None):
     """Reuse the encoded user message instead of serializing the whole packet twice."""
-    layout, text = ('text', content) if isinstance(content, str) else ('blocks', _dumps(content))
-    return f'{layout}:{digest(text)}'
+    text = content if isinstance(content, str) else _dumps(content)
+    kind = 'text' if isinstance(content, str) else 'blocks'
+    return f'{layout or kind}:{digest(text)}'
 
 
 def _reduce_history(prompt):
@@ -939,8 +977,12 @@ def matches_prompt(prompt, fingerprint):
         return False
     if ':' not in fingerprint:
         return digest(prompt) == fingerprint
-    content = _format_user_content(prompt, use_cache=fingerprint.startswith('blocks:'))
-    return _message_hash(content) == fingerprint
+    layout = fingerprint.partition(':')[0]
+    if layout not in ('blocks', 'text', 'desk-text', 'desk-blocks', 'desk-gpt'):
+        return False
+    content = _format_user_content(prompt, use_cache=layout in ('blocks', 'desk-blocks', 'desk-gpt'),
+                                   openai=layout == 'desk-gpt', legacy=layout in ('blocks', 'text'))
+    return _message_hash(content, layout=layout) == fingerprint
 
 
 def _encode_request(payload, limit):
@@ -1478,6 +1520,9 @@ def invoke_chat_completion(
     is_claude = any(k in low_model for k in ('claude', 'anthropic'))
     is_gpt = 'gpt' in low_model
     is_custom_gw = host not in ('api.openai.com', 'openrouter.ai')
+    desk = _desk_prompt(prompt)
+    explicit_gpt = (desk and not is_custom_gw and
+                    low_model.removeprefix('openai/') in ('gpt-6.2-sol', 'gpt-6.1-terra'))
     exec_start = deadline = None
     is_gateway_key = (api_key or '').startswith('ah-')
     session_id = _session_uuid(cache_key) if cache_key else None
@@ -1490,6 +1535,19 @@ def invoke_chat_completion(
     )
     wire_prompt, reduction = prompt, None
     native_limit = max_tokens or NATIVE_INITIAL_TOKENS
+    # One decision only: format retries and parameter negotiation can reuse
+    # the encoded observation. Never memoize model replies or other desks.
+    encoded = {}
+
+    def observation(source, blocks, gpt):
+        key = (source is prompt, blocks, gpt)
+        if key not in encoded:
+            content = _format_user_content(source, use_cache=blocks, openai=gpt)
+            layout = None
+            if desk:
+                layout = 'desk-gpt' if gpt else 'desk-blocks' if blocks else 'desk-text'
+            encoded[key] = content, _message_hash(content, layout=layout)
+        return encoded[key]
 
     def request(caps, fmt_retry=0, fmt_reason=''):
         use_cache = is_claude and not caps.get('no_cache')
@@ -1503,8 +1561,8 @@ def invoke_chat_completion(
             not is_claude and isinstance(wire_prompt, dict) and not caps.get('no_cache')
             and (is_gateway_key or (is_gpt and is_custom_gw and 'new_events' in wire_prompt))
         )
-        user_msg = _format_user_content(wire_prompt, use_cache=use_cache or use_round_items)
-        base_hash = _message_hash(user_msg)
+        gpt = explicit_gpt and not use_round_items and not caps.get('no_cache')
+        user_msg, base_hash = observation(wire_prompt, use_cache or use_round_items or gpt, gpt)
         reminder = ''
         if fmt_retry and fmt_reason:
             target = '{"actions":[...]}' if parse_fn is extract_decision else 'matching the requested schema'
@@ -1513,7 +1571,7 @@ def invoke_chat_completion(
         eff_temp = 0.2 if (temperature == 0 and fmt_retry) else temperature
         if use_messages:
             sys_blocks = ([{'type': 'text', 'text': instructions, 'cache_control': {'type': 'ephemeral'}}]
-                          if instructions and use_cache else instructions)
+                          if instructions and use_cache and not desk else instructions)
             msg_content = (
                 [*user_msg, {'type': 'text', 'text': reminder}]
                 if reminder and isinstance(user_msg, list)
@@ -1567,7 +1625,7 @@ def invoke_chat_completion(
             payload = {'model': model, 'messages': msgs}
         else:
             sys_msg = ([{'type': 'text', 'text': instructions, 'cache_control': {'type': 'ephemeral'}}]
-                       if use_cache else instructions)
+                          if use_cache and not desk else instructions)
             if reminder and isinstance(user_msg, list):
                 msgs = [{'role': 'system', 'content': sys_msg},
                         {'role': 'user', 'content': [*user_msg, {'type': 'text', 'text': reminder}]}]
@@ -1578,6 +1636,9 @@ def invoke_chat_completion(
             payload = {'model': model, 'messages': msgs}
         if cache_key and not is_claude and not caps.get('no_pck'):
             payload['prompt_cache_key'] = session_id if (is_gateway_key or (is_gpt and is_custom_gw)) else cache_key
+        if gpt:
+            # Sol/Terra otherwise write the changing end of the user message.
+            payload['prompt_cache_options'] = {'mode': 'explicit'}
         if provider_sort:
             payload['provider'] = {'sort': provider_sort}
         if model_seed is not None:
@@ -1628,6 +1689,7 @@ def invoke_chat_completion(
     retry_usage, retry_events = [], []
     last_caps = None
     req_path, active_messages, pkey = path, False, None
+    waited_on = None
 
     def rejected(reason, usage=None):
         # Record only diagnostics, never partial decisions or raw error bodies.
@@ -1664,22 +1726,6 @@ def invoke_chat_completion(
                 raise TimeoutError('Retry would exceed the chat completion deadline')
             _sleep_interruptible(pre_delay, stop_event)
             continue
-        if is_claude and cache_key and scheme == 'https' and last_caps is None:
-            with _LOCK:
-                snap = _CAPS.get(cap_key, {}).copy()
-            req_path, active_messages, headers, body, prompt_hash, pkey = request(snap, format_retries, last_fmt_reason)
-            last_caps = snap
-        if pkey is not None:
-            with _LOCK:
-                wait_ev = None if pkey in _WARMED_PREFIXES else _INFLIGHT_PREFIX.get(pkey)
-            if wait_ev is not None:
-                for _ in range(8):
-                    if stop_event is not None and stop_event.is_set():
-                        raise InterruptedError('Cancelled')
-                    if deadline is not None and _remaining(deadline, stop_event) <= 0.2:
-                        break
-                    if wait_ev.wait(timeout=0.2):
-                        break
         if concurrency_limiter is not None:
             while True:
                 wait_s = 0.25 if deadline is None else min(0.25, _remaining(deadline, stop_event))
@@ -1690,7 +1736,7 @@ def invoke_chat_completion(
         if exec_start is None:
             exec_start = time.monotonic()
             deadline = exec_start + total_timeout
-        lead_ev = None
+        lead_ev = lead_key = wait_ev = None
         post_ok = False
         try:
             with _LOCK:
@@ -1720,12 +1766,21 @@ def invoke_chat_completion(
                     )
                     last_caps = caps
                 _remaining(deadline, stop_event)
+                if pkey is not None:
+                    # Elect after admission: peers may have started the same
+                    # prefix while this worker was waiting for the host limiter.
+                    with _LOCK:
+                        if _WARMED_PREFIXES.get(pkey, 0) <= time.monotonic():
+                            leader = _INFLIGHT_PREFIX.get(pkey)
+                            if leader is None:
+                                lead_key = pkey
+                                lead_ev = _INFLIGHT_PREFIX[pkey] = threading.Event()
+                            elif leader is not waited_on and not leader.is_set():
+                                wait_ev = leader
+                    if wait_ev is not None:
+                        continue  # finally releases the slot before waiting
                 if request_budget is not None:
                     request_budget.reserve()
-                if pkey is not None:
-                    with _LOCK:
-                        if pkey not in _WARMED_PREFIXES and pkey not in _INFLIGHT_PREFIX:
-                            lead_ev = _INFLIGHT_PREFIX[pkey] = threading.Event()
                 attempts += 1
                 sent = time.monotonic()
                 call_stop = stop_event
@@ -1799,8 +1854,9 @@ def invoke_chat_completion(
                 if reduction:
                     result['history_reduction'] = dict(reduction, prompt_hash=prompt_hash)
                     # Checkpoint reuse requires matching the full original, too.
-                    full = _format_user_content(prompt, use_cache=prompt_hash.startswith('blocks:'))
-                    result['prompt_hash'] = _message_hash(full)
+                    layout = prompt_hash.partition(':')[0]
+                    _, result['prompt_hash'] = observation(prompt, layout in ('blocks', 'desk-blocks', 'desk-gpt'),
+                                                           layout == 'desk-gpt')
                 if cot_text:
                     result['reasoning_text'] = cot_text
                 if isinstance(stop_event, RequestCancellation) and stop_event.first_delta is not None:
@@ -1906,17 +1962,23 @@ def invoke_chat_completion(
         finally:
             if lead_ev is not None:
                 with _LOCK:
-                    _INFLIGHT_PREFIX.pop(pkey, None)
-                    if post_ok:
-                        if len(_WARMED_PREFIXES) >= 2048:
-                            _WARMED_PREFIXES.clear()
-                        _WARMED_PREFIXES.add(pkey)
+                    # A capability retry may already have changed pkey.
+                    if _INFLIGHT_PREFIX.get(lead_key) is lead_ev:
+                        del _INFLIGHT_PREFIX[lead_key]
+                        if post_ok:
+                            _WARMED_PREFIXES.pop(lead_key, None)
+                            if len(_WARMED_PREFIXES) >= 2048:
+                                del _WARMED_PREFIXES[next(iter(_WARMED_PREFIXES))]
+                            _WARMED_PREFIXES[lead_key] = time.monotonic() + 300
                 lead_ev.set()
             if isinstance(stop_event, RequestCancellation):
                 stop_event.prefill_event = None
                 stop_event.started_at = None
             if concurrency_limiter is not None:
                 concurrency_limiter.release()
+            if wait_ev is not None:
+                waited_on = wait_ev
+                _wait_for_prefill(wait_ev, deadline, stop_event)
         if delay >= _remaining(deadline, stop_event):
             raise TimeoutError('Retry would exceed the chat completion deadline')
         if request_budget is not None:
