@@ -468,6 +468,8 @@ def resolve_api_key(args=None) -> str:
         if endpoint.scheme != 'https' or endpoint.port not in (None, 443):
             raise ValueError('Use the HTTPS Anthropic endpoint on port 443')
         return os.environ.get('ANTHROPIC_API_KEY', '').strip()
+    if endpoint.hostname and endpoint.hostname.endswith('.nvidia.com'):
+        return (os.environ.get('NVIDIA_API_KEY') or os.environ.get('OPENAI_API_KEY') or '').strip()
     return os.environ.get('OPENAI_API_KEY', '').strip()
 
 

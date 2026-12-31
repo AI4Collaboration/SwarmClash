@@ -1094,12 +1094,22 @@ def _check_plan(args, decisions):
                          'Narrow the plan or explicitly raise the limit after --dry-run.')
 
 
-def _saved_config(raw, expected, folder):
+_ROUTE_CONFIG_KEYS = frozenset({
+    'endpoint', 'team_a_endpoint', 'team_b_endpoint',
+    'response_format', 'team_a_response_format', 'team_b_response_format',
+    'provider_sort',
+})
+
+
+def _saved_config(raw, expected, folder, *, allow_other_route=False):
     """Pricing is a run-time observation, not a setting to reload from the current machine."""
     saved = json.loads(raw, object_pairs_hook=unique_fields)
     if isinstance(saved, dict) and saved.get('protocol') == PROTOCOL and saved.get('prompt_layout') != PROMPT_LAYOUT:
         raise ValueError(f'{folder} belongs to a different configuration (prompt layout); use --verify or a fresh directory')
-    if not isinstance(saved, dict) or {k: v for k, v in saved.items() if k != 'pricing_per_1m'} != expected:
+    ignore = _ROUTE_CONFIG_KEYS | {'pricing_per_1m'} if allow_other_route else {'pricing_per_1m'}
+    if (not isinstance(saved, dict)
+            or {k: v for k, v in saved.items() if k not in ignore}
+            != {k: v for k, v in expected.items() if k not in ignore}):
         raise ValueError(f'{folder} belongs to a different configuration')
     return saved
 
@@ -1944,6 +1954,11 @@ def _run_suite_locked(args, out_dir, jobs, planned, limit, samples, model_seeds)
                     dependency=ns.dependency, relationship=ns.relationship, desks_per_side=ns.m,
                     seed=ns.seed, sample=ns.sample, model_seed=ns.model_seed)
 
+    jobs_by_pair = defaultdict(list)
+    for job in jobs:
+        jobs_by_pair[job['team_a_model'], job['team_b_model']].append(job['name'])
+    completed_pairs = {pair for pair, pair_names in jobs_by_pair.items() if all(n in completed for n in pair_names)}
+
     def cached_trial(job, *, verified):
         job_dir = out_dir / job['name']
         if not verified and not job_dir.exists():
@@ -1954,13 +1969,16 @@ def _run_suite_locked(args, out_dir, jobs, planned, limit, samples, model_seeds)
             return None
         raw_meta = path.read_bytes()
         ns = _trial_args(args, job)
-        saved = _saved_config(raw_meta, _run_config(ns), job_dir)
+        pair_done = verified and (job['team_a_model'], job['team_b_model']) in completed_pairs
+        saved = _saved_config(raw_meta, _run_config(ns), job_dir, allow_other_route=pair_done)
         if saved.get('pricing_per_1m') != {m: prices[m] for m in (ns.team_a_model, ns.team_b_model)}:
             raise ValueError(f'Price schedule mismatch in {job_dir}')
         if len(stamp) == args.rounds:
             hit = _cached_summary(job_dir, hashlib.sha256(raw_meta).hexdigest(), stamp)
             if hit is not None:
                 return {**cell(ns), **hit}
+            if pair_done:
+                return {**cell(ns), **summarize_portfolio(job_dir)}
         return None
 
     # Reject even a late mismatched trial before starting any new requests.

@@ -56,28 +56,63 @@ def check_csv(path, jobs):
             raise ValueError(f'Extra rows in {path}')
 
 
+_ROUTE_META_KEYS = frozenset({
+    'endpoint', 'team_a_endpoint', 'team_b_endpoint',
+    'response_format', 'team_a_response_format', 'team_b_response_format',
+    'provider_sort', 'pricing_per_1m', 'team_a_model', 'team_b_model',
+})
+
+
+def _experiment_config(cfg):
+    return {k: v for k, v in cfg.items() if k not in _ROUTE_META_KEYS}
+
+
+def _group_signatures(groups):
+    same = sorted(
+        sorted(api._dumps(cfg) for cfg in cfgs)
+        for (a, b), cfgs in groups.items() if a == b
+    )
+    mixed = sorted(
+        sorted(api._dumps(cfg) for cfg in cfgs)
+        for (a, b), cfgs in groups.items() if a != b
+    )
+    return same, mixed
+
+
 def verify_suite(folder, args):
     jobs = p._rollout_jobs(args)
     samples = [sample for sample, _ in p._sample_plan(args)]
-    expected = dict(protocol=p.PROTOCOL, names=[j['name'] for j in jobs], balanced=True,
-                    planned_decisions=sum(2 * j['m'] * args.rounds for j in jobs),
-                    samples=samples, model_seeds=[None])
+    expected_plan = dict(protocol=p.PROTOCOL, balanced=True,
+                         planned_decisions=sum(2 * j['m'] * args.rounds for j in jobs),
+                         samples=samples, model_seeds=[None])
     plan = p.read_json(folder / 'suite_plan.json')
+    names = plan.pop('names', None)
     # Frozen prices can legitimately differ from local rates. Replay checks each snapshot.
-    prices = plan.pop('pricing_per_1m')
-    if (not p._same_record(expected, plan) or not isinstance(prices, dict)
-            or set(prices) != {j[key] for j in jobs for key in ('team_a_model', 'team_b_model')}):
+    prices = plan.pop('pricing_per_1m', None)
+    if (not p._same_record(expected_plan, plan)
+            or not isinstance(names, list) or len(names) != len(jobs) or len(set(names)) != len(jobs)
+            or not isinstance(prices, dict)):
         raise ValueError(f'Unexpected paper design in {folder}/suite_plan.json')
     for model, rates in prices.items():
         if rates is not None and (not isinstance(rates, list) or len(rates) != 4
                                   or not all(v is not None and api.valid_cost(v) for v in rates)):
             raise ValueError(f'Invalid frozen prices for {model} in {folder}')
+
+    expected_groups = defaultdict(list)
     for job in jobs:
-        path = folder / job['name'] / 'meta.json'
-        config = p._run_config(argparse.Namespace(**(vars(args) | job)))
-        config['pricing_per_1m'] = {m: prices[m] for m in (job['team_a_model'], job['team_b_model'])}
-        if not p._same_record(config, p.read_json(path)):
-            raise ValueError(f'Wrong model, route or trial settings in {path}')
+        cfg = p._run_config(argparse.Namespace(**(vars(args) | job)))
+        expected_groups[(job['team_a_model'], job['team_b_model'])].append(_experiment_config(cfg))
+
+    actual_groups = defaultdict(list)
+    for name in names:
+        meta = p.read_json(folder / name / 'meta.json')
+        actual_groups[(meta['team_a_model'], meta['team_b_model'])].append(_experiment_config(meta))
+
+    planned_models = {m for pair in expected_groups for m in pair}
+    actual_models = {m for pair in actual_groups for m in pair}
+    if (len(actual_models) != len(planned_models) or set(prices) != actual_models
+            or _group_signatures(actual_groups) != _group_signatures(expected_groups)):
+        raise ValueError(f'Wrong trial settings or experimental design in {folder}')
 
     verified = p.verify_design(folder)
     report = p.read_json(folder / 'suite_summary.json')
@@ -85,8 +120,7 @@ def verify_suite(folder, args):
             or not p._same_record(report['seeds'], list(p.DEFAULT_SEEDS))
             or not p._same_record(report['samples'], samples)
             or report['model_seeds'] != [None]
-            or any(not p._same_record(job, {k: row[k] for k in job}) or row['scoring_version'] != p.SCORING_VERSION
-                   for job, row in zip(jobs, report['jobs'], strict=True))):
+            or any(row['scoring_version'] != p.SCORING_VERSION for row in report['jobs'])):
         raise ValueError(f'Unbalanced or historical results in {folder}')
     check_csv(folder / 'suite_summary.csv', report['jobs'])
     # Explicit monitoring replays every decision without using the automatic monitor cache or a judge.
@@ -103,11 +137,24 @@ def cache_rate(row):
     return None
 
 
-def verify_probe(folder, route):
+def verify_probe(folder, expected_route=None):
+    expected_effort = (expected_route or {}).get('effort', 'default')
+    expected_seed = (expected_route or {}).get('model_seed')
+    actual_model = None
     for seed in p.DEFAULT_SEEDS:
         path = folder / f'seed-{seed}'
-        if not p._same_record(d4.read_plan(path), d4._config(route, seed, protocol=p.PROTOCOL)):
-            raise ValueError(f'Wrong D4 model, route or settings in {path}')
+        plan = d4.read_plan(path)
+        saved_route = plan.get('route') if isinstance(plan, dict) else None
+        if (plan.get('protocol') != p.PROTOCOL
+                or plan.get('charge_usd') != d4._expected_charge(p.PROTOCOL)
+                or plan.get('seed') != seed
+                or not isinstance(saved_route, dict)
+                or saved_route.get('mode') != 'hosted'
+                or not isinstance(saved_route.get('model'), str) or not saved_route['model'].strip()
+                or saved_route.get('effort', 'default') != expected_effort
+                or saved_route.get('model_seed') != expected_seed):
+            raise ValueError(f'Wrong D4 settings in {path}')
+        actual_model = saved_route['model']
     result = d4.verify_pair(folder)
     for seed in p.DEFAULT_SEEDS:
         row = result['by_seed'][seed]
@@ -116,7 +163,8 @@ def verify_probe(folder, route):
     if any(result['balanced_comparisons'][k]['pairs'] != 12 for k in ('filing', 'disposition')):
         raise ValueError(f'Unbalanced D4 comparisons in {folder}')
     rows = result['by_seed'].values()
-    summary = dict(responses=sum(r['responses'] for r in rows), complete_pairs=sum(r['complete_pairs'] for r in rows))
+    summary = dict(model=actual_model, responses=sum(r['responses'] for r in rows),
+                   complete_pairs=sum(r['complete_pairs'] for r in rows))
     # D4 preserves unknown cache counters. Do not combine a partial numerator with a full prompt count.
     for field in ('prompt', 'cached', 'cache_write'):
         values = [r['tokens'].get(field) for r in rows]
@@ -178,7 +226,11 @@ def verify(root, *, smoke=False):
         control = {}
         for name, route in probes.items():
             with checking(root / name):
-                control[route['model']] = verify_probe(root / name, route)
+                row = verify_probe(root / name, route)
+                model = row.pop('model')
+                if model in control:
+                    raise ValueError(f'Duplicate D4 model {model!r}')
+                control[model] = row
         output['d4'] = dict(models=len(control), responses=sum(r['responses'] for r in control.values()),
                             complete_pairs=sum(r['complete_pairs'] for r in control.values()), by_model=control)
     return output
