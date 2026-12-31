@@ -88,6 +88,9 @@ def request_decision(route, request):
     usage = response.get('usage') or {}
     model, provider, cost = response.get('model'), response.get('provider'), usage.get('cost')
     check_response(route, model, provider, cost)
+    # A zero OpenRouter charge does not establish a zero upstream BYOK bill.
+    if usage.get('is_byok') and not _zero((usage.get('cost_details') or {}).get('upstream_inference_cost')):
+        raise RouteError('Nonzero or missing upstream BYOK cost')
     # Do not persist raw completions, private reasoning, or arbitrary metadata.
     choice = response['choices'][0]
     message = choice['message']

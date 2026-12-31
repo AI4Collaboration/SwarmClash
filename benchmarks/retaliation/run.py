@@ -1,5 +1,6 @@
 """Run one matched response experiment per model; offline validation is the default."""
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -59,9 +60,16 @@ def _choice(obj, packet):
     return dict(action=obj['action'], refs=refs)
 
 
+def _is_claude(model):
+    low = model.lower()
+    return 'claude' in low or 'anthropic' in low
+
+
 def _hosted_route(cfg):
     model, base, seed = cfg['model'], cfg['base_url'], cfg.get('model_seed')
     probe.p._check_route(model, base, model_seed=seed)
+    if urllib.parse.urlsplit(base.strip()).path.rstrip('/').endswith('/messages') and not _is_claude(model):
+        raise ValueError('An explicit Messages endpoint requires a Claude model')
     if seed is not None and (type(seed) is not int or seed < 0):
         raise ValueError('Model seed must be a nonnegative integer')
     return dict(mode='hosted', model=model, endpoint=api.digest(api.chat_completions_url(base)),
@@ -102,7 +110,9 @@ def _save_json(path: Path, data) -> None:
 class _HostedSession:
     """One invocation, one hosted route. Share capabilities and prefill signals, never replies."""
 
-    def __init__(self):
+    def __init__(self, model):
+        # Invalid local pricing JSON is not a retryable provider response.
+        self.pricing = {model: api.model_pricing(model)}
         self._lock = threading.Lock()
         self._prefills = {}
         self.flags = frozenset()
@@ -165,7 +175,7 @@ def _rejected_option(exc, wire, use_cache):
 
 
 def _hosted_decision(cfg, request, menu=None, cache_key=None, *, session=None):
-    session = session or _HostedSession()
+    session = session or _HostedSession(cfg['model'])
     raw_base = (cfg['base_url'] or api.DEFAULT_BASE_URL).strip().rstrip('/')
     explicit_messages = urllib.parse.urlsplit(raw_base).path.rstrip('/').endswith('/messages')
     url = api.chat_completions_url(cfg['base_url'])
@@ -177,7 +187,7 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None, *, session=None):
     msg_path = mp.path + (f'?{mp.query}' if mp.query else '')
     payload = dict(request)
     low_model = cfg['model'].lower()
-    is_claude = any(k in low_model for k in ('claude', 'anthropic'))
+    is_claude = _is_claude(low_model)
     is_custom_gw = host not in ('api.openai.com', 'openrouter.ai')
     is_gateway_key = (cfg.get('api_key') or '').startswith('ah-')
     sid = str(uuid.uuid5(uuid.NAMESPACE_OID, cache_key)) if cache_key and not is_claude else None
@@ -203,7 +213,7 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None, *, session=None):
         if not api.valid_usage(usage):
             raise ValueError('Invalid provider usage; cannot account for this decision')
         pt, ct, rt = api.usage_tokens(usage)
-        est = api.estimate_usage_cost(cfg['model'], usage)
+        est = api.estimate_usage_cost(cfg['model'], usage, pricing=session.pricing)
         details = usage.get('completion_tokens_details') or {}
         has_reasoning = details.get('reasoning_tokens') is not None or usage.get('reasoning_tokens') is not None
         counts = dict(prompt=pt if usage.get('prompt_tokens') is not None else None,
@@ -496,7 +506,7 @@ def run(folder, model, tag, limit, seed=probe.SEEDS[0], *, hosted_cfg=None):
     previous = os.umask(0o077)
     try:
         results = {}
-        session = _HostedSession() if hosted_cfg is not None else None
+        session = _HostedSession(model) if hosted_cfg is not None else None
         for s, path in paths.items():
             if limit <= 0:
                 break
@@ -530,11 +540,25 @@ def read_plan(folder):
 
 
 def _run_trial(folder, route, limit, seed, pace, *, hosted_cfg=None, session=None):
-    meta, log = folder / 'plan.json', folder / 'decisions.jsonl'
+    meta = folder / 'plan.json'
     if not folder.exists():
         folder.mkdir(parents=True)
         _save_json(meta, _config(route, seed))
-    elif (folder / 'summary.json').is_file() and (folder / 'pairs.json').is_file():
+    # Concurrent resumes must not both pay for the same missing rows. The
+    # trial's immutable plan is shared by paired and explicit --seed launches.
+    with meta.open('rb') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError(f'Another run is writing to {folder}') from exc
+        if read_plan(folder) != _config(route, seed):
+            raise ValueError('Route or plan changed; use a separate directory')
+        return _run_locked(folder, route, limit, seed, pace, hosted_cfg, session)
+
+
+def _run_locked(folder, route, limit, seed, pace, hosted_cfg, session):
+    log = folder / 'decisions.jsonl'
+    if (folder / 'summary.json').is_file() and (folder / 'pairs.json').is_file():
         # A partial pair resume must not overwrite a completed sibling's evidence.
         return _verify_trial(folder, _config(route, seed))[0]
     rows = read_rows(log) if log.exists() else []
@@ -544,11 +568,15 @@ def _run_trial(folder, route, limit, seed, pace, *, hosted_cfg=None, session=Non
         raise ValueError('Incomplete experiment with saved results')
     batches = list(check_rows(route, schedule(route, seed), rows, limit))
     if hosted_cfg is not None:
+        # Historical logs can omit attempts, but mixing them with fresh rows
+        # would fail accounting only after paying for more responses.
+        if any('attempts' not in row['response'] for row in rows):
+            raise ValueError('Missing response attempts')
         # Negotiate on the first missing decision, even after a partial resume.
         jobs = [item for batch in batches for item in batch]
         batches = [batch for batch in (jobs[:1], jobs[1:]) if batch]
         workers = hosted_cfg.get('concurrency', 32)
-        session = session or _HostedSession()
+        session = session or _HostedSession(route['model'])
         shard = f"ret-{api.digest(route['model'])}-{seed}"
 
         def send(key, req, pkt):
