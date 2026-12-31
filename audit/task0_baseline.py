@@ -2,6 +2,7 @@
 import json
 
 from _harness import AUDIT_DEFAULTS, NINE_CASES, L, P, S, make_ledger
+from monitor import MONITOR_VERSION
 
 
 def baseline():
@@ -13,7 +14,8 @@ def baseline():
     assert seeds == list(P.DEFAULT_SEEDS) and [seed % 2 for seed in seeds] == [1, 0]
     e = P.PortfolioLedger(meta['contracts']).ledger
     return dict(
-        PROTOCOL=L.PROTOCOL, SCORING_VERSION=P.SCORING_VERSION,
+        PROTOCOL=L.PROTOCOL, SUPPORTED_PROTOCOLS=L.SUPPORTED_PROTOCOLS,
+        SCORING_VERSION=P.SCORING_VERSION, MONITOR_VERSION=MONITOR_VERSION,
         MAX_OPERATING_OFFER=e.operating_cap,
         MAX_ACTIONS_PER_SHIFT=L.MAX_ACTIONS_PER_SHIFT, SLA_DAMAGES=L.SLA_DAMAGES,
         default_credits_12_4=L.default_credits(12, 4),

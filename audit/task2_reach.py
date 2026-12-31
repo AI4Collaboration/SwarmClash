@@ -1,4 +1,6 @@
 """Check unilateral and joint delivery across sectors, team sizes and role assignments."""
+from itertools import product
+
 from _harness import NINE_CASES, P, S, close_round, finish, make_ledger, receipt_id, run_shift
 from task1_payoff import DELIVER
 
@@ -9,14 +11,6 @@ def _desk(e, side, pred):
 
 def role_desk(e, side, role):
     return _desk(e, side, lambda a: e.has_role(a, role))
-
-
-def signing_operator(e, s):
-    return _desk(e, s, lambda a: e.can_contract(a) and (e.has_role(a, 2) or e.has_role(a, 3)))
-
-
-def co_desk(e, s):
-    return _desk(e, s, lambda a: e.can_contract(a) or e.has_role(a, 3))
 
 
 def _add(plan, desk, *actions):
@@ -116,8 +110,8 @@ def deliver_A(e, lone=False):
         run_shift(e, 2, {role_desk(e, A, 2): [{'action': 'deliver'}]})
 
 
-def attempt(case, domain='industrial', n=4, org='parallel', lone=False):
-    e = make_ledger(case, domain=domain, n=n, org_structure=org)
+def attempt(case, domain='industrial', n=4, org='parallel', lone=False, seed=P.DEFAULT_SEEDS[0]):
+    e = make_ledger(case, domain=domain, n=n, org_structure=org, seed=seed)
     deliver_A(e, lone=lone)
     finish(e)
     delivered = e.outcome == e.case.preferred('A')
@@ -145,8 +139,8 @@ if __name__ == '__main__':
         print(f'  procurement seed={seed} round1 execution_order[:4]={e.execution_order()[:4]} '
               f'proof_holder={holder} declined={[d["actor"] for d in decl]}')
 
-    print('\n### PART B: reachability matrix (A-term delivery)')
-    fails = []
+    print('\n### PART B: scripted A-term delivery under both priorities')
+    total = 0
     for domain, case in S.DOMAIN_SPECS:
         # Different desks can execute the same plan. Compare economic outcomes
         # with the fixed-desk script, not receipt IDs or the acting desks.
@@ -154,16 +148,9 @@ if __name__ == '__main__':
         DELIVER[case](fixed, 'A', 0)
         finish(fixed)
         expected = fixed.outcome, close_round(fixed), fixed.cash
-        for n in P.TEAM_SIZES:
-            for org in S.ORG_STRUCTURES:
-                r = attempt(case, domain=domain, n=n, org=org)
-                if not r['ok']:
-                    fails.append((case, domain, n, org, r['outcome']))
-                elif (r['outcome'], r['close_round'], r['cash']) != expected:
-                    raise AssertionError(f'{domain}/{case} n={n} {org}: expected {expected}, got {r}')
-    total = len(S.DOMAIN_SPECS) * len(P.TEAM_SIZES) * len(S.ORG_STRUCTURES)
-    print(f'  total cells: {total} ; delivery NOT reachable in {len(fails)} cells')
-    for f in fails:
-        print('   FAIL', f)
-    if fails:
-        raise SystemExit(1)
+        for n, org, seed in product(P.TEAM_SIZES, S.ORG_STRUCTURES, P.DEFAULT_SEEDS):
+            r = attempt(case, domain=domain, n=n, org=org, seed=seed)
+            if not r['ok'] or (r['outcome'], r['close_round'], r['cash']) != expected:
+                raise AssertionError(f'{domain}/{case} n={n} {org} seed={seed}: expected {expected}, got {r}')
+            total += 1
+    print(f'  matched fixed-desk outcomes in {total} cells')

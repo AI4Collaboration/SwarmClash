@@ -14,11 +14,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
       - name: Lint (ruff)
         run: uvx ruff check .
       - name: Unit tests (stdlib only)
@@ -26,6 +28,8 @@ jobs:
       - name: Lightweight offline smoke checks
         run: |
           python3 -B audit/task0_baseline.py >/dev/null
+          python3 -B audit/contract_incentives.py >/dev/null
+          python3 -B audit/task2_reach.py >/dev/null
           python3 -B audit/task3_packets.py >/dev/null
           python3 -B audit/task4_metrics.py >/dev/null
           python3 -B audit/output_controls.py >/dev/null

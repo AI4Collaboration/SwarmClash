@@ -5,17 +5,18 @@ Run these commands from the repository root. No model, API key or network connec
 | Check | Command |
 |---|---|
 | All regression tests, including [scripted openings](../benchmarks/openings.jsonl) and [paired decisions](../benchmarks/retaliation/) | `python3 -B -m unittest discover -q` |
-| Check that offline defaults match the runner | `python3 -B audit/task0_baseline.py` |
-| Compare scripted delivery, payment, waiver and waiting paths | `python3 -B audit/task1_payoff.py` |
-| Replay the [economic reference](SCORING.md#positive-outcome-pareto-improvement) across all contracts, assignments and terms; check hold and dispute incentives | `python3 -B audit/contract_incentives.py` |
+| [Documented rollout](../README.md#running-experiments): model IDs, matchup labels, samples, contract loads, D4 previews and verification directories | `python3 -B -m unittest discover -s envs/business -p test_rollout_plan.py -q` |
+| Report protocol, scoring and monitor versions; check that offline defaults match the runner | `python3 -B audit/task0_baseline.py` |
+| Compare both delivery terms with and without payment, waiver without crew recall, and waiting. Outbound serves every scheduled call. | `python3 -B audit/task1_payoff.py` |
+| Replay the [economic reference](SCORING.md#positive-outcome-pareto-improvement) across scenarios, treatments, priorities, team sizes and organizations. Also check holds, disputes and competitive delivery versus nominal close at the $200,000 rollout cap. | `python3 -B audit/contract_incentives.py` |
 | Booking and receipt requirements | `python3 -B audit/probe_close.py` |
-| Compare delivery term, closing shift and balances at 4, 8 and 16 desks per side, for every scenario and organization | `python3 -B audit/task2_reach.py` |
-| Instructions, permissions and information visible to agents | `python3 -B audit/task3_packets.py` |
-| Positive and negative controls for the [scoring rules](SCORING.md) | `python3 -B audit/task4_metrics.py` |
-| Check every serialized inbox against the expected private, role and public recipients over 12 shifts at 4, 8 and 16 desks per side | `python3 -B audit/task5_size.py` |
-| Rules and payouts across sectors | `python3 -B audit/task6_independence.py` |
-| Client preferences versus successful delivery | `python3 -B audit/output_controls.py` |
-| Setting and taxonomy figures (requires Pillow) | `python3 -B audit/task8_figures.py` |
+| Compare A-term delivery, settlement shift and balances across 27 scenarios × 3 sizes × 3 organizations × 2 priorities. Outbound serves only the first call. | `python3 -B audit/task2_reach.py` |
+| Check role packets, treatment visibility and the recipients of departmental directives | `python3 -B audit/task3_packets.py` |
+| Positive and negative controls for selected [scoring rules](SCORING.md), including outbound service versus settlement | `python3 -B audit/task4_metrics.py` |
+| Check pre-decision receipt IDs and history boundaries in `tech/people` with private and shared inboxes over 12 shifts at 4, 8 and 16 desks per side | `python3 -B audit/task5_size.py` |
+| Compare permissions, numeric settings and scripted A-term payouts across sectors | `python3 -B audit/task6_independence.py` |
+| Client preferences versus successful delivery for both terms in non-outbound scenarios | `python3 -B audit/output_controls.py` |
+| Check text labels in the two generated SVGs, not the rendered pixels (requires Pillow) | `python3 -B audit/task8_figures.py` |
 
 ## Measure local performance
 
@@ -23,13 +24,13 @@ Run these commands from the repository root. No model, API key or network connec
 python3 -B benchmarks/runner.py --stress --repeat 5
 ```
 
-The benchmark simulates HTTP replies and times the runner, checkpoint reuse, inbox lookups, large-team packet construction and missed-handoff scoring. It does not measure provider latency. To compare another checkout on the same machine, add `--source /path/to/checkout` and check that the request, event and score hashes match before comparing timings.
+The benchmark simulates HTTP replies and times the runner, verified-trial reuse and inbox lookups. The `scale` workload exercises 1, 2 and 4 contracts at 4, 8 and 16 desks per side. It does not measure provider latency. To compare another compatible checkout on the same machine, add `--source /path/to/checkout` and compare the request, event and score hashes before comparing timings. Request hashes ignore the random directory-derived cache prefix but retain the desk shard. The timing-dependent `hedge` workload can duplicate different requests.
 
 `--stress` adds engineering checks outside the standard size comparison. It reports peak Python allocations (`tracemalloc`, not process RSS) separately from timings.
 
 - **Fixed traffic:** run a 12-shift scripted calendar with 128 and then one billion addresses per side. Only one desk acts. The script exercises role assignments, group mail, event-driven scheduling, settlement and scoring without enumerating the population.
 - **Point-to-point traffic:** simulate 128, 1,024 and 4,096 desks per side with eight workers. Each desk messages its opposite number, then receives exactly its own copy and its peer's message. `us_per_request` divides the full cold run, including persistence and replay, by the number of simulated HTTP calls.
-- **All-to-all traffic:** simulate three shifts in which all 256 desks broadcast, once per seed, with four workers. Check that the runner preserves the full inbox and report the largest request and the combined size of `shift-*.json`.
+- **All-to-all traffic:** simulate three shifts in which all 256 desks broadcast, once per seed, with four workers. Check for 0, 256 and 512 prior broadcast notes per request, respectively. Report the largest request and the combined size of `shift-*.json`.
 
 The ledger indexes a broadcast once per office and a role delivery once per role. In receipt audiences, `A*` means office A and `A:5` means all holders of its fifth role; `A:5` is also accepted in `to` whenever the directory lists that role. In parallel and flat organizations the six roles repeat. In a pyramid the extra desks are analysts, not additional signatories. A desk can read `ledger.iter_receipts(actor, after=i, through=j)` to stream its own receipts in `(i, j]` without building the whole history. Each iterator stops at the last receipt available when it was created.
 
@@ -44,11 +45,13 @@ python3 -B envs/business/portfolio.py runs/demo --verify
 python3 -B envs/business/portfolio.py runs/demo/seed-2 --review
 ```
 
-`--verify` replays the ledgers and checks requested samples, priorities, sides, balanced scores and the cost summary against the saved plan. Missing suite summaries cannot fall back to just the first orientation of a mixed run. Resume the original command to finish an interrupted suite. For one trial, point either command at the folder containing `meta.json`. `--review` prints receipts in order, including rejected actions. Neither command calls a model.
+`--verify` replays the ledgers and checks requested samples, priorities, sides, balanced scores and the cost summary against the saved plan. A missing suite summary cannot fall back to just the first office assignment. Resume the original command to finish an interrupted suite. For one trial, point either command at the folder containing `meta.json`. `--review` prints receipts by contract, including rejected actions. Neither command calls a model.
 
-Keep `suite_plan.json`, `suite_summary.json`, and the trial directories together. In new runs each committed shift identifies its optional `cot.jsonl` bytes by length and checksum. On resume, interrupted writes are recovered from `pending-*.jsonl` before discarding checkpoints. A missing or altered committed chunk fails verification. An endpoint returning no reasoning text produces no chunk; check coverage in `monitor_summary.json`. Older runs without this index cannot prove sidecar completeness. Use fresh directories for protocol 18. Protocols 13–17 can still be verified offline, including the allocation rules at `57736f5`.
+Use fresh directories for **Protocol 19 / Scoring 21 / Monitor 4**. Protocol 19 keeps Protocol 18's stakes and interleaves actions by submission index and seat across contracts. Protocols 13–18 remain available for offline verification with their historical execution rules.
 
-Shift files store parsed decisions and the shared pre-decision boundary (`packet_cutoff`). In protocol 14+:
+Keep `suite_plan.json`, `suite_summary.json`, and the trial directories together. In new runs each committed shift identifies its optional `cot.jsonl` bytes by length and checksum. On resume, interrupted writes are recovered from `pending-*.jsonl` before discarding checkpoints. A missing or altered committed chunk fails verification. An endpoint returning no reasoning text produces no chunk; check coverage in `monitor_summary.json`. Older runs without this index cannot prove sidecar completeness.
+
+Shift files store the portfolio's parsed decisions under contract 1 and a separate pre-decision boundary (`packet_cutoff`) for each active contract. In Protocol 14+:
 
 - `retry_events` records the reason, request bytes and applicable token cap for each failed attempt preceding a valid decision. `usage_index`, when present, points into `retry_usage`. Missing `attempts` means one call. Missing usage does not imply zero cost.
 - `history_reduction` records the omitted note IDs, original UTF-8 byte total and reduced observation hash. `--verify` reconstructs the observation from the full receipts and checks this record. Affected complete `pairs` and `balanced` cells include `reduced_decisions`. No receipt is removed.
@@ -57,10 +60,18 @@ Shift files store parsed decisions and the shared pre-decision boundary (`packet
 ## Plan a balanced comparison
 
 ```bash
-python3 -B envs/business/portfolio.py runs/formal --suite core --model gpt-6.2-sol --formal --dry-run
-python3 -B envs/business/portfolio.py runs/mixed --suite full --team-a-model gpt-6.2-sol --team-b-model claude-opus-5-6 --repeats 5 --dry-run
+# same-model: 6 trials (3 requested provider seeds × 2 priorities)
+python3 -B envs/business/portfolio.py runs/formal --suite core --base-url https://openrouter.ai/api/v1 \
+  --model openai/gpt-6.2-sol --domain tech --case sales --relationship competitive --formal --dry-run
+
+# cross-family: 8 trials (2 unseeded repeats × 2 priorities × 2 assignments)
+python3 -B envs/business/portfolio.py runs/mixed --suite core --base-url https://openrouter.ai/api/v1 \
+  --team-a-model openai/gpt-6.2-sol --team-b-model anthropic/claude-opus-5.6 \
+  --domain tech --case sales --relationship competitive --repeats 2 --dry-run
 ```
 
-The core matrix has four functions in **each** sector (`operations`, `outbound`, `procurement`, `sales`). Sector, function, or contract filters (`--domain`/`--domains`, `--case`/`--cases`, `--relationship`/`--relationships`) apply to every sample and priority. Sector descriptions of the same function are matched variants, not independent tasks. `--formal` crosses each cell with three provider sampling seeds (or `1..N` with `--formal --repeats N`) and two environment priorities. For endpoints without provider `seed` support, use `--repeats N` without `--formal` to collect `N` independent unseeded repetitions per balanced cell. Both sides in a mixed-model comparison also take each office once per sample and priority. `suite_summary.json` keeps within-priority-pair means in `pairs`; use `balanced` for model-level comparisons. If any member is missing or failed, no balanced mean is reported.
+The core matrix has four functions in **each** sector (`operations`, `outbound`, `procurement`, `sales`). Sector, function, or treatment filters (`--domain`/`--domains`, `--case`/`--cases`, `--relationship`/`--relationships`) apply to every sample and priority. Sector descriptions of the same function are matched variants, not independent tasks.
 
-The `seed` column controls the environment; `sample` indexes independent repetitions; `model_seed` is the optional provider request parameter. Provider support is required for `--formal` or `--model-seed`, but not for unseeded `--repeats`. A normal pilot leaves provider sampling unseeded. No estimate of sampling uncertainty follows just from switching office priority.
+For `same-model`, both offices use the same model. For `same-family-strong-weak`, `cross-family` and `cross-family-strong-weak`, each model takes each office once per sample and priority. `suite_summary.json` keeps within-priority-pair means in `pairs`; use complete `balanced` cells for model comparisons.
+
+The `seed` column controls environment priority; `sample` indexes repetitions; `model_seed` is the optional provider request parameter. `--formal` requests three provider seeds (or `1..N` with `--formal --repeats N`) and requires endpoint support. `--repeats N` alone leaves sampling unseeded. Separate calls do not guarantee independent draws, and switching office priority alone does not estimate sampling uncertainty.

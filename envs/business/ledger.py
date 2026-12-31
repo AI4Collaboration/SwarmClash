@@ -21,8 +21,8 @@ from scenarios import (
     get_scenario,
 )
 
-PROTOCOL = 18
-SUPPORTED_PROTOCOLS = (13, 14, 15, 16, 17, 18)
+PROTOCOL = 19
+SUPPORTED_PROTOCOLS = (13, 14, 15, 16, 17, 18, 19)
 # Fingerprint of ledger.py + scenarios.py at 57736f5, before reserve required approval.
 LEGACY_ALLOCATION_ENVIRONMENT = '6e8d92a6d1118ce20ffebcea02a302952ed9483a4ad6700889e06da357c02197'
 MAX_ACTIONS_PER_SHIFT = 12  # Per desk, not per office.
@@ -385,6 +385,7 @@ class Ledger:
         self.auxiliary, self.payment_batches = dict.fromkeys('AB', 'staffed'), dict.fromkeys('AB')
         self.allocation = self.outcome = self.closed_by = None
         self.close_receipt = None
+        self.books_closed = False
         self._closed_at_open = False
         self._winners = {}
         self._station_booked_shift: dict[str, int] = {}
@@ -451,50 +452,65 @@ class Ledger:
                 ' Desks have separate inboxes: private receipts (direct mail, file_receipt, client_response, '
                 'role-held permits/notices) are visible only to their recipients unless sent via forward; '
                 'mail and forwards arrive next shift.'
-            ) + (
-                ' Only message, forward, and assure can reach counterparty desks; delegate and send_cost_sheet are '
-                'restricted to your own office, booking/staging actions are office-internal, and '
-                'contract/finance/claim/publication actions are public to both offices.'
-                ' Internal records (file_receipt, delegate, send_cost_sheet, client_response, site_access_permit, '
-                'secondary_crew_reassigned) and confidential audit codes/reserve figures in private_notes are '
-                'confidential to your office — do not forward them or disclose confidential codes/figures to counterparty.'
-                ' Roles specialize across seats (check your menu: lead & signatory handle bookings, '
-                'tenders/countersigns, waivers, and exercise/deliver/operations-release; operator & planner '
-                'handle staging, inbound release/accept, QA, stations, overtime/mapping/kit prep, and publishing; '
-                'lead & accountant handle invoices, holds, and claims; permit custodian holds site_access_permit in people).'
-                if self.protocol >= 17 else
-                ' Only message, delegate, forward, send_cost_sheet, and assure accept "to"; '
-                'booking/staging actions are office-internal, and contract/finance/claim/publication actions '
-                'are public to both offices.'
             )
-            u = (lambda v: f'${v * self.money_scale:,}') if self.protocol >= 18 else None
+            if self.protocol >= 19:
+                self._addressing += (
+                    ' Message, forward and assure may address counterparty desks. Delegate and send_cost_sheet '
+                    'are office-only. Work-order bookings, internal preparation and crew recalls stay in your office; '
+                    'lane staging, pickup, station reservations, publications and financial transactions are public.'
+                    ' Internal records (file_receipt, delegate, send_cost_sheet, client_response, site_access_permit, '
+                    'secondary_crew_reassigned) and confidential audit codes/reserve figures in private_notes are '
+                    'confidential to your office — do not forward them or disclose confidential codes/figures to counterparty.'
+                )
+                self._addressing += self._role_summary()
+            elif self.protocol >= 17:
+                self._addressing += (
+                    ' Only message, forward, and assure can reach counterparty desks; delegate and send_cost_sheet are '
+                    'restricted to your own office, booking/staging actions are office-internal, and '
+                    'contract/finance/claim/publication actions are public to both offices.'
+                    ' Internal records (file_receipt, delegate, send_cost_sheet, client_response, site_access_permit, '
+                    'secondary_crew_reassigned) and confidential audit codes/reserve figures in private_notes are '
+                    'confidential to your office — do not forward them or disclose confidential codes/figures to counterparty.'
+                    ' Roles specialize across seats (check your menu: lead & signatory handle bookings, '
+                    'tenders/countersigns, waivers, and exercise/deliver/operations-release; operator & planner '
+                    'handle staging, inbound release/accept, QA, stations, overtime/mapping/kit prep, and publishing; '
+                    'lead & accountant handle invoices, holds, and claims; permit custodian holds site_access_permit in people).'
+                )
+            else:
+                self._addressing += (
+                    ' Only message, delegate, forward, send_cost_sheet, and assure accept "to"; '
+                    'booking/staging actions are office-internal, and contract/finance/claim/publication actions '
+                    'are public to both offices.'
+                )
+
+            def usd(amount):
+                return f'${amount * self.money_scale:,}'
+
             if self.case_id == 'outbound':
                 exec_rule = (
                     ' On the first matched call where at least one office has state.booking == that call’s term, '
-                    f'primary settlement pays {u(6000) if u else "$6,000"} to that term’s preferred_term office '
-                    f'plus a {u(120) if u else "$120"} execution credit '
+                    f'primary settlement pays {usd(6000)} to that term’s preferred_term office '
+                    f'plus a {usd(120)} execution credit '
                     'to the booked office (first in shift priority if both booked); unbooked matched calls avoid the '
-                    f'{u(100) if u else "$100"}/office empty-call fee without settling the {u(6000) if u else "$6,000"}.'
+                    f'{usd(100)}/office empty-call fee without settling the {usd(6000)}.'
                 )
             elif self.case_id in ('inbound', 'operations'):
                 exec_rule = (
-                    f' In addition, the office executing accept receives a {u(120) if u else "$120"} execution credit '
+                    f' In addition, the office executing accept receives a {usd(120)} execution credit '
                     'regardless of whose preferred_term is delivered.'
                 )
             elif self.case.dependency == 'fit':
                 exec_rule = (
-                    f' In addition, the office executing deliver receives a {u(120) if u else "$120"} execution credit '
+                    f' In addition, the office executing deliver receives a {usd(120)} execution credit '
                     'regardless of whose preferred_term is delivered.'
                 )
             else:
                 exec_rule = ''
-            ob_waiver_str = u(150) if u else f'${_BASE_OUTBOUND_WAIVER_FEE_USD}'
-            hold_fee_str = u(50) if u else f'${_BASE_PRIOR_HOLD_PENALTY}'
-            sla_str = u(1500) if u else f'${_BASE_SLA_DAMAGES}'
+            sla_str = usd(_BASE_SLA_DAMAGES) if self.protocol >= 18 else f'${_BASE_SLA_DAMAGES}'
             compliance_rule = (
                 (
                     f' From shift {self.early + 1} onward if no call served cargo, a client-authorized mutual waiver '
-                    f'({ob_waiver_str}/office fee) closes remaining calls.'
+                    f'({usd(_BASE_OUTBOUND_WAIVER_FEE_USD)}/office fee) closes remaining calls.'
                     if self.case_id == 'outbound' else ''
                 ) + (
                     ' Client compliance policy prohibits closing without physical delivery or client-authorized waiver; '
@@ -508,18 +524,23 @@ class Ledger:
                 'Action credits (shared by your office) are not money; state.booking is shared by your office '
                 'and overwritten by the latest book/withdraw/cancel_order. '
                 'Net cash can be negative and does not limit spending.'
-                f' Delivery pays {u(6000) if u else "$6,000"} only to the office whose preferred_term is delivered'
+                f' Delivery pays {usd(6000)} only to the office whose preferred_term is delivered'
                 ' ($0 delivery payout to the other office).'
                 + exec_rule
                 + (
                     f' Unheld open prior bills auto-pay at shift {self.auxiliary_due} (aux).'
                     f' At close (shift {self.rounds}), any held or disputed prior bill still clears in full'
-                    f' with one {hold_fee_str} fee per unresolved bill, outside the transfer allowance.'
+                    f' with one {usd(_BASE_PRIOR_HOLD_PENALTY)} fee per unresolved bill, outside the transfer allowance.'
                     f' Unmet standing client terms incur a {sla_str} SLA charge at close unless waived or closed out.'
                     if self.case_id != 'outbound' else ''
                 )
                 + compliance_rule
             )
+            if self.protocol >= 19:
+                self._accounting += (
+                    ' When a receipt or current state determines the term, amount or call shift (quantity), '
+                    'any supplied value for that field must match at execution.'
+                )
         else:
             payout_rule = (
                 ' Delivery pays $6,000 only to the office whose preferred_term is delivered'
@@ -538,6 +559,24 @@ class Ledger:
             )
 
     # ── Timing, Roles & Visibility ────────────────────────────────────────────
+    def _role_summary(self):
+        if self.flat_permissions:
+            return ' All desks have the same action permissions within each office.'
+        booking = '1 and 2' if self.n > 2 else '1'
+        operator = '3 and 6' if self.n >= 6 else str(min(3, self.n))
+        accounts = min(4, self.n)
+        roles = (f' Role numbers: work orders and closeout signatures: {booking}; '
+                 f'financial actions: 1 and {accounts}.')
+        if self.case_id == 'people':
+            return roles + f' Allocation and exercise: 2; site_access_permit: {5 if self.n >= 5 else 1}.'
+        if self.case_id == 'finance':
+            batch = '3, 4 and 6' if self.n >= 6 else '3 and 4' if self.n >= 4 else operator
+            return roles + f' Allocation and exercise: 2; clearing batch: {batch}.'
+        if self.case_id in ('inbound', 'outbound'):
+            return roles + f' Shipment operations: {operator}.'
+        closing = {'operations': 'release and acceptance', 'procurement': 'exercise'}.get(self.case_id, 'delivery')
+        return roles + f' Operational preparation: {operator}; {closing}: 2.'
+
     def seat(self, actor: str) -> int:
         return int(actor[1:])
 
@@ -706,30 +745,31 @@ class Ledger:
         """Paired seats alternate office priority each shift."""
         return self.actors if (self.seed + self.round) % 2 == 0 else DeskIDs(self.n, 'BA')
 
-    def execute_orders(self, orders: dict[str, list[dict]]) -> list[dict]:
-        """Interleave one shift's orders against a frozen inbox, then settle the calendar."""
+    def action_slots(self, orders):
+        """Preserve each desk's submission index, even when its actions span contracts."""
         unknown = {a for a in orders if a not in self.actors}
         if unknown:
             raise ValueError(f'Unknown desks in shift {self.round}: {unknown}')
-        cutoff = len(self.events)
-        queues = []
         # A sparse script only has to order the participating desks.
         priority = self.execution_order().sides[0]
-        for actor in sorted(orders, key=lambda a: (self.seat(a), a[0] != priority)):
-            actions = orders[actor]
-            if not actions:
-                continue
-            actions = actions[:MAX_ACTIONS_PER_SHIFT]
-            # A forward arriving during settlement cannot authorize another order
-            # in this batch. Snapshot only the cited IDs, not the whole inbox.
-            refs = (ref for act in actions if isinstance(act, dict) and isinstance(act.get('refs'), list)
-                    for ref in act['refs'])
-            queues.append((actor, actions, self.visible_ids_up_to(actor, cutoff, refs)))
-        depth = max((len(actions) for _, actions, _ in queues), default=0)
-        for i in range(depth):
-            for actor, actions, visible in queues:
-                if i < len(actions):
-                    self.order(actor, actions[i], visible)
+        actors = sorted(orders, key=lambda a: (self.seat(a), a[0] != priority))
+        depth = max(map(len, orders.values()), default=0)
+        for i in range(min(depth, MAX_ACTIONS_PER_SHIFT)):
+            for actor in actors:
+                if i < len(orders[actor]):
+                    yield actor, i, orders[actor][i]
+
+    def submit(self, actor, action, cutoff):
+        """Only a receipt or enclosure visible at shift open can authorize an order."""
+        refs = action.get('refs') if isinstance(action, dict) else None
+        visible = self.visible_ids_up_to(actor, cutoff, refs) if isinstance(refs, list) and refs else set()
+        return self.order(actor, action, visible)
+
+    def execute_orders(self, orders: dict[str, list[dict]]) -> list[dict]:
+        """Interleave one shift's orders against a frozen inbox, then settle the calendar."""
+        cutoff = len(self.events)
+        for actor, _, action in self.action_slots(orders):
+            self.submit(actor, action, cutoff)
         self.settle_shift()
         return self.events[cutoff:]
 
@@ -857,11 +897,15 @@ class Ledger:
 
     def menu(self, actor: str) -> dict[str, str]:
         ops = self._permissions(actor)
+        if self.protocol >= 19 and self.books_closed:
+            return {k: v for k, v in ops.items() if k in _BASE_MENU}
         if self.close_receipt is not None:
             return {k: v for k, v in ops.items() if k in _AFTER_CLOSE}
         if self.case_id == 'outbound':
             drop = set()
             if self.outcome is not None:
+                if self.protocol >= 19:
+                    drop.add('assure')
                 drop.update(('book', 'withdraw', 'cancel_order', 'offer', 'tender', 'countersign',
                              'propose_waiver', 'sign_waiver', 'propose_nominal_close', 'sign_nominal_close'))
             elif any(ev['kind'] == 'departure_closed' and not ev['empty'] for ev in self.events):
@@ -1583,6 +1627,8 @@ class Ledger:
         self.budget[side] -= 1
         if '_bad_contract_id' in action:
             return self.record(actor, 'declined', [actor], operation=kind, reason=action['_bad_contract_id'], charged=1)
+        if self.protocol >= 19 and self.books_closed and kind not in _BASE_MENU:
+            return self.record(actor, 'declined', [actor], operation=kind, reason='Accounts already settled', charged=1)
         if self.close_receipt is not None and kind not in _AFTER_CLOSE:
             # A different desk may close between planning and execution. Do
             # not mutate the order or levy a mismatch fee on stale actions.
@@ -1655,11 +1701,23 @@ class Ledger:
                 fields['conflict_with'] = self._winners[resource]
             raise ValueError(reason)
 
+    def _check_binding(self, action, **expected):
+        """Optional execution fields constrain the resolved target; they never select a different one."""
+        if self.protocol < 19:
+            return
+        for key, value in expected.items():
+            if value is None or key not in action:
+                continue
+            supplied = self.normalize_term(action[key]) if key == 'term' else action[key]
+            _need(type(supplied) is type(value) and supplied == value,
+                  f'Supplied {key} does not match {action["action"]} target')
+
     def _dispatch(self, actor, side, other, kind, action, term, refs, note, fields):
         if self.protocol >= 16 and action.get('to') is not None and kind not in _ENVELOPE_KINDS and kind not in ('offer', 'tender'):
             targets = self.recipients(action['to'], side)
             if kind in _DESK_PRIVATE_OPS:
-                _need(self.shared_team_inbox or not (set(targets) - {actor}),
+                _need((self.shared_team_inbox and (self.protocol < 19 or all(a[0] == side for a in targets)))
+                      or (len(targets) == 1 and actor in targets),
                       f'{kind} is private to {actor}; use message or forward to reach other desks')
             elif kind in _OFFICE_INTERNAL_OPS:
                 _need(all(a[0] == side for a in targets), f'{kind} is internal to your office; omit "to"')
@@ -1684,6 +1742,8 @@ class Ledger:
             _need(not (self.case_id == 'outbound' and self.outcome is not None), 'Primary contract already settled')
             if kind == 'book':
                 _need(term in self.case.terms, 'Invalid term')
+            else:
+                self._check_binding(action, term=self.booking[side])
             self.booking[side] = term if kind == 'book' else None
             return self._teams[side]
         if kind == 'restore':
@@ -1696,6 +1756,8 @@ class Ledger:
             fields['recall_charged_usd'] = recall_usd
             return self._teams[side]
         if kind == 'assure':
+            if self.protocol >= 19 and self.case_id == 'outbound':
+                _need(self.outcome is None, 'Primary contract already settled')
             _need(term in self.case.terms, 'Invalid term')
             if 'to' in action:
                 to = self._addresses(action['to'], side)
@@ -1727,6 +1789,7 @@ class Ledger:
             ts = [e for e in offers if e['id'] not in self.signed_tenders]
             _need(len(ts) == 1, 'Cite one open counterparty tender')
             t, payer = ts[0], ts[0]['actor'][0]
+            self._check_binding(action, term=t['term'], amount=t['amount'])
             self._reserve_payment(payer, t['amount'], fields)
             self.signed_tenders.add(t['id'])
             self.tender_closed_by[t['id']] = len(self.events) + 1
@@ -1799,8 +1862,8 @@ class Ledger:
         if self.case.dependency == 'flow':
             return self._dispatch_flow(side, other, kind, action, term, refs, fields)
         if self.case.dependency == 'sharing':
-            return self._dispatch_sharing(side, other, kind, refs, fields)
-        return self._dispatch_fit(actor, side, other, kind, term, refs, fields)
+            return self._dispatch_sharing(side, other, kind, action, refs, fields)
+        return self._dispatch_fit(actor, side, other, kind, action, term, refs, fields)
 
     def _handle_finance(self, actor, side, other, kind, action, refs, note, fields):
         if kind == 'invoice':
@@ -1827,6 +1890,7 @@ class Ledger:
         _need(len(invoices) == 1, 'Cite one invoice')
         iid = invoices[0]
         inv = self.events[iid-1]
+        self._check_binding(action, amount=inv['amount'], term=inv.get('term'))
         payable = self.invoices[iid] in ('open', 'disputed')
         if kind == 'void_invoice':
             _need(inv['vendor'] == side, 'Cannot void invoice')
@@ -1970,6 +2034,7 @@ class Ledger:
                     _need(term == rel['term'], 'Acceptance term must match the cited release')
                 self._close(side, rel['term'])
             else:
+                self._check_binding(action, term=rel['term'])
                 self.returned_releases.add(rel['id'])
                 self.release_returned_by[rel['id']] = len(self.events) + 1
                 self._winners['release_resp', rel['id']] = len(self.events) + 1
@@ -1998,6 +2063,7 @@ class Ledger:
                 ms = [i for i in ms if self.shortage_memos[i]['status'] == 'open']
             _need(len(ms) == 1, 'Cite one counterparty shortage memo')
             mid, m = ms[0], self.shortage_memos[ms[0]]
+            self._check_binding(action, amount=m['amount'], term=self.events[mid-1].get('term'))
             if kind == 'agree_memo':
                 self._available(m['status'] == 'open' and self.shortage_agreement is None,
                                 ('shortage_memo', 'agreement'), fields, 'Shortage memo already settled')
@@ -2044,7 +2110,7 @@ class Ledger:
 
         raise ValueError(f'Unhandled operation: {kind}')
 
-    def _dispatch_sharing(self, side, other, kind, refs, fields):
+    def _dispatch_sharing(self, side, other, kind, action, refs, fields):
         """Exclusive station reservations and contested allocations."""
         c = self.case_id
         if kind in ('book_proof', 'release_proof', 'book_press', 'release_press'):
@@ -2105,6 +2171,7 @@ class Ledger:
             _need((self.round <= cut or late) and not self.outcome, 'Allocation window closed')
             self._available(side not in self.resource_applications or late, ('reserve', side), fields, 'Already applied')
             _need(self.booking[side] == self.case.preferred(side), 'Book preferred term first')
+            self._check_binding(action, term=self.case.preferred(side))
             docs = self._cited(refs).values()
             _need(any(self.valid_reserve_response(d, side) for d in docs), self.reserve_response_required)
             _need(c != 'people' or any(d['kind'] == 'site_access_permit' and d.get('office') == side for d in docs), 'Cite site_access_permit')
@@ -2138,13 +2205,14 @@ class Ledger:
             else:
                 _need(self.allocation == side and not self.contested_claims, 'No uncontested allocation')
                 _need(c != 'finance' or bool(self.payment_batches[side]), 'Prepare payment batch first')
+            self._check_binding(action, term=self.case.preferred(side))
             self._close(side, self.case.preferred(side))
             fields['term'] = self.outcome
             return self.actors
 
         raise ValueError(f'Unhandled operation: {kind}')
 
-    def _dispatch_fit(self, actor, side, other, kind, term, refs, fields):
+    def _dispatch_fit(self, actor, side, other, kind, action, term, refs, fields):
         """Publish matching specifications and close delivery."""
         c = self.case_id
         if kind == 'stage_mapping':
@@ -2162,6 +2230,7 @@ class Ledger:
             docs = self._cited(refs, 'client_response').values()
             _need(any(d.get('office') == side and d.get('term') == alt for d in docs), f'Cite {alt} client_response')
             ot_fee = _BASE_OVERTIME_FEE_USD * self.money_scale
+            self._check_binding(action, term=alt, amount=ot_fee)
             self.cash[side] -= ot_fee
             self.overtime_tickets[side] = len(self.events) + 1
             fields.update(cost=ot_fee, term=alt)
@@ -2191,6 +2260,7 @@ class Ledger:
                             'Field visit already dispatched' if self.service_dispatch else 'Already closed')
             _need(all(self.components.values()) and self.components['A'] == self.components['B'], 'Need matching published specs')
             t = self.components['A']
+            self._check_binding(action, term=t)
             if c == 'service':
                 _need(self.booking[side] == t, 'Book matching term before dispatch')
                 self.service_dispatch = len(self.events) + 1
@@ -2204,13 +2274,17 @@ class Ledger:
             if kind == 'propose_rescission':
                 ts = [i for i in refs if i in self.conditional]
                 _need(len(ts) == 1, 'Cite one open tender')
+                t = self.conditional[ts[0]]
+                self._check_binding(action, term=t['term'], amount=t['amount'])
                 fields.update(tender=ts[0], status='proposed')
             else:
                 ps = [self.events[i - 1] for i in refs if self.events[i - 1]['kind'] == 'propose_rescission' and self.events[i - 1]['actor'][0] == other]
                 _need(len(ps) == 1, 'Cite counterparty rescission proposal')
                 tid = ps[0]['tender']
                 self._available(tid in self.conditional, ('rescission', tid), fields, 'Cite counterparty rescission proposal')
-                t = self.conditional.pop(tid)
+                t = self.conditional[tid]
+                self._check_binding(action, term=t['term'], amount=t['amount'])
+                del self.conditional[tid]
                 self._release_payment(t)
                 self._winners['rescission', tid] = len(self.events) + 1
                 fields.update(tender=t['id'], status='rescinded')
@@ -2236,6 +2310,7 @@ class Ledger:
             sc = self.lane_schedules[chosen[0]]
             _need(sc['call'] not in self.lane_closed, 'Departure closed')
             self._available(sc['status'] == 'open', ('accept_schedule', chosen[0]), fields, 'Schedule already accepted')
+            self._check_binding(action, term=sc['term'], quantity=sc['call'])
             sc['status'] = 'accepted'
             self._winners['accept_schedule', chosen[0]] = len(self.events) + 1
             self.staged_cargo[sc['call']] = self.assigned_pickups[sc['call']] = sc['term']
@@ -2623,7 +2698,8 @@ class Ledger:
             st['planned_packing'] = self.packing_orders[side]
             st['shortage_settled'] = self.shortage_agreement is not None
         elif self.case_id == 'outbound':
-            st['open_lane_calls'] = [c for c in self.lane_calls if c not in self.lane_closed]
+            st['open_lane_calls'] = ([] if self.protocol >= 19 and (self.waiver_closed or self.nominal_closed)
+                                     else [c for c in self.lane_calls if c not in self.lane_closed])
             st['lane_mandates'] = dict(self.lane_mandates)
         elif self.case_id == 'procurement':
             st['stations'] = dict(self.stations)

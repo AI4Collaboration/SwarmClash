@@ -506,7 +506,9 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
 
     def test_resume_reuses_journal_checkpoints_and_removes_only_committed_files(self):
         self.path.mkdir()
-        e = portfolio.PortfolioLedger(portfolio._run_config(self.args)['contracts']).ledger
+        meta = portfolio._run_config(self.args)
+        portfolio.save_json(self.path / 'meta.json', meta)
+        e = portfolio.PortfolioLedger(meta['contracts']).ledger
         e.phase(1)
         lines = [
             json.dumps([f'pending-01-c001-{actor}', portfolio.digest(e.desk_packet(actor)), self.reply])
@@ -860,6 +862,13 @@ class TestRunCostsAndIntegrity(unittest.TestCase):
             self.assertEqual(len(partial['pairs']), 2)
             self.assertFalse(partial['balanced'][0]['complete'])
             self.assertNotIn('mean_score_usd', partial['balanced'][0])
+            comparison = partial['by_relationship']['competitive']
+            self.assertFalse(comparison['complete'])
+            self.assertNotIn('delivery_rate', comparison)
+            self.assertNotIn('cash_win_rate', comparison['matchups'][0])
+            self.assertNotIn('ahead_behind', comparison['matchups'][0])
+            with self.assertRaisesRegex(ValueError, 'Incomplete suite'):
+                portfolio.verify_design(self.path)
             self.assertEqual(post.call_count, 8)
             self.assertEqual(portfolio.main([*args, '--max-requests', '24']), 0)
             self.assertEqual(post.call_count, 32)
@@ -1442,6 +1451,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
                 str(folder), '--case', 'inbound', '--domain', 'tech', '--m', '4',
                 '--fast', '--rounds', '24', '--model', 'mock/m', '--api-key', 'k',
             ])
+            portfolio.save_json(folder / 'meta.json', portfolio._run_config(args))
             calls = {'n': 0}
             def fake_call(**kw):
                 calls['n'] += 1

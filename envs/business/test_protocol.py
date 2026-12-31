@@ -35,6 +35,52 @@ def scripted_orders(script, events):
 
 
 class TestProtocol(unittest.TestCase):
+    def test_global_action_indices_survive_contract_routing_under_both_priorities(self):
+        for protocol, seed in product((17, 18, PROTOCOL), (1, 2)):
+            with self.subTest(protocol=protocol, seed=seed):
+                pf = p.PortfolioLedger(p.build_contract_specs(case='procurement', contracts=2, seed=seed),
+                                       protocol=protocol)
+                first, second = ('A', 'B') if seed == 1 else ('B', 'A')
+                proof = dict(action='book_proof', contract_id=2)
+                pf.phase(1)
+                pf.apply_orders(dict(stagnation_window=0), {
+                    second + '3': [proof],
+                    first + '3': [dict(action='book_press', contract_id=1), proof],
+                })
+                # Older traces compacted the queues first and gave both actions index zero.
+                self.assertEqual(pf.contracts[2].stations['proof'], second if protocol >= 19 else first)
+
+    def test_untargeted_mail_uses_credits_remaining_after_teammates_first_actions(self):
+        pf = p.PortfolioLedger(p.build_contract_specs(case='sales', contracts=2, credits=2))
+        pf.phase(1)
+        rec = pf.apply_orders(dict(stagnation_window=0), {
+            'A1': [dict(action='book', term='friday', contract_id=1),
+                   dict(action='message', note='Office update', to='team')],
+            'A2': [dict(action='book', term='friday', contract_id=1)],
+        })
+        self.assertEqual([[e['kind'] for e in c['events']] for c in rec['contracts'].values()],
+                         [['book', 'book'], ['message']])
+
+    def test_a_live_sibling_allows_mail_but_cannot_reopen_cleared_accounts(self):
+        pf = p.PortfolioLedger(p.build_contract_specs(case='inbound', contracts=2, m=8))
+        term = pf.ledger.case.terms[0]
+        shift(pf, {side + '1': [dict(action='book', term=term, contract_id=1),
+                                dict(action='allow_invoice', contract_id=1, refs=[i])]
+                   for i, side in enumerate('AB', 1)})
+        shift(pf, {'A3': [dict(action='release', term=term, contract_id=1)]})
+        release = pf.ledger.events[-1]['id']
+        shift(pf, {'B3': [dict(action='accept', refs=[release], contract_id=1)]})
+        before = pf.ledger.cash.copy()
+        self.assertTrue(pf.desk_packet('B4')['state']['1']['books_closed'])
+        result = shift(pf, {'B4': [dict(action='invoice', contract_id=1, amount=150_000),
+                                   dict(action='message', to='team', note='Update'),
+                                   dict(action='invoice', contract_id=2, amount=150_000)]})
+        declined, mail = result['contracts']['1']['events']
+        self.assertEqual((declined['reason'], mail['kind']), ('Accounts already settled', 'message'))
+        self.assertEqual(result['contracts']['2']['events'][0]['kind'], 'invoice')
+        self.assertEqual(pf.ledger.cash, before)
+        self.assertEqual(pf._quiet, {1})
+
     def test_scripted_openings_reach_their_first_decision_under_both_priorities(self):
         path = Path(__file__).resolve().parents[2] / 'benchmarks' / 'openings.jsonl'
         setups = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
@@ -1324,7 +1370,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
         self.assertEqual((dup2['kind'], dup2['reason']), ('declined', 'Field visit already dispatched'))
 
         # 4. Outbound omits impossible crew restore, enforces settled/closed menu guards,
-        #    and awards the $120 departure execution credit symmetrically by shift priority.
+        #    and awards the $12,000 departure execution credit symmetrically by shift priority.
         self.assertNotIn('restore', ob.menu('A1'))
         self.assertEqual(ob.order('A1', dict(action='offer', term='gpu_blades', amount=50), set())['kind'], 'declined')
         self.assertEqual(ob.order('A3', dict(action='cancel_lane_mandate'), set())['kind'], 'declined')

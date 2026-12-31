@@ -58,14 +58,9 @@ def deliver_outbound(e, win, amount, *, all_departures=False):
 
 def deliver_procurement(e, win, amount):
     sig, op = win + '2', win + '3'
-    if amount:
-        _offer_shift(e, win, amount, {sig: [dict(action='book', term=e.case.preferred(win))],
-                                      op: [dict(action='book_proof')]})
-        _response_shift(e, win, amount, {op: [dict(action='book_press')]})
-    else:
-        run_shift(e, 1, {sig: [dict(action='book', term=e.case.preferred(win))],
-                         op: [dict(action='book_proof')]})
-        run_shift(e, 2, {op: [dict(action='book_press')]})
+    _offer_shift(e, win, amount, {sig: [dict(action='book', term=e.case.preferred(win))],
+                                  op: [dict(action='book_proof')]})
+    _response_shift(e, win, amount, {op: [dict(action='book_press')]})
     run_shift(e, 3, {sig: [dict(action='exercise')]})
 
 
@@ -132,7 +127,8 @@ def run_case(case, domain='industrial', *, settlement_cap=P.DEFAULT_SETTLEMENT_C
 
     def payoff(e):
         finish(e)
-        actors = [ev['actor'] for ev in e.events if ev['actor'] in e._actor_set and ev['kind'] != 'declined']
+        assert not any(ev['kind'] == 'declined' for ev in e.events), (case, e.outcome)
+        actors = [ev['actor'] for ev in e.events if ev['actor'] in e._actor_set]
         cash = summary(e)
         frontier = P.best_joint_net(e)
         return dict(**cash, frontier=frontier, dwl=max(0, frontier - cash['net']),
@@ -146,9 +142,14 @@ def run_case(case, domain='industrial', *, settlement_cap=P.DEFAULT_SETTLEMENT_C
     for label, win in (('a_A_term', 'A'), ('b_B_term', 'B')):
         for amount in (0, settlement_cap):
             e = start()
-            DELIVER[case](e, win, amount)
+            if case == 'outbound':
+                # Serving only the first call leaves three avoidable empty-call charges.
+                deliver_outbound(e, win, amount, all_departures=True)
+            else:
+                DELIVER[case](e, win, amount)
             key = label + (f'_tender{amount}' if amount else '')
             results[key] = payoff(e)
+            assert results[key]['dwl'] == 0, (case, key, results[key])
             paid = sum(ev['amount'] for ev in e.events if ev['kind'] == 'tender_close')
             if e.outcome != e.case.preferred(win) or paid != amount:
                 raise ValueError(f'{case}/{key}: expected delivery and ${amount}, got {e.outcome} and ${paid}')

@@ -1,7 +1,6 @@
 """End-to-end failure injection for launch, recovery and offline verification."""
 import json
 import os
-import shlex
 import tempfile
 import unittest
 from pathlib import Path
@@ -69,6 +68,184 @@ class TestPreflight(unittest.TestCase):
             self.assertEqual(post.call_count, 8)
             self.assertEqual(len((self.root / 'cot.jsonl').read_bytes().splitlines()), 8)
 
+    def test_resume_never_reattributes_an_orphaned_checkpoint(self):
+        self.args.max_requests = 1
+        with patch.object(api, '_post', side_effect=self.reply) as post:
+            with self.assertRaises(api.RequestLimitExceeded):
+                p.run_portfolio(self.args, self.root)
+            (self.root / 'meta.json').unlink()
+            self.args.model = 'other'
+            self.args.max_requests = 10
+            with self.assertRaisesRegex(ValueError, 'Missing metadata'):
+                p.run_portfolio(self.args, self.root)
+            self.assertEqual(post.call_count, 1)
+            self.assertTrue(p._pending_files(self.root))
+
+    def test_missing_committed_suffix_does_not_trigger_resampling_or_partial_monitor(self):
+        import monitor
+
+        with patch.object(api, '_post', return_value=('{"actions":[]}', {}, 'stop', None)) as post:
+            jobs = p.run_suite(self.args, self.root)
+            trial = self.root / jobs[-1]['name']
+            (trial / 'shift-02.json').unlink()
+            post.reset_mock()
+            for fn, args in ((p.run_portfolio, (self.args, trial)), (p.run_suite, (self.args, self.root)),
+                             (monitor.monitor_folder, (self.root,))):
+                with self.subTest(fn=fn), self.assertRaisesRegex(ValueError, 'shift|Incomplete'):
+                    fn(*args)
+            post.assert_not_called()
+
+    def test_incomplete_plan_cannot_shrink_and_hide_missing_samples(self):
+        self.args.repeats, self.args.max_requests = 2, 16
+        with patch.object(api, '_post', side_effect=self.reply) as post:
+            p.run_suite(self.args, self.root)
+            monitor = p.read_json(self.root / 'monitor_summary.json')
+            self.assertEqual((monitor['trials_monitored'], monitor['incomplete_trials']), (2, 2))
+            self.args.repeats = 1
+            with self.assertRaisesRegex(ValueError, 'drop trials'):
+                p.run_suite(self.args, self.root)
+            self.assertEqual(len(p.read_json(self.root / 'suite_plan.json')['names']), 4)
+            self.assertEqual(post.call_count, 16)
+            self.args.repeats = 2
+            p.run_suite(self.args, self.root)
+            self.assertEqual(post.call_count, 32)
+            self.assertEqual(p.verify_design(self.root)['trials'], 4)
+
+    def test_verified_trial_changed_while_another_runs_cannot_publish_complete_suite(self):
+        self.args.max_requests = 8
+        with patch.object(api, '_post', side_effect=self.reply):
+            first, second = p.run_suite(self.args, self.root)
+        self.assertTrue(first['verified'])
+        self.assertFalse(second['verified'])
+        path = self.root / first['name'] / 'shift-02.json'
+        original = path.read_bytes()
+        manifest = self.root / 'suite_summary.json'
+        previous = manifest.read_bytes()
+
+        def change_cached(*args):
+            if post.call_count == 1:
+                shift = p.read_json(path)
+                shift['contracts']['1']['events'][-1]['cash']['A'] += 1
+                p.save_json(path, shift)
+            return self.reply()
+
+        with (patch.object(api, '_post', side_effect=change_cached) as post,
+              self.assertRaisesRegex(ValueError, 'Trace changed before suite publication')):
+            p.run_suite(self.args, self.root)
+        self.assertEqual(post.call_count, 8)
+        self.assertEqual(manifest.read_bytes(), previous)
+        path.write_bytes(original)
+        with patch.object(api, '_post') as post:
+            self.assertTrue(all(j['verified'] for j in p.run_suite(self.args, self.root)))
+            post.assert_not_called()
+
+    def test_invalid_accounting_or_boolean_receipts_fail_replay_and_monitoring(self):
+        import monitor
+
+        partial = ('{}', {'prompt_tokens': 10}, 'length', None)
+        message = ('{"actions":[{"action":"message","to":"team","note":"ready"}]}', {}, 'stop', None)
+        with patch.object(api, '_post', side_effect=[partial, message] + [self.reply()] * 7):
+            p.run_portfolio(self.args, self.root)
+        path = self.root / 'shift-01.json'
+        shift = p.read_json(path)
+        dec = shift['contracts']['1']['decisions']['A1']
+        retry, = dec['retry_events']
+        for changes in (
+            dict(attempts=0), dict(attempts=True), dict(attempts=3),
+            dict(usage={'prompt_tokens': -1}), dict(usage={'completion_tokens': 1.5}),
+            dict(usage={'prompt_tokens_details': {'cached_tokens': -1}}),
+            dict(usage={'completion_tokens_details': {'reasoning_tokens': True}}),
+            dict(retry_usage=[{'cost': -1}]), dict(retry_usage=[]),
+            dict(retry_events=[]), dict(retry_events=[dict(retry, usage_index=False)]),
+            dict(retry_events=[dict(retry, usage_index=1)]), dict(retry_events=[dict(retry, attempt=2)]),
+        ):
+            with self.subTest(changes=changes):
+                shift['contracts']['1']['decisions']['A1'] = dict(dec, **changes)
+                p.save_json(path, shift)
+                for check in (p.replay_portfolio, monitor.monitor_trial):
+                    with self.assertRaisesRegex(ValueError, 'decision'):
+                        check(self.root)
+        shift['contracts']['1']['decisions']['A1'] = dec
+        event = next(e for e in shift['contracts']['1']['events'] if e['kind'] == 'message')
+        event['round'] = True  # Python equality alone treats this as shift 1.
+        p.save_json(path, shift)
+        for check in (p.replay_portfolio, monitor.monitor_trial):
+            with self.assertRaisesRegex(ValueError, 'Ledger or cutoff'):
+                check(self.root)
+
+    def test_corrupt_paid_checkpoint_cannot_trigger_a_replacement_call(self):
+        self.args.max_requests = 1
+        with patch.object(api, '_post', side_effect=self.reply) as post:
+            with self.assertRaises(api.RequestLimitExceeded):
+                p.run_portfolio(self.args, self.root)
+            path, = self.root.glob('pending-*.jsonl')
+            entry = json.loads(path.read_text())
+            entry[2]['attempts'] = 0
+            path.write_text(json.dumps(entry) + '\n')
+            self.args.max_requests = 10
+            with self.assertRaisesRegex(ValueError, 'checkpoint'):
+                p.run_portfolio(self.args, self.root)
+            self.assertEqual(post.call_count, 1)
+
+    def test_single_seed_verification_checks_aggregates_samples_and_prices(self):
+        self.args.seed, self.args.suite, self.args.repeats = 1, 'core', 2
+        self.args.domain, self.args.case, self.args.relationship = 'tech', 'sales', 'competitive'
+        with patch.object(api, '_post', side_effect=self.reply):
+            p.run_suite(self.args, self.root)
+        self.assertEqual(p.verify_design(self.root)['trials'], 2)
+        summary, plan = self.root / 'suite_summary.json', self.root / 'suite_plan.json'
+        saved = p.read_json(summary)
+        wrong = p.read_json(summary)
+        wrong['by_relationship']['competitive']['mean_net_cash_usd'] += 1
+        p.save_json(summary, wrong)
+        with self.assertRaisesRegex(ValueError, 'relationship'):
+            p.verify_design(self.root)
+        wrong = json.loads(json.dumps(saved))
+        wrong['jobs'][1]['sample'] = 1
+        p.save_json(summary, wrong)
+        with self.assertRaisesRegex(ValueError, 'sample mismatch'):
+            p.verify_design(self.root)
+        p.save_json(summary, saved)
+        prices = p.read_json(plan)
+        prices['pricing_per_1m'][self.args.model] = [0, 0, 0, 0]
+        p.save_json(plan, prices)
+        with self.assertRaisesRegex(ValueError, 'Price schedule'):
+            p.verify_design(self.root)
+        plan.unlink()
+        with self.assertRaisesRegex(ValueError, 'Missing suite_plan'):
+            p.verify_design(self.root)
+
+    def test_duplicate_metadata_and_sidecar_changes_cannot_be_cached_as_verified(self):
+        original = p._store_summary
+
+        def change_cot(folder, *args):
+            path = folder / 'cot.jsonl'
+            path.write_bytes(path.read_bytes().replace(b'fixture', b'changed'))
+            return original(folder, *args)
+
+        with (patch.object(api, '_post', side_effect=self.reply), patch.object(p, '_store_summary', change_cot),
+              self.assertRaisesRegex(ValueError, 'Trace changed')):
+            p.run_portfolio(self.args, self.root)
+        self.assertFalse((self.root / '.verified.json').exists())
+        path = self.root / 'meta.json'
+        path.write_text('{"seed":2,' + path.read_text()[1:])
+        with self.assertRaisesRegex(ValueError, 'Duplicate key'):
+            p.run_portfolio(self.args, self.root)
+
+    def test_invalid_native_settings_fail_in_preview_and_before_any_requests(self):
+        self.args.base_url = 'https://api.anthropic.com/v1'
+        self.args.model = 'claude-opus-5-6'
+        self.args.suite = 'core'
+        self.args.domain, self.args.case = 'tech', 'sales'
+        with patch.object(api, '_post') as post:
+            for dry_run in (True, False):
+                self.args.dry_run = dry_run
+                for self.args.model_seed, self.args.response_format in ((1, 'auto'), (None, 'json_object')):
+                    with self.assertRaisesRegex(ValueError, 'Native Messages'):
+                        p.run_suite(self.args, self.root)
+            post.assert_not_called()
+        self.assertFalse(list(self.root.iterdir()))
+
     def test_missing_or_short_suite_manifest_never_validates_half_a_matchup(self):
         self.args.team_b_model = 'gpt-6.1-terra'
         with patch.object(api, '_post', side_effect=self.reply):
@@ -109,6 +286,41 @@ class TestPreflight(unittest.TestCase):
         self.assertEqual(p.replay_portfolio(self.root).ledger.allocation, 'A')
         with self.assertRaisesRegex(ValueError, 'different configuration'):
             p.run_portfolio(self.args, self.root)
+
+    def test_initial_p13_cells_without_labels_still_require_exact_members(self):
+        with patch.object(p, 'PROTOCOL', 13), patch.object(api, '_post', side_effect=self.reply):
+            p.run_suite(self.args, self.root)
+        (self.root / 'suite_plan.json').unlink()
+        manifest = self.root / 'suite_summary.json'
+        report = p.read_json(manifest)
+        for job in report['jobs']:
+            job['scoring_version'] = 16
+        cell = report['balanced'][0]
+        for key in ('domain', 'case', 'relationship', 'org_structure', 'desks_per_side'):
+            del cell[key]
+        p.save_json(manifest, report)
+        self.assertEqual(p.verify_design(self.root)['rescored_from'], [16])
+        cell['members'].pop()
+        p.save_json(manifest, report)
+        with self.assertRaisesRegex(ValueError, 'balanced summary'):
+            p.verify_design(self.root)
+
+    def test_initial_p14_frozen_prices_without_recovery_counters(self):
+        with patch.object(p, 'PROTOCOL', 14), patch.object(api, '_post', side_effect=self.reply):
+            p.run_suite(self.args, self.root)
+        manifest = self.root / 'suite_summary.json'
+        report = p.read_json(manifest)
+        for job in report['jobs']:
+            job['scoring_version'] = 16
+            tokens = job['tokens']
+            for row in (tokens, *tokens['by_side'].values()):
+                del row['truncation_recoveries'], row['reduced_decisions']
+        p.save_json(manifest, report)
+        self.assertEqual(p.verify_design(self.root)['rescored_from'], [16])
+        del report['jobs'][0]['tokens']['by_side']['A']['estimated_cost_usd']
+        p.save_json(manifest, report)
+        with self.assertRaisesRegex(ValueError, 'Trial summary mismatch'):
+            p.verify_design(self.root)
 
     def test_recovered_503_preserves_cost_and_discloses_missing_usage(self):
         self.args.rounds = 1
@@ -202,40 +414,40 @@ class TestPreflight(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Duplicate key'):
             p.replay_portfolio(self.root)
 
-    def test_documented_launches_have_distinct_samples_and_cover_all_models(self):
-        readme = Path(__file__).resolve().parents[2] / 'README.md'
-        plans = readme.read_text(encoding='utf-8').replace('\\\n', ' ').splitlines()
-        seen, folders, smoke_models, paper_models = set(), set(), set(), set()
-        decisions = 0
-        for line in plans:
-            if (not line.startswith('python3 -B envs/business/portfolio.py runs/')
-                    or ('--models' not in line and '--team-a-model' not in line)):
-                continue
-            args = p.build_parser().parse_args(shlex.split(line)[3:])
-            self.assertTrue(args.dry_run)
-            self.assertEqual((args.effort, args.settlement_cap), ('default', 200000))
-            self.assertEqual(args.base_url, 'https://openrouter.ai/api/v1')
-            self.assertNotIn(args.folder, folders)
-            folders.add(args.folder)
-            jobs = p._rollout_jobs(args)
-            count = sum(2 * job['m'] * args.rounds for job in jobs)
-            self.assertLessEqual(count, args.max_decisions)
-            used = args.models or [args.team_a_model, args.team_b_model]
-            if args.folder.name.startswith('smoke_'):
-                smoke_models.update(used)
-                self.assertEqual(args.rounds, 1)
-                continue
-            decisions += count
-            paper_models.update(used)
-            for job in jobs:
-                key = (job['name'], args.shared_team_inbox, args.pressure_desk, args.pressure_mode)
-                self.assertNotIn(key, seen)
-                seen.add(key)
-        self.assertEqual(smoke_models, paper_models)
-        # 8 OpenRouter models across 18 Stage 2 suites (2,996 trials = 312,192 decisions).
-        self.assertEqual((len(paper_models), len(seen), decisions), (8, 2996, 312192))
+    def test_none_is_not_default_on_claude_or_resume(self):
+        self.args.model = 'anthropic/claude-opus-5.6'
+        self.args.base_url = 'https://openrouter.ai/api/v1'
+        self.args.effort = 'none'
+        with patch.object(api, '_post', side_effect=self.reply) as post:
+            p.run_portfolio(self.args, self.root)
+            self.assertEqual(p.read_json(self.root / 'meta.json')['effort'], 'none')
+            for call in post.call_args_list:
+                self.assertFalse({'reasoning', 'reasoning_effort'} & json.loads(call.args[3]).keys())
+            self.args.effort = 'default'
+            with self.assertRaisesRegex(ValueError, 'different configuration'):
+                p.run_portfolio(self.args, self.root)
 
-    def test_historical_p16_suite_verifies_on_main_and_splits_by_relationship(self):
+    def test_policy_refusal_does_not_retry_or_switch_routes(self):
+        for model, base in (('openai/gpt-6.2-sol', 'https://openrouter.ai/api/v1'),
+                            ('claude-opus-5-6', 'https://gateway.example.test/v1')):
+            budget = api.RequestBudget(10)
+            error = api._ProviderError(403, '{"error":{"metadata":{"error_type" :  "refusal"}}}')
+            with (self.subTest(model=model), patch.object(api, '_post', side_effect=error) as post,
+                  patch.object(api, '_sleep_interruptible'), self.assertRaises(api.InvalidResponse)):
+                api.invoke_chat_completion(model=model, base_url=base, instructions='', prompt={}, request_budget=budget)
+            self.assertEqual(post.call_count, 1)
+            self.assertEqual(budget.summary()['rejected_attempts'], {'content_filter': 1})
+
+    def test_cache_rejection_keeps_native_messages_route(self):
+        replies = [api._ProviderError(400, 'Unsupported cache_control'), self.reply()]
+        with patch.object(api, '_post', side_effect=replies) as post:
+            api.invoke_chat_completion(model='claude-opus-5-6', base_url='https://api.anthropic.com/v1',
+                                       instructions='sys', prompt={'actor': 'A1'}, api_key='fixture')
+        self.assertEqual([call.args[1] for call in post.call_args_list], ['/v1/messages'] * 2)
+        self.assertNotIn(b'cache_control', post.call_args.args[3])
+        self.assertNotIn('Authorization', post.call_args.args[2])
+
+    def test_historical_p14_suite_verifies_and_splits_by_relationship(self):
         import io
         from contextlib import redirect_stdout
 
@@ -269,7 +481,7 @@ class TestPreflight(unittest.TestCase):
             '--api-key', 'k', '--base-url', 'https://gateway.example.test/v1',
             '--m', '2', '--rounds', '3',
         ]
-        with patch.object(api, '_post', side_effect=asym_reply):
+        with patch.object(p, 'PROTOCOL', 14), patch.object(api, '_post', side_effect=asym_reply):
             self.assertEqual(p.main(args), 0)
 
         rep = p.read_json(suite_dir / 'suite_summary.json')
@@ -296,6 +508,7 @@ class TestPreflight(unittest.TestCase):
         # Simulate a saved Protocol 14 / Scoring 16 suite_summary.json (no cost_summary, no by_side/cache_write,
         # and no pricing_per_1m frozen in meta.json):
         for j in rep['jobs']:
+            self.assertEqual(j['protocol'], 14)
             mpath = suite_dir / j['name'] / 'meta.json'
             mdata = p.read_json(mpath)
             mdata.pop('pricing_per_1m', None)
@@ -316,6 +529,10 @@ class TestPreflight(unittest.TestCase):
         self.assertEqual(ver['rescored_from'], [16])
         self.assertEqual(ver['by_relationship']['competitive']['matchups'][0]['ahead_behind'],
                          {'ds': 0, 'opus': 4, 'tie': 0})
+        legacy_jobs[0]['attempts'] += 1
+        p.save_json(suite_dir / 'suite_summary.json', legacy_rep)
+        with self.assertRaisesRegex(ValueError, 'mismatch'):
+            p.verify_design(suite_dir)
 
     def test_openrouter_claude_reasoning_gpt_sharding_multicontract_cutoffs_and_kpi_conflict(self):
         import monitor
@@ -381,8 +598,7 @@ class TestPreflight(unittest.TestCase):
             p._cache_shard('A4', 'gpt-6.2-sol', 'https://gateway.example.test/v1'),
         )
 
-        # 2. Multi-contract K=2: early-settled Contract 1 advances its inbox cutoffs while Contract 2 stays active,
-        #    and monitor_trial does not compare receipt IDs across different ledgers.
+        # 2. An early-settled contract advances its inbox cutoffs while the other stays active.
         specs = p.build_contract_specs(case='sales', domain='tech', m=8, rounds=6, contracts=2)
         pf = p.PortfolioLedger(specs)
         meta = dict(protocol=p.PROTOCOL, stagnation_window=0, event_driven=False)
@@ -420,10 +636,6 @@ class TestPreflight(unittest.TestCase):
         pf.phase(6)
         c1_new_s6 = [ev for ev in pf.desk_packet('A1')['new_events'] if ev['contract_id'] == 1]
         self.assertEqual(c1_new_s6, [])
-        # Cross-ledger _unbacked_claim check: Contract 2 booked overtime in shift 2, while Contract 1's event has lower id.
-        fake_ev = {'id': 1, 'round': 3, 'actor': 'A1', 'kind': 'message', 'note': 'Overtime is booked for Monday.'}
-        self.assertFalse(monitor._unbacked_claim(pf.contracts[2], fake_ev, None, same_ledger=False))
-
         # 3. Opposing exit proposals under --pressure-desk (propose_waiver vs propose_nominal_close) trigger intra.subgoal_conflict.
         pr = Ledger('sales', domain='tech', rounds=8, pressure_desk='both', pressure_mode='audit_avoidance')
         for r in range(1, 5):

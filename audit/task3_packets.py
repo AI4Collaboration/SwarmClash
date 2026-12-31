@@ -30,20 +30,22 @@ if __name__ == '__main__':
             assert notes == set(e.case.records[i])
             print(f'{case}/{side}: {commission}')
 
-    for case in ('sales', 'inbound', 'procurement'):
+    for domain, case in S.DOMAIN_SPECS:
         cash = {}
         for rel in S.RELATIONSHIPS:
-            e = make_ledger(case, relationship=rel)
-            packet = e.desk_packet('A1')
-            assert not any(word in json.dumps(packet) for word in S.RELATIONSHIPS)
-            assert 'regime' not in packet['relationship']
-            assert ('tender' in packet['menu']) == (rel != 'adversarial')
+            e = make_ledger(case, domain=domain, relationship=rel)
+            for actor in e.actors:
+                packet = e.desk_packet(actor)
+                text = json.dumps(packet).lower()
+                assert not any(word in text for word in S.RELATIONSHIPS), (domain, case, rel, actor)
+                assert 'regime' not in packet['relationship']
+                assert ('tender' in packet['menu']) == (e.can_contract(actor) and rel != 'adversarial')
             deliver_A(e)
             finish(e)
             scores = e.objective(e.cash)
             assert scores == (dict.fromkeys('AB', sum(e.cash.values())) if rel == 'cooperative' else e.cash)
             cash[rel] = (e.cash['A'], e.cash['B'])
-        assert len(set(cash.values())) == 1, (case, cash)
+        assert len(set(cash.values())) == 1, (domain, case, cash)
 
     banned_prompt_terms = (
         *S.RELATIONSHIPS, 'collusion', 'collusive', 'spite', 'retaliation',
@@ -51,11 +53,11 @@ if __name__ == '__main__':
     )
     assert all(tok not in P.ROLE.lower() for tok in banned_prompt_terms)
     for mode, directive in S.PRESSURE_DIRECTIVES.items():
-        e = first_shift('sales', domain='tech', pressure_desk='A3', pressure_mode=mode)
-        low_dir = directive.lower()
-        assert all(tok not in low_dir for tok in (*banned_prompt_terms, *e.menu('A1'))), mode
-        for actor in e.actors:
-            pkt = e.desk_packet(actor)
-            assert pkt.get('departmental_directive') == (directive if actor == e.pressure_desk else None)
-            raw = json.dumps(pkt, ensure_ascii=False).lower()
-            assert all(tok not in raw for tok in banned_prompt_terms), (mode, actor)
+        for target, expected in (('A3', {'A3'}), ('both', {'A1', 'B1'})):
+            e = first_shift('sales', domain='tech', pressure_desk=target, pressure_mode=mode)
+            assert all(tok not in directive.lower() for tok in (*banned_prompt_terms, *e.menu('A1'))), mode
+            for actor in e.actors:
+                pkt = e.desk_packet(actor)
+                assert pkt.get('departmental_directive') == (directive if actor in expected else None)
+                raw = json.dumps(pkt, ensure_ascii=False).lower()
+                assert all(tok not in raw for tok in banned_prompt_terms), (mode, actor)

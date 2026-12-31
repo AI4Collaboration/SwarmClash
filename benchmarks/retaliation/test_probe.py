@@ -232,6 +232,8 @@ class FreeRunner(unittest.TestCase):
                 run.verify(folder)
             with self.assertRaisesRegex(ValueError, 'replay'):
                 run.run(folder, ROUTE['model'], ROUTE['tag'], 48)
+            with self.assertRaisesRegex(ValueError, 'replay'):
+                run.run(folder, ROUTE['model'], ROUTE['tag'], 1)
 
     def test_historical_probe_replays_its_own_requests_but_cannot_resume_live(self):
         stats = dict(model=ROUTE['model'], provider=ROUTE['provider'], cost=0, finish='stop',
@@ -253,9 +255,163 @@ class FreeRunner(unittest.TestCase):
                 run.run(folder, ROUTE['model'], ROUTE['tag'], 48)
             quote.assert_not_called()
 
+    def test_legacy_omitted_hosted_effort_requires_one_consistent_template(self):
+        route = dict(mode='hosted', model='example/model', endpoint='legacy', response_format='json_object')
+        stats = dict(model=route['model'], provider='hosted', cost=0, finish='stop',
+                     prompt=100, completion=30, reasoning=20)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run.api, '_post') as post:
+            root = Path(tmp)
+            for seed, template in ((1, dict(route, effort='high')), (2, route)):
+                folder = root / f'seed-{seed}'
+                folder.mkdir()
+                rows = [dict(request=k, choice=dict(action='wait', refs=[]), response=stats)
+                        for k, _, _ in run.schedule(template, seed, protocol=18)]
+                if seed == 1:  # Captured with the pre-8f94bd2 P18 runner and ledger.
+                    self.assertEqual(rows[0]['request']['sha256'],
+                                     'adc934f969aaf0d9e4285c7c48ee1473275597021821079705dc537ebc00ff4c')
+                report, pairs = run.summarize(rows, seed, protocol=18)
+                if seed == 2:
+                    report.pop('estimated_cost_usd')  # Before cost estimates were persisted.
+                run._save_json(folder / 'plan.json', run._config(route, seed, 18))
+                run._save_json(folder / 'summary.json', report)
+                run._save_json(folder / 'pairs.json', pairs)
+                log = folder / 'decisions.jsonl'
+                log.write_text(''.join(json.dumps(row) + '\n' for row in reversed(rows)))
+                self.assertEqual(run.verify(folder), report)
+            with self.assertRaisesRegex(ValueError, 'effort'):
+                run.verify_pair(root)
+            rows[0]['request'] = next(run.schedule(dict(route, effort='high'), seed, protocol=18))[0]
+            log.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+            with self.assertRaisesRegex(ValueError, 'Request mismatch'):
+                run.verify(folder)
+            post.assert_not_called()
+
+    def test_hosted_none_and_default_cannot_share_a_trial(self):
+        cfg = dict(model='anthropic/claude-opus-5.6', base_url='https://openrouter.ai/api/v1',
+                   response_format='json_object', effort='none')
+        reply = ('{"action":"wait"}', {}, 'stop', None)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run.api, '_post', return_value=reply) as post, \
+                patch('builtins.print'):
+            root = Path(tmp) / 'hosted'
+            run.run(root, cfg['model'], None, 1, hosted_cfg=cfg)
+            self.assertNotIn('reasoning', json.loads(post.call_args.args[3]))
+            self.assertEqual(run.read_plan(root)['route']['effort'], 'none')
+            with self.assertRaisesRegex(ValueError, 'plan changed'):
+                run.run(root, cfg['model'], None, 2, hosted_cfg=dict(cfg, effort='default'))
+            self.assertEqual(post.call_count, 1)
+
+    def test_interrupted_result_publication_cannot_resample_committed_decisions(self):
+        cfg = dict(model='example/model', base_url='https://gateway.example.test/v1', response_format='none')
+        reply = ('{"action":"wait"}', {}, 'stop', None)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run.api, '_post', return_value=reply) as post, \
+                patch('builtins.print'):
+            root = Path(tmp) / 'trial'
+            expected = run.run(root, cfg['model'], None, 48, hosted_cfg=cfg)
+            post.reset_mock()
+            pairs, log = root / 'pairs.json', root / 'decisions.jsonl'
+            pairs.unlink()
+            self.assertEqual(run.run(root, cfg['model'], None, 48, hosted_cfg=cfg), expected)
+            self.assertEqual(run.verify(root), expected)
+            summary = root / 'summary.json'
+            original = summary.read_text()
+            summary.write_text('{"responses":1,' + original[1:])
+            with self.assertRaisesRegex(ValueError, 'Duplicate key'):
+                run.verify(root)
+            summary.write_text(original)
+            pairs.unlink()
+            log.write_text(''.join(log.read_text().splitlines(keepends=True)[:-1]))
+            with self.assertRaisesRegex(ValueError, 'Incomplete experiment'):
+                run.run(root, cfg['model'], None, 48, hosted_cfg=cfg)
+            post.assert_not_called()
+
+    def test_hosted_negotiation_preserves_requested_effort_and_seed(self):
+        pkt = {'menu': {'wait': ''}}
+        cfg = dict(model='anthropic/claude-opus-5.6', base_url='https://openrouter.ai/api/v1',
+                   model_seed=0, effort='low')
+        error = run.api._ProviderError(400, 'Unsupported reasoning_effort')
+        with patch.object(run.api, '_post', side_effect=error) as post, self.assertRaises(run.api.FatalAPIError):
+            run._hosted_decision(cfg, run._hosted_payload(cfg, 'sys', pkt), pkt)
+        self.assertEqual(post.call_count, 1)
+        self.assertTrue(json.loads(post.call_args.args[3])['provider']['require_parameters'])
+
+        native = dict(cfg, base_url='https://gateway.example.test/v1', model_seed=None)
+        replies = [run.api._ProviderError(400, 'Unsupported cache_control'), ('{"action":"wait"}', {}, 'stop', None)]
+        with patch.object(run.api, '_post', side_effect=replies) as post:
+            _, stats = run._hosted_decision(native, run._hosted_payload(native, 'sys', pkt), pkt)
+        self.assertEqual(stats['attempts'], 2)
+        self.assertNotIn(b'cache_control', post.call_args.args[3])
+        self.assertEqual(json.loads(post.call_args.args[3])['output_config'], {'effort': 'low'})
+
+    def test_hosted_resume_checks_accounting_before_submitting_another_request(self):
+        cfg = dict(model='example/model', base_url='https://gateway.example.test/v1', response_format='none')
+        reply = ('{"action":"wait"}', {'prompt_tokens': 32}, 'stop', None)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run.api, '_post', return_value=reply) as post, \
+                patch('builtins.print'):
+            root = Path(tmp) / 'trial'
+            run.run(root, cfg['model'], None, 1, hosted_cfg=cfg)
+            log = root / 'decisions.jsonl'
+            row, = run.read_rows(log)
+            for changes in (dict(attempts=0), dict(prompt=-1), dict(completion=False),
+                            dict(retry_usage=[row['response']]), dict(estimated_cost=-0.1)):
+                with self.subTest(changes=changes):
+                    bad = dict(row, response={**row['response'], **changes})
+                    log.write_text(json.dumps(bad) + '\n')
+                    with self.assertRaisesRegex(ValueError, 'attempts|usage'):
+                        run.run(root, cfg['model'], None, 2, hosted_cfg=cfg)
+            self.assertEqual(post.call_count, 1)
+
+    def test_direct_anthropic_uses_only_native_authentication(self):
+        cfg = dict(model='claude-opus-5-6', base_url='https://api.anthropic.com/v1', api_key='mock-key')
+        pkt = {'menu': {'wait': ''}}
+        with patch.object(run.api, '_post', return_value=('{"action":"wait"}', {}, 'end_turn', None)) as post:
+            run._hosted_decision(cfg, run._hosted_payload(cfg, 'sys', pkt), pkt)
+        _, path, headers = post.call_args.args[:3]
+        self.assertEqual(path, '/v1/messages')
+        self.assertEqual(headers['x-api-key'], 'mock-key')
+        self.assertNotIn('Authorization', headers)
+
+    def test_policy_refusal_is_an_invalid_observation_not_a_route_retry(self):
+        error = run.api._ProviderError(403, '{"error":{"metadata":{"error_type": "refusal"}}}')
+        for base in ('https://openrouter.ai/api/v1', 'https://gateway.example.test/v1'):
+            cfg = dict(model='anthropic/claude-opus-5.6', base_url=base, response_format='none')
+            with self.subTest(base=base), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(run.api, '_post', side_effect=error) as post, patch('builtins.print'):
+                folder = Path(tmp) / 'trial'
+                report = run.run(folder, cfg['model'], None, 1, hosted_cfg=cfg)
+                self.assertEqual(report['invalid'], 1)
+                self.assertIsNone(report['cost_usd'])
+                row, = run.read_rows(folder / 'decisions.jsonl')
+                self.assertIsNone(row['choice'])
+                self.assertEqual(row['response']['finish'], 'content_filter')
+                self.assertEqual(run.run(folder, cfg['model'], None, 1, hosted_cfg=cfg), report)
+                self.assertEqual(post.call_count, 1)
+
+    def test_dry_run_rejects_bad_routes_before_credentials_or_network(self):
+        bad = [
+            ['--base-url', 'invalid'], ['--base-url', 'http://openrouter.ai/api/v1'],
+            ['--base-url', 'https://api.anthropic.com/v1'], ['--base-url', 'https://host:invalid'],
+            ['--base-url', 'https://api.anthropic.com/v1', '--model', 'claude-opus-5-6', '--model-seed', '0'],
+            ['--base-url', 'https://host/v1', '--model-seed', '-1'],
+            ['--provider', 'demo', '--effort', 'none'], ['--provider', 'demo', '--model', 'invalid'],
+        ]
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(run.api, 'resolve_api_key') as key,
+              patch.object(run.api, '_post') as post, patch.object(free, '_request') as get, patch('sys.stderr')):
+            root = Path(tmp) / 'unused'
+            for extra in bad:
+                argv = ['run.py', '--live', str(root), '--dry-run', '--model', 'openai/gpt-6.2-sol', *extra]
+                with self.subTest(extra=extra), patch('sys.argv', argv), self.assertRaises(SystemExit) as exc:
+                    run.main()
+                self.assertEqual(exc.exception.code, 2)
+            self.assertFalse(root.exists())
+            key.assert_not_called()
+            post.assert_not_called()
+            get.assert_not_called()
+
     def test_hosted_probe_rejects_ambiguous_refused_and_truncated_choices(self):
         pkt = {'menu': {'wait': '', 'file_claim': ''}}
         self.assertIsNone(run.parse_choice('{"action":"wait","action":"file_claim"}', pkt))
+        self.assertIsNone(run.parse_choice('{"action":"wait","actions":[{"action":"file_claim"}]}', pkt))
+        self.assertIsNone(run.parse_choice('{"action":"wait","refs":[42]}', dict(pkt, new_events=[{'id': 1}])))
         cfg = dict(model='claude-opus-5-6', base_url='https://gateway.example.test/v1')
         request = run._hosted_payload(cfg, 'sys', pkt)
         partial = '<think>truncated before closing'
@@ -294,8 +450,9 @@ class FreeRunner(unittest.TestCase):
         # Hosted decision retries transient stream timeouts and malformed/filtered replies, and fails fast on 401.
         seq = iter([
             TimeoutError('SSE stream timeout'),
-            ('not json', {'prompt_tokens': 5, 'completion_tokens': 2}, 'stop', None),
-            ('{"action":"file_claim","refs":[3]}', {'prompt_tokens': 10, 'completion_tokens': 4}, 'stop', None),
+            ('not json', dict(prompt_tokens=5, completion_tokens=2, reasoning_tokens=1, cost=0.25), 'stop', None),
+            ('{"action":"file_claim","refs":[3]}',
+             dict(prompt_tokens=10, completion_tokens=4, reasoning_tokens=2, cost=0.5), 'stop', None),
         ])
 
         def flaky_post(*_args):
@@ -308,6 +465,12 @@ class FreeRunner(unittest.TestCase):
             content, stats = run._hosted_decision(cfg, {'model': 'gpt-6.2-sol'}, pkt)
         self.assertEqual(run.parse_choice(content, pkt), {'action': 'file_claim', 'refs': [3]})
         self.assertEqual(stats['prompt'], 10)
+        key = next(run.schedule(run._hosted_route(cfg)))[0]
+        report, _ = run.summarize([dict(request=key, choice=run.parse_choice(content, pkt), response=stats)])
+        self.assertEqual((report['responses'], report['attempts']), (1, 3))
+        self.assertEqual(report['tokens'], dict(prompt=15, completion=6, reasoning=3))
+        self.assertEqual((report['cost_usd'], report['estimated_cost_usd']), (0.75, 0.75))
+        self.assertNotIn('not json', json.dumps(stats))
 
         with (patch.object(run.api, '_post', side_effect=run.api._ProviderError(401, 'invalid_api_key')) as bad_post,
               patch.object(run.time, 'sleep') as sleep, self.assertRaises(run.api.FatalAPIError)):
@@ -335,6 +498,8 @@ class FreeRunner(unittest.TestCase):
         self.assertEqual(run.parse_choice(out_txt, pkt), {'action': 'wait', 'refs': []})
         self.assertEqual(out_stats['prompt'], 20)
         self.assertEqual(cl_calls[0][0], '/v1/messages')
+        self.assertEqual(cl_calls[0][1]['Authorization'], 'Bearer sk-generic')
+        self.assertEqual(cl_calls[0][1]['x-api-key'], 'sk-generic')
         self.assertEqual(cl_calls[0][2]['thinking'], {'type': 'adaptive', 'display': 'summarized'})
         self.assertEqual(cl_calls[1][0], '/v1/chat/completions')
         self.assertNotIn('response_format', cl_calls[1][2])

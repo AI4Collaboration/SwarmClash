@@ -47,8 +47,8 @@ CONTENT_FILTER_TOKENS = (
     'content_filter', 'content filter', 'content_management_policy', 'moderation',
     'safeguard', 'safety', 'flagged', 'prohibited_content', 'responsible_ai',
     'policy violation', 'output blocked', 'blocked by', 'inappropriate content',
-    'bio_policy', 'cyber_policy', '"error_type":"refusal"', '"error_type": "refusal"',
 )
+_POLICY_REFUSAL = re.compile(r'"error_type"\s*:\s*"refusal"|\b(?:bio|cyber)_policy\b', re.IGNORECASE)
 FATAL_TOKENS = (
     'invalid_api_key', 'incorrect api key', 'user not found', 'authentication',
     'model_not_found', 'not a valid model', 'does not exist',
@@ -127,6 +127,32 @@ MODEL_PRICING_PER_1M: tuple[tuple[str, tuple[float, float, float, float]], ...] 
     ('glm-5.3-flash', (0.075, 0.015, 0.075, 0.25)),
     ('glm-5.3', (0.077, 0.076, 0.077, 1.554)),
 )
+
+
+def valid_token_count(value):
+    return value is None or (type(value) is int and value >= 0)
+
+
+def valid_cost(value):
+    return value is None or (type(value) in (int, float) and 0 <= value < math.inf)
+
+
+def valid_usage(usage):
+    """Validate the fields we count; missing provider metrics are allowed."""
+    if not isinstance(usage, dict):
+        return False
+    for key in ('prompt_tokens_details', 'completion_tokens_details', 'cost_details'):
+        if usage.get(key) is not None and not isinstance(usage[key], dict):
+            return False
+    for source, keys in (
+        (usage, ('prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'cached_tokens',
+                 'cache_read_input_tokens', 'cache_creation_input_tokens')),
+        (usage.get('prompt_tokens_details') or {}, ('cached_tokens', 'write_cached_tokens', 'cache_write_tokens')),
+        (usage.get('completion_tokens_details') or {}, ('reasoning_tokens',)),
+    ):
+        if not all(valid_token_count(source.get(key)) for key in keys):
+            return False
+    return valid_cost(usage.get('cost')) and valid_cost((usage.get('cost_details') or {}).get('upstream_inference_cost'))
 
 
 def usage_tokens(usage):
@@ -739,11 +765,16 @@ def extract_decision(text: str) -> dict:
     return obj
 
 
+def _policy_refusal(body: str) -> bool:
+    """OpenRouter can send the same policy error via HTTP or inside a 200 stream."""
+    return bool(_POLICY_REFUSAL.search(body or ''))
+
+
 def _is_content_filter(body: str = '', finish: str | None = None) -> bool:
     if finish and finish.lower() in CONTENT_FILTER_REASONS:
         return True
     low = (body or '').lower()
-    return any(tok in low for tok in CONTENT_FILTER_TOKENS)
+    return _policy_refusal(low) or any(tok in low for tok in CONTENT_FILTER_TOKENS)
 
 
 def _is_fatal(status: int, body: str) -> bool:
@@ -763,10 +794,7 @@ def _negotiate_400(caps: dict, body: str, *, requested_format='json_schema', act
     if active_messages and 'display' in low and not caps.get('no_thinking_display'):
         caps['no_thinking_display'] = True
         changed = True
-    elif active_messages and 'output_config' in low and not caps.get('no_output_config'):
-        caps['no_output_config'] = True
-        changed = True
-    elif ('reasoning' in low or 'thinking' in low) and not caps.get('no_reasoning'):
+    elif ('reasoning' in low or 'thinking' in low or (active_messages and 'output_config' in low)) and not caps.get('no_reasoning'):
         caps['no_reasoning'] = True
         changed = True
     for tok, flag in (('stream_options', 'no_stream_opts'), ('cache_control', 'no_cache'),
@@ -1466,7 +1494,7 @@ def invoke_chat_completion(
     def request(caps, fmt_retry=0, fmt_reason=''):
         use_cache = is_claude and not caps.get('no_cache')
         use_messages = (
-            use_cache and model_seed is None and response_format in ('auto', 'none')
+            is_claude and model_seed is None and response_format in ('auto', 'none')
             and not caps.get('no_messages_api')
             and (explicit_messages or host == 'api.anthropic.com'
                  or is_custom_gw or is_gateway_key or bool(caps.get('messages_api')))
@@ -1485,7 +1513,7 @@ def invoke_chat_completion(
         eff_temp = 0.2 if (temperature == 0 and fmt_retry) else temperature
         if use_messages:
             sys_blocks = ([{'type': 'text', 'text': instructions, 'cache_control': {'type': 'ephemeral'}}]
-                          if instructions else instructions)
+                          if instructions and use_cache else instructions)
             msg_content = (
                 [*user_msg, {'type': 'text', 'text': reminder}]
                 if reminder and isinstance(user_msg, list)
@@ -1506,8 +1534,7 @@ def invoke_chat_completion(
                 if caps.get('no_reasoning'):
                     raise FatalAPIError('Endpoint rejected the requested reasoning effort')
                 payload['thinking'] = thinking_cfg
-                if not caps.get('no_output_config'):
-                    payload['output_config'] = {'effort': _ANTHROPIC_EFFORT[effort]}
+                payload['output_config'] = {'effort': _ANTHROPIC_EFFORT[effort]}
             elif not caps.get('no_reasoning'):
                 payload['thinking'] = thinking_cfg
             if eff_temp is not None and not caps.get('no_temp') and 'thinking' not in payload:
@@ -1571,7 +1598,7 @@ def invoke_chat_completion(
                 raise FatalAPIError('Endpoint rejected the requested reasoning effort')
             payload['reasoning_effort'] = effort
         elif host == 'openrouter.ai' and is_claude and effort != 'none' and not caps.get('no_reasoning'):
-            # Anthropic Claude models on OpenRouter disable thinking unless reasoning is enabled.
+            # Request reasoning without selecting a provider-specific effort level.
             payload['reasoning'] = {'enabled': True}
         if eff_temp is not None and not caps.get('no_temp'):
             payload['temperature'] = eff_temp
@@ -1720,6 +1747,8 @@ def invoke_chat_completion(
                         failure = 'context_overflow'
                         raise ContextLimitError(f'HTTP {exc.status}: input exceeds provider context') from exc
                     raise
+                if usage is not None and not valid_usage(usage):
+                    raise ValueError('Invalid provider usage; cannot account for this decision')
                 if hasattr(concurrency_limiter, 'feedback'):
                     concurrency_limiter.feedback(sent, congested=False)
                 if active_messages and not caps.get('messages_ok'):
@@ -1781,11 +1810,14 @@ def invoke_chat_completion(
             raise
         except _ProviderError as exc:
             rejected('content_filter' if _is_content_filter(exc.body) else f'http_{exc.status}')
+            if exc.status == 403 and _policy_refusal(exc.body):
+                # The same prompt is blocked on every route. Leave this trial incomplete.
+                raise InvalidResponse('Provider policy refusal (HTTP 403)') from exc
             if model_seed is not None and exc.status in (400, 422) and 'seed' in exc.body.lower():
                 raise FatalAPIError('Endpoint rejected the requested model sampling seed') from exc
             probed_messages = (active_messages and not explicit_messages
                                and host != 'api.anthropic.com' and not caps.get('messages_ok'))
-            if probed_messages and exc.status in (403, 404, 405, 501):
+            if probed_messages and exc.status in (403, 404, 405, 501) and not _is_content_filter(exc.body):
                 with _LOCK:
                     shared = _CAPS.setdefault(cap_key, {})
                     shared['no_messages_api'] = True
