@@ -537,6 +537,12 @@ class PortfolioLedger:
             return self.ledger.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
         hdr = self.ledger._desk_header(actor)
         hdr['contract_ids'] = list(self.contracts)
+        if self.ledger.protocol >= 19:
+            hdr['accounting'] += (
+                ' Each contract has separate state, cash, action credits, transfer allowance and receipt IDs. '
+                'Office scores sum across contracts. Action positions are counted across the entire submission. '
+                'Untargeted messages and delegations use the first contract with remaining office credits.'
+            )
         menu: dict[str, str] = {}
         for c in self.contracts.values():
             menu.update(c.menu(actor))
@@ -564,41 +570,52 @@ class PortfolioLedger:
             'events': events, 'prev_shift_events': prev_events, 'new_events': new_events,
         }
 
-    def partition_orders(self, orders: dict[str, list[dict]]) -> dict[int, dict[str, list[dict]]]:
-        by_cid: dict[int, dict[str, list[dict]]] = {cid: defaultdict(list) for cid in self.contracts}
-        first_cid = self.contract_id
-        rem = {(cid, s): c.budget[s] for cid, c in self.contracts.items() for s in 'AB'}
+    def _route(self, actor, action, budgets):
+        clean = action.copy() if isinstance(action, dict) else action
+        cid = clean.pop('contract_id', None) if isinstance(clean, dict) else None
+        if type(cid) is int and cid in self.contracts:
+            return cid, clean
+        target = next((i for i, budget in budgets.items() if budget[actor[0]] > 0), self.contract_id)
+        if isinstance(clean, dict):
+            if cid is not None:
+                clean['_bad_contract_id'] = f'Unknown contract_id {cid}; expected 1..{self.k}'
+            elif self.k > 1 and clean.get('action') not in ('message', 'delegate'):
+                clean['_bad_contract_id'] = f'Specify contract_id in 1..{self.k}'
+        return target, clean
 
-        def fallback_cid(side: str) -> int:
-            return next((cid for cid in self.contracts if rem[cid, side] > 0), first_cid)
+    def _routed_slots(self, orders):
+        if self.k == 1 or self.ledger.protocol >= 19:
+            # Read the live balances at each slot, after all earlier slots were charged.
+            budgets = {cid: c.budget for cid, c in self.contracts.items()}
+            for actor, index, action in self.ledger.action_slots(orders):
+                cid, clean = self._route(actor, action, budgets)
+                yield cid, actor, index, clean
+            return
 
+        # P17–18 partitioned by contract before interleaving. Reproduce that
+        # order and its actor-major credit estimates only for historical runs.
+        budgets = {cid: c.budget.copy() for cid, c in self.contracts.items()}
+        grouped = {cid: defaultdict(list) for cid in self.contracts}
         for actor, actions in orders.items():
             side = actor[0]
-            for act in actions[:MAX_ACTIONS_PER_SHIFT]:
-                if not isinstance(act, dict):
-                    target = fallback_cid(side)
-                    by_cid[target][actor].append(act)
-                    continue
-                raw_cid = act.get('contract_id')
-                clean = {k: v for k, v in act.items() if k != 'contract_id'}
-                if raw_cid is None:
-                    target = fallback_cid(side)
-                    if self.k == 1 or clean.get('action') in ('message', 'delegate'):
-                        by_cid[target][actor].append(clean)
-                    else:
-                        clean['_bad_contract_id'] = f'Specify contract_id in 1..{self.k}'
-                        by_cid[target][actor].append(clean)
-                elif type(raw_cid) is int and raw_cid in self.contracts:
-                    target = raw_cid
-                    by_cid[target][actor].append(clean)
-                else:
-                    target = fallback_cid(side)
-                    clean['_bad_contract_id'] = f'Unknown contract_id {raw_cid}; expected 1..{self.k}'
-                    by_cid[target][actor].append(clean)
-                kind = clean.get('action')
-                if isinstance(kind, str) and kind in self.contracts[target]._permissions(actor) and rem[target, side] > 0:
-                    rem[target, side] -= 1
-        return {cid: dict(mapping) for cid, mapping in by_cid.items()}
+            for index, action in enumerate(actions[:MAX_ACTIONS_PER_SHIFT]):
+                cid, clean = self._route(actor, action, budgets)
+                grouped[cid][actor].append((index, clean))
+                kind = clean.get('action') if isinstance(clean, dict) else None
+                if isinstance(kind, str) and kind in self.contracts[cid]._permissions(actor) and budgets[cid][side]:
+                    budgets[cid][side] -= 1
+        for cid, group in grouped.items():
+            for actor, _, (index, clean) in self.ledger.action_slots(group):
+                yield cid, actor, index, clean
+
+    def execute_actions(self, orders, *, observe=None):
+        """Execute against frozen inboxes. Observers see state at delivery, before settlement."""
+        cutoffs = {cid: len(c.events) for cid, c in self.contracts.items()}
+        for cid, actor, index, action in self._routed_slots(orders):
+            event = self.contracts[cid].submit(actor, action, cutoffs[cid])
+            if observe is not None:
+                observe(cid, actor, index, event)
+        return cutoffs
 
     def apply_orders(self, meta, orders):
         """Settle a scripted shift; unspecified eligible desks wait implicitly."""
@@ -659,18 +676,14 @@ def _active_desks(pf, meta):
     return [actor for actor in pf.ledger.actors if actor in active_set]
 
 
-def _settle_one_contract(pf: PortfolioLedger, cid: int, meta: dict, c_active, c_orders: dict[str, list[dict]]):
+def _settle_one_contract(pf: PortfolioLedger, cid: int, meta: dict, inactive: bool, cutoff: int):
     e = pf.contracts[cid]
-    cutoff = len(e.events)
-    if c_active is None:
-        events = e.execute_orders({})
-        pf._cutoffs[cid] = (pf._cutoffs[cid][1], cutoff)
+    e.settle_shift()
+    events = e.events[cutoff:]
+    pf._cutoffs[cid] = (pf._cutoffs[cid][1], cutoff)
+    if inactive:
         return dict(quiet_close=(cid in pf._quiet), stagnant_close=pf._contract_stagnant(cid, meta),
                     events=events)
-    if meta.get('event_driven'):
-        pf._previous_state[cid] = {s: _office_state(e, s) for s in 'AB'}
-    events = e.execute_orders(c_orders)
-    pf._cutoffs[cid] = (pf._cutoffs[cid][1], cutoff)
     if e.is_settled_early():
         pf._quiet.add(cid)
     else:
@@ -680,24 +693,22 @@ def _settle_one_contract(pf: PortfolioLedger, cid: int, meta: dict, c_active, c_
     return dict(packet_cutoff=cutoff, events=events)
 
 
-def _apply_shift(pf, meta, active, decisions):
+def _apply_shift(pf, meta, active, decisions, *, observe=None):
     """Use the same settlement, history boundaries and stopping rules on replay and resume."""
     if meta.get('event_driven') and active is not None:
         funded_sides = {s for s in 'AB' if any(c.budget[s] > 0 for c in pf.contracts.values())}
         pf.usage['sleeping'] += len(funded_sides) * pf.ledger.n - len(active)
     decs = {a: decisions[a] for a in active} if active is not None else None
     raw_orders = {a: actions for a, d in (decs or {}).items() if (actions := d['decision']['actions'])}
-    by_cid = pf.partition_orders(raw_orders) if active is not None else {}
+    if meta.get('event_driven') and active is not None:
+        for cid, c in pf.contracts.items():
+            pf._previous_state[cid] = {s: _office_state(c, s) for s in 'AB'}
+    cutoffs = pf.execute_actions(raw_orders, observe=observe)
     out_contracts = {}
-    for cid in pf.contracts:
-        c_orders = by_cid.get(cid, {})
-        if active is None:
-            c_active = None
-        else:
-            c_active = _contract_active_desks(pf, cid, meta)
-            if c_active is None and c_orders:
-                c_active = tuple(c_orders)
-        rec = _settle_one_contract(pf, cid, meta, c_active, c_orders if c_active is not None else {})
+    for cid, c in pf.contracts.items():
+        # Even a quiet ledger can receive office mail while another contract is active.
+        inactive = (cid in pf._quiet or pf._contract_stagnant(cid, meta)) and len(c.events) == cutoffs[cid]
+        rec = _settle_one_contract(pf, cid, meta, inactive, cutoffs[cid])
         if cid == pf.contract_id and decs is not None:
             rec = dict(decisions=decs, **rec)
         out_contracts[str(cid)] = rec

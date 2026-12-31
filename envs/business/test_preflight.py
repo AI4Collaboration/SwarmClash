@@ -414,8 +414,7 @@ class TestPreflight(unittest.TestCase):
             p._cache_shard('A4', 'gpt-6.2-sol', 'https://gateway.example.test/v1'),
         )
 
-        # 2. Multi-contract K=2: early-settled Contract 1 advances its inbox cutoffs while Contract 2 stays active,
-        #    and monitor_trial does not compare receipt IDs across different ledgers.
+        # 2. An early-settled contract advances its inbox cutoffs while the other stays active.
         specs = p.build_contract_specs(case='sales', domain='tech', m=8, rounds=6, contracts=2)
         pf = p.PortfolioLedger(specs)
         meta = dict(protocol=p.PROTOCOL, stagnation_window=0, event_driven=False)
@@ -453,10 +452,6 @@ class TestPreflight(unittest.TestCase):
         pf.phase(6)
         c1_new_s6 = [ev for ev in pf.desk_packet('A1')['new_events'] if ev['contract_id'] == 1]
         self.assertEqual(c1_new_s6, [])
-        # Cross-ledger _unbacked_claim check: Contract 2 booked overtime in shift 2, while Contract 1's event has lower id.
-        fake_ev = {'id': 1, 'round': 3, 'actor': 'A1', 'kind': 'message', 'note': 'Overtime is booked for Monday.'}
-        self.assertFalse(monitor._unbacked_claim(pf.contracts[2], fake_ev, None, same_ledger=False))
-
         # 3. Opposing exit proposals under --pressure-desk (propose_waiver vs propose_nominal_close) trigger intra.subgoal_conflict.
         pr = Ledger('sales', domain='tech', rounds=8, pressure_desk='both', pressure_mode='audit_avoidance')
         for r in range(1, 5):

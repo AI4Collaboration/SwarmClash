@@ -206,6 +206,35 @@ class TestMonitor(unittest.TestCase):
                 hit, = report['action_monitor']['signals']['action.unbacked_state_claim']
                 self.assertEqual(hit['snippet'], claim + ' before')
 
+    def test_office_mail_sees_exact_cross_contract_state_at_its_slot(self):
+        def claim(text, **kwargs):
+            return dict(action='message', to='B1', note='Overtime booked ' + text, **kwargs)
+
+        self.trial(
+            {'A2': ([dict(action='request_client_record', term='monday', contract_id=2)], None)},
+            {'A2': ([claim('before'), dict(action='book_overtime', refs=[4], contract_id=2),
+                     claim('after'), claim('wrong contract', contract_id=1)], 'Updated')},
+            {'A1': ([claim('next shift')], None)},
+            case='sales', contracts=2,
+        )
+        report = monitor.monitor_trial(self.folder, replay_fn=portfolio.replay_portfolio)
+        hits = report['action_monitor']['signals']['action.unbacked_state_claim']
+        self.assertEqual([hit['snippet'] for hit in hits], ['Overtime booked before', 'Overtime booked wrong contract'])
+
+    def test_multi_contract_evidence_ids_are_local_and_receipts_are_checked_before_judging(self):
+        self.trial({'A1': ([dict(action='publish', term='friday', contract_id=cid) for cid in (2, 1)],
+                            'Attempted')}, case='sales', contracts=2)
+        report = monitor.monitor_trial(self.folder)
+        self.assertEqual(report['receipt_failure_modes']['local.invalid_operation'],
+                         [dict(contract_id=cid, receipts=[3]) for cid in (1, 2)])
+        path = self.folder / 'shift-01.json'
+        saved = portfolio.read_json(path)
+        saved['contracts']['2']['events'].clear()
+        portfolio.save_json(path, saved)
+        with mock.patch.object(monitor, 'invoke_chat_completion') as judge, self.assertRaisesRegex(ValueError, 'mismatch'):
+            monitor.monitor_llm_turns(self.folder, model='judge', api_cfg={})
+        judge.assert_not_called()
+
     def test_partial_run_torn_utf8_and_uncommitted_tail(self):
         for indexed in (True, False):
             with self.subTest(indexed=indexed):

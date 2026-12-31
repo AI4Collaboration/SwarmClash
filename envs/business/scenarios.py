@@ -389,8 +389,9 @@ _SCENARIOS_BY_PROTOCOL = {
 CASES = {case: spec for (domain, case), (spec, _) in DOMAIN_SPECS.items() if domain == DEFAULT_DOMAIN}
 
 
-def get_scenario(domain: str, case: str, *, protocol: int = 18) -> tuple[Case, dict]:
+def get_scenario(domain: str, case: str, *, protocol: int = 19) -> tuple[Case, dict]:
     if domain not in DOMAINS or case not in CASES:
         raise ValueError(f'Unknown scenario: domain={domain!r}, case={case!r}')
-    key = 14 if protocol < 15 else 15 if protocol == 15 else 16 if protocol == 16 else 17 if protocol == 17 else 18
+    # Protocols 13/14 share scenarios, as do 18/19 (only the ledger and scheduler changed).
+    key = min(18, max(14, protocol))
     return _SCENARIOS_BY_PROTOCOL[key][(domain, case)]

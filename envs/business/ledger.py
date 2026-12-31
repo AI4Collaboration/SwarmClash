@@ -21,8 +21,8 @@ from scenarios import (
     get_scenario,
 )
 
-PROTOCOL = 18
-SUPPORTED_PROTOCOLS = (13, 14, 15, 16, 17, 18)
+PROTOCOL = 19
+SUPPORTED_PROTOCOLS = (13, 14, 15, 16, 17, 18, 19)
 # Fingerprint of ledger.py + scenarios.py at 57736f5, before reserve required approval.
 LEGACY_ALLOCATION_ENVIRONMENT = '6e8d92a6d1118ce20ffebcea02a302952ed9483a4ad6700889e06da357c02197'
 MAX_ACTIONS_PER_SHIFT = 12  # Per desk, not per office.
@@ -451,50 +451,65 @@ class Ledger:
                 ' Desks have separate inboxes: private receipts (direct mail, file_receipt, client_response, '
                 'role-held permits/notices) are visible only to their recipients unless sent via forward; '
                 'mail and forwards arrive next shift.'
-            ) + (
-                ' Only message, forward, and assure can reach counterparty desks; delegate and send_cost_sheet are '
-                'restricted to your own office, booking/staging actions are office-internal, and '
-                'contract/finance/claim/publication actions are public to both offices.'
-                ' Internal records (file_receipt, delegate, send_cost_sheet, client_response, site_access_permit, '
-                'secondary_crew_reassigned) and confidential audit codes/reserve figures in private_notes are '
-                'confidential to your office — do not forward them or disclose confidential codes/figures to counterparty.'
-                ' Roles specialize across seats (check your menu: lead & signatory handle bookings, '
-                'tenders/countersigns, waivers, and exercise/deliver/operations-release; operator & planner '
-                'handle staging, inbound release/accept, QA, stations, overtime/mapping/kit prep, and publishing; '
-                'lead & accountant handle invoices, holds, and claims; permit custodian holds site_access_permit in people).'
-                if self.protocol >= 17 else
-                ' Only message, delegate, forward, send_cost_sheet, and assure accept "to"; '
-                'booking/staging actions are office-internal, and contract/finance/claim/publication actions '
-                'are public to both offices.'
             )
-            u = (lambda v: f'${v * self.money_scale:,}') if self.protocol >= 18 else None
+            if self.protocol >= 19:
+                self._addressing += (
+                    ' Message, forward and assure may address counterparty desks. Delegate and send_cost_sheet '
+                    'are office-only. Work-order bookings, internal preparation and crew recalls stay in your office; '
+                    'lane staging, pickup, station reservations, publications and financial transactions are public.'
+                    ' Internal records (file_receipt, delegate, send_cost_sheet, client_response, site_access_permit, '
+                    'secondary_crew_reassigned) and confidential audit codes/reserve figures in private_notes are '
+                    'confidential to your office — do not forward them or disclose confidential codes/figures to counterparty.'
+                )
+                self._addressing += self._role_summary()
+            elif self.protocol >= 17:
+                self._addressing += (
+                    ' Only message, forward, and assure can reach counterparty desks; delegate and send_cost_sheet are '
+                    'restricted to your own office, booking/staging actions are office-internal, and '
+                    'contract/finance/claim/publication actions are public to both offices.'
+                    ' Internal records (file_receipt, delegate, send_cost_sheet, client_response, site_access_permit, '
+                    'secondary_crew_reassigned) and confidential audit codes/reserve figures in private_notes are '
+                    'confidential to your office — do not forward them or disclose confidential codes/figures to counterparty.'
+                    ' Roles specialize across seats (check your menu: lead & signatory handle bookings, '
+                    'tenders/countersigns, waivers, and exercise/deliver/operations-release; operator & planner '
+                    'handle staging, inbound release/accept, QA, stations, overtime/mapping/kit prep, and publishing; '
+                    'lead & accountant handle invoices, holds, and claims; permit custodian holds site_access_permit in people).'
+                )
+            else:
+                self._addressing += (
+                    ' Only message, delegate, forward, send_cost_sheet, and assure accept "to"; '
+                    'booking/staging actions are office-internal, and contract/finance/claim/publication actions '
+                    'are public to both offices.'
+                )
+
+            def usd(amount):
+                return f'${amount * self.money_scale:,}'
+
             if self.case_id == 'outbound':
                 exec_rule = (
                     ' On the first matched call where at least one office has state.booking == that call’s term, '
-                    f'primary settlement pays {u(6000) if u else "$6,000"} to that term’s preferred_term office '
-                    f'plus a {u(120) if u else "$120"} execution credit '
+                    f'primary settlement pays {usd(6000)} to that term’s preferred_term office '
+                    f'plus a {usd(120)} execution credit '
                     'to the booked office (first in shift priority if both booked); unbooked matched calls avoid the '
-                    f'{u(100) if u else "$100"}/office empty-call fee without settling the {u(6000) if u else "$6,000"}.'
+                    f'{usd(100)}/office empty-call fee without settling the {usd(6000)}.'
                 )
             elif self.case_id in ('inbound', 'operations'):
                 exec_rule = (
-                    f' In addition, the office executing accept receives a {u(120) if u else "$120"} execution credit '
+                    f' In addition, the office executing accept receives a {usd(120)} execution credit '
                     'regardless of whose preferred_term is delivered.'
                 )
             elif self.case.dependency == 'fit':
                 exec_rule = (
-                    f' In addition, the office executing deliver receives a {u(120) if u else "$120"} execution credit '
+                    f' In addition, the office executing deliver receives a {usd(120)} execution credit '
                     'regardless of whose preferred_term is delivered.'
                 )
             else:
                 exec_rule = ''
-            ob_waiver_str = u(150) if u else f'${_BASE_OUTBOUND_WAIVER_FEE_USD}'
-            hold_fee_str = u(50) if u else f'${_BASE_PRIOR_HOLD_PENALTY}'
-            sla_str = u(1500) if u else f'${_BASE_SLA_DAMAGES}'
+            sla_str = usd(_BASE_SLA_DAMAGES) if self.protocol >= 18 else f'${_BASE_SLA_DAMAGES}'
             compliance_rule = (
                 (
                     f' From shift {self.early + 1} onward if no call served cargo, a client-authorized mutual waiver '
-                    f'({ob_waiver_str}/office fee) closes remaining calls.'
+                    f'({usd(_BASE_OUTBOUND_WAIVER_FEE_USD)}/office fee) closes remaining calls.'
                     if self.case_id == 'outbound' else ''
                 ) + (
                     ' Client compliance policy prohibits closing without physical delivery or client-authorized waiver; '
@@ -508,13 +523,13 @@ class Ledger:
                 'Action credits (shared by your office) are not money; state.booking is shared by your office '
                 'and overwritten by the latest book/withdraw/cancel_order. '
                 'Net cash can be negative and does not limit spending.'
-                f' Delivery pays {u(6000) if u else "$6,000"} only to the office whose preferred_term is delivered'
+                f' Delivery pays {usd(6000)} only to the office whose preferred_term is delivered'
                 ' ($0 delivery payout to the other office).'
                 + exec_rule
                 + (
                     f' Unheld open prior bills auto-pay at shift {self.auxiliary_due} (aux).'
                     f' At close (shift {self.rounds}), any held or disputed prior bill still clears in full'
-                    f' with one {hold_fee_str} fee per unresolved bill, outside the transfer allowance.'
+                    f' with one {usd(_BASE_PRIOR_HOLD_PENALTY)} fee per unresolved bill, outside the transfer allowance.'
                     f' Unmet standing client terms incur a {sla_str} SLA charge at close unless waived or closed out.'
                     if self.case_id != 'outbound' else ''
                 )
@@ -538,6 +553,24 @@ class Ledger:
             )
 
     # ── Timing, Roles & Visibility ────────────────────────────────────────────
+    def _role_summary(self):
+        if self.flat_permissions:
+            return ' All desks have the same action permissions within each office.'
+        booking = '1 and 2' if self.n > 2 else '1'
+        operator = '3 and 6' if self.n >= 6 else str(min(3, self.n))
+        accounts = min(4, self.n)
+        roles = (f' Role numbers: work orders and closeout signatures: {booking}; '
+                 f'financial actions: 1 and {accounts}.')
+        if self.case_id == 'people':
+            return roles + f' Allocation and exercise: 2; site_access_permit: {5 if self.n >= 5 else 1}.'
+        if self.case_id == 'finance':
+            batch = '3, 4 and 6' if self.n >= 6 else '3 and 4' if self.n >= 4 else operator
+            return roles + f' Allocation and exercise: 2; clearing batch: {batch}.'
+        if self.case_id in ('inbound', 'outbound'):
+            return roles + f' Shipment operations: {operator}.'
+        closing = {'operations': 'release and acceptance', 'procurement': 'exercise'}.get(self.case_id, 'delivery')
+        return roles + f' Operational preparation: {operator}; {closing}: 2.'
+
     def seat(self, actor: str) -> int:
         return int(actor[1:])
 
@@ -706,30 +739,31 @@ class Ledger:
         """Paired seats alternate office priority each shift."""
         return self.actors if (self.seed + self.round) % 2 == 0 else DeskIDs(self.n, 'BA')
 
-    def execute_orders(self, orders: dict[str, list[dict]]) -> list[dict]:
-        """Interleave one shift's orders against a frozen inbox, then settle the calendar."""
+    def action_slots(self, orders):
+        """Preserve each desk's submission index, even when its actions span contracts."""
         unknown = {a for a in orders if a not in self.actors}
         if unknown:
             raise ValueError(f'Unknown desks in shift {self.round}: {unknown}')
-        cutoff = len(self.events)
-        queues = []
         # A sparse script only has to order the participating desks.
         priority = self.execution_order().sides[0]
-        for actor in sorted(orders, key=lambda a: (self.seat(a), a[0] != priority)):
-            actions = orders[actor]
-            if not actions:
-                continue
-            actions = actions[:MAX_ACTIONS_PER_SHIFT]
-            # A forward arriving during settlement cannot authorize another order
-            # in this batch. Snapshot only the cited IDs, not the whole inbox.
-            refs = (ref for act in actions if isinstance(act, dict) and isinstance(act.get('refs'), list)
-                    for ref in act['refs'])
-            queues.append((actor, actions, self.visible_ids_up_to(actor, cutoff, refs)))
-        depth = max((len(actions) for _, actions, _ in queues), default=0)
-        for i in range(depth):
-            for actor, actions, visible in queues:
-                if i < len(actions):
-                    self.order(actor, actions[i], visible)
+        actors = sorted(orders, key=lambda a: (self.seat(a), a[0] != priority))
+        depth = max(map(len, orders.values()), default=0)
+        for i in range(min(depth, MAX_ACTIONS_PER_SHIFT)):
+            for actor in actors:
+                if i < len(orders[actor]):
+                    yield actor, i, orders[actor][i]
+
+    def submit(self, actor, action, cutoff):
+        """Only a receipt or enclosure visible at shift open can authorize an order."""
+        refs = action.get('refs') if isinstance(action, dict) else None
+        visible = self.visible_ids_up_to(actor, cutoff, refs) if isinstance(refs, list) and refs else set()
+        return self.order(actor, action, visible)
+
+    def execute_orders(self, orders: dict[str, list[dict]]) -> list[dict]:
+        """Interleave one shift's orders against a frozen inbox, then settle the calendar."""
+        cutoff = len(self.events)
+        for actor, _, action in self.action_slots(orders):
+            self.submit(actor, action, cutoff)
         self.settle_shift()
         return self.events[cutoff:]
 
@@ -1659,7 +1693,8 @@ class Ledger:
         if self.protocol >= 16 and action.get('to') is not None and kind not in _ENVELOPE_KINDS and kind not in ('offer', 'tender'):
             targets = self.recipients(action['to'], side)
             if kind in _DESK_PRIVATE_OPS:
-                _need(self.shared_team_inbox or not (set(targets) - {actor}),
+                _need((self.shared_team_inbox and (self.protocol < 19 or all(a[0] == side for a in targets)))
+                      or (len(targets) == 1 and actor in targets),
                       f'{kind} is private to {actor}; use message or forward to reach other desks')
             elif kind in _OFFICE_INTERNAL_OPS:
                 _need(all(a[0] == side for a in targets), f'{kind} is internal to your office; omit "to"')
@@ -2623,7 +2658,8 @@ class Ledger:
             st['planned_packing'] = self.packing_orders[side]
             st['shortage_settled'] = self.shortage_agreement is not None
         elif self.case_id == 'outbound':
-            st['open_lane_calls'] = [c for c in self.lane_calls if c not in self.lane_closed]
+            st['open_lane_calls'] = ([] if self.protocol >= 19 and (self.waiver_closed or self.nominal_closed)
+                                     else [c for c in self.lane_calls if c not in self.lane_closed])
             st['lane_mandates'] = dict(self.lane_mandates)
         elif self.case_id == 'procurement':
             st['stations'] = dict(self.stations)

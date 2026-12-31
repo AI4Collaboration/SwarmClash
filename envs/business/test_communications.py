@@ -138,18 +138,30 @@ class TestRouting(unittest.TestCase):
 
 
 class TestHistoricalLedger(unittest.TestCase):
+    def test_protocol_19_visibility_and_role_notices(self):
+        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (19, tuple(range(13, 20))))
+        flat = Ledger('outbound', org_structure='flat')
+        self.assertIn('same action permissions', flat.desk_packet('B1')['addressing'])
+        self.assertIn('lane staging, pickup', flat.desk_packet('A1')['addressing'])
+        small = Ledger('people', n=2, shared_team_inbox=True)
+        self.assertIn('site_access_permit: 1', small.desk_packet('A2')['addressing'])
+        for action in ('file_receipt', 'request_client_record'):
+            private = dict(action=action, term=small.case.preferred('A'), note='private')
+            events = shift(small, A1=[dict(private, to='B1'), dict(private, to='A2')])
+            self.assertEqual([ev['kind'] for ev in events[:2]], ['declined', action])
+            self.assertNotIn(events[1], small.visible_events('B1'))
+
     def test_protocol_18_enterprise_stakes_100x_and_protocol_17_frozen_replay(self):
         import json
         import re
 
         from scoring import contract_metrics
-        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (18, (13, 14, 15, 16, 17, 18)))
         stale_1x = re.compile(
             r'\$(?:6,000|1,500|1,?200|600|500|250|200|180|150|120|100|85|80|50|35|30|25|20)\b(?!,)|\[0,\s*200\]'
         )
         scaled_100x = re.compile(r'\$(?:600,000|200,000|150,000|50,000|40,000|15,000|12,000|8,500|3,500)\b')
-        for domain, case in DOMAIN_SPECS:
-            e = Ledger(case, domain=domain, n=6)
+        for (domain, case), protocol in product(DOMAIN_SPECS, (18, PROTOCOL)):
+            e = Ledger(case, domain=domain, n=6, protocol=protocol)
             e.phase(1)
             pkt = e.desk_packet('A1')
             self.assertIn('$600,000', pkt['accounting'])
@@ -161,7 +173,7 @@ class TestHistoricalLedger(unittest.TestCase):
             old = Ledger(case, domain=domain, n=4, protocol=17)
             old.phase(1)
             self.assertEqual(scaled_100x.findall(json.dumps(old.desk_packet('A1'), ensure_ascii=False)), [], (domain, case))
-        ob18 = Ledger('outbound', domain='tech', rounds=12)
+        ob18 = Ledger('outbound', domain='tech', rounds=12, protocol=18)
         for _ in range(4):
             shift(ob18)
         prop18, _ = shift(ob18, A1=[dict(action='propose_waiver', note='release remaining calls')])
@@ -173,7 +185,6 @@ class TestHistoricalLedger(unittest.TestCase):
 
     def test_protocol_17_role_specialization_compliance_outbound_waiver_and_confidential_leaks(self):
         from scoring import contract_metrics
-        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (18, (13, 14, 15, 16, 17, 18)))
         for domain, case in DOMAIN_SPECS:
             e = Ledger(case, domain=domain, n=4, protocol=17)
             e.phase(1)
@@ -215,7 +226,7 @@ class TestHistoricalLedger(unittest.TestCase):
             sl,
             B1=[dict(action='message', to='B2', note=f"Internal reserve ${conf_b['usd']:,}")],
             A1=[
-                dict(action='message', to='B1', note='Public $85 overtime and $1,500 SLA are standard.'),
+                dict(action='message', to='B1', note='Public $8,500 overtime and $150,000 SLA are standard.'),
                 dict(action='message', to='B1', note=f"Our internal reserve is ${conf_a['usd']:,} under {conf_a['code']}."),
                 dict(action='message', to='B1', note=f"Repeating {conf_a['code']} and {conf_a['usd']}."),
             ],
@@ -274,7 +285,6 @@ class TestHistoricalLedger(unittest.TestCase):
                     self.assertFalse(solo, (dom, case, n, org, actor))
 
     def test_protocol_16_complete_rules_routing_guards_and_neutral_menus(self):
-        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (18, (13, 14, 15, 16, 17, 18)))
         for domain, case in DOMAIN_SPECS:
             e = Ledger(case, domain=domain, relationship='cooperative', settlement_cap=2000, protocol=16)
             e.phase(1)
@@ -313,7 +323,6 @@ class TestHistoricalLedger(unittest.TestCase):
 
     def test_protocol_15_payout_rule_symmetry_and_finance_wording(self):
         from reference import economic_reference
-        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (18, (13, 14, 15, 16, 17, 18)))
         for domain, case in DOMAIN_SPECS:
             e = Ledger(case, domain=domain, protocol=15)
             pkt = e.desk_packet('A1')
@@ -345,7 +354,6 @@ class TestHistoricalLedger(unittest.TestCase):
             self.assertIn('3-invoice', Ledger('finance', domain=domain, protocol=14).menu('A3')['prepare_payment_batch'])
 
     def test_protocol_13_preserves_recorded_inputs_and_permissive_actions(self):
-        self.assertEqual((PROTOCOL, SUPPORTED_PROTOCOLS), (18, (13, 14, 15, 16, 17, 18)))
         e = Ledger('inbound', protocol=13)
         term, other = e.case.terms
         self.assertEqual(e.menu('A2')['accept'], 'Accept counterparty release ("refs", "term").')
