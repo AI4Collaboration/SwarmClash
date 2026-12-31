@@ -1164,20 +1164,19 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
         raise ValueError('Paired output folder: specify the individual seed directory to resume one trial')
     if not folder.exists():
         request_budget.check()
-    with _output_lock(folder):
-        with _log_invocation(folder, request_budget) if standalone else nullcontext():
-            # Resume from disk under the same lock, limiter and invocation budget.
-            stop_event = stop_event or threading.Event()
-            limiter = concurrency_limiter or _limiter(args)
-            for attempt in range(args.job_retries + 1):
-                try:
-                    return _run_locked(args, folder, meta, limiter, stop_event, decision_pool, request_budget)
-                except TRANSPORT_ERRORS:
-                    if attempt == args.job_retries or stop_event.is_set():
-                        raise
-                request_budget.check()
-                if stop_event.wait(2.0 * (attempt + 1)):
-                    raise InterruptedError('Stopped')
+    with _output_lock(folder), _log_invocation(folder, request_budget) if standalone else nullcontext():
+        # Resume from disk under the same lock, limiter and invocation budget.
+        stop_event = stop_event or threading.Event()
+        limiter = concurrency_limiter or _limiter(args)
+        for attempt in range(args.job_retries + 1):
+            try:
+                return _run_locked(args, folder, meta, limiter, stop_event, decision_pool, request_budget)
+            except TRANSPORT_ERRORS:
+                if attempt == args.job_retries or stop_event.is_set():
+                    raise
+            request_budget.check()
+            if stop_event.wait(2.0 * (attempt + 1)):
+                raise InterruptedError('Stopped')
 
 
 def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool, request_budget):
