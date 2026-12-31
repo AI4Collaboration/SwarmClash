@@ -342,6 +342,24 @@ class FreeRunner(unittest.TestCase):
         self.assertNotIn(b'cache_control', post.call_args.args[3])
         self.assertEqual(json.loads(post.call_args.args[3])['output_config'], {'effort': 'low'})
 
+    def test_hosted_resume_checks_accounting_before_submitting_another_request(self):
+        cfg = dict(model='example/model', base_url='https://gateway.example.test/v1', response_format='none')
+        reply = ('{"action":"wait"}', {'prompt_tokens': 32}, 'stop', None)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run.api, '_post', return_value=reply) as post, \
+                patch('builtins.print'):
+            root = Path(tmp) / 'trial'
+            run.run(root, cfg['model'], None, 1, hosted_cfg=cfg)
+            log = root / 'decisions.jsonl'
+            row, = run.read_rows(log)
+            for changes in (dict(attempts=0), dict(prompt=-1), dict(completion=False),
+                            dict(retry_usage=[row['response']]), dict(estimated_cost=-0.1)):
+                with self.subTest(changes=changes):
+                    bad = dict(row, response={**row['response'], **changes})
+                    log.write_text(json.dumps(bad) + '\n')
+                    with self.assertRaisesRegex(ValueError, 'attempts|usage'):
+                        run.run(root, cfg['model'], None, 2, hosted_cfg=cfg)
+            self.assertEqual(post.call_count, 1)
+
     def test_direct_anthropic_uses_only_native_authentication(self):
         cfg = dict(model='claude-opus-5-6', base_url='https://api.anthropic.com/v1', api_key='mock-key')
         pkt = {'menu': {'wait': ''}}

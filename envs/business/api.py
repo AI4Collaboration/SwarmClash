@@ -129,6 +129,32 @@ MODEL_PRICING_PER_1M: tuple[tuple[str, tuple[float, float, float, float]], ...] 
 )
 
 
+def valid_token_count(value):
+    return value is None or (type(value) is int and value >= 0)
+
+
+def valid_cost(value):
+    return value is None or (type(value) in (int, float) and 0 <= value < math.inf)
+
+
+def valid_usage(usage):
+    """Validate the fields we count; missing provider metrics are allowed."""
+    if not isinstance(usage, dict):
+        return False
+    for key in ('prompt_tokens_details', 'completion_tokens_details', 'cost_details'):
+        if usage.get(key) is not None and not isinstance(usage[key], dict):
+            return False
+    for source, keys in (
+        (usage, ('prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'cached_tokens',
+                 'cache_read_input_tokens', 'cache_creation_input_tokens')),
+        (usage.get('prompt_tokens_details') or {}, ('cached_tokens', 'write_cached_tokens', 'cache_write_tokens')),
+        (usage.get('completion_tokens_details') or {}, ('reasoning_tokens',)),
+    ):
+        if not all(valid_token_count(source.get(key)) for key in keys):
+            return False
+    return valid_cost(usage.get('cost')) and valid_cost((usage.get('cost_details') or {}).get('upstream_inference_cost'))
+
+
 def usage_tokens(usage):
     """Use the same provider fields in the invocation log and on offline replay."""
     details = usage.get('completion_tokens_details') or {}
@@ -1721,6 +1747,8 @@ def invoke_chat_completion(
                         failure = 'context_overflow'
                         raise ContextLimitError(f'HTTP {exc.status}: input exceeds provider context') from exc
                     raise
+                if usage is not None and not valid_usage(usage):
+                    raise ValueError('Invalid provider usage; cannot account for this decision')
                 if hasattr(concurrency_limiter, 'feedback'):
                     concurrency_limiter.feedback(sent, congested=False)
                 if active_messages and not caps.get('messages_ok'):

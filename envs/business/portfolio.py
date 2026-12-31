@@ -51,6 +51,7 @@ from api import (
     usage_cost,
     usage_tokens,
     valid_decision,
+    valid_usage,
 )
 from ledger import (
     MAX_ACTIONS_PER_SHIFT,
@@ -155,18 +156,41 @@ def _pending_files(folder):
 def _complete_decision(result, protocol=PROTOCOL):
     if not isinstance(result, dict) or not valid_decision(result.get('decision')):
         return False
+    attempts = result.get('attempts', 1)
+    usage = result.get('retry_usage', [])
+    if (type(attempts) is not int or attempts < 1 or not isinstance(usage, list) or len(usage) >= attempts
+            or not all(valid_usage(u) for u in usage)
+            or (result.get('usage') is not None and not valid_usage(result['usage']))):
+        return False
     if protocol < 14:
         return True
     # The API stores normalized finishes. Local scripts have no wire status.
-    if ('finish_reason' in result or 'request_bytes' in result) and result.get('finish_reason') != 'stop':
+    wire = 'finish_reason' in result or 'request_bytes' in result
+    if wire and result.get('finish_reason') != 'stop':
         return False
+    for key in ('request_bytes', 'max_tokens'):
+        if key in result and (type(result[key]) is not int or result[key] < 1):
+            return False
+    for key in ('latency_ms', 'first_delta_ms'):
+        if key in result and (type(result[key]) not in (int, float) or not 0 <= result[key] < math.inf):
+            return False
     if 'retry_events' not in result:
-        return 'history_reduction' not in result
+        # Scripted adapters and older traces may have only an attempt count.
+        return 'history_reduction' not in result and (not wire or protocol < 19 or attempts == 1)
     retries = result['retry_events']
-    if not isinstance(retries, list) or not all(
-        isinstance(ev, dict) and isinstance(ev.get('reason'), str) and type(ev.get('request_bytes')) is int
-        for ev in retries
-    ):
+    if not isinstance(retries, list) or len(retries) != attempts - 1:
+        return False
+    index = 0
+    for attempt, ev in enumerate(retries, 1):
+        if (not isinstance(ev, dict) or not isinstance(ev.get('reason'), str) or not ev['reason']
+                or type(ev.get('attempt')) is not int or ev['attempt'] != attempt
+                or type(ev.get('request_bytes')) is not int or ev['request_bytes'] < 1):
+            return False
+        if 'usage_index' in ev:
+            if type(ev['usage_index']) is not int or ev['usage_index'] != index:
+                return False
+            index += 1
+    if index != len(usage):
         return False
     reduced = any(ev['reason'] in ('context_overflow', 'context_length_exceeded') for ev in retries)
     return reduced == ('history_reduction' in result)
@@ -182,7 +206,9 @@ def _load_pending(paths):
                     name, fingerprint, result = json.loads(line, object_pairs_hook=unique_fields)
                 except (ValueError, TypeError):
                     continue
-                if isinstance(name, str) and _complete_decision(result):
+                if isinstance(name, str):
+                    if not _complete_decision(result):
+                        raise ValueError(f'Invalid checkpoint decision in {path}')
                     pending[name] = (fingerprint, result)
     return pending
 
@@ -812,6 +838,19 @@ def replay_portfolio(folder: Path, *, complete: bool = True, through_shift: int 
     return _replay_trace(folder, meta, complete=complete, through_shift=through_shift)
 
 
+def _same_record(expected, saved):
+    """Compare JSON by type as well as value (e.g. receipt 1 is not true)."""
+    if expected is saved:
+        return True  # Replay reuses the validated decision objects.
+    if type(expected) is not type(saved):
+        return False
+    if isinstance(expected, dict):
+        return expected.keys() == saved.keys() and all(_same_record(v, saved[k]) for k, v in expected.items())
+    if isinstance(expected, list):
+        return len(expected) == len(saved) and all(_same_record(a, b) for a, b in zip(expected, saved, strict=True))
+    return expected == saved
+
+
 def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None):
     """Reuse metadata and shift counts when the locked runner already read them."""
     if not isinstance(meta, dict) or 'rounds' not in meta:
@@ -874,7 +913,7 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
                 packet = pf.desk_packet(actor)
                 if not matches_reduction(packet, dec['history_reduction']):
                     raise ValueError(f'History reduction mismatch at shift {r} for {actor}')
-        if _apply_shift(pf, meta, active, decisions) != sr:
+        if not _same_record(_apply_shift(pf, meta, active, decisions), sr):
             raise ValueError(f'Ledger or cutoff mismatch at shift {r}')
         _count_usage(pf, active, decisions, meta)
     if complete and through_shift is None and meta.get('cot_indexed'):

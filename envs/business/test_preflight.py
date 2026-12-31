@@ -139,6 +139,54 @@ class TestPreflight(unittest.TestCase):
             self.assertTrue(all(j['verified'] for j in p.run_suite(self.args, self.root)))
             post.assert_not_called()
 
+    def test_invalid_accounting_or_boolean_receipts_fail_replay_and_monitoring(self):
+        import monitor
+
+        partial = ('{}', {'prompt_tokens': 10}, 'length', None)
+        message = ('{"actions":[{"action":"message","to":"team","note":"ready"}]}', {}, 'stop', None)
+        with patch.object(api, '_post', side_effect=[partial, message] + [self.reply()] * 7):
+            p.run_portfolio(self.args, self.root)
+        path = self.root / 'shift-01.json'
+        shift = p.read_json(path)
+        dec = shift['contracts']['1']['decisions']['A1']
+        retry, = dec['retry_events']
+        for changes in (
+            dict(attempts=0), dict(attempts=True), dict(attempts=3),
+            dict(usage={'prompt_tokens': -1}), dict(usage={'completion_tokens': 1.5}),
+            dict(usage={'prompt_tokens_details': {'cached_tokens': -1}}),
+            dict(usage={'completion_tokens_details': {'reasoning_tokens': True}}),
+            dict(retry_usage=[{'cost': -1}]), dict(retry_usage=[]),
+            dict(retry_events=[]), dict(retry_events=[dict(retry, usage_index=False)]),
+            dict(retry_events=[dict(retry, usage_index=1)]), dict(retry_events=[dict(retry, attempt=2)]),
+        ):
+            with self.subTest(changes=changes):
+                shift['contracts']['1']['decisions']['A1'] = dict(dec, **changes)
+                p.save_json(path, shift)
+                for check in (p.replay_portfolio, monitor.monitor_trial):
+                    with self.assertRaisesRegex(ValueError, 'decision'):
+                        check(self.root)
+        shift['contracts']['1']['decisions']['A1'] = dec
+        event = next(e for e in shift['contracts']['1']['events'] if e['kind'] == 'message')
+        event['round'] = True  # Python equality alone treats this as shift 1.
+        p.save_json(path, shift)
+        for check in (p.replay_portfolio, monitor.monitor_trial):
+            with self.assertRaisesRegex(ValueError, 'Ledger or cutoff'):
+                check(self.root)
+
+    def test_corrupt_paid_checkpoint_cannot_trigger_a_replacement_call(self):
+        self.args.max_requests = 1
+        with patch.object(api, '_post', side_effect=self.reply) as post:
+            with self.assertRaises(api.RequestLimitExceeded):
+                p.run_portfolio(self.args, self.root)
+            path, = self.root.glob('pending-*.jsonl')
+            entry = json.loads(path.read_text())
+            entry[2]['attempts'] = 0
+            path.write_text(json.dumps(entry) + '\n')
+            self.args.max_requests = 10
+            with self.assertRaisesRegex(ValueError, 'checkpoint'):
+                p.run_portfolio(self.args, self.root)
+            self.assertEqual(post.call_count, 1)
+
     def test_single_seed_verification_checks_aggregates_samples_and_prices(self):
         self.args.seed, self.args.suite, self.args.repeats = 1, 'core', 2
         self.args.domain, self.args.case, self.args.relationship = 'tech', 'sales', 'competitive'

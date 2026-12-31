@@ -134,6 +134,8 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None):
     def response_stats(usage, finish):
         # Keep the final response separate from rejected generations. Never log
         # their text, reasoning, or arbitrary provider metadata.
+        if not api.valid_usage(usage):
+            raise ValueError('Invalid provider usage; cannot account for this decision')
         pt, ct, rt = api.usage_tokens(usage)
         est = api.estimate_usage_cost(cfg['model'], usage)
         details = usage.get('completion_tokens_details') or {}
@@ -299,6 +301,19 @@ def schedule(route, seed=probe.SEEDS[0], *, protocol=probe.PROTOCOL):
                 yield key, packet, request
 
 
+def _check_usage(stats):
+    attempts = stats.get('attempts', 1)
+    retries = stats.get('retry_usage', [])
+    # Transport errors and capability negotiation need not have token counts.
+    if type(attempts) is not int or attempts < 1 or not isinstance(retries, list) or len(retries) >= attempts:
+        raise ValueError('Inconsistent response attempts')
+    for row in [*retries, stats]:
+        if (not isinstance(row, dict)
+                or not all(key in row and api.valid_token_count(row[key]) for key in ('prompt', 'completion', 'reasoning'))
+                or not api.valid_cost(row.get('cost')) or not api.valid_cost(row.get('estimated_cost'))):
+            raise ValueError('Invalid response usage')
+
+
 def check_rows(route, jobs, rows, limit=RESPONSE_COUNT):
     """Validate every saved reply before sending anything. Only retain missing requests."""
     saved = {row['request']['sha256']: row for row in rows}
@@ -313,6 +328,7 @@ def check_rows(route, jobs, rows, limit=RESPONSE_COUNT):
                 raise ValueError('Request mismatch')
             stats, choice = row['response'], row['choice']
             if hosted:
+                _check_usage(stats)
                 if stats.get('model') != route['model']:
                     raise ValueError(f"Unexpected response model: {stats.get('model')}")
             else:

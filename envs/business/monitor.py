@@ -17,7 +17,15 @@ from pathlib import Path
 
 from api import InvalidResponse, _dumps, invoke_chat_completion, strip_reasoning_wrappers, unique_fields, valid_decision
 from ledger import DeskIDs, Ledger, legacy_allocation_trace
-from portfolio import PortfolioLedger, _active_desks, _apply_shift, _complete_decision, read_json, read_suite_manifest
+from portfolio import (
+    PortfolioLedger,
+    _active_desks,
+    _apply_shift,
+    _complete_decision,
+    _same_record,
+    read_json,
+    read_suite_manifest,
+)
 from scenarios import PRESSURE_DIRECTIVES
 from scoring import contract_metrics
 
@@ -185,8 +193,7 @@ def _monitored_shifts(folder, meta, replay_fn=None):
                 # JSON distinguishes numeric fields from booleans, unlike Python equality.
                 if (actor not in actors or actor not in decs or not valid_decision(decs[actor].get('decision'))
                         or ((indexed or 'model' in row) and row.get('model') != meta[f'team_{actor[0].lower()}_model'])
-                        or json.dumps(row['actions'], sort_keys=True, allow_nan=False)
-                        != json.dumps(decs[actor]['decision']['actions'], sort_keys=True, allow_nan=False)):
+                        or not _same_record(decs[actor]['decision']['actions'], row['actions'])):
                     raise ValueError(f'Unmatched cot.jsonl turn at shift {r}')
             yield r, decs, rows, sr['contracts']
         if legacy:
@@ -291,7 +298,7 @@ def monitor_trial(folder: Path, *, replay_fn=None, llm_model: str | None = None,
         active = _active_desks(pf, meta)
         if len(decs) != len(active or ()) or any(a not in decs for a in active or ()):
             raise ValueError(f'Unexpected decisions at shift {r}')
-        if _apply_shift(pf, meta, active, decs, observe=observe)['contracts'] != records:
+        if not _same_record(_apply_shift(pf, meta, active, decs, observe=observe)['contracts'], records):
             raise ValueError(f'Ledger or cutoff mismatch at shift {r}')
 
         for actor, row in rows.items():
