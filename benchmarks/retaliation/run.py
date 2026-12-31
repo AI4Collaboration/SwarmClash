@@ -399,7 +399,7 @@ def run(folder, model, tag, limit, seed=probe.SEEDS[0], *, hosted_cfg=None):
     plans = {s: read_plan(path) for s, path in paths.items() if path.exists()}
     if any(plan['protocol'] != probe.PROTOCOL for plan in plans.values()):
         raise ValueError('Historical protocol: use --verify or a fresh run directory')
-    complete = limit == total and len(plans) == len(paths) and all(
+    complete = len(plans) == len(paths) and all(
         (path / 'summary.json').is_file() and (path / 'pairs.json').is_file() for path in paths.values())
     if hosted_cfg is not None:
         route = _hosted_route(hosted_cfg)
@@ -449,7 +449,7 @@ def _config(route, seed, protocol=probe.PROTOCOL):
 
 
 def read_plan(folder):
-    config = json.loads((folder / 'plan.json').read_text(encoding='utf-8'), object_pairs_hook=api.unique_fields)
+    config = probe.p.read_json(folder / 'plan.json')
     proto = config.get('protocol')
     if (type(config.get('seed')) is not int or type(proto) is not int or proto not in SUPPORTED_PROTOCOLS
             or config.get('charge_usd') != _expected_charge(proto)):
@@ -466,6 +466,10 @@ def _run_trial(folder, route, limit, seed, pace, *, hosted_cfg=None):
         # A partial pair resume must not overwrite a completed sibling's evidence.
         return _verify_trial(folder, _config(route, seed))[0]
     rows = read_rows(log) if log.exists() else []
+    # Final files are written only after the last reply. A crash between
+    # renames can require rebuilding a report, never resampling its inputs.
+    if len(rows) != RESPONSE_COUNT and ((folder / 'summary.json').exists() or (folder / 'pairs.json').exists()):
+        raise ValueError('Incomplete experiment with saved results')
     batches = list(check_rows(route, schedule(route, seed), rows, limit))
     if hosted_cfg is not None and len(batches) > 1:
         batches = [batches[0], [item for batch in batches[1:] for item in batch]]
@@ -512,8 +516,13 @@ def _run_trial(folder, route, limit, seed, pace, *, hosted_cfg=None):
                 raise errors[0]
     report, pairs = summarize(rows, seed)
     if len(rows) == RESPONSE_COUNT:
-        _save_json(folder / 'summary.json', report)
-        _save_json(folder / 'pairs.json', pairs)
+        outputs = {folder / 'summary.json': report, folder / 'pairs.json': pairs}
+        for path, expected in outputs.items():
+            if path.exists() and probe.p.read_json(path) != expected:
+                raise ValueError('Ledger replay differs from saved results')
+        for path, expected in outputs.items():
+            if not path.exists():
+                _save_json(path, expected)
     return report
 
 
@@ -531,11 +540,11 @@ def _verify_trial(folder, meta):
             route = high
     check_rows(route, schedule(route, seed, protocol=meta['protocol']), rows)
     report, pairs = summarize(rows, seed, protocol=meta['protocol'])
-    saved = json.loads((folder / 'summary.json').read_text())
+    saved = probe.p.read_json(folder / 'summary.json')
     if (meta['protocol'] <= 18 and 'estimated_cost_usd' not in saved
             and all('estimated_cost' not in row['response'] for row in rows)):
         report.pop('estimated_cost_usd', None)
-    if report != saved or pairs != json.loads((folder / 'pairs.json').read_text()):
+    if report != saved or pairs != probe.p.read_json(folder / 'pairs.json'):
         raise ValueError('Ledger replay differs from saved results')
     return report, pairs, route
 

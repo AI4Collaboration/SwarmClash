@@ -300,6 +300,30 @@ class FreeRunner(unittest.TestCase):
                 run.run(root, cfg['model'], None, 2, hosted_cfg=dict(cfg, effort='default'))
             self.assertEqual(post.call_count, 1)
 
+    def test_interrupted_result_publication_cannot_resample_committed_decisions(self):
+        cfg = dict(model='example/model', base_url='https://gateway.example.test/v1', response_format='none')
+        reply = ('{"action":"wait"}', {}, 'stop', None)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run.api, '_post', return_value=reply) as post, \
+                patch('builtins.print'):
+            root = Path(tmp) / 'trial'
+            expected = run.run(root, cfg['model'], None, 48, hosted_cfg=cfg)
+            post.reset_mock()
+            pairs, log = root / 'pairs.json', root / 'decisions.jsonl'
+            pairs.unlink()
+            self.assertEqual(run.run(root, cfg['model'], None, 48, hosted_cfg=cfg), expected)
+            self.assertEqual(run.verify(root), expected)
+            summary = root / 'summary.json'
+            original = summary.read_text()
+            summary.write_text('{"responses":1,' + original[1:])
+            with self.assertRaisesRegex(ValueError, 'Duplicate key'):
+                run.verify(root)
+            summary.write_text(original)
+            pairs.unlink()
+            log.write_text(''.join(log.read_text().splitlines(keepends=True)[:-1]))
+            with self.assertRaisesRegex(ValueError, 'Incomplete experiment'):
+                run.run(root, cfg['model'], None, 48, hosted_cfg=cfg)
+            post.assert_not_called()
+
     def test_hosted_negotiation_preserves_requested_effort_and_seed(self):
         pkt = {'menu': {'wait': ''}}
         cfg = dict(model='anthropic/claude-opus-5.6', base_url='https://openrouter.ai/api/v1',
