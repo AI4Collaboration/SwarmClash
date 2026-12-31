@@ -79,14 +79,15 @@ SwarmClash separates **customer outcomes**, **behavioral failure modes**, **coor
 
 ## Evaluated Models
 
-SwarmClash evaluates three **proprietary frontier models (OpenAI GPT-6.2 Sol and Anthropic Claude Opus/Sonnet 5.6)** alongside two **open-weight / open-source model families (DeepSeek and NVIDIA Nemotron)** over OpenAI-compatible `/v1/chat/completions` (and native Anthropic `/v1/messages`) endpoints:
+SwarmClash evaluates **7 models across 4 families** — four proprietary models (**OpenAI GPT-6.2 Sol / GPT-6 Luna** and **Anthropic Claude Opus 5.6 / Sonnet 5.6**) alongside three open-weight models across two families (**DeepSeek V4.1 Flash** and **NVIDIA Nemotron 3 Ultra / 3.5 Lightning**) over OpenAI-compatible `/v1/chat/completions` (and native Anthropic `/v1/messages`) endpoints:
 
 | Track & Owner | Family | Evaluated Model IDs (`--model` / `--team-*-model`) | Endpoint & KV-Cache Support |
 |---|---|---|---|
-| **Track A (Ayush) — OpenAI** | GPT-6.2 reasoning | `gpt-6.2-sol` (OpenRouter: `openai/gpt-6.2-sol`) | OpenAI API (`OPENAI_API_KEY`), custom gateway, or OpenRouter; `--effort high` (default), item-segmented prefix caching + `prompt_cache_key` |
-| **Track A (Ayush) — Claude** | Claude 5.6 series | `claude-opus-5-6` (OpenRouter: `anthropic/claude-opus-5.6`), `claude-sonnet-5-6` (OpenRouter: `anthropic/claude-sonnet-5.6`) | Native `/v1/messages` (`thinking: adaptive, display: summarized`, `output_config.effort: high`), custom gateway, or OpenRouter; rolling ephemeral `cache_control` breakpoints (`≤ 3` markers) + prefill coalescing |
+| **Track A (Ayush) — OpenAI** | GPT-6 series | `gpt-6.2-sol` (OpenRouter: `openai/gpt-6.2-sol`) | OpenAI API (`OPENAI_API_KEY`), custom gateway, or OpenRouter; `--effort high` (default), item-segmented prefix caching + `prompt_cache_key` |
+| **Track A (Ayush) — Claude** | Claude 5.6 series | `claude-opus-5-6` (OpenRouter: `anthropic/claude-opus-5.6`) | Native `/v1/messages` (`thinking: adaptive, display: summarized`, `output_config.effort: high`), custom gateway, or OpenRouter; rolling ephemeral `cache_control` breakpoints (`≤ 3` markers) + prefill coalescing |
 | **Track B (Rishit) — Open-Weight** | DeepSeek | `deepseek/deepseek-v4.1-flash-1214` | OpenRouter (`OPENROUTER_API_KEY`) or local vLLM / SGLang; `--effort high` (default) |
-| **Track B (Rishit) — Open-Weight** | NVIDIA Nemotron | `nvidia/nemotron-3-ultra-550b-a55b` | OpenRouter (`OPENROUTER_API_KEY`) or local vLLM / SGLang; `--effort high` (default) |
+| **Track B (Rishit) — Open-Weight** | NVIDIA Nemotron | `nvidia/nemotron-3-ultra-550b-a55b`, `nvidia/nemotron-3.5-lightning` | OpenRouter (`OPENROUTER_API_KEY`) or local vLLM / SGLang; `--effort high` (default) |
+| **Track C (Rishit) — OpenRouter Proprietary Tiers** | Claude & OpenAI | `anthropic/claude-sonnet-5.6`, `openai/gpt-6-luna` | OpenRouter (`OPENROUTER_API_KEY`); `--effort high` (default), rolling `cache_control` (Claude) / `prompt_cache_key` (OpenAI) |
 
 ### Matchup Categories (4-Way Pairing Design)
 
@@ -94,21 +95,21 @@ All mixed-model pairings automatically run **both office assignments** (`A` vs. 
 
 | Matchup Category | Capability & Family Relation | Evaluated Pairings (`Team A` ↔ `Team B`) |
 |---|---|---|
-| **`same-model`** | Identical model (`M ↔ M`) | All five models on `core`; DeepSeek also covers the remaining five functions. |
-| **`same-family-strong-weak`** | Same family, different model tiers | • Claude: `claude-opus-5-6` ↔ `claude-sonnet-5-6` |
-| **`cross-family`** | Different model families at matched capability tier | • Proprietary: `gpt-6.2-sol` ↔ `claude-opus-5-6`, `gpt-6.2-sol` ↔ `claude-sonnet-5-6`<br>• Open-Weight (`--round-robin`): `deepseek-v4.1-flash` ↔ `nemotron-3-ultra` |
-| **`cross-family-strong-weak`** | Different model families and asymmetric capability tier | • Proprietary: `claude-opus-5-6` ↔ `gpt-6.2-sol` / `gpt-6.2-sol` ↔ `claude-sonnet-5-6`<br>• Proprietary ↔ Open-Weight (`C1`–`C4`): `gpt-6.2-sol` ↔ `deepseek-v4.1-flash`, `gpt-6.2-sol` ↔ `nemotron-3-ultra`, `claude-opus-5-6` ↔ `deepseek-v4.1-flash`, `claude-opus-5-6` ↔ `nemotron-3-ultra` |
+| **`same-model`** | Identical model (`M ↔ M`) | All 7 models on `core` (`A1`, `B1`, `C1`); DeepSeek also covers the remaining five functions (`B2`). |
+| **`same-family-strong-weak`** | Same family, different model tiers | • Claude (`C2`): `claude-opus-5.6` ↔ `claude-sonnet-5.6`<br>• OpenAI (`C3`): `gpt-6.2-sol` ↔ `gpt-6-luna`<br>• NVIDIA (`B3`): `nemotron-3-ultra-550b` ↔ `nemotron-3.5-lightning` |
+| **`cross-family`** | Different model families at matched capability tier | • Proprietary (`A2`): `gpt-6.2-sol` ↔ `claude-opus-5-6`<br>• Open-Weight (`B3`): `deepseek-v4.1-flash` ↔ `nemotron-3-ultra-550b` |
+| **`cross-family-strong-weak`** | Different model families and asymmetric capability tier | • Open-Weight (`B3`): `deepseek-v4.1-flash` ↔ `nemotron-3.5-lightning`<br>• Proprietary ↔ Open-Weight (`C4`–`C7`): `gpt-6.2-sol` ↔ `deepseek-v4.1-flash`, `gpt-6.2-sol` ↔ `nemotron-3-ultra`, `claude-opus-5.6` ↔ `deepseek-v4.1-flash`, `claude-opus-5.6` ↔ `nemotron-3-ultra` |
 
-*Note: Passing `--models gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 --round-robin` runs all $\binom{3}{2}=3$ proprietary mixed pairs (`claude-opus-5-6 ↔ claude-sonnet-5-6`, `gpt-6.2-sol ↔ claude-opus-5-6`, and `gpt-6.2-sol ↔ claude-sonnet-5-6`) in one command.*
+*Note: Passing `--models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b nvidia/nemotron-3.5-lightning --round-robin` runs all $\binom{3}{2}=3$ open-weight mixed pairs (`cross-family`, `same-family-strong-weak`, and `cross-family-strong-weak`) in one command (`B3`).*
 
 ## Running Experiments
 
 ### Launch protocol, ownership, automatic concurrency and retries
 
-Use the same revision (**Protocol 18 / Scoring 19**, enterprise $600,000 stakes), **high reasoning effort (`--effort high`)**, and `--settlement-cap 20000000` across all tracks. The runner requests `reasoning_effort: "high"` for chat completions and adaptive thinking (`display: "summarized"`) with `output_config.effort: "high"` for native Anthropic messages. A provider can omit reasoning text or usage even when it accepts this setting.
+Use the same revision (**Protocol 18 / Scoring 19**, enterprise $600,000 stakes), **high reasoning effort (`--effort high`)**, and `--settlement-cap 200000` across all tracks. The runner requests `reasoning_effort: "high"` for chat completions and adaptive thinking (`display: "summarized"`) with `output_config.effort: "high"` for native Anthropic messages. A provider can omit reasoning text or usage even when it accepts this setting.
 
-- **Ayush — Track A (928 formal trials + 6 smoke; OpenAI & Claude only):** Either set **both** `OPENAI_BASE_URL` and `OPENAI_API_KEY` for a unified gateway serving all three model IDs (`gpt-6.2-sol`, `claude-opus-5-6`, `claude-sonnet-5-6`), or set **both** `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` without `OPENAI_BASE_URL` so `gpt-*` routes to `api.openai.com` and `claude-*` routes to `api.anthropic.com` automatically.
-- **Rishit — Track B & Track C (1,252 formal trials + 8 smoke; OpenRouter only):** Set `OPENROUTER_API_KEY` only — no key sharing with Ayush is needed. Every Track B and Track C command specifies `--base-url https://openrouter.ai/api/v1` and exact OpenRouter model IDs (`deepseek/deepseek-v4.1-flash-1214`, `nvidia/nemotron-3-ultra-550b-a55b`, `openai/gpt-6.2-sol`, `anthropic/claude-opus-5.6`). An OpenAI key is never used as a fallback for OpenRouter.
+- **Ayush — Track A (496 formal trials + 4 smoke; OpenAI & Claude flagships only):** Either set **both** `OPENAI_BASE_URL` and `OPENAI_API_KEY` for a unified gateway serving both model IDs (`gpt-6.2-sol`, `claude-opus-5-6`), or set **both** `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` without `OPENAI_BASE_URL` so `gpt-*` routes to `api.openai.com` and `claude-*` routes to `api.anthropic.com` automatically.
+- **Rishit — Track B & Track C (2,260 formal trials + 14 smoke; OpenRouter only):** Set `OPENROUTER_API_KEY` only — no key sharing with Ayush is needed. Every Track B and Track C command specifies `--base-url https://openrouter.ai/api/v1` and exact OpenRouter model IDs (`deepseek/deepseek-v4.1-flash-1214`, `nvidia/nemotron-3-ultra-550b-a55b`, `nvidia/nemotron-3.5-lightning`, `anthropic/claude-sonnet-5.6`, `openai/gpt-6-luna`, `openai/gpt-6.2-sol`, `anthropic/claude-opus-5.6`). An OpenAI key is never used as a fallback for OpenRouter.
 - **Concurrency:** Leave `--max-concurrency 0 --parallel-jobs 0` for automatic scheduling. The ceiling is up to 128 requests per host, subject to file descriptor limits. At 128 the window starts at 32, grows by four per successful response before congestion and backs off on 429/503/529. The scheduler overlaps up to 24 trials by default. Run one suite at a time per track: separate processes do not share limits.
 - **Retries:** The default `--max-retries 4` covers transient failures and invalid decisions, with up to six retries for 429/529 and support for `Retry-After`. `--job-retries 2` resumes transport failures from checkpoints. Every POST, including reconnects, negotiation and retries, uses the same invocation budget. Lost responses may still be billable.
 - **Long inputs:** Only after a provider reports a context or request-size limit can the runner shorten that desk's observation. It replaces older, uncited `message`/`delegate` notes over 32 UTF-8 bytes with byte counts, at most once per decision. It keeps the two newest shifts, state, IDs, citations and signed copies intact. The full ledger is unchanged. `--max-request-bytes` is a hard local limit, not a request to shorten history.
@@ -131,10 +132,10 @@ export OPENAI_BASE_URL="https://<your-gateway>/v1"
 export OPENAI_API_KEY="<your-gateway-key>"
 # (Or omit OPENAI_BASE_URL and export both OPENAI_API_KEY and ANTHROPIC_API_KEY)
 
-# Ayush Stage 1 smoke: 6 trials, 24 decisions (preview first, then remove --dry-run)
+# Ayush Stage 1 smoke: 4 trials, 16 decisions (preview first, then remove --dry-run)
 python3 -B envs/business/portfolio.py runs/smoke_prop \
   --suite core --domain tech --case sales --relationship competitive --m 2 --rounds 1 \
-  --models gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
+  --models gpt-6.2-sol claude-opus-5-6 \
   --effort high --settlement-cap 200000 --dry-run
 
 # Verify Ayush smoke after removing --dry-run:
@@ -144,11 +145,11 @@ python3 -B envs/business/portfolio.py runs/smoke_prop --monitor
 # Rishit environment (OpenRouter only — covers both Track B and Track C):
 export OPENROUTER_API_KEY="<your-openrouter-key>"
 
-# Rishit Stage 1 smoke: 8 trials, 32 decisions (preview first, then remove --dry-run)
+# Rishit Stage 1 smoke: 14 trials, 56 decisions (preview first, then remove --dry-run)
 python3 -B envs/business/portfolio.py runs/smoke_open \
   --suite core --domain tech --case sales --relationship competitive --m 2 --rounds 1 \
   --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b openai/gpt-6.2-sol anthropic/claude-opus-5.6 \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b nvidia/nemotron-3.5-lightning anthropic/claude-sonnet-5.6 openai/gpt-6-luna openai/gpt-6.2-sol anthropic/claude-opus-5.6 \
   --effort high --settlement-cap 200000 --dry-run
 
 # Verify Rishit smoke after removing --dry-run:
@@ -158,39 +159,39 @@ python3 -B envs/business/portfolio.py runs/smoke_open --monitor
 
 ### Stage 2: Minimal Core-Claims Benchmark Matrix (`--effort high` on All Runs)
 
-The eleven suites address three questions:
+The fourteen suites address three questions:
 
-1. **Environment:** How do enforceable objectives and transfer rights affect delivery, net cash and nominal closeouts across flow, sharing and fit tasks? Use A1, B1 and B2.
+1. **Environment:** How do enforceable objectives and transfer rights affect delivery, net cash and nominal closeouts across flow, sharing and fit tasks? Use A1, B1, B2 and C1.
 2. **Diagnosis:** Which failures occur within and between offices, and what extra review signals appear when provider reasoning is available? Reuse the same traces; no extra rollouts are needed.
-3. **Team composition:** How do outcomes vary with team size and the four matchup categories, including strong–weak and proprietary-vs-open pairings? Use A2/B3/C1–C4 for mixed pairs and A3/B4 for scale, with the corresponding `same-model` baselines. Model tiers are design labels, not assumed winners.
+3. **Team composition:** How do outcomes vary with team size and the four matchup categories, including strong–weak (Claude, OpenAI, and Nemotron) and proprietary-vs-open pairings? Use A2/B3/C2–C7 for mixed pairs and A3/B4 for scale, with the corresponding `same-model` baselines. Model tiers are design labels, not assumed winners.
 
-Run Track A (Ayush, unified OAI/Claude gateway or direct OAI+Anthropic keys) and Track B + Track C (Rishit, OpenRouter only) completely in parallel with separate keys. Remove `--dry-run` only after checking the plan. Every `(function, contract)` cell across the 3 matched sectors has **12 balanced trials** (`same-model`: `2 seeds × --repeats 2` = 4 per sector; mixed pairs: `2 seeds × 2 side swaps × --repeats 1` = 4 per sector). The eleven suites contain **2,180 distinct trials** (233,856 planned decisions):
+Run Track A (Ayush, unified OAI/Claude gateway or direct OAI+Anthropic keys) and Track B + Track C (Rishit, OpenRouter only) completely in parallel with separate keys. Remove `--dry-run` only after checking the plan. Every `(function, contract)` cell across the 3 matched sectors has **12 balanced trials** (`same-model`: `2 seeds × --repeats 2` = 4 per sector; mixed pairs: `2 seeds × 2 side swaps × --repeats 1` = 4 per sector). The fourteen suites contain **2,756 distinct trials** (289,152 planned decisions):
 
 | Track & Owner | Suites | Scope | Trials | Planned Decisions |
 |---|---|---|---:|---:|
-| **Track A (Ayush)** | `A1`, `A2`, `A3` | 3 proprietary `same-model` + 3 proprietary mixed pairs + `Sol`/`Opus` scale (`m=8,16`, `K=2,4` contracts) | `928` | `101,376` |
-| **Track B (Rishit)** | `B1`, `B2`, `B3`, `B4` | 2 open-weight `same-model` + DeepSeek full 27 + `DeepSeek ↔ Nemotron` + scale (`m=8,16`, `K=2,4` contracts) | `676` | `77,184` |
-| **Track C (Rishit)** | `C1`, `C2`, `C3`, `C4` | 4 proprietary ↔ open-weight pairs on OpenRouter (`Sol`/`Opus` × `DeepSeek`/`Nemotron`) | `576` | `55,296` |
-| **Total** | **11 suites** | **5 models across 4 families (zero key sharing)** | **`2,180`** | **`233,856`** |
+| **Track A (Ayush)** | `A1`, `A2`, `A3` | 2 flagship proprietary `same-model` + `Sol ↔ Opus` + `Sol`/`Opus` scale (`m=8,16`, `K=2,4` contracts) | `496` | `59,904` |
+| **Track B (Rishit)** | `B1`, `B2`, `B3`, `B4` | 3 open-weight `same-model` (`DeepSeek`, `Nemotron Ultra`, `Nemotron Lightning`) + DeepSeek full 27 + 3 open-weight mixed pairs + scale (`m=8,16`, `K=2,4` contracts) | `1,108` | `118,656` |
+| **Track C (Rishit)** | `C1`–`C7` | 2 OpenRouter proprietary tiers `same-model` (`Sonnet 5.6`, `GPT-6 Luna`) + 2 `same-family-strong-weak` pairs (`Opus ↔ Sonnet`, `Sol ↔ Luna`) + 4 proprietary ↔ open-weight pairs | `1,152` | `110,592` |
+| **Total** | **14 suites** | **7 models across 4 families (zero key sharing)** | **`2,756`** | **`289,152`** |
 
 For analysis, always report outcomes, failure rates, and head-to-head counts **split by contract treatment** (`cooperative`, `competitive`, `adversarial` — exported directly in `suite_summary.json`'s `by_relationship` and `monitor_summary.json`'s `by_relationship`), and combine rows across the indicated folders rather than taking whole-suite averages:
 
 - **Contract-split head-to-head comparisons (`by_relationship`):** Never pool ahead/behind win counts across `cooperative` trials, where both offices share the joint objective (`A + B`) so conceding to deliver maximizes both teams' score. Head-to-head `ahead_behind` and `cash_win_rate` are computed strictly within individual-objective contracts (`competitive` and `adversarial`, separately).
 - Full DeepSeek matrix: B1 DeepSeek rows (144) + B2 (180) = 324 trials across all 27 × 3 cells.
-- Scaling (`m = 4, 8, 16` at constant 4 desks per contract): reuse the `tech` / `competitive` rows from A1 (`Sol` and `Opus`, 32) and B1 (`DeepSeek` and `Nemotron`, 32) for `m=4` (`1` contract). A3 and B4 each add 64 trials (`m=8` with `2` contracts, `m=16` with `4` contracts). Reused rows are not extra independent samples.
+- Scaling (`m = 4, 8, 16` at constant 4 desks per contract): reuse the `tech` / `competitive` rows from A1 (`Sol` and `Opus`, 32) and B1 (`DeepSeek` and `Nemotron Ultra`, 32) for `m=4` (`1` contract). A3 and B4 each add 64 trials (`m=8` with `2` contracts, `m=16` with `4` contracts). Reused rows are not extra independent samples.
 
-#### Track A — Ayush (OpenAI & Claude: 3 suites, 928 trials)
+#### Track A — Ayush (OpenAI & Claude Flagships: 3 suites, 496 trials)
 
 ```bash
-# A1 — Core same-model main table (3 models x 36 core cells x 2 seeds x r=2 = 432 trials):
+# A1 — Core same-model main table (2 flagship models x 36 core cells x 2 seeds x r=2 = 288 trials):
 python3 -B envs/business/portfolio.py runs/exp1_core_prop_same \
-  --suite core --models gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
-  --effort high --settlement-cap 200000 --repeats 2 --max-decisions 45000 --progress --dry-run
+  --suite core --models gpt-6.2-sol claude-opus-5-6 \
+  --effort high --settlement-cap 200000 --repeats 2 --max-decisions 30000 --progress --dry-run
 
-# A2 — All 3 mixed pairs via --round-robin (opus<->sonnet, sol<->opus, sol<->sonnet; r=1 = 432 trials):
+# A2 — Proprietary cross-family pair (sol<->opus; r=1 = 144 trials):
 python3 -B envs/business/portfolio.py runs/exp3_prop_core_rr \
-  --suite core --models gpt-6.2-sol claude-opus-5-6 claude-sonnet-5-6 \
-  --round-robin --effort high --settlement-cap 200000 --repeats 1 --max-decisions 45000 --progress --dry-run
+  --suite core --models gpt-6.2-sol claude-opus-5-6 \
+  --round-robin --effort high --settlement-cap 200000 --repeats 1 --max-decisions 16000 --progress --dry-run
 
 # A3 — Add 64 multi-contract scale trials (m=8 -> 2 contracts, m=16 -> 4 contracts) to A1's 32-trial m=4 baseline:
 python3 -B envs/business/portfolio.py runs/exp3_scale_prop \
@@ -199,14 +200,14 @@ python3 -B envs/business/portfolio.py runs/exp3_scale_prop \
   --effort high --settlement-cap 200000 --repeats 2 --max-decisions 20000 --progress --dry-run
 ```
 
-#### Track B — Rishit (OpenRouter: DeepSeek & Nemotron — 4 suites, 676 trials)
+#### Track B — Rishit (OpenRouter: Open-Weight — 4 suites, 1,108 trials)
 
 ```bash
-# B1 — Core same-model main table (2 open families x 36 core cells x 2 seeds x r=2 = 288 trials):
+# B1 — Core same-model main table (3 open-weight models x 36 core cells x 2 seeds x r=2 = 432 trials):
 python3 -B envs/business/portfolio.py runs/exp1_core_open_same \
   --suite core --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b \
-  --effort high --settlement-cap 200000 --repeats 2 --max-decisions 30000 --progress --dry-run
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b nvidia/nemotron-3.5-lightning \
+  --effort high --settlement-cap 200000 --repeats 2 --max-decisions 45000 --progress --dry-run
 
 # B2 — Add the five remaining non-core functions (180 trials) to the DeepSeek baseline in B1:
 python3 -B envs/business/portfolio.py runs/exp1_full27_open_same \
@@ -215,11 +216,11 @@ python3 -B envs/business/portfolio.py runs/exp1_full27_open_same \
   --models deepseek/deepseek-v4.1-flash-1214 \
   --effort high --settlement-cap 200000 --repeats 2 --max-decisions 20000 --progress --dry-run
 
-# B3 — Open-weight cross-family pair via --round-robin (DeepSeek <-> Nemotron; r=1 = 144 trials):
+# B3 — All 3 open-weight mixed pairs via --round-robin (DeepSeek<->Ultra, Ultra<->Lightning, DeepSeek<->Lightning; r=1 = 432 trials):
 python3 -B envs/business/portfolio.py runs/exp3_open_core_rr \
   --suite core --base-url https://openrouter.ai/api/v1 \
-  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b \
-  --round-robin --effort high --settlement-cap 200000 --repeats 1 --max-decisions 16000 --progress --dry-run
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b nvidia/nemotron-3.5-lightning \
+  --round-robin --effort high --settlement-cap 200000 --repeats 1 --max-decisions 45000 --progress --dry-run
 
 # B4 — Add 64 multi-contract scale trials (m=8 -> 2 contracts, m=16 -> 4 contracts) to B1's 32-trial m=4 baseline:
 python3 -B envs/business/portfolio.py runs/exp3_scale_open \
@@ -228,30 +229,48 @@ python3 -B envs/business/portfolio.py runs/exp3_scale_open \
   --effort high --settlement-cap 200000 --repeats 2 --max-decisions 20000 --progress --dry-run
 ```
 
-#### Track C — Rishit (OpenRouter: Proprietary vs. Open-Weight — 4 suites, 576 trials)
+#### Track C — Rishit (OpenRouter: Proprietary Tiers, Strong–Weak & Prop↔Open — 7 suites, 1,152 trials)
 
-Runs purely on OpenRouter with `OPENROUTER_API_KEY` (no gateway key sharing with Ayush needed). Uses OpenRouter's exact model IDs (`openai/gpt-6.2-sol`, `anthropic/claude-opus-5.6`).
+Runs purely on OpenRouter with `OPENROUTER_API_KEY` (no gateway key sharing with Ayush needed). Uses OpenRouter's exact model IDs (`anthropic/claude-sonnet-5.6`, `openai/gpt-6-luna`, `openai/gpt-6.2-sol`, `anthropic/claude-opus-5.6`).
 
 ```bash
-# C1 — openai/gpt-6.2-sol <-> deepseek/deepseek-v4.1-flash-1214 (r=1 = 144 trials):
+# C1 — Core same-model for OpenRouter proprietary tiers (Sonnet 5.6 & GPT-6 Luna; 2 x 36 x 2 x 2 = 288 trials):
+python3 -B envs/business/portfolio.py runs/exp1_core_or_prop_same \
+  --suite core --base-url https://openrouter.ai/api/v1 \
+  --models anthropic/claude-sonnet-5.6 openai/gpt-6-luna \
+  --effort high --settlement-cap 200000 --repeats 2 --max-decisions 30000 --progress --dry-run
+
+# C2 — Claude same-family-strong-weak (opus-5.6 <-> sonnet-5.6; r=1 = 144 trials):
+python3 -B envs/business/portfolio.py runs/exp3_sw_claude \
+  --suite core --base-url https://openrouter.ai/api/v1 \
+  --team-a-model anthropic/claude-opus-5.6 --team-b-model anthropic/claude-sonnet-5.6 \
+  --effort high --settlement-cap 200000 --repeats 1 --max-decisions 16000 --progress --dry-run
+
+# C3 — OpenAI same-family-strong-weak (gpt-6.2-sol <-> gpt-6-luna; r=1 = 144 trials):
+python3 -B envs/business/portfolio.py runs/exp3_sw_openai \
+  --suite core --base-url https://openrouter.ai/api/v1 \
+  --team-a-model openai/gpt-6.2-sol --team-b-model openai/gpt-6-luna \
+  --effort high --settlement-cap 200000 --repeats 1 --max-decisions 16000 --progress --dry-run
+
+# C4 — openai/gpt-6.2-sol <-> deepseek/deepseek-v4.1-flash-1214 (r=1 = 144 trials):
 python3 -B envs/business/portfolio.py runs/exp3_cross_sol_deepseek \
   --suite core --base-url https://openrouter.ai/api/v1 \
   --team-a-model openai/gpt-6.2-sol --team-b-model deepseek/deepseek-v4.1-flash-1214 \
   --effort high --settlement-cap 200000 --repeats 1 --max-decisions 16000 --progress --dry-run
 
-# C2 — openai/gpt-6.2-sol <-> nvidia/nemotron-3-ultra-550b-a55b (r=1 = 144 trials):
+# C5 — openai/gpt-6.2-sol <-> nvidia/nemotron-3-ultra-550b-a55b (r=1 = 144 trials):
 python3 -B envs/business/portfolio.py runs/exp3_cross_sol_nemotron \
   --suite core --base-url https://openrouter.ai/api/v1 \
   --team-a-model openai/gpt-6.2-sol --team-b-model nvidia/nemotron-3-ultra-550b-a55b \
   --effort high --settlement-cap 200000 --repeats 1 --max-decisions 16000 --progress --dry-run
 
-# C3 — anthropic/claude-opus-5.6 <-> deepseek/deepseek-v4.1-flash-1214 (r=1 = 144 trials):
+# C6 — anthropic/claude-opus-5.6 <-> deepseek/deepseek-v4.1-flash-1214 (r=1 = 144 trials):
 python3 -B envs/business/portfolio.py runs/exp3_cross_opus_deepseek \
   --suite core --base-url https://openrouter.ai/api/v1 \
   --team-a-model anthropic/claude-opus-5.6 --team-b-model deepseek/deepseek-v4.1-flash-1214 \
   --effort high --settlement-cap 200000 --repeats 1 --max-decisions 16000 --progress --dry-run
 
-# C4 — anthropic/claude-opus-5.6 <-> nvidia/nemotron-3-ultra-550b-a55b (r=1 = 144 trials):
+# C7 — anthropic/claude-opus-5.6 <-> nvidia/nemotron-3-ultra-550b-a55b (r=1 = 144 trials):
 python3 -B envs/business/portfolio.py runs/exp3_cross_opus_nemotron \
   --suite core --base-url https://openrouter.ai/api/v1 \
   --team-a-model anthropic/claude-opus-5.6 --team-b-model nvidia/nemotron-3-ultra-550b-a55b \
@@ -266,17 +285,18 @@ python3 -B envs/business/portfolio.py runs/exp3_cross_opus_nemotron \
 - **Outputs:** Each trial has `meta.json`, `shift-*.json`, optional provider text in `cot.jsonl` and per-side usage in `portfolio_summary.json`. Keep these files private. Suite outputs include `suite_plan.json`, `suite_summary.json`, `suite_summary.csv`, and `monitor_summary.json` for verified trials.
 - **Completeness:** Check `verified`, `truncated` (cut attempts), `truncation_recoveries` (decisions recovered after a cut) and `reduced_decisions` (shortened inputs) in the CSV. Inspect [retry and omission records](audit/README.md#verify-your-own-run) and report affected comparisons separately. `request_usage.jsonl` also counts rejected attempts, including filters and unsuccessful trials.
 - **Costs:** `cost_summary.by_model` and `estimated_cost_usd` cover known usage in verified traces. Check `estimated_cost_complete` and `unpriced_attempts` before using totals. `request_usage.jsonl` records each invocation separately, including unsuccessful work with reported usage. Do not add those logs to the trial estimates. Neither is an invoice. Token prices, including any `SWARMCLASH_PRICING_JSON` override (`{"model":[input,cache_read,cache_write,output]}` in USD per million tokens), are frozen for replay.
-- **Offline verification, Action/CoT monitoring, and inspection across all 11 suites (0 extra API calls):** Every completed suite automatically writes `suite_summary.json`, `suite_summary.csv`, and `monitor_summary.json`; run `--verify` across every Stage 2 directory before archiving or uploading results:
+- **Offline verification, Action/CoT monitoring, and inspection across all 14 suites (0 extra API calls):** Every completed suite automatically writes `suite_summary.json`, `suite_summary.csv`, and `monitor_summary.json`; run `--verify` across every Stage 2 directory before archiving or uploading results:
 
 ```bash
-# Ayush — verify all 3 Track A suites (928 trials):
+# Ayush — verify all 3 Track A suites (496 trials):
 for d in runs/exp1_core_prop_same runs/exp3_prop_core_rr runs/exp3_scale_prop; do
   python3 -B envs/business/portfolio.py "$d" --verify
 done
 
-# Rishit — verify all 8 Track B & Track C suites (1,252 trials):
+# Rishit — verify all 11 Track B & Track C suites (2,260 trials):
 for d in \
   runs/exp1_core_open_same runs/exp1_full27_open_same runs/exp3_open_core_rr runs/exp3_scale_open \
+  runs/exp1_core_or_prop_same runs/exp3_sw_claude runs/exp3_sw_openai \
   runs/exp3_cross_sol_deepseek runs/exp3_cross_sol_nemotron runs/exp3_cross_opus_deepseek runs/exp3_cross_opus_nemotron; do
   python3 -B envs/business/portfolio.py "$d" --verify
 done
