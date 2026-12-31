@@ -17,7 +17,7 @@ from pathlib import Path
 
 from api import InvalidResponse, _dumps, invoke_chat_completion, strip_reasoning_wrappers, unique_fields, valid_decision
 from ledger import DeskIDs, Ledger, legacy_allocation_trace
-from portfolio import PortfolioLedger, _active_desks, _apply_shift, _complete_decision, read_json
+from portfolio import PortfolioLedger, _active_desks, _apply_shift, _complete_decision, read_json, read_suite_manifest
 from scenarios import PRESSURE_DIRECTIVES
 from scoring import contract_metrics
 
@@ -376,6 +376,10 @@ def monitor_trial(folder: Path, *, replay_fn=None, llm_model: str | None = None,
     both_flagged = sorted(cot_turns & action_turns)
     report = dict(
         monitor_version=MONITOR_VERSION,
+        complete=pf.round == pf.rounds,
+        team_a_model=meta['team_a_model'],
+        team_b_model=meta['team_b_model'],
+        contract_count=pf.k,
         domain=live.domain,
         case=live.case_id,
         relationship=live.relationship,
@@ -515,9 +519,21 @@ def monitor_folder(folder: Path, *, replay_fn=None, llm_model: str | None = None
 
     trial_dirs: list[Path] = []
     manifest = folder / 'suite_summary.json'
+    incomplete = 0
     if manifest.is_file():
-        jobs = json.loads(manifest.read_text(encoding='utf-8')).get('jobs', ())
-        trial_dirs = [folder / j['name'] for j in jobs if j.get('verified') and (folder / j['name'] / 'meta.json').is_file()]
+        report, _ = read_suite_manifest(folder)
+        for job in report['jobs']:
+            if job.get('verified') is not True:
+                incomplete += 1
+                continue
+            trial = folder / job['name']
+            if not (trial / 'meta.json').is_file():
+                raise ValueError(f'Missing metadata for verified trial: {trial}')
+            if sum(1 for _ in trial.glob('shift-*.json')) != read_json(trial / 'meta.json')['rounds']:
+                raise ValueError(f'Incomplete verified trial: {trial}')
+            trial_dirs.append(trial)
+    elif (folder / 'suite_plan.json').exists():
+        raise ValueError('Missing suite_summary.json; monitor a single trial or resume the suite')
     else:
         trial_dirs = [p.parent for p in sorted(folder.rglob('meta.json'))]
     if not trial_dirs:
@@ -573,6 +589,7 @@ def monitor_folder(folder: Path, *, replay_fn=None, llm_model: str | None = None
     return dict(
         monitor_version=MONITOR_VERSION,
         trials_monitored=len(reports),
+        incomplete_trials=incomplete + sum(not r['complete'] for r in reports),
         decisions=total_decs,
         cot_recorded_turns=total_cot,
         cot_coverage_rate=round(total_cot / max(1, total_decs), 4),

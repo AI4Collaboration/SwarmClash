@@ -206,6 +206,19 @@ def _trace_stamp(folder):
     return stamp
 
 
+def _resume_stamp(folder, rounds, *, previously_verified=False):
+    """A lost completed trace is not an invitation to resample paid decisions."""
+    stamp = _trace_stamp(folder) if folder.is_dir() else {}
+    completed = previously_verified or (folder / '.verified.json').exists() or (folder / 'portfolio_summary.json').exists()
+    if not (folder / 'meta.json').is_file() and (
+            completed or stamp or (folder / 'cot.jsonl').exists() or any(folder.glob('pending-*-*.jsonl'))):
+        raise ValueError(f'Missing metadata for existing trial: {folder}')
+    expected = rounds if completed else len(stamp)
+    if expected > rounds or set(stamp) != {f'shift-{r:02}.json' for r in range(1, expected + 1)}:
+        raise ValueError(f'Unexpected shift count or missing committed shift in {folder}')
+    return stamp
+
+
 def _cot_digest(folder):
     # Coarse filesystem timestamps can miss an immediate same-size rewrite.
     hasher = hashlib.sha256()
@@ -218,14 +231,16 @@ def _cot_digest(folder):
     return hasher.hexdigest()
 
 
-def _verify_cot_chunk(path, offset, chunk, shift):
+def _verify_cot_chunk(path, offset, chunk, shift, digest_state):
     size = chunk.get('bytes') if isinstance(chunk, dict) else None
     if type(size) is not int or size <= 0 or not path.is_file() or offset + size > path.stat().st_size:
         raise ValueError(f'Missing or truncated cot.jsonl at shift {shift}')
     with path.open('rb') as stream:
         stream.seek(offset)
-        if hashlib.sha256(stream.read(size)).hexdigest() != chunk.get('sha256'):
+        raw = stream.read(size)
+        if hashlib.sha256(raw).hexdigest() != chunk.get('sha256'):
             raise ValueError(f'Inconsistent cot.jsonl at shift {shift}')
+        digest_state.update(raw)
     return offset + size
 
 
@@ -245,11 +260,13 @@ def _cached_summary(folder, config_hash, stamp):
 
 def _store_summary(folder, config_hash, pf, stamp):
     config = (folder / 'meta.json').read_bytes()
-    if stamp != _trace_stamp(folder) or hashlib.sha256(config).hexdigest() != config_hash:
+    cot = _cot_digest(folder)
+    if (stamp != _trace_stamp(folder) or hashlib.sha256(config).hexdigest() != config_hash
+            or (cot is not None or pf.cot_bytes) and cot != pf.cot_hash.hexdigest()):
         raise ValueError('Trace changed during verification')
     summary = _run_summary(json.loads(config), pf)
     raw = save_json(folder / 'portfolio_summary.json', summary)
-    save_json(folder / '.verified.json', dict(engine=_engine_hash(), config=config_hash, trace=stamp, cot=_cot_digest(folder),
+    save_json(folder / '.verified.json', dict(engine=_engine_hash(), config=config_hash, trace=stamp, cot=cot,
                                                summary=hashlib.sha256(raw).hexdigest()))
     return summary
 
@@ -487,6 +504,7 @@ class PortfolioLedger:
         self.elapsed_s = None
         self.hedges = None
         self.cot_bytes = 0
+        self.cot_hash = hashlib.sha256()
 
     @property
     def cutoffs(self) -> tuple[int, int]:
@@ -541,16 +559,20 @@ class PortfolioLedger:
             hdr['accounting'] += (
                 ' Each contract has separate state, cash, action credits, transfer allowance and receipt IDs. '
                 'Office scores sum across contracts. Action positions are counted across the entire submission. '
-                'Untargeted messages and delegations use the first contract with remaining office credits.'
+                'Untargeted messages and delegations use the first contract with remaining office credits. '
+                'When books_closed is true, only message, delegate, forward and file_receipt remain available.'
             )
         menu: dict[str, str] = {}
         for c in self.contracts.values():
             menu.update(c.menu(actor))
         hdr['menu'] = menu
-        events, prev_events, new_events = [], [], []
+        events, prev_events, new_events, states = [], [], [], {}
         for cid, c in self.contracts.items():
             prev2, prev = self._cutoffs[cid]
             sub = c.desk_packet(actor, prev_cutoff=prev, prev_prev_cutoff=prev2)
+            states[str(cid)] = sub['state']
+            if c.protocol >= 19:
+                sub['state']['books_closed'] = c.books_closed
             events.extend(self._tag_contract_events(cid, sub['events']))
             prev_events.extend(self._tag_contract_events(cid, sub['prev_shift_events']))
             new_events.extend(self._tag_contract_events(cid, sub['new_events']))
@@ -564,7 +586,7 @@ class PortfolioLedger:
         return {
             **hdr,
             'shift': self.ledger._desk_state(side)['shift'],
-            'state': {str(cid): c._desk_state(side)['state'] for cid, c in self.contracts.items()},
+            'state': states,
             'action_credits_remaining': {str(cid): c.budget[side] for cid, c in self.contracts.items()},
             'net_cash_usd': {str(cid): c.cash[side] for cid, c in self.contracts.items()},
             'events': events, 'prev_shift_events': prev_events, 'new_events': new_events,
@@ -665,7 +687,7 @@ def _active_desks(pf, meta):
     per_c = [_contract_active_desks(pf, cid, meta) for cid in pf.contracts]
     if all(a is None for a in per_c):
         return None
-    if any(a is pf.ledger.actors for a in per_c if a is not None):
+    if any(a is not None and len(a) == len(pf.ledger.actors) for a in per_c):
         return pf.ledger.actors
     active_set = set()
     for a in per_c:
@@ -673,7 +695,7 @@ def _active_desks(pf, meta):
             active_set.update(a)
     if not active_set:
         return ()
-    return [actor for actor in pf.ledger.actors if actor in active_set]
+    return sorted(active_set, key=lambda actor: (int(actor[1:]), actor[0]))
 
 
 def _settle_one_contract(pf: PortfolioLedger, cid: int, meta: dict, inactive: bool, cutoff: int):
@@ -686,6 +708,8 @@ def _settle_one_contract(pf: PortfolioLedger, cid: int, meta: dict, inactive: bo
                     events=events)
     if e.is_settled_early():
         pf._quiet.add(cid)
+        if e.protocol >= 19:
+            e.books_closed = True
     else:
         pf._quiet.discard(cid)
     idle = e.round > e.auxiliary_due and all(ev['kind'] in NON_PROGRESS_KINDS for ev in events)
@@ -816,7 +840,7 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
             sr = read_json(folder / f'shift-{r:02}.json')
         except (FileNotFoundError, IsADirectoryError):
             raise ValueError(f'Missing shift {r}') from None
-        if not isinstance(sr, dict) or sr.get('round') != r:
+        if not isinstance(sr, dict) or type(sr.get('round')) is not int or sr['round'] != r:
             raise ValueError(f'Malformed shift {r}')
         # Timings are observations, not ledger inputs.
         runtime = sr.pop('runtime', None)
@@ -829,7 +853,7 @@ def _replay_trace(folder, meta, *, count=None, complete=True, through_shift=None
                 raise ValueError(f'Invalid cumulative timing at shift {r}')
             pf.elapsed_s, pf.hedges = elapsed, hedges
             if 'cot' in runtime:
-                pf.cot_bytes = _verify_cot_chunk(folder / 'cot.jsonl', pf.cot_bytes, runtime['cot'], r)
+                pf.cot_bytes = _verify_cot_chunk(folder / 'cot.jsonl', pf.cot_bytes, runtime['cot'], r, pf.cot_hash)
         pf.phase(r)
         active = _active_desks(pf, meta)
         records = sr.get('contracts')
@@ -874,16 +898,24 @@ def _side_ns(args, side: str, model: str | None = None) -> argparse.Namespace:
     )
 
 
-def _check_route(model, url):
+def _check_route(model, url, *, model_seed=None, response_format='auto'):
     endpoint = urllib.parse.urlsplit(chat_completions_url(url))
     if endpoint.scheme not in ('http', 'https') or not endpoint.hostname:
         raise ValueError('Expected an HTTP(S) API base URL')
+    if endpoint.port == 0 or any(ch.isspace() for ch in endpoint.netloc):
+        raise ValueError('Invalid API host or port')
+    if endpoint.hostname in ('openrouter.ai', 'api.anthropic.com', 'api.openai.com') and (
+            endpoint.scheme != 'https' or endpoint.port not in (None, 443)):
+        raise ValueError('Use HTTPS on port 443 for the provider API')
     is_claude = model.lower().startswith(('claude-', 'anthropic/'))
     if endpoint.hostname == 'api.openai.com' and is_claude:
         raise ValueError(f'{model} cannot use api.openai.com. Set OPENAI_BASE_URL to a gateway '
                          'supporting both families or configure separate team endpoints.')
     if endpoint.hostname == 'api.anthropic.com' and not is_claude:
         raise ValueError(f'{model} cannot use api.anthropic.com; configure a matching endpoint.')
+    native = endpoint.hostname == 'api.anthropic.com' or urllib.parse.urlsplit(url).path.rstrip('/').endswith('/messages')
+    if native and (model_seed is not None or response_format not in ('auto', 'none')):
+        raise ValueError('Native Messages does not support model seeds or Chat Completions response formats')
 
 
 def _side_overrides(args, swapped: bool) -> dict:
@@ -984,6 +1016,7 @@ def _run_config(args):
         contracts=specs, instructions=_ROLE_DIGEST, schema=_SCHEMA_DIGEST,
         temperature=args.temperature, max_tokens=args.max_tokens, response_format=rf_a,
         **per_team_meta,
+        **({'sample': args.sample} if getattr(args, 'sample', None) is not None else {}),
         **({'model_seed': args.model_seed} if args.model_seed is not None else {}),
         **({'provider_sort': args.provider_sort} if args.provider_sort else {}),
     )
@@ -997,7 +1030,7 @@ def _check_plan(args, decisions):
 
 def _saved_config(raw, expected, folder):
     """Pricing is a run-time observation, not a setting to reload from the current machine."""
-    saved = json.loads(raw)
+    saved = json.loads(raw, object_pairs_hook=unique_fields)
     if not isinstance(saved, dict) or {k: v for k, v in saved.items() if k != 'pricing_per_1m'} != expected:
         raise ValueError(f'{folder} belongs to a different configuration')
     return saved
@@ -1042,18 +1075,21 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
     meta = _run_config(args)
     decisions = meta['total_agents'] * meta['rounds']
     limit = _request_limit(args, decisions)
+    standalone = request_budget is None
+    if standalone:
+        for side in 'ab':
+            ns = _side_ns(args, side)
+            _check_route(ns.model or '', resolve_base_url(ns), model_seed=args.model_seed, response_format=ns.response_format)
     if args.dry_run:
         return dict(setting=_preview_setting(meta['contracts']),
                     desks_per_side=meta['m'], agents=meta['total_agents'], rounds=meta['rounds'],
+                    contracts=len(meta['contracts']),
                     max_decisions=decisions, decision_limit=args.max_decisions, max_requests=limit,
                     request_byte_limit=args.max_request_bytes,
                     blocked=args.max_decisions is not None and decisions > args.max_decisions,
                     effort=meta['effort'] or 'default', event_driven=meta['event_driven'],
                     credits_per_team_per_contract=meta['contracts'][0]['credits'])
-    standalone = request_budget is None
     if standalone:
-        for side in 'ab':
-            _check_route(meta[f'team_{side}_model'], resolve_base_url(_side_ns(args, side)))
         request_budget = RequestBudget(limit)
     folder = Path(folder)
     if standalone and (saved_seed_pair(folder) or (folder / 'suite_summary.json').is_file()
@@ -1084,12 +1120,10 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
 
 def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool, request_budget):
     meta_path = folder / 'meta.json'
-    stamp = _trace_stamp(folder)
+    stamp = _resume_stamp(folder, meta['rounds'])
     try:
         raw_meta = meta_path.read_bytes()
     except FileNotFoundError:
-        if stamp or (folder / 'cot.jsonl').exists():
-            raise ValueError('Missing metadata for existing shifts') from None
         prices = getattr(args, 'suite_prices', {})
         meta = dict(meta, pricing_per_1m={
             m: prices[m] if m in prices else model_pricing(m)
@@ -1353,6 +1387,9 @@ def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
         **({'model_seed': meta['model_seed']} if 'model_seed' in meta else {}),
         m=meta['m'], total_agents=meta['total_agents'],
         org_structure=pf.ledger.org_structure,
+        shared_team_inbox=pf.ledger.shared_team_inbox,
+        pressure_desk=pf.ledger.pressure_desk, pressure_mode=pf.ledger.pressure_mode,
+        contract_count=pf.k,
         team_a_model=meta['team_a_model'], team_b_model=meta['team_b_model'], effective_horizon=stats['horizon'],
         saved_shift_rate=round(stats['saved'] / max(1, stats['total']), 4),
         decisions=stats['decisions'], skipped_exhausted=stats['exhausted'] - stats['sleeping'], attempts=att,
@@ -1667,7 +1704,7 @@ def _relationship_results(results: list[dict]) -> dict[str, dict]:
             verified_trials=len(ver_trials),
             complete=len(ver_trials) == len(rel_trials),
         )
-        if ver_trials:
+        if entry['complete']:
             cts = [ct for t in ver_trials for ct in t['contracts']]
             entry.update(
                 contracts=len(cts),
@@ -1678,6 +1715,7 @@ def _relationship_results(results: list[dict]) -> dict[str, dict]:
                 pareto_improvement_rate=round(statistics.mean(bool(ct['pareto_improvement']) for ct in cts), 4),
                 mean_net_cash_usd=round(statistics.mean(ct['net_cash'] for ct in cts), 4),
             )
+        if ver_trials:
             by_pair: dict[tuple[str, str], list[dict]] = defaultdict(list)
             for t in rel_trials:
                 pair_key = tuple(sorted((t['team_a_model'], t['team_b_model'])))
@@ -1691,7 +1729,7 @@ def _relationship_results(results: list[dict]) -> dict[str, dict]:
                     verified_trials=len(p_ver),
                     complete=len(p_ver) == len(p_trials),
                 )
-                if p_ver:
+                if m_row['complete']:
                     p_cts = [ct for t in p_ver for ct in t['contracts']]
                     scores = defaultdict(list)
                     cash = defaultdict(list)
@@ -1763,6 +1801,13 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             per_size[size] = (meta['total_agents'] * meta['rounds'], meta['contracts'][0]['credits'], len(meta['contracts']))
         planned += per_size[size][0]
     limit = _request_limit(args, planned)
+    # Route checks also apply to previews, without opening any credential files.
+    for job in jobs:
+        ns = trial_args(job)
+        for side in 'ab':
+            profile = _side_ns(ns, side, job[f'team_{side}_model'])
+            _check_route(profile.model or '', resolve_base_url(profile), model_seed=ns.model_seed,
+                         response_format=profile.response_format)
     if args.dry_run:
         if not args.suite:
             preview = run_portfolio(args, out_dir)
@@ -1784,12 +1829,13 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         if model_seeds != (None,):
             print('Model sampling seeds:', ', '.join(map(str, model_seeds)))
         elif samples != (None,):
-            print(f'Independent repeats: {len(samples)} (unseeded)')
+            print(f'Repeats: {len(samples)} (unseeded)')
         print('Org structure:', args.org_structure)
         print('Schedule:', 'event-driven (upper bounds)' if args.event_driven else 'every active shift')
         for size, (decisions, credits, n_contracts) in per_size.items():
             ct_note = f' ({n_contracts} contracts)' if n_contracts > 1 else ''
-            print(f'{size} vs {size}: {args.rounds} shifts, {decisions} decisions per trial, {credits} credits per team{ct_note}')
+            print(f'{size} vs {size}: {args.rounds} shifts, {decisions} decisions per trial, '
+                  f'{credits} credits per team per contract{ct_note}')
         print(f'{len(jobs)} trials, {planned} planned decisions, HTTP request cap {limit}')
         if args.max_request_bytes is not None:
             print(f'HTTP body limit {args.max_request_bytes} bytes per request (fail on overflow)')
@@ -1797,13 +1843,17 @@ def run_suite(args, out_dir: Path) -> list[dict]:
             print(f'Blocked by --max-decisions {args.max_decisions}; narrow the plan or raise the limit explicitly.')
         return jobs
     _check_plan(args, planned)
-    # A later Claude job must not fail only after earlier GPT jobs have spent money.
-    for job in jobs:
-        ns = trial_args(job)
-        for side in 'ab':
-            _check_route(job[f'team_{side}_model'], resolve_base_url(_side_ns(ns, side, job[f'team_{side}_model'])))
     plan_path = out_dir / 'suite_plan.json'
-    previous_prices = read_json(plan_path).get('pricing_per_1m', {}) if plan_path.is_file() else {}
+    manifest = out_dir / 'suite_summary.json'
+    previous = read_json(plan_path) if plan_path.is_file() else {}
+    previous_jobs = read_json(manifest)['jobs'] if manifest.is_file() else []
+    completed = {j['name'] for j in previous_jobs if j.get('verified')}
+    names = [job['name'] for job in jobs]
+    if previous_jobs and not previous:
+        raise ValueError('Missing suite_plan.json; restore the original plan before resuming')
+    if set(previous.get('names', ())) - set(names):
+        raise ValueError('Cannot drop trials from an existing suite plan; use a separate directory')
+    previous_prices = previous.get('pricing_per_1m', {})
     models = sorted({job[key] for job in jobs for key in ('team_a_model', 'team_b_model')})
     prices = {m: previous_prices[m] if m in previous_prices else model_pricing(m) for m in models}
     # Reject even a late mismatched trial before starting any new requests,
@@ -1813,13 +1863,18 @@ def run_suite(args, out_dir: Path) -> list[dict]:
         for idx, job in enumerate(jobs):
             job_dir = out_dir / job['name']
             path = job_dir / 'meta.json'
+            if not job_dir.exists() and job['name'] not in completed:
+                continue
+            stamp = _resume_stamp(job_dir, args.rounds, previously_verified=job['name'] in completed)
             if not path.exists():
                 continue
             raw_meta = path.read_bytes()
             ns = trial_args(job)
             expected_meta = _run_config(ns)
-            _saved_config(raw_meta, expected_meta, job_dir)
-            stamp = _trace_stamp(job_dir)
+            saved = _saved_config(raw_meta, expected_meta, job_dir)
+            if any(saved.get('pricing_per_1m', {}).get(m) != prices[m]
+                   for m in (ns.team_a_model, ns.team_b_model)):
+                raise ValueError(f'Price schedule mismatch in {job_dir}')
             if len(stamp) == expected_meta['rounds']:
                 hit = _cached_summary(job_dir, hashlib.sha256(raw_meta).hexdigest(), stamp)
                 if hit is not None:
@@ -1832,7 +1887,8 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     out_dir.mkdir(parents=True, exist_ok=True)
     # Keep the expected membership independently of the end-of-run summary.
     # Never persist the job dicts: they may contain endpoint credentials.
-    save_json(plan_path, dict(names=[job['name'] for job in jobs], pricing_per_1m=prices,
+    save_json(plan_path, dict(names=names, pricing_per_1m=prices, protocol=PROTOCOL,
+                              samples=samples, model_seeds=model_seeds,
                               balanced=args.seed is None, planned_decisions=planned))
     stop_ev = threading.Event()
     conc = auto_max_concurrency() if args.max_concurrency == 0 else args.max_concurrency
@@ -1931,11 +1987,14 @@ def run_suite(args, out_dir: Path) -> list[dict]:
     if args.seed is None:
         report.update(seeds=DEFAULT_SEEDS, samples=samples, model_seeds=model_seeds,
                       pairs=_pair_results(ordered), balanced=_balanced_results(ordered, samples))
-    save_json(out_dir / 'suite_summary.json', report)
+    save_json(manifest, report)
     write_suite_csv(out_dir / 'suite_summary.csv', ordered)
+    monitor_path = out_dir / 'monitor_summary.json'
     if cost_summary['verified_trials']:
         from monitor import monitor_folder
-        save_json(out_dir / 'monitor_summary.json', monitor_folder(out_dir))
+        save_json(monitor_path, monitor_folder(out_dir))
+    elif monitor_path.exists():
+        monitor_path.unlink()
     if fatal:
         raise fatal[0]
     return ordered
@@ -2109,10 +2168,23 @@ def verify_pair(folder: Path) -> dict:
     return dict(verified=True, trials=trials)
 
 
-def _tokens_compatible(trial_tok: dict, saved_tok: dict, *, legacy_pricing: bool = False) -> bool:
-    optional = {'truncation_recoveries', 'reduced_decisions', 'cache_write', 'estimated_cost_usd', 'by_side'}
-    volatile_est = {'estimated_cost_usd', 'estimated_cost_complete', 'unpriced_attempts'} if legacy_pricing else set()
-    if not isinstance(saved_tok, dict) or not (set(trial_tok) - set(saved_tok)) <= (optional | volatile_est):
+def _tokens_compatible(trial_tok: dict, saved_tok: dict, *, protocol: int, legacy_pricing: bool) -> bool:
+    if not isinstance(saved_tok, dict):
+        return False
+    if not legacy_pricing:
+        # Early P14 froze pricing before recovery counters were introduced.
+        # Only absent, genuinely zero counters can be reconstructed.
+        recovery = ('truncation_recoveries', 'reduced_decisions')
+        if protocol == 14 and not any(k in saved_tok for k in recovery):
+            def historical(row):
+                return {k: v for k, v in row.items() if k not in recovery or v != 0}
+
+            trial_tok = historical(trial_tok)
+            trial_tok['by_side'] = {side: historical(row) for side, row in trial_tok['by_side'].items()}
+        return trial_tok == saved_tok
+    optional = {'truncation_recoveries', 'reduced_decisions', 'cache_write', 'by_side'}
+    volatile_est = {'estimated_cost_usd', 'estimated_cost_complete', 'unpriced_attempts'}
+    if not (set(trial_tok) - set(saved_tok)) <= (optional | volatile_est):
         return False
     for k, v in saved_tok.items():
         if k in volatile_est:
@@ -2131,29 +2203,48 @@ def _tokens_compatible(trial_tok: dict, saved_tok: dict, *, legacy_pricing: bool
     return True
 
 
+def read_suite_manifest(folder):
+    """Check membership before verification or monitoring (including partial suites)."""
+    report = read_json(folder / 'suite_summary.json')
+    if (not isinstance(report, dict) or not isinstance(report.get('jobs'), list) or not report['jobs']
+            or any(not isinstance(j, dict) or not isinstance(j.get('name'), str) for j in report['jobs'])):
+        raise ValueError('Invalid sampling design')
+    names = [j['name'] for j in report['jobs']]
+    root = folder.resolve()
+    paths = {(folder / name).resolve() for name in names}
+    if len(paths) != len(names) or any(root not in path.parents for path in paths):
+        raise ValueError('Unexpected trial directory')
+    plan_path = folder / 'suite_plan.json'
+    plan = None
+    if plan_path.is_file():
+        plan = read_json(plan_path)
+        if (plan.get('names') != names or plan.get('balanced') is not ('balanced' in report)
+                or plan.get('planned_decisions') != report.get('planned_decisions')):
+            raise ValueError('Unexpected trial directory or incomplete suite plan')
+    elif any(j.get('protocol') in SUPPORTED_PROTOCOLS and j['protocol'] >= 17 for j in report['jobs']):
+        raise ValueError('Missing suite_plan.json')
+    return report, plan
+
+
 def verify_design(folder: Path) -> dict:
     """Do not silently verify only the first orientation or sample of a balanced run."""
-    manifest = folder / 'suite_summary.json'
-    plan_path = folder / 'suite_plan.json'
-    if not manifest.is_file():
-        if plan_path.exists() or (folder / 'swapped').exists() or any(folder.glob('sample-*')):
+    if not (folder / 'suite_summary.json').is_file():
+        if (folder / 'suite_plan.json').exists() or (folder / 'swapped').exists() or any(folder.glob('sample-*')):
             raise ValueError('Missing suite_summary.json; resume the original command before verification')
         if any(p.parent not in {folder / f'seed-{seed}' for seed in DEFAULT_SEEDS}
                for p in folder.rglob('meta.json')):
             raise ValueError('Missing suite_summary.json for a multi-trial design')
         return verify_pair(folder)
-    report = read_json(manifest)
-    if (not isinstance(report, dict) or not isinstance(report.get('jobs'), list) or not report['jobs']
-            or any(not isinstance(j, dict) or not isinstance(j.get('name'), str) for j in report['jobs'])):
-        raise ValueError('Invalid sampling design')
+    report, plan = read_suite_manifest(folder)
+    if any(j.get('verified') is not True for j in report['jobs']):
+        raise ValueError('Incomplete suite; resume the original command before verification')
+    versions = {j.get('scoring_version') for j in report['jobs']}
+    if len(versions) != 1 or any(type(v) is not int or not 16 <= v <= SCORING_VERSION for v in versions):
+        raise ValueError('Inconsistent scoring version')
     has_balanced = 'balanced' in report
-    if plan_path.is_file():
-        plan = read_json(plan_path)
-        if (plan.get('names') != [j['name'] for j in report['jobs']]
-                or plan.get('balanced') is not has_balanced
-                or plan.get('planned_decisions') != report.get('planned_decisions')):
-            raise ValueError('Unexpected trial directory or incomplete suite plan')
     if has_balanced:
+        if report.get('seeds') != list(DEFAULT_SEEDS) or not isinstance(report.get('model_seeds'), list):
+            raise ValueError('Invalid sampling design')
         samples = tuple(report.get('samples', report['model_seeds']))
         model_seeds = tuple(report['model_seeds'])
         valid_samples = (
@@ -2167,28 +2258,37 @@ def verify_design(folder: Path) -> dict:
         raise ValueError('Invalid sampling design')
     else:
         seeded = any(j.get('model_seed') is not None for j in report['jobs'])
-    settings, team_profiles, verified, seen_paths = {}, {}, [], set()
+    settings, team_profiles, verified = {}, {}, []
+    planned = 0
     rescored_versions: set[int] = set()
     has_legacy_pricing = False
     trace_invariant_keys = (
         'verified', 'protocol', 'm', 'total_agents', 'org_structure',
         'team_a_model', 'team_b_model', 'effective_horizon', 'saved_shift_rate',
-        'decisions', 'skipped_exhausted', 'event_driven', 'skipped_waiting',
+        'decisions', 'attempts', 'skipped_exhausted', 'event_driven', 'skipped_waiting',
         'max_request_bytes', 'timings', 'tokens', 'elapsed_s', 'hedges',
         'name', 'domain', 'case', 'relationship', 'dependency',
         'desks_per_side', 'seed', 'model_seed',
     )
-    root = folder.resolve()
     for job in report['jobs']:
-        path = (folder / job['name']).resolve()
-        if not path.is_relative_to(root) or path in seen_paths:
-            raise ValueError('Unexpected trial directory')
-        seen_paths.add(path)
+        path = folder / job['name']
+        if not (path / 'meta.json').is_file():
+            raise ValueError(f'Missing metadata for verified trial: {path}')
         meta = read_json(path / 'meta.json')
         legacy_pricing = 'pricing_per_1m' not in meta
         has_legacy_pricing = has_legacy_pricing or legacy_pricing
         pf = _replay_trace(path, meta)
+        planned += len(pf.ledger.actors) * pf.rounds
         sample = job['sample'] if 'sample' in job else meta.get('model_seed')
+        if pf.ledger.protocol >= 19:
+            if (not plan or plan.get('protocol') != pf.ledger.protocol or job['scoring_version'] < 21
+                    or sample != meta.get('sample') or sample not in plan.get('samples', ())
+                    or meta.get('model_seed') not in plan.get('model_seeds', ())):
+                raise ValueError(f'Suite plan or sample mismatch in {path}')
+            models = {meta['team_a_model'], meta['team_b_model']}
+            prices = plan.get('pricing_per_1m') or {}
+            if not models <= prices.keys() or meta.get('pricing_per_1m') != {m: prices[m] for m in models}:
+                raise ValueError(f'Price schedule mismatch in {path}')
         if meta.get('model_seed') != (sample if seeded else None):
             raise ValueError(f'Trial summary mismatch in {path}')
         trial = dict(_run_summary(meta, pf), name=job['name'], domain=pf.ledger.domain, case=pf.ledger.case_id,
@@ -2200,7 +2300,8 @@ def verify_design(folder: Path) -> dict:
             rescored_versions.add(saved_sv)
             if any(trial.get(k) != job.get(k) for k in trace_invariant_keys if k != 'tokens' and (k in job or k in trial)):
                 raise ValueError(f'Trial summary mismatch in {path}')
-            if not _tokens_compatible(trial['tokens'], job.get('tokens'), legacy_pricing=legacy_pricing):
+            if not _tokens_compatible(trial['tokens'], job.get('tokens'), protocol=pf.ledger.protocol,
+                                      legacy_pricing=legacy_pricing):
                 raise ValueError(f'Trial summary mismatch in {path}')
             if ('sample' in job or 'sample' in trial) and trial.get('sample') != job.get('sample'):
                 raise ValueError(f'Trial summary mismatch in {path}')
@@ -2211,7 +2312,7 @@ def verify_design(folder: Path) -> dict:
         ep_b = meta.get('team_b_endpoint', meta.get('endpoint'))
         rf_a = meta.get('team_a_response_format', meta.get('response_format'))
         rf_b = meta.get('team_b_response_format', meta.get('response_format'))
-        common = dict(meta, seed=None, model_seed=None, team_a_model=None, team_b_model=None, pricing_per_1m=None,
+        common = dict(meta, seed=None, sample=None, model_seed=None, team_a_model=None, team_b_model=None, pricing_per_1m=None,
                       endpoint=None, team_a_endpoint=None, team_b_endpoint=None,
                       response_format=None, team_a_response_format=None, team_b_response_format=None,
                       contracts=[dict(sp, seed=None) for sp in pf.specs])
@@ -2222,9 +2323,11 @@ def verify_design(folder: Path) -> dict:
         if team_profiles.setdefault((key, models), profile) != profile:
             raise ValueError('Unmatched experimental settings')
         verified.append(trial)
-    if plan_path.is_file():
+    if plan and planned != plan['planned_decisions']:
+        raise ValueError('Planned decision count mismatch')
+    if plan or 'cost_summary' in report:
         costs = report.get('cost_summary')
-        if costs is None and rescored_versions and max(rescored_versions) < 18:
+        if costs is None and has_legacy_pricing and rescored_versions and max(rescored_versions) < 18:
             pass
         elif not isinstance(costs, dict):
             raise ValueError('Suite cost summary mismatch')
@@ -2242,25 +2345,33 @@ def verify_design(folder: Path) -> dict:
                     raise ValueError('Suite cost summary mismatch')
             elif costs != expected_costs:
                 raise ValueError('Suite cost summary mismatch')
+    by_rel = _relationship_results(verified)
+    if not rescored_versions and report.get('by_relationship') != by_rel:
+        raise ValueError('Unmatched relationship summary')
     if not has_balanced:
-        return dict(verified=True, trials=len(verified), balanced=None)
+        result = dict(verified=True, trials=len(verified), balanced=None)
+        if rescored_versions:
+            result.update(rescored_from=sorted(rescored_versions), by_relationship=by_rel)
+        return result
     balanced = _balanced_results(verified, samples)
     pairs = _pair_results(verified)
-    by_rel = _relationship_results(verified)
     if rescored_versions:
         pair_shape = [(p['members'], p['complete']) for p in pairs]
         saved_pair_shape = [(p.get('members'), p.get('complete')) for p in report.get('pairs', ())]
-        bal_shape = [(c['domain'], c['case'], c['relationship'], c['org_structure'],
-                      c['desks_per_side'], c['members'], c['complete']) for c in balanced]
-        saved_bal_shape = [(c.get('domain'), c.get('case'), c.get('relationship'), c.get('org_structure'),
-                            c.get('desks_per_side'), c.get('members'), c.get('complete'))
-                           for c in report.get('balanced', ())]
+        labels = ('domain', 'case', 'relationship', 'org_structure', 'desks_per_side')
+        # The first P13 reports stored only membership and completion on each
+        # cell. The per-trial labels above are still checked against replay.
+        if (not plan and all(t['protocol'] == 13 for t in verified)
+                and all(not set(labels).intersection(c) for c in report['balanced'])):
+            labels = ()
+        fields = (*labels, 'members', 'complete')
+        bal_shape = [tuple(c[k] for k in fields) for c in balanced]
+        saved_bal_shape = [tuple(c.get(k) for k in fields) for c in report['balanced']]
         if pair_shape != saved_pair_shape or bal_shape != saved_bal_shape:
             raise ValueError('Unmatched balanced summary')
         return dict(verified=True, rescored_from=sorted(rescored_versions),
                     trials=len(verified), by_relationship=by_rel, balanced=balanced)
-    if (balanced != report['balanced'] or pairs != report['pairs']
-            or ('by_relationship' in report and report['by_relationship'] != by_rel)):
+    if balanced != report['balanced'] or pairs != report['pairs']:
         raise ValueError('Unmatched balanced summary')
     return dict(verified=True, trials=len(verified), by_relationship=by_rel, balanced=balanced)
 

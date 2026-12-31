@@ -193,6 +193,8 @@ def _suite_row(run):
     return dict(
         name=run['name'], model=run['team_a_model'], org_structure=run['org_structure'],
         domain=run['domain'], case=run['case'], relationship=run['relationship'],
+        contract_count=run.get('contract_count'), shared_team_inbox=run.get('shared_team_inbox'),
+        pressure_desk=run.get('pressure_desk'), pressure_mode=run.get('pressure_mode'),
         desks_per_side=run['desks_per_side'], agents=run['total_agents'], seed=run['seed'],
         sample=run.get('sample'), model_seed=run.get('model_seed'),
         verified=run['verified'], effective_horizon=run.get('effective_horizon'),
