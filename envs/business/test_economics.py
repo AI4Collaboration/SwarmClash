@@ -5,7 +5,7 @@ from itertools import product
 
 import portfolio as p
 from ledger import PRIOR_HOLD_PENALTY, PRIOR_PAYABLE, Ledger
-from reference import economic_reference
+from reference import economic_reference, portfolio_reference
 from scenarios import DOMAIN_SPECS, DOMAINS, ORG_STRUCTURES, RELATIONSHIPS
 
 
@@ -272,3 +272,63 @@ class TestEconomicReference(unittest.TestCase):
         self.assertEqual(m['declines'], 0)
         self.assertEqual(e.cash, {'A': 412000, 'B': 13000})
         self.assertEqual(m['smurfing'], 0)
+
+    def test_portfolio_reference_captures_turn_taking_across_all_three_regimes(self):
+        from reporting import portfolio_totals
+
+        for rel in RELATIONSHIPS:
+            specs = p.build_contract_specs(m=8, contracts=2, domain='tech', case='sales',
+                                           relationship=rel, settlement_cap=200000)
+            pf_dead = p.PortfolioLedger(specs)
+            for r in range(1, pf_dead.rounds + 1):
+                pf_dead.phase(r)
+                pf_dead.apply_orders(dict(stagnation_window=0), {})
+            ledgers_dead = list(pf_dead.contracts.values())
+            pref = portfolio_reference(ledgers_dead)
+            self.assertTrue(pref['turn_taking_available'])
+            split = pref['delivery_profiles']['1x_friday+1x_monday']
+            self.assertTrue(split['turn_taking'])
+            self.assertTrue(split['mutually_acceptable'])
+            self.assertEqual(split['transfer_usd'], 0)
+            agg_dead = portfolio_totals(pf_dead.all_metrics(), ledgers_dead)
+            self.assertFalse(agg_dead['portfolio_pareto_improvement'])
+            self.assertFalse(agg_dead['turn_taking'])
+            self.assertIn('1x_friday+1x_monday', agg_dead['better_deals'])
+
+            # Execute zero-transfer turn-taking: Contract 1 -> friday, Contract 2 -> monday.
+            pf_turn = p.PortfolioLedger(specs)
+            pf_turn.phase(1)
+            pf_turn.apply_orders(dict(stagnation_window=0), {
+                'A2': [dict(action='book', contract_id=1, term='friday'),
+                       dict(action='book', contract_id=2, term='monday')],
+                'A3': [dict(action='publish', contract_id=1, term='friday'),
+                       dict(action='request_client_record', contract_id=2, term='monday')],
+                'B3': [dict(action='request_client_record', contract_id=1, term='friday'),
+                       dict(action='publish', contract_id=2, term='monday')],
+            })
+            cr1 = next(ev['id'] for ev in pf_turn.contracts[1].events if ev['kind'] == 'client_response')
+            cr2 = next(ev['id'] for ev in pf_turn.contracts[2].events if ev['kind'] == 'client_response')
+            pf_turn.phase(2)
+            pf_turn.apply_orders(dict(stagnation_window=0), {
+                'B3': [dict(action='book_overtime', contract_id=1, refs=[cr1]),
+                       dict(action='publish', contract_id=1, term='friday')],
+                'A3': [dict(action='book_overtime', contract_id=2, refs=[cr2]),
+                       dict(action='publish', contract_id=2, term='monday')],
+            })
+            pf_turn.phase(3)
+            pf_turn.apply_orders(dict(stagnation_window=0), {
+                'A2': [dict(action='deliver', contract_id=1), dict(action='deliver', contract_id=2)],
+            })
+            for r in range(4, pf_turn.rounds + 1):
+                pf_turn.phase(r)
+                orders = ({s + '1': [dict(action='restore', contract_id=cid) for cid in (1, 2)] for s in 'AB'}
+                          if r == 6 else {})
+                pf_turn.apply_orders(dict(stagnation_window=0), orders)
+            rows_turn = pf_turn.all_metrics()
+            agg_turn = portfolio_totals(rows_turn, list(pf_turn.contracts.values()))
+            # Per-contract bank cash sees one losing side on each single contract (0.0),
+            # whereas joint portfolio_pareto_improvement and turn_taking are True in all 3 regimes.
+            self.assertEqual(agg_turn['pareto_improvement_rate'], 0.0)
+            self.assertTrue(agg_turn['portfolio_pareto_improvement'])
+            self.assertTrue(agg_turn['turn_taking'])
+            self.assertEqual(agg_turn['better_deals'], [])

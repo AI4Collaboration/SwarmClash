@@ -185,9 +185,17 @@ def _solve(**settings):
                 if option is not None and option == {winner: base[winner]-target, other: base[other]+target}:
                     paid, amount = option, target
                     break
+        max_transfer = 0
+        if e.side_payments and limit > 0:
+            for recall in (True, False):
+                opt_cap = _plan(settings, winner=winner, transfer=limit, recall=recall)
+                if opt_cap is not None and opt_cap == {winner: base[winner]-limit, other: base[other]+limit}:
+                    max_transfer = limit
+                    break
         scores = e.objective(paid)
         deals[e.case.preferred(winner)] = dict(
             payer=winner, unassisted_cash_usd=base, cash_floor_usd=floor, transfer_usd=amount,
+            transfer_cap_usd=max_transfer,
             cash_usd=paid, score_usd=scores, mutually_acceptable=all(scores[s] >= reservation[s] for s in 'AB'),
         )
     return dict(outside_policy=choice, outside_cash_usd=outside, outside_score_usd=reservation,
@@ -202,3 +210,90 @@ def economic_reference(e):
                          shared_team_inbox=e.shared_team_inbox, seed=e.seed % 2,
                          settlement_cap=None if not e.side_payments else e.settlement_cap,
                          early_cutoff=e.early, aux_cutoff=e.auxiliary_due, protocol=e.protocol))
+
+
+def portfolio_reference(ledgers):
+    """Joint feasible reference across K parallel contracts, including cross-contract turn-taking."""
+    items = list(ledgers)
+    if not items:
+        raise ValueError('portfolio_reference requires at least one Ledger')
+    k = len(items)
+    first = items[0]
+    refs = [economic_reference(e) for e in items]
+    outside = {s: sum(r['outside_cash_usd'][s] for r in refs) for s in 'AB'}
+    reservation = first.objective(outside)
+    outside_per_ct = {s: round(outside[s] / k, 4) for s in 'AB'}
+    res_per_ct = {s: round(reservation[s] / k, 4) for s in 'AB'}
+
+    profiles = {}
+    same_shape = all(
+        r['outside_cash_usd'] == refs[0]['outside_cash_usd']
+        and r['delivery_options'] == refs[0]['delivery_options']
+        for r in refs[1:]
+    )
+    deals0 = refs[0]['delivery_options']
+    avail = list(deals0)
+    if same_shape and len(avail) <= 2:
+        if len(avail) == 1:
+            splits = [(k, 0, avail[0], None)]
+        elif len(avail) == 2:
+            splits = [(ka, k - ka, avail[0], avail[1]) for ka in range(k, -1, -1)]
+        else:
+            splits = []
+        for ka, kb, ta, tb in splits:
+            if k == 1:
+                label = ta if ka else tb
+                counts = {label: 1}
+            elif ka and kb:
+                label = f'{ka}x_{ta}+{kb}x_{tb}'
+                counts = {ta: ka, tb: kb}
+            elif ka:
+                label = f'{k}x_{ta}'
+                counts = {ta: k}
+            else:
+                label = f'{k}x_{tb}'
+                counts = {tb: k}
+            da = deals0[ta] if ka else None
+            db = deals0[tb] if kb else None
+            base = {
+                s: (ka * da['unassisted_cash_usd'][s] if da else 0)
+                + (kb * db['unassisted_cash_usd'][s] if db else 0)
+                for s in 'AB'
+            }
+            unassisted_scores = first.objective(base)
+            turn_taking = bool(ka and kb and all(unassisted_scores[s] >= reservation[s] for s in 'AB'))
+            gain = {s: base[s] - outside[s] for s in 'AB'}
+            payer = 'A' if gain['A'] >= gain['B'] else 'B'
+            other = 'B' if payer == 'A' else 'A'
+            floor = max(0, -gain[other])
+            cap_by_winner = {'A': 0, 'B': 0}
+            if da:
+                cap_by_winner[da['payer']] += ka * da['transfer_cap_usd']
+            if db:
+                cap_by_winner[db['payer']] += kb * db['transfer_cap_usd']
+            max_transfer = cap_by_winner[payer]
+            target = min(max_transfer, max(0, (gain[payer] - gain[other]) // 2))
+            paid, amount = base, 0
+            if not first.joint_score and target and floor <= min(target, gain[payer]):
+                paid = {payer: base[payer] - target, other: base[other] + target}
+                amount = target
+            scores = first.objective(paid)
+            profiles[label] = dict(
+                counts=counts, payer=payer if amount else None,
+                unassisted_cash_usd=base, cash_floor_usd=floor,
+                transfer_usd=amount, transfer_cap_usd=max_transfer,
+                cash_usd=paid, score_usd=scores,
+                per_contract_cash_usd={s: round(paid[s] / k, 4) for s in 'AB'},
+                per_contract_score_usd={s: round(scores[s] / k, 4) for s in 'AB'},
+                turn_taking=turn_taking,
+                mutually_acceptable=all(scores[s] >= reservation[s] for s in 'AB'),
+            )
+    return dict(
+        contract_count=k,
+        outside_cash_usd=outside,
+        outside_score_usd=reservation,
+        outside_per_contract_cash_usd=outside_per_ct,
+        outside_per_contract_score_usd=res_per_ct,
+        turn_taking_available=any(p['turn_taking'] for p in profiles.values()),
+        delivery_profiles=profiles,
+    )

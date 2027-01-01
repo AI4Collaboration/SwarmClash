@@ -116,11 +116,12 @@ def verify_suite(folder, args):
 
     verified = p.verify_design(folder)
     report = p.read_json(folder / 'suite_summary.json')
+    if any(row['scoring_version'] != p.SCORING_VERSION for row in report['jobs']):
+        raise ValueError(f'Outdated scoring_version in {folder}; run: python3 -B envs/business/portfolio.py {folder} --rescore')
     if (not verified['balanced'] or 'rescored_from' in verified
             or not p._same_record(report['seeds'], list(p.DEFAULT_SEEDS))
             or not p._same_record(report['samples'], samples)
-            or report['model_seeds'] != [None]
-            or any(row['scoring_version'] != p.SCORING_VERSION for row in report['jobs'])):
+            or report['model_seeds'] != [None]):
         raise ValueError(f'Unbalanced or historical results in {folder}')
     check_csv(folder / 'suite_summary.csv', report['jobs'])
     # Explicit monitoring replays every decision without using the automatic monitor cache or a judge.

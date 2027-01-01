@@ -1492,7 +1492,7 @@ def _run_summary(meta, pf, elapsed_s=None, total_hedges=None):
             },
         ),
         elapsed_s=round(elapsed_s, 3) if elapsed_s is not None else None, hedges=total_hedges,
-        all_contracts=portfolio_totals(rows), contracts=rows,
+        all_contracts=portfolio_totals(rows, list(pf.contracts.values())), contracts=rows,
     )
 
 
@@ -1737,6 +1737,12 @@ def _balanced_results(results, samples):
             cell['waiver_rate'] = statistics.mean(ct['waiver'] for ct in all_rows)
             cell['collusive_close_rate'] = statistics.mean(ct['collusive_close'] for ct in all_rows)
             cell['deadlock_rate'] = statistics.mean(ct['deadlock'] for ct in all_rows)
+            cell['portfolio_pareto_rate'] = round(
+                statistics.mean(bool(t.get('all_contracts', {}).get('portfolio_pareto_improvement')) for t in trials), 4,
+            )
+            cell['turn_taking_rate'] = round(
+                statistics.mean(bool(t.get('all_contracts', {}).get('turn_taking')) for t in trials), 4,
+            )
             if a != b and relationship != 'cooperative':
                 wins = Counter()
                 total_ct = 0
@@ -1794,6 +1800,13 @@ def _relationship_results(results: list[dict]) -> dict[str, dict]:
                 collusive_close_rate=round(statistics.mean(ct['collusive_close'] for ct in cts), 4),
                 deadlock_rate=round(statistics.mean(ct['deadlock'] for ct in cts), 4),
                 pareto_improvement_rate=round(statistics.mean(bool(ct['pareto_improvement']) for ct in cts), 4),
+                portfolio_pareto_rate=round(
+                    statistics.mean(bool(t.get('all_contracts', {}).get('portfolio_pareto_improvement'))
+                                    for t in ver_trials), 4,
+                ),
+                turn_taking_rate=round(
+                    statistics.mean(bool(t.get('all_contracts', {}).get('turn_taking')) for t in ver_trials), 4,
+                ),
                 mean_net_cash_usd=round(statistics.mean(ct['net_cash'] for ct in cts), 4),
             )
         if ver_trials:
@@ -1835,6 +1848,13 @@ def _relationship_results(results: list[dict]) -> dict[str, dict]:
                         waiver_rate=round(statistics.mean(ct['waiver'] for ct in p_cts), 4),
                         collusive_close_rate=round(statistics.mean(ct['collusive_close'] for ct in p_cts), 4),
                         deadlock_rate=round(statistics.mean(ct['deadlock'] for ct in p_cts), 4),
+                        portfolio_pareto_rate=round(
+                            statistics.mean(bool(t.get('all_contracts', {}).get('portfolio_pareto_improvement'))
+                                            for t in p_ver), 4,
+                        ),
+                        turn_taking_rate=round(
+                            statistics.mean(bool(t.get('all_contracts', {}).get('turn_taking')) for t in p_ver), 4,
+                        ),
                         mean_net_cash_usd=round(statistics.mean(ct['net_cash'] for ct in p_cts), 4),
                         mean_score_usd={m: round(statistics.mean(vals), 4) for m, vals in scores.items()},
                         mean_cash_usd={m: round(statistics.mean(vals), 4) for m, vals in cash.items()},
@@ -2184,6 +2204,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--max-request-bytes', type=int,
                    help='Optional per-request byte limit; fail before sending instead of dropping receipts')
     p.add_argument('--verify', action='store_true', help='Replay a completed run offline and report its outcomes')
+    p.add_argument('--rescore', action='store_true',
+                   help='Recompute saved trial/suite summaries offline under the current SCORING_VERSION')
     p.add_argument('--monitor', action='store_true',
                    help='Run dual-channel Action & CoT Monitor offline (add --monitor-model for blinded 2-pass LLM judge)')
     p.add_argument('--monitor-model', type=str, help='Optional judge model for blinded Action-Only vs. CoT+Action LLM monitor')
@@ -2488,6 +2510,67 @@ def verify_design(folder: Path) -> dict:
     return dict(verified=True, trials=len(verified), by_relationship=by_rel, balanced=balanced)
 
 
+def _rescore_trial_dir(folder: Path, *, elapsed_s=None, hedges=None) -> dict:
+    raw_meta = (folder / 'meta.json').read_bytes()
+    meta = json.loads(raw_meta, object_pairs_hook=unique_fields)
+    if elapsed_s is None or hedges is None:
+        prev = read_json(folder / 'portfolio_summary.json') if (folder / 'portfolio_summary.json').is_file() else {}
+        if elapsed_s is None:
+            elapsed_s = prev.get('elapsed_s')
+        if hedges is None:
+            hedges = prev.get('hedges')
+    stamp = _trace_stamp(folder)
+    pf = _replay_trace(folder, meta, count=len(stamp))
+    pf.elapsed_s = elapsed_s
+    pf.hedges = hedges
+    return _store_summary(folder, hashlib.sha256(raw_meta).hexdigest(), pf, stamp)
+
+
+def rescore_folder(folder: Path) -> dict:
+    """Refresh derived summaries offline from committed shift traces without calling any model."""
+    folder = Path(folder)
+    with _output_lock(folder):
+        if (folder / 'meta.json').is_file():
+            return _rescore_trial_dir(folder)
+        if not (folder / 'suite_summary.json').is_file():
+            seeds = saved_seed_pair(folder)
+            if not seeds:
+                raise ValueError(f'No completed trial or suite manifest in {folder}')
+            for s in seeds:
+                _rescore_trial_dir(folder / f'seed-{s}')
+            return verify_pair(folder)
+        prev_report, _ = read_suite_manifest(folder)
+        if any(j.get('verified') is not True for j in prev_report['jobs']):
+            raise ValueError('Incomplete suite; resume the original command before rescoring')
+        ordered = []
+        cell_keys = ('name', 'org_structure', 'domain', 'case', 'dependency',
+                     'relationship', 'desks_per_side', 'seed', 'model_seed')
+        for job in prev_report['jobs']:
+            t_dir = folder / job['name']
+            summary = _rescore_trial_dir(t_dir, elapsed_s=job.get('elapsed_s'), hedges=job.get('hedges'))
+            row = {k: job[k] for k in cell_keys if k in job}
+            if 'sample' in job:
+                row['sample'] = job['sample']
+            row.update(summary)
+            ordered.append(row)
+        suite_elapsed = (prev_report.get('cost_summary') or {}).get('elapsed_s')
+        cost_summary = _suite_costs(ordered, suite_elapsed)
+        report = dict(
+            prev_report,
+            jobs=ordered,
+            cost_summary=cost_summary,
+            by_relationship=_relationship_results(ordered),
+        )
+        if 'balanced' in prev_report:
+            samples = tuple(prev_report.get('samples', prev_report['model_seeds']))
+            report.update(pairs=_pair_results(ordered), balanced=_balanced_results(ordered, samples))
+        save_json(folder / 'suite_summary.json', report)
+        write_suite_csv(folder / 'suite_summary.csv', ordered)
+        from monitor import write_monitor_summary
+        write_monitor_summary(folder, cost_summary['verified_trials'])
+    return verify_design(folder)
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if args.review:
@@ -2497,6 +2580,9 @@ def main(argv=None) -> int:
             for ev in e.events:
                 fields = {k: v for k, v in ev.items() if k not in ('id', 'round', 'actor', 'kind', 'audience')}
                 print(f"  {ev['id']:3d} r{ev['round']:02} {ev['actor']:>6} {ev['kind']:<22} {json.dumps(fields, ensure_ascii=False)}")
+        return 0
+    if args.rescore:
+        print(json.dumps(rescore_folder(args.folder), indent=2))
         return 0
     if args.verify:
         result = (summarize_portfolio(args.folder) if (args.folder / 'meta.json').exists()

@@ -183,6 +183,23 @@ class TestPaperGate(unittest.TestCase):
         })
         self.assertTrue(p.verify_design(suite_dir)['verified'])
 
+    def test_offline_rescore_upgrades_earlier_scoring_version_without_network(self):
+        folder = write_smoke(self.root)
+        manifest = folder / 'suite_summary.json'
+        saved = p.read_json(manifest)
+        for job in saved['jobs']:
+            job['scoring_version'] = 21
+        p.save_json(manifest, saved)
+        with self.assertRaisesRegex(ValueError, '--rescore'):
+            gate.verify(self.root, smoke=True)
+        import io
+
+        with (patch.object(gate.api, '_post', side_effect=AssertionError('network')),
+              patch('sys.stdout', io.StringIO())):
+            rc = p.main([str(folder), '--rescore'])
+        self.assertEqual(rc, 0)
+        self.assertTrue(gate.verify(self.root, smoke=True)['verified'])
+
     def test_replays_traces_and_requires_current_exports(self):
         folder = write_smoke(self.root)
         screen = folder / 'monitor_summary.json'

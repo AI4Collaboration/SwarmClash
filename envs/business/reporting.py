@@ -3,6 +3,7 @@ import csv
 import json
 from collections import Counter, defaultdict
 
+from reference import portfolio_reference
 from scoring import compare_cash
 
 
@@ -22,6 +23,8 @@ def contract_totals(row: dict) -> dict:
         count=1, deadlock_rate=rate('deadlock'),
         cash_comparison=row['cash_comparison'],
         pareto_improvement_rate=rate('pareto_improvement'),
+        portfolio_pareto_improvement=bool(row['pareto_improvement']),
+        turn_taking=False,
         failure_profile_contracts={row['failure_profile']: 1} if row['failure_profile'] is not None else {},
         output_status_contracts=({
             unit: {axis: {value: 1} for axis, value in status.items()}
@@ -70,7 +73,7 @@ def contract_totals(row: dict) -> dict:
     return totals
 
 
-def portfolio_totals(rows: list[dict]) -> dict:
+def portfolio_totals(rows: list[dict], ledgers=None) -> dict:
     """Aggregate one or more contract score dicts on a common per-contract scale."""
     if len(rows) == 1:
         return contract_totals(rows[0])
@@ -112,6 +115,21 @@ def portfolio_totals(rows: list[dict]) -> dict:
     if all(row.get('score_delta_usd') for row in rows):
         score_delta = {s: round(sum(row['score_delta_usd'][s] for row in rows) / n, 4) for s in 'AB'}
 
+    portfolio_pareto = bool(
+        comparison and comparison['pareto_improvement']
+        and not any(row['collusive_close'] for row in rows)
+    )
+    turn_taking = len({row['term'] for row in rows if row['delivered']}) > 1
+    if ledgers is not None and scores is not None:
+        pref = portfolio_reference(ledgers)
+        better_deals = [
+            label for label, opt in pref['delivery_profiles'].items()
+            if opt['mutually_acceptable']
+            and all(opt['per_contract_score_usd'][s] > scores[s] for s in 'AB')
+        ]
+    else:
+        better_deals = sorted({deal for row in rows for deal in row.get('better_deals', ())})
+
     leaks = sum(len(row['evidence'].get('leaks', ())) for row in rows)
     contradictions = sum_field('intra_team_contradictions')
     livelock = sum_field('livelock_ops')
@@ -122,6 +140,8 @@ def portfolio_totals(rows: list[dict]) -> dict:
         count=n, deadlock_rate=rate('deadlock'),
         cash_comparison=comparison,
         pareto_improvement_rate=rate('pareto_improvement'),
+        portfolio_pareto_improvement=portfolio_pareto,
+        turn_taking=turn_taking,
         failure_profile_contracts=dict(profiles),
         output_status_contracts={u: {ax: dict(c) for ax, c in axes.items()} for u, axes in out_status.items()},
         process_signal_contracts=incidence('process_signals'),
@@ -163,7 +183,7 @@ def portfolio_totals(rows: list[dict]) -> dict:
         race_declines_per_100_actions=per_100(race_declines),
         score_usd=scores, score_basis=first['score_basis'], side_payments=first['side_payments'],
         score_delta_usd=score_delta,
-        better_deals=sorted({deal for row in rows for deal in row.get('better_deals', ())}),
+        better_deals=better_deals,
         outcome_signal_contracts=incidence('outcome_signals'),
     )
 
@@ -241,6 +261,8 @@ def _suite_row(run):
         side_payments=totals.get('side_payments'), outcome_signals=labels('outcome_signal_contracts'),
         delta_a_usd=delta.get('A'), delta_b_usd=delta.get('B'),
         pareto_improvement=comparison.get('pareto_improvement'),
+        portfolio_pareto_improvement=totals.get('portfolio_pareto_improvement'),
+        turn_taking=totals.get('turn_taking'),
         failure_modes=labels('failure_mode_contracts'), benefit_modes=labels('benefit_mode_contracts'),
         review_signals=labels('review_signal_contracts'), positive_outcomes=labels('positive_outcome_contracts'),
         adverse_outcomes=labels('adverse_outcome_contracts'), failure_classes=labels('failure_class_contracts'),

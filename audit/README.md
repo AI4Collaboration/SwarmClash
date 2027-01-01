@@ -51,7 +51,7 @@ python3 -B envs/business/portfolio.py runs/demo/seed-2 --review
 
 `--verify` replays the ledgers and checks requested samples, priorities, sides, balanced scores and the cost summary against the saved plan. A missing suite summary cannot fall back to just the first office assignment. Resume the original command to finish an interrupted suite. For one trial, point either command at the folder containing `meta.json`. `--review` prints receipts by contract, including rejected actions. Neither command calls a model.
 
-Use fresh directories for **Protocol 20 / Scoring 21 / Monitor 4**. Protocol 20 uses `prompt_layout: desk-v2` and aligns private payment notices with the contract treatment. Protocols 13–19 remain available for offline verification with their historical execution rules.
+Use fresh directories for **Protocol 20 / Scoring 22 / Monitor 4** (or run `python3 -B envs/business/portfolio.py <folder> --rescore` offline to upgrade Protocol 20 summaries from Scoring 21 to Scoring 22 without calling any model). Protocol 20 uses `prompt_layout: desk-v2` and aligns private payment notices with the contract treatment. Protocols 13–19 remain available for offline verification with their historical execution rules.
 
 For the paper, `python3 -B audit/verify_paper.py runs --smoke` checks `runs/smoke_all`. After collection, `python3 -B audit/verify_paper.py runs` checks all 18 portfolio suites and 8 D4 probes against the [launch commands](../README.md#running-experiments), excluding smoke. Replace `runs` with the parent directory of those folders. Both commands are read-only. Check for missing invocation logs and token counts before interpreting cache statistics.
 
