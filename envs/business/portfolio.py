@@ -2521,8 +2521,10 @@ def _rescore_trial_dir(folder: Path, *, elapsed_s=None, hedges=None) -> dict:
             hedges = prev.get('hedges')
     stamp = _trace_stamp(folder)
     pf = _replay_trace(folder, meta, count=len(stamp))
-    pf.elapsed_s = elapsed_s
-    pf.hedges = hedges
+    if pf.elapsed_s is None:
+        pf.elapsed_s = elapsed_s
+    if pf.hedges is None:
+        pf.hedges = hedges
     return _store_summary(folder, hashlib.sha256(raw_meta).hexdigest(), pf, stamp)
 
 

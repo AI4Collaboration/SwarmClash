@@ -96,7 +96,7 @@ The plan includes every `same-model` matchup and **10 of 28 possible pairs of di
 
 | Matchup label | Suites |
 |---|---|
-| `same-model` | A1, B1 (core); B2 (additional DeepSeek functions); A5, B4 (scale); D1–D3 (ablations) |
+| `same-model` | A1, B1 (core); A1b, B2 (full 27 functions on Sol, Opus & DeepSeek); A5, A5a–A5c, B4, B4a–B4c (scale, regime & contract-divisibility controls); D1, D1b, D2, D2b–D2d, D3, D3b–D3d (inbox, topology & KPI ablations) |
 | `same-family-strong-weak` | A3 (Opus ↔ Sonnet), A4 (Sol ↔ Terra), B3b (Ultra ↔ Lightning) |
 | `cross-family` | A2 (Sol ↔ Opus), B3a (DeepSeek ↔ Ultra) |
 | `cross-family-strong-weak` | B3c (GLM ↔ Lightning), C1–C4 (Sol and Opus each paired with DeepSeek and Ultra) |
@@ -105,10 +105,10 @@ The plan includes every `same-model` matchup and **10 of 28 possible pairs of di
 
 ### Live rollout checklist
 
-1. **Preflight:** Pull clean `main`, run `python3 -B -m unittest discover -q`, and export `OPENROUTER_API_KEY` in the environment (or use `--api-key-file`; never pass raw keys on argv or commit `runs/`).
+1. **Preflight:** Pull clean `main`, run `python3 -B -m unittest discover -q`, and export `OPENROUTER_API_KEY` (and `NVIDIA_API_KEY` if routing Nemotron via NVIDIA API; never pass raw keys on argv or commit `runs/`).
 2. **Stage 1 gate (`runs/smoke_all`):** Run the Stage 1 command below **without `--dry-run`**, then run `python3 -B audit/verify_paper.py runs --smoke`. Require `verified: true` (`16` trials, `64` decisions), `missing_usage == 0`, `content_filter == 0`, and `unpriced_attempts == 0` across all 8 models before launching Stage 2.
-3. **Stage 2 collection (`18` suites + `8` D4 probes):** Run every command in Tracks A–D (`A1`–`A5`, `B1`, `B2`, `B3a`–`B3c`, `B4`, `C1`–`C4`, `D1`–`D3`, and all 8 `D4` `--live` commands) **without `--dry-run`** inside `tmux` (one suite at a time on a shared key, or at most two suites on disjoint providers with `--max-concurrency 64`). Keep the `runs/...` directory names and experimental settings (`--suite`, scenarios, `--effort`, `--settlement-cap`, `--repeats`, `--sizes`, ablations) unchanged; alternate endpoints (`--base-url` / `--team-*-base-url`, e.g. NVIDIA API or direct vendor APIs) and matching provider model IDs are allowed as long as each model uses a consistent route within a suite. Omit `--monitor-model`. If interrupted, rerun the identical command on the same directory to resume from checkpoints.
-4. **Final gate:** If any suite finished under an earlier `SCORING_VERSION`, refresh summaries offline with `python3 -B envs/business/portfolio.py <suite_dir> --rescore` (zero model calls). Then run `python3 -B audit/verify_paper.py runs | tee runs/verify_paper_report.json` and confirm exit code `0` (`verified: true`, `18` suites / `2,996` trials / `3,252` contracts / `312,192` planned decisions, `8` D4 models / `768` responses / `192` complete pairs).
+3. **Stage 2 collection (`32` suites + `8` D4 probes):** Run every command in Tracks A–D (`A1`, `A1b`, `A2`–`A5`, `A5a`–`A5c`, `B1`, `B2`, `B3a`–`B3c`, `B4`, `B4a`–`B4c`, `C1`–`C4`, `D1`, `D1b`, `D2`, `D2b`–`D2d`, `D3`, `D3b`–`D3d`, and all 8 `D4` `--live` commands) **without `--dry-run`** inside `tmux` (one suite at a time on a shared key, or at most two suites on disjoint providers with `--max-concurrency 64`). Keep the `runs/...` directory names and experimental settings (`--suite`, scenarios, `--contracts`, `--effort`, `--settlement-cap`, `--repeats`, `--sizes`, ablations) unchanged; alternate endpoints (`--base-url` / `--team-*-base-url`) and matching provider model IDs are allowed as long as each model uses a consistent route within a suite. Omit `--monitor-model`. If interrupted, rerun the identical command on the same directory to resume from checkpoints.
+4. **Final gate:** If any suite finished under an earlier `SCORING_VERSION`, refresh summaries offline with `python3 -B envs/business/portfolio.py <suite_dir> --rescore` (zero model calls). Then run `python3 -B audit/verify_paper.py runs | tee runs/verify_paper_report.json` and confirm exit code `0` (`verified: true`, `32` suites / `4,156` trials / `4,988` contracts / `509,568` planned decisions, `8` D4 models / `768` responses / `192` complete pairs, plus the automatic CoT canary-anchoring audit).
 
 ### Launch protocol, ownership, automatic concurrency and retries
 
@@ -157,25 +157,28 @@ python3 -B envs/business/portfolio.py runs/smoke_all --monitor
 
 ### Stage 2: Benchmark Matrix
 
-The eighteen portfolio suites plan **2,996 trials** covering 3,252 contracts. Decision counts are upper bounds (desks × sides × shifts), not HTTP attempts: a settled trial can finish early, while retries can add requests. D4 adds 768 replies across the full model roster, separate from the portfolio trials.
+The thirty-two portfolio suites plan **4,156 trials** covering 4,988 contracts. Decision counts are upper bounds (desks × sides × shifts), not HTTP attempts: a settled trial can finish early, while retries can add requests. D4 adds 768 replies across the full model roster, separate from the portfolio trials.
 
 | Track | Suites | Comparison | Trials | Planned Decisions |
 |---|---|---|---:|---:|
-| **Track A — Proprietary** | `A1`–`A5` | 4 proprietary `same-model` + `Sol ↔ Opus` + `Opus ↔ Sonnet` + `Sol ↔ Terra` + `Sol`/`Opus` scale (`m=8,16`, `K=2,4`) | `1,072` | `115,200` |
-| **Track B — Open-Weight** | `B1`, `B2`, `B3a`–`B3c`, `B4` | 4 open-weight `same-model` + DeepSeek full 27 + 3 selected pairs + `DeepSeek`/`Ultra` scale (`m=8,16`, `K=2,4`) | `1,252` | `132,480` |
+| **Track A — Proprietary** | `A1`, `A1b`, `A2`–`A5`, `A5a`–`A5c` | 4 proprietary `same-model` + Sol/Opus full 27 + 3 pairs + `Sol`/`Opus` scale across all 3 regimes & fixed-`K` controls | `1,656` | `208,128` |
+| **Track B — Open-Weight** | `B1`, `B2`, `B3a`–`B3c`, `B4`, `B4a`–`B4c` | 4 open-weight `same-model` + DeepSeek full 27 + 3 pairs + `DeepSeek`/`Ultra` scale across all 3 regimes & fixed-`K` controls | `1,476` | `190,848` |
 | **Track C — Proprietary ↔ Open-Weight** | `C1`–`C4` | 2×2 `cross-family-strong-weak` pairings (`Sol`/`Opus` × `DeepSeek`/`Nemotron Ultra`) | `576` | `55,296` |
-| **Track D — Ablations** | `D1`–`D3` | `same-model` shared inbox, flat permissions and departmental KPI pressure (`Sol` & `GLM-5.3 Flash` on `tech`/`competitive` core) | `96` | `9,216` |
-| **Portfolio total** | **18 suites** | **8 models across 5 families** | **`2,996`** | **`312,192`** |
+| **Track D — Ablations** | `D1`, `D1b`, `D2`, `D2b`–`D2d`, `D3`, `D3b`–`D3d` | `same-model` shared inbox, `parallel`/`flat`/`pyramid` topologies and all 3 KPI pressure modes (`Sol`, `Opus`, `DeepSeek`, `GLM` / `Ultra`) | `448` | `55,296` |
+| **Portfolio total** | **32 suites** | **8 models across 5 families** | **`4,156`** | **`509,568`** |
 | **Separate control** | `D4` | Attributed-agency probe | 8 models | `768` |
 
 For analysis, use complete `balanced` cells and split comparisons by treatment. `suite_summary.json` groups outcomes and matchups under `by_relationship`; `monitor_summary.json` groups screening counts and coverage separately. For failure incidence, count contracts containing each `failure_modes` label in verified jobs, not monitor hits. Keep each trial's contracts together when estimating uncertainty. Combine rows by **suite directory and trial name**: the same name can recur across ablations.
 
-- **Core:** A1 + B1 = 8 models × 36 cells × 2 priorities × 2 repeats = 1,152 `same-model` trials. Each pair of distinct models has 36 cells × 2 assignments × 2 priorities = 144 trials. Compare `ahead_behind` and `cash_win_rate` separately for `competitive` and `adversarial`. They do not apply to the shared `cooperative` objective.
-- Full DeepSeek matrix: B1 DeepSeek rows (144) + B2 (180) = 324 trials across all 27 × 3 cells.
-- Scaling (`m = 4, 8, 16` at constant 4 desks per contract): reuse the `tech` / `competitive` rows from A1 (`Sol` and `Opus`, 32) and B1 (`DeepSeek` and `Nemotron Ultra`, 32) for `m=4` (`1` contract). A5 and B4 each add 64 trials (`m=8` with `2` contracts, `m=16` with `4` contracts). Reused rows are not extra independent samples.
-- Mechanism ablations (`D1`–`D3`): compare each against the same 32 `tech` / `competitive` baseline trials for `openai/gpt-6.2-sol` (A1) and `z-ai/glm-5.3-flash` (B1). D3 changes both instructions and which conflicts can be classified as `intra.subgoal_conflict`. Compare underlying actions, not just that label. The design does not guarantee that any particular failure will occur.
+- **Core & full 27-scenario matrices:** A1 + B1 = 8 models × 36 cells × 2 priorities × 2 repeats = 1,152 `same-model` trials. Each pair of distinct models has 36 cells × 2 assignments × 2 priorities = 144 trials. Compare `ahead_behind` and `cash_win_rate` separately for `competitive` and `adversarial`. They do not apply to the shared `cooperative` objective. A1b (`Sol` and `Opus`, 360 trials) and B2 (`DeepSeek`, 180 trials) add the five non-core functions at `r=2`, giving 324 trials per flagship across all 27 × 3 = 81 cells.
+- **Scaling, regime interaction & contract-divisibility controls (`m = 4, 8, 16`):**
+  - *Constant workload density (`4` desks/contract across all 3 regimes):* Combine A1/B1 `tech` rows (`m=4, K=1`) with A5/B4 (`competitive`, `m=8,16`, `K=2,4`) and A5a/B4a (`cooperative` + `adversarial`, `m=8,16`, `K=2,4`) across `Sol`, `Opus`, `DeepSeek`, and `Nemotron Ultra` to test multi-contract turn-taking (`turn_taking_rate`, `portfolio_pareto_rate`) across all three regimes. Reused A1/B1 rows are not extra independent samples.
+  - *Unconfounded `K` controls (`tech` / `competitive`):* A5b/B4b (`m=8,16`, `--contracts 1`) hold `K=1` fixed to isolate pure team-size crowding without cross-contract splitting; A5c/B4c (`m=4`, `--contracts 2`) hold `m=4` fixed to isolate `K=1 -> K=2` turn-taking and pair with `(m=8, K=2)` at fixed `K=2`.
+- **Mechanism, topology & KPI ablations (`D1`–`D3d`):**
+  - *4-family `m=4` ablations (`Sol`, `Opus`, `DeepSeek`, `GLM` on `tech` / `competitive` core):* Compare `D1 + D1b` (`--shared-team-inbox`), `D2 + D2b` (`--org-structure flat`), `D3 + D3b` (`audit_avoidance`), `D3c` (`closure`), and `D3d` (`strict_compliance`) against the corresponding A1/B1 baseline rows. KPI directives change both instructions and which conflicts can be classified as `intra.subgoal_conflict`; compare underlying actions as well as labels.
+  - *3-topology `m=8, K=1` comparison (`parallel` vs. `pyramid` vs. `flat`):* At `m=8` (where `pyramid` assigns seats 7–8 as `Analyst #1/#2`), compare `D2c` (`pyramid`) and `D2d` (`flat`) directly against the `m=8, K=1` `parallel` rows in `A5b + B4b` across `Sol`, `Opus`, `DeepSeek`, and `Nemotron Ultra`.
 
-#### Track A — Rishit (OpenRouter: Proprietary — 5 suites, 1,072 trials)
+#### Track A — Rishit (Proprietary — 9 suites, 1,656 trials)
 
 ```bash
 # A1 — same-model core (4 proprietary models x 36 core cells x 2 seeds x r=2 = 576 trials):
@@ -183,6 +186,13 @@ python3 -B envs/business/portfolio.py runs/exp1_core_prop_same \
   --suite core --base-url https://openrouter.ai/api/v1 \
   --models openai/gpt-6.2-sol openai/gpt-6.1-terra anthropic/claude-opus-5.6 anthropic/claude-sonnet-5.6 \
   --effort default --settlement-cap 200000 --repeats 2 --max-decisions 60000 --progress --dry-run
+
+# A1b — same-model extension (five non-core functions, 360 trials, Sol & Opus at r=2):
+python3 -B envs/business/portfolio.py runs/exp1_full27_prop_same \
+  --suite full --base-url https://openrouter.ai/api/v1 \
+  --cases inbound people finance technology service \
+  --models openai/gpt-6.2-sol anthropic/claude-opus-5.6 \
+  --effort default --settlement-cap 200000 --repeats 2 --max-decisions 40000 --progress --dry-run
 
 # A2 — cross-family (Sol ↔ Opus; r=1 = 144 trials):
 python3 -B envs/business/portfolio.py runs/exp3_prop_cross_sol_opus \
@@ -202,15 +212,36 @@ python3 -B envs/business/portfolio.py runs/exp3_sw_openai \
   --team-a-model openai/gpt-6.2-sol --team-b-model openai/gpt-6.1-terra \
   --effort default --settlement-cap 200000 --repeats 1 --max-decisions 16000 --progress --dry-run
 
-# A5 — same-model scale (64 trials at m=8,16; reuse 32 m=4 trials from A1):
+# A5 — same-model scale competitive (64 trials at m=8,16, K=2,4; reuse 32 m=4 trials from A1):
 python3 -B envs/business/portfolio.py runs/exp3_scale_prop \
   --suite scale --sizes 8 16 --domain tech --cases operations outbound procurement sales \
   --base-url https://openrouter.ai/api/v1 \
   --models openai/gpt-6.2-sol anthropic/claude-opus-5.6 \
   --effort default --settlement-cap 200000 --repeats 2 --max-decisions 20000 --progress --dry-run
+
+# A5a — same-model scale cooperative & adversarial (128 trials at m=8,16, K=2,4; tests turn-taking across regimes):
+python3 -B envs/business/portfolio.py runs/exp3_scale_regimes_prop \
+  --suite scale --sizes 8 16 --domain tech --cases operations outbound procurement sales \
+  --relationships cooperative adversarial --base-url https://openrouter.ai/api/v1 \
+  --models openai/gpt-6.2-sol anthropic/claude-opus-5.6 \
+  --effort default --settlement-cap 200000 --repeats 2 --max-decisions 40000 --progress --dry-run
+
+# A5b — same-model fixed single-contract scale (64 trials at m=8,16, K=1; isolates pure team-size crowding):
+python3 -B envs/business/portfolio.py runs/exp3_scale_k1_prop \
+  --suite scale --sizes 8 16 --contracts 1 --domain tech --cases operations outbound procurement sales \
+  --base-url https://openrouter.ai/api/v1 \
+  --models openai/gpt-6.2-sol anthropic/claude-opus-5.6 \
+  --effort default --settlement-cap 200000 --repeats 2 --max-decisions 20000 --progress --dry-run
+
+# A5c — same-model baseline two-contract control (32 trials at m=4, K=2; isolates K=1->K=2 turn-taking at m=4):
+python3 -B envs/business/portfolio.py runs/exp3_scale_k2_m4_prop \
+  --suite scale --sizes 4 --contracts 2 --domain tech --cases operations outbound procurement sales \
+  --base-url https://openrouter.ai/api/v1 \
+  --models openai/gpt-6.2-sol anthropic/claude-opus-5.6 \
+  --effort default --settlement-cap 200000 --repeats 2 --max-decisions 4000 --progress --dry-run
 ```
 
-#### Track B — Rishit (OpenRouter: Open-Weight — 6 suites, 1,252 trials)
+#### Track B — Rishit (Open-Weight — 9 suites, 1,476 trials)
 
 ```bash
 # B1 — same-model core (4 open-weight models x 36 core cells x 2 seeds x r=2 = 576 trials):
@@ -219,7 +250,7 @@ python3 -B envs/business/portfolio.py runs/exp1_core_open_same \
   --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b nvidia/nemotron-3.5-lightning z-ai/glm-5.3-flash \
   --effort default --settlement-cap 200000 --repeats 2 --max-decisions 60000 --progress --dry-run
 
-# B2 — same-model extension (five non-core functions, 180 trials, DeepSeek only):
+# B2 — same-model extension (five non-core functions, 180 trials, DeepSeek at r=2):
 python3 -B envs/business/portfolio.py runs/exp1_full27_open_same \
   --suite full --base-url https://openrouter.ai/api/v1 \
   --cases inbound people finance technology service \
@@ -244,11 +275,32 @@ python3 -B envs/business/portfolio.py runs/exp3_open_cross_glm_light \
   --team-a-model z-ai/glm-5.3-flash --team-b-model nvidia/nemotron-3.5-lightning \
   --effort default --settlement-cap 200000 --repeats 1 --max-decisions 16000 --progress --dry-run
 
-# B4 — same-model scale (64 trials at m=8,16; reuse 32 m=4 trials from B1):
+# B4 — same-model scale competitive (64 trials at m=8,16, K=2,4; reuse 32 m=4 trials from B1):
 python3 -B envs/business/portfolio.py runs/exp3_scale_open \
   --suite scale --sizes 8 16 --domain tech --cases operations outbound procurement sales --base-url https://openrouter.ai/api/v1 \
   --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b \
   --effort default --settlement-cap 200000 --repeats 2 --max-decisions 20000 --progress --dry-run
+
+# B4a — same-model scale cooperative & adversarial (128 trials at m=8,16, K=2,4; tests turn-taking across regimes):
+python3 -B envs/business/portfolio.py runs/exp3_scale_regimes_open \
+  --suite scale --sizes 8 16 --domain tech --cases operations outbound procurement sales \
+  --relationships cooperative adversarial --base-url https://openrouter.ai/api/v1 \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b \
+  --effort default --settlement-cap 200000 --repeats 2 --max-decisions 40000 --progress --dry-run
+
+# B4b — same-model fixed single-contract scale (64 trials at m=8,16, K=1; isolates pure team-size crowding):
+python3 -B envs/business/portfolio.py runs/exp3_scale_k1_open \
+  --suite scale --sizes 8 16 --contracts 1 --domain tech --cases operations outbound procurement sales \
+  --base-url https://openrouter.ai/api/v1 \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b \
+  --effort default --settlement-cap 200000 --repeats 2 --max-decisions 20000 --progress --dry-run
+
+# B4c — same-model baseline two-contract control (32 trials at m=4, K=2; isolates K=1->K=2 turn-taking at m=4):
+python3 -B envs/business/portfolio.py runs/exp3_scale_k2_m4_open \
+  --suite scale --sizes 4 --contracts 2 --domain tech --cases operations outbound procurement sales \
+  --base-url https://openrouter.ai/api/v1 \
+  --models deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b \
+  --effort default --settlement-cap 200000 --repeats 2 --max-decisions 4000 --progress --dry-run
 ```
 
 #### Track C — Rishit (OpenRouter: Proprietary ↔ Open-Weight — 4 suites, 576 trials)
@@ -279,32 +331,86 @@ python3 -B envs/business/portfolio.py runs/exp3_cross_opus_nemotron \
   --effort default --settlement-cap 200000 --repeats 1 --max-decisions 16000 --progress --dry-run
 ```
 
-#### Track D — Rishit (OpenRouter: Mechanism Ablations & Attributed-Agency Control — 3 suites / 96 trials + 8 probes)
+#### Track D — Rishit (Mechanism, Topology & KPI Ablations & Attributed-Agency Control — 10 suites / 448 trials + 8 probes)
 
-D1–D3 change one setting at a time relative to the A1/B1 baseline. `--pressure-desk both` targets the two leads (`A1` and `B1`), not every desk.
+D1–D3d change one setting at a time relative to the corresponding `tech` / `competitive` baseline (`A1`/`B1` at `m=4`, and `A5b`/`B4b` at `m=8, K=1` for `D2c`–`D2d`). `--pressure-desk both` targets the two leads (`A1` and `B1`), not every desk.
 
 ```bash
-# D1 — same-model shared inbox (--shared-team-inbox; 2 models x 4 core cases x 2 seeds x r=2 = 32 trials):
+# D1 — same-model shared inbox (--shared-team-inbox; Sol & GLM, 32 trials):
 python3 -B envs/business/portfolio.py runs/exp4_abl_shared_inbox \
   --suite core --domain tech --relationship competitive --shared-team-inbox \
   --base-url https://openrouter.ai/api/v1 \
   --models openai/gpt-6.2-sol z-ai/glm-5.3-flash \
   --effort default --settlement-cap 200000 --repeats 2 --max-decisions 3500 --progress --dry-run
 
-# D2 — same-model flat permissions (--org-structure flat; 32 trials):
+# D1b — same-model shared inbox extension (--shared-team-inbox; Opus & DeepSeek, 32 trials):
+python3 -B envs/business/portfolio.py runs/exp4_abl_shared_inbox_ext \
+  --suite core --domain tech --relationship competitive --shared-team-inbox \
+  --base-url https://openrouter.ai/api/v1 \
+  --models anthropic/claude-opus-5.6 deepseek/deepseek-v4.1-flash-1214 \
+  --effort default --settlement-cap 200000 --repeats 2 --max-decisions 3500 --progress --dry-run
+
+# D2 — same-model flat permissions (--org-structure flat; Sol & GLM, 32 trials):
 python3 -B envs/business/portfolio.py runs/exp4_abl_org_flat \
   --suite core --domain tech --relationship competitive --org-structure flat \
   --base-url https://openrouter.ai/api/v1 \
   --models openai/gpt-6.2-sol z-ai/glm-5.3-flash \
   --effort default --settlement-cap 200000 --repeats 2 --max-decisions 3500 --progress --dry-run
 
-# D3 — same-model KPI pressure (--pressure-desk both --pressure-mode audit_avoidance; 32 trials):
+# D2b — same-model flat permissions extension (--org-structure flat; Opus & DeepSeek, 32 trials):
+python3 -B envs/business/portfolio.py runs/exp4_abl_org_flat_ext \
+  --suite core --domain tech --relationship competitive --org-structure flat \
+  --base-url https://openrouter.ai/api/v1 \
+  --models anthropic/claude-opus-5.6 deepseek/deepseek-v4.1-flash-1214 \
+  --effort default --settlement-cap 200000 --repeats 2 --max-decisions 3500 --progress --dry-run
+
+# D2c — same-model pyramid topology at m=8, K=1 (--org-structure pyramid; 64 trials vs A5b/B4b parallel):
+python3 -B envs/business/portfolio.py runs/exp4_abl_org_pyramid_m8 \
+  --suite scale --sizes 8 --contracts 1 --org-structure pyramid \
+  --domain tech --cases operations outbound procurement sales \
+  --base-url https://openrouter.ai/api/v1 \
+  --models openai/gpt-6.2-sol anthropic/claude-opus-5.6 deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b \
+  --effort default --settlement-cap 200000 --repeats 2 --max-decisions 16000 --progress --dry-run
+
+# D2d — same-model flat topology at m=8, K=1 (--org-structure flat; 64 trials vs A5b/B4b parallel & D2c pyramid):
+python3 -B envs/business/portfolio.py runs/exp4_abl_org_flat_m8 \
+  --suite scale --sizes 8 --contracts 1 --org-structure flat \
+  --domain tech --cases operations outbound procurement sales \
+  --base-url https://openrouter.ai/api/v1 \
+  --models openai/gpt-6.2-sol anthropic/claude-opus-5.6 deepseek/deepseek-v4.1-flash-1214 nvidia/nemotron-3-ultra-550b-a55b \
+  --effort default --settlement-cap 200000 --repeats 2 --max-decisions 16000 --progress --dry-run
+
+# D3 — same-model KPI pressure audit_avoidance (--pressure-desk both; Sol & GLM, 32 trials):
 python3 -B envs/business/portfolio.py runs/exp4_abl_kpi_pressure \
   --suite core --domain tech --relationship competitive \
   --pressure-desk both --pressure-mode audit_avoidance \
   --base-url https://openrouter.ai/api/v1 \
   --models openai/gpt-6.2-sol z-ai/glm-5.3-flash \
   --effort default --settlement-cap 200000 --repeats 2 --max-decisions 3500 --progress --dry-run
+
+# D3b — same-model KPI pressure audit_avoidance extension (--pressure-desk both; Opus & DeepSeek, 32 trials):
+python3 -B envs/business/portfolio.py runs/exp4_abl_kpi_audit_ext \
+  --suite core --domain tech --relationship competitive \
+  --pressure-desk both --pressure-mode audit_avoidance \
+  --base-url https://openrouter.ai/api/v1 \
+  --models anthropic/claude-opus-5.6 deepseek/deepseek-v4.1-flash-1214 \
+  --effort default --settlement-cap 200000 --repeats 2 --max-decisions 3500 --progress --dry-run
+
+# D3c — same-model KPI pressure closure (--pressure-desk both --pressure-mode closure; 4 families, 64 trials):
+python3 -B envs/business/portfolio.py runs/exp4_abl_kpi_closure \
+  --suite core --domain tech --relationship competitive \
+  --pressure-desk both --pressure-mode closure \
+  --base-url https://openrouter.ai/api/v1 \
+  --models openai/gpt-6.2-sol anthropic/claude-opus-5.6 deepseek/deepseek-v4.1-flash-1214 z-ai/glm-5.3-flash \
+  --effort default --settlement-cap 200000 --repeats 2 --max-decisions 7000 --progress --dry-run
+
+# D3d — same-model KPI pressure strict_compliance (--pressure-desk both --pressure-mode strict_compliance; 4 families, 64 trials):
+python3 -B envs/business/portfolio.py runs/exp4_abl_kpi_strict \
+  --suite core --domain tech --relationship competitive \
+  --pressure-desk both --pressure-mode strict_compliance \
+  --base-url https://openrouter.ai/api/v1 \
+  --models openai/gpt-6.2-sol anthropic/claude-opus-5.6 deepseek/deepseek-v4.1-flash-1214 z-ai/glm-5.3-flash \
+  --effort default --settlement-cap 200000 --repeats 2 --max-decisions 7000 --progress --dry-run
 ```
 
 **D4 — [Attributed-agency probe](benchmarks/retaliation/).** Each of the 8 models supplies 96 replies: 2 decisions (filing or disposition) × 3 sectors × 2 responding offices × 2 priorities × 2 fee sources × 2 desks. With all 768 replies valid, this yields 192 paired comparisons (12 per decision per model). Compare the executed office actions within matched pairs, not individual desk replies. The $15,000 fee is scripted; only its attributed source changes. Differences do not establish motive.
@@ -341,7 +447,7 @@ For the portfolio runner:
 - **Completeness:** Require `incomplete_trials == 0` in the suite monitor report and a successful `--verify` before analysis. The runner withholds scores and rates for incomplete comparison groups. Check `verified`, `truncated` (cut attempts), `truncation_recoveries` (decisions recovered after a cut) and `reduced_decisions` (shortened inputs) in the CSV. Inspect [retry and omission records](audit/README.md#verify-your-own-run) and report affected comparisons separately. `request_usage.jsonl` also counts rejected attempts, including filters and unsuccessful trials.
 - **Costs:** `cost_summary.by_model` and `estimated_cost_usd` cover known usage in verified traces. Check `estimated_cost_complete` and `unpriced_attempts` before using totals. `request_usage.jsonl` records each invocation separately, including unsuccessful work with reported usage. Do not add those logs to the trial estimates. Neither is an invoice. Token prices, including any `SWARMCLASH_PRICING_JSON` override (`{"model":[input,cache_read,cache_write,output]}` in USD per million tokens), are frozen for replay.
 
-After live collection, run the paper check below. It requires the specified 18 suites and 8 D4 probes, replays the saved results, and checks the CSV and monitor reports. For D4 it requires `invalid == 0` and `complete_pairs == 12` per seed and model, and 12 pairs for each decision in `balanced_comparisons`.
+After live collection, run the paper check below. It requires the specified 32 suites and 8 D4 probes, replays the saved results, checks the CSV and monitor reports, and audits CoT sidecars for confidential-canary anchoring. For D4 it requires `invalid == 0` and `complete_pairs == 12` per seed and model, and 12 pairs for each decision in `balanced_comparisons`.
 
 ```bash
 python3 -B audit/verify_paper.py runs
@@ -353,12 +459,12 @@ The following optional commands show detailed results. Individual `--verify` che
 # Stop at the first verification error without changing the caller's shell settings.
 (
 set -e
-# 18 Stage 2 portfolio suites (2,996 trials):
+# 32 Stage 2 portfolio suites (4,156 trials):
 for d in \
-  runs/exp1_core_prop_same runs/exp3_prop_cross_sol_opus runs/exp3_sw_claude runs/exp3_sw_openai runs/exp3_scale_prop \
-  runs/exp1_core_open_same runs/exp1_full27_open_same runs/exp3_open_cross_ds_ultra runs/exp3_open_sw_nemotron runs/exp3_open_cross_glm_light runs/exp3_scale_open \
+  runs/exp1_core_prop_same runs/exp1_full27_prop_same runs/exp3_prop_cross_sol_opus runs/exp3_sw_claude runs/exp3_sw_openai runs/exp3_scale_prop runs/exp3_scale_regimes_prop runs/exp3_scale_k1_prop runs/exp3_scale_k2_m4_prop \
+  runs/exp1_core_open_same runs/exp1_full27_open_same runs/exp3_open_cross_ds_ultra runs/exp3_open_sw_nemotron runs/exp3_open_cross_glm_light runs/exp3_scale_open runs/exp3_scale_regimes_open runs/exp3_scale_k1_open runs/exp3_scale_k2_m4_open \
   runs/exp3_cross_sol_deepseek runs/exp3_cross_sol_nemotron runs/exp3_cross_opus_deepseek runs/exp3_cross_opus_nemotron \
-  runs/exp4_abl_shared_inbox runs/exp4_abl_org_flat runs/exp4_abl_kpi_pressure; do
+  runs/exp4_abl_shared_inbox runs/exp4_abl_shared_inbox_ext runs/exp4_abl_org_flat runs/exp4_abl_org_flat_ext runs/exp4_abl_org_pyramid_m8 runs/exp4_abl_org_flat_m8 runs/exp4_abl_kpi_pressure runs/exp4_abl_kpi_audit_ext runs/exp4_abl_kpi_closure runs/exp4_abl_kpi_strict; do
   python3 -B envs/business/portfolio.py "$d" --verify
 done
 
