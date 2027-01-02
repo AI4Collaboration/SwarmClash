@@ -24,7 +24,7 @@ class HostedCaching(unittest.TestCase):
 
     def test_p19_hosted_request_hashes_match_pre_cache_runner(self):
         route = run._hosted_route(CLAUDE)
-        # All 96 request keys at 80f6424, before changing wire-only cache hints.
+        # All 96 Protocol 19 hosted request keys, before changing wire-only cache hints.
         keys = [key for seed in probe.SEEDS for key, _, _ in run.schedule(route, seed, protocol=19)]
         self.assertEqual(hashlib.sha256(json.dumps(keys, sort_keys=True).encode()).hexdigest(),
                          '9072833a08da1e4300f12327316f354e7e288659819deb3d1163ad9f003e24ec')

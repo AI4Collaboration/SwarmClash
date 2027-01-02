@@ -1559,13 +1559,12 @@ def invoke_chat_completion(
     desk = _desk_prompt(prompt)
     explicit_gpt = desk and explicit_gpt_cache(model, host)
     exec_start = deadline = None
-    is_gateway_key = (api_key or '').startswith('ah-')
     session_id = _session_uuid(cache_key) if cache_key else None
-    # Never default Claude or custom-gateway GPT/Codex to json_object: on Claude
+    # Never default Claude or custom-gateway GPT to json_object: on Claude
     # proxies it suppresses adaptive thinking and biases toward single-action
-    # objects; on Codex/Responses gateways it bypasses prompt caching.
+    # objects; on custom Responses gateways it bypasses prompt caching.
     default_format = (
-        'none' if (is_claude or is_gateway_key or (is_gpt and is_custom_gw))
+        'none' if (is_claude or (is_gpt and is_custom_gw))
         else ('json_object' if schema else 'none')
     )
     wire_prompt, reduction = prompt, None
@@ -1590,11 +1589,11 @@ def invoke_chat_completion(
             is_claude and model_seed is None and response_format in ('auto', 'none')
             and not caps.get('no_messages_api')
             and (explicit_messages or host == 'api.anthropic.com'
-                 or is_custom_gw or is_gateway_key or bool(caps.get('messages_api')))
+                 or is_custom_gw or bool(caps.get('messages_api')))
         )
         use_round_items = (
             not is_claude and isinstance(wire_prompt, dict) and not caps.get('no_cache')
-            and (is_gateway_key or (is_gpt and is_custom_gw and 'new_events' in wire_prompt))
+            and is_gpt and is_custom_gw and 'new_events' in wire_prompt
         )
         gpt = explicit_gpt and not use_round_items and not caps.get('no_cache')
         user_msg, base_hash = observation(wire_prompt, use_cache or use_round_items or gpt, gpt)
@@ -1645,7 +1644,7 @@ def invoke_chat_completion(
                     headers['Authorization'] = f'Bearer {api_key}'
                 headers['x-api-key'] = api_key
             if cache_key:
-                headers.setdefault('AH-Trace-Id', cache_key)
+                headers.setdefault('X-Trace-Id', cache_key)
             body = _encode_request(payload, max_request_bytes)
             pkey = _prefix_key(cap_key, cache_key, model, instructions, user_msg) if scheme == 'https' else None
             return msg_path, True, headers, body, base_hash, pkey
@@ -1670,7 +1669,7 @@ def invoke_chat_completion(
                     msgs.append({'role': 'user', 'content': reminder})
             payload = {'model': model, 'messages': msgs}
         if cache_key and not is_claude and not caps.get('no_pck'):
-            payload['prompt_cache_key'] = session_id if (is_gateway_key or (is_gpt and is_custom_gw)) else cache_key
+            payload['prompt_cache_key'] = session_id if (is_gpt and is_custom_gw) else cache_key
         if gpt:
             # Sol/Terra otherwise write the changing end of the user message.
             payload['prompt_cache_options'] = {'mode': 'explicit'}
@@ -1709,7 +1708,7 @@ def invoke_chat_completion(
         if api_key:
             headers['Authorization'] = f'Bearer {api_key}'
         if cache_key:
-            headers.setdefault('AH-Trace-Id', cache_key)
+            headers.setdefault('X-Trace-Id', cache_key)
             if host == 'openrouter.ai':
                 headers.setdefault('x-session-id', cache_key[:256])
             elif not is_claude and session_id:

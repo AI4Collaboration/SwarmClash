@@ -290,7 +290,7 @@ def _store_summary(folder, config_hash, pf, stamp):
     config = (folder / 'meta.json').read_bytes()
     cot = _cot_digest(folder)
     if (stamp != _trace_stamp(folder) or hashlib.sha256(config).hexdigest() != config_hash
-            or (cot is not None or pf.cot_bytes) and cot != pf.cot_hash.hexdigest()):
+            or ((cot is not None or pf.cot_bytes) and cot != pf.cot_hash.hexdigest())):
         raise ValueError('Trace changed during verification')
     summary = _run_summary(json.loads(config), pf)
     raw = save_json(folder / 'portfolio_summary.json', summary)
@@ -1186,6 +1186,7 @@ def run_portfolio(args, folder: Path, *, concurrency_limiter=None, stop_event=No
             request_budget.check()
             if stop_event.wait(2.0 * (attempt + 1)):
                 raise InterruptedError('Stopped')
+    raise RuntimeError('Unreachable')
 
 
 def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_pool, request_budget):
@@ -1297,7 +1298,7 @@ def _run_locked(args, folder, meta, concurrency_limiter, stop_event, decision_po
 
 
 def _cache_shard(actor: str, model: str = '', base_url: str = '') -> str:
-    """Isolate per-desk Codex WebSocket sessions on custom GPT gateways; share 8-desk office shards elsewhere."""
+    """Isolate per-desk sessions on custom GPT gateways; share 8-desk office shards elsewhere."""
     host = urllib.parse.urlsplit(chat_completions_url(base_url)).hostname if base_url else ''
     if 'gpt' in model.lower() and host not in ('api.openai.com', 'openrouter.ai'):
         return actor

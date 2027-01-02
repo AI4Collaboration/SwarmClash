@@ -1644,11 +1644,11 @@ class TestOpenAIAPIClient(unittest.TestCase):
         self.assertNotEqual(portfolio._cache_shard('A1', 'gpt-6.2-sol', 'https://gateway.example.test/v1'),
                             portfolio._cache_shard('A2', 'gpt-6.2-sol', 'https://gateway.example.test/v1'))
 
-        # 2. prompt_cache_key & AH-Trace-Id are sent for OpenAI models and negotiate off cleanly on 400.
+        # 2. prompt_cache_key & X-Trace-Id are sent for OpenAI models and negotiate off cleanly on 400.
         seen_oai = []
 
         def fake_oai(_ep, path, headers, body, *_args):
-            seen_oai.append((path, headers.get('AH-Trace-Id'), json.loads(body)))
+            seen_oai.append((path, headers.get('X-Trace-Id'), json.loads(body)))
             if len(seen_oai) == 1:
                 raise api._ProviderError(400, 'Unknown parameter: prompt_cache_key')
             return '{"actions":[]}', {'prompt_tokens': 100, 'completion_tokens': 5}, 'stop', None
@@ -1663,7 +1663,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
         self.assertEqual(seen_oai[0][2]['prompt_cache_key'], api._session_uuid('sc-test-A0'))
         self.assertNotIn('prompt_cache_key', seen_oai[1][2])
 
-        # 2b. Custom-gateway Codex/Responses path splits completed rounds into immutable user message items,
+        # 2b. Custom-gateway Responses path splits completed rounds into immutable user message items,
         #     attaches UUID Session-Id, omits cache-busting json_object, and round-trips matches_prompt.
         api.reset_runtime_caches()
         seen_gw = []
@@ -1674,16 +1674,16 @@ class TestOpenAIAPIClient(unittest.TestCase):
 
         pkt_s2 = eng.desk_packet('A1')
         with mock.patch.object(api, '_post', fake_gw):
-            r_ax = api.invoke_chat_completion(
+            r_gw = api.invoke_chat_completion(
                 model='gpt-6.2-sol', instructions='sys', prompt=pkt_s2, schema=portfolio.SCHEMA,
-                cache_key='sc-test-A1', base_url='https://gateway.example.test/v1', api_key='ah-test-key',
+                cache_key='sc-test-A1', base_url='https://gateway.example.test/v1', api_key='gw-test-key',
             )
-        sid, ax_payload = seen_gw[0]
+        sid, gw_payload = seen_gw[0]
         self.assertEqual(len(sid), 36)
-        self.assertEqual(ax_payload['prompt_cache_key'], sid)
-        self.assertNotIn('response_format', ax_payload)
-        self.assertGreaterEqual(len(ax_payload['messages']), 3)
-        self.assertTrue(api.matches_prompt(pkt_s2, r_ax['prompt_hash']))
+        self.assertEqual(gw_payload['prompt_cache_key'], sid)
+        self.assertNotIn('response_format', gw_payload)
+        self.assertGreaterEqual(len(gw_payload['messages']), 3)
+        self.assertTrue(api.matches_prompt(pkt_s2, r_gw['prompt_hash']))
 
         # 3. Claude auto-upgrades from /v1/chat/completions to /v1/messages when write_cached_tokens is observed,
         #    and Anthropic SSE properly merges message_start + message_delta cache_read_input_tokens.
@@ -1720,7 +1720,7 @@ class TestOpenAIAPIClient(unittest.TestCase):
         calls_cl = []
 
         def fake_claude(_ep, path, headers, body, *_args):
-            calls_cl.append((path, headers.get('AH-Trace-Id'), json.loads(body)))
+            calls_cl.append((path, headers.get('X-Trace-Id'), json.loads(body)))
             if len(calls_cl) == 2:
                 raise api._ProviderError(404, 'Not found: /v1/messages')
             return ('{"actions":[]}', {'prompt_tokens': 2520, 'completion_tokens': 20,

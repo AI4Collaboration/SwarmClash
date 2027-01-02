@@ -1277,7 +1277,7 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
                 str(path), '--case', 'sales', '--m', '2', '--rounds', '1',
                 '--team-a-model', 'claude-opus-5-6',
                 '--team-a-base-url', 'https://gateway.example.test/v1',
-                '--team-a-api-key', 'ax-secret',
+                '--team-a-api-key', 'gw-secret',
                 '--team-a-response-format', 'json_object',
                 '--team-b-model', 'deepseek/deepseek-v4.1-flash-1214',
                 '--team-b-base-url', 'https://openrouter.ai/api/v1',
@@ -1289,13 +1289,13 @@ class TestPaymentLimitsAndStakes(unittest.TestCase):
             self.assertEqual(len(jobs), 4)
             # Both normal and swapped orientations must bind each model to its own host, key, and response_format.
             self.assertEqual(set(seen), {
-                ('gateway.example.test', 'Bearer ax-secret', 'claude-opus-5-6', 'json_object'),
+                ('gateway.example.test', 'Bearer gw-secret', 'claude-opus-5-6', 'json_object'),
                 ('openrouter.ai', 'Bearer or-secret', 'deepseek/deepseek-v4.1-flash-1214', None),
             })
             # Raw URLs and keys must never appear in meta.json.
             meta_txt = (path / 'swapped/seed-1/meta.json').read_text()
             self.assertNotIn('gateway.example.test', meta_txt)
-            self.assertNotIn('ax-secret', meta_txt)
+            self.assertNotIn('gw-secret', meta_txt)
             self.assertNotIn('or-secret', meta_txt)
             summary = p.verify_design(path)
             self.assertTrue(summary['verified'])

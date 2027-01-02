@@ -209,15 +209,14 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None, *, session=None):
     low_model = cfg['model'].lower()
     is_claude = _is_claude(low_model)
     is_custom_gw = host not in ('api.openai.com', 'openrouter.ai')
-    is_gateway_key = (cfg.get('api_key') or '').startswith('ah-')
     sid = str(uuid.uuid5(uuid.NAMESPACE_OID, cache_key)) if cache_key and not is_claude else None
-    if (is_claude or is_gateway_key or ('gpt' in low_model and is_custom_gw)) and cfg.get('response_format', 'json_object') == 'json_object':
+    if (is_claude or ('gpt' in low_model and is_custom_gw)) and cfg.get('response_format', 'json_object') == 'json_object':
         payload.pop('response_format', None)
     if cache_key and not is_claude:
-        payload['prompt_cache_key'] = sid if (is_gateway_key or ('gpt' in low_model and is_custom_gw)) else cache_key
+        payload['prompt_cache_key'] = sid if ('gpt' in low_model and is_custom_gw) else cache_key
     prefer_messages = (
         is_claude and cfg.get('model_seed') is None and 'seed' not in payload
-        and (explicit_messages or host == 'api.anthropic.com' or is_custom_gw or is_gateway_key)
+        and (explicit_messages or host == 'api.anthropic.com' or is_custom_gw)
     )
     if host == 'openrouter.ai' and is_claude and cfg.get('effort', 'default') in (None, 'default'):
         payload['reasoning'] = {'enabled': True}
@@ -306,7 +305,7 @@ def _hosted_decision(cfg, request, menu=None, cache_key=None, *, session=None):
             if use_messages:
                 headers['x-api-key'] = cfg['api_key']
         if cache_key:
-            headers['AH-Trace-Id'] = cache_key
+            headers['X-Trace-Id'] = cache_key
             if host == 'openrouter.ai':
                 headers['x-session-id'] = cache_key[:256]
             elif sid and not is_claude:

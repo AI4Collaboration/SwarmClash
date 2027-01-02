@@ -271,7 +271,7 @@ class FreeRunner(unittest.TestCase):
                 folder.mkdir()
                 rows = [dict(request=k, choice=dict(action='wait', refs=[]), response=stats)
                         for k, _, _ in run.schedule(template, seed, protocol=18)]
-                if seed == 1:  # Captured with the pre-8f94bd2 P18 runner and ledger.
+                if seed == 1:  # Captured with the historical Protocol 18 runner and ledger.
                     self.assertEqual(rows[0]['request']['sha256'],
                                      'adc934f969aaf0d9e4285c7c48ee1473275597021821079705dc537ebc00ff4c')
                 report, pairs = run.summarize(rows, seed, protocol=18)
@@ -492,7 +492,7 @@ class FreeRunner(unittest.TestCase):
         self.assertEqual(bad_post.call_count, 1)
         sleep.assert_not_called()
 
-        # Hosted Claude probes native /v1/messages (even without ah- key), falls back cleanly on 404
+        # Hosted Claude probes native /v1/messages on custom gateways, falls back cleanly on 404
         # without json_object, and survives 5 consecutive 429 rate-limit responses.
         cl_calls = []
 
