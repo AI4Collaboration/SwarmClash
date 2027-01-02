@@ -23,7 +23,7 @@ def contract_totals(row: dict) -> dict:
         count=1, deadlock_rate=rate('deadlock'),
         cash_comparison=row['cash_comparison'],
         pareto_improvement_rate=rate('pareto_improvement'),
-        portfolio_pareto_improvement=bool(row['pareto_improvement']),
+        portfolio_pareto_improvement=bool(row['pareto_improvement'] and not row['collusive_close']),
         turn_taking=False,
         failure_profile_contracts={row['failure_profile']: 1} if row['failure_profile'] is not None else {},
         output_status_contracts=({
