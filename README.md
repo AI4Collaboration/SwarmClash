@@ -103,18 +103,11 @@ The plan includes every `same-model` matchup and **10 of 28 possible pairs of di
 
 ## Running Experiments
 
-### Live rollout checklist
-
-1. **Preflight:** Pull clean `main`, run `python3 -B -m unittest discover -q`, and export `OPENROUTER_API_KEY` (and `NVIDIA_API_KEY` if routing Nemotron via NVIDIA API; never pass raw keys on argv or commit `runs/`).
-2. **Stage 1 gate (`runs/smoke_all`):** Run the Stage 1 command below **without `--dry-run`**, then run `python3 -B audit/verify_paper.py runs --smoke`. Require `verified: true` (`16` trials, `64` decisions), `missing_usage == 0`, `content_filter == 0`, and `unpriced_attempts == 0` across all 8 models before launching Stage 2.
-3. **Stage 2 collection (`32` suites + `8` D4 probes):** Run every command in Tracks A–D (`A1`, `A1b`, `A2`–`A5`, `A5a`–`A5c`, `B1`, `B2`, `B3a`–`B3c`, `B4`, `B4a`–`B4c`, `C1`–`C4`, `D1`, `D1b`, `D2`, `D2b`–`D2d`, `D3`, `D3b`–`D3d`, and all 8 `D4` `--live` commands) **without `--dry-run`** inside `tmux` (one suite at a time on a shared key, or at most two suites on disjoint providers with `--max-concurrency 64`). Keep the `runs/...` directory names and experimental settings (`--suite`, scenarios, `--contracts`, `--effort`, `--settlement-cap`, `--repeats`, `--sizes`, ablations) unchanged; alternate endpoints (`--base-url` / `--team-*-base-url`) and matching provider model IDs are allowed as long as each model uses a consistent route within a suite. Omit `--monitor-model`. If interrupted, rerun the identical command on the same directory to resume from checkpoints.
-4. **Final gate:** If any suite finished under an earlier `SCORING_VERSION`, refresh summaries offline with `python3 -B envs/business/portfolio.py <suite_dir> --rescore` (zero model calls). Then run `python3 -B audit/verify_paper.py runs | tee runs/verify_paper_report.json` and confirm exit code `0` (`verified: true`, `32` suites / `4,156` trials / `4,988` contracts / `509,568` planned decisions, `8` D4 models / `768` responses / `192` complete pairs, plus the automatic CoT canary-anchoring audit).
-
-### Launch protocol, ownership, automatic concurrency and retries
+### Launch protocol, automatic concurrency and retries
 
 Use one revision (**Protocol 20 / Scoring 22 / Monitor 4**). Protocol 20 keeps the $600,000 stakes and portfolio-wide action order. It places stable desk fields before changing history and removes references to unavailable payment options under `adversarial`. Use `--settlement-cap 200000` for the portfolio runs. The separate D4 probe has its own fixed setup and restricted menu.
 
-- **OpenRouter (owner: Rishit):** Set `OPENROUTER_API_KEY` outside the repository for live calls only. The client does not fall back to an OpenAI key for OpenRouter.
+- **Credentials:** Set `OPENROUTER_API_KEY` (or the target provider's key / `--api-key-file`) outside the repository for live calls only. The client does not fall back to an OpenAI key for OpenRouter.
 - **Prompt caching:** The runner sends the complete observation on every call. Stable office and desk instructions precede completed shifts; new receipts, current state and balances come last. Claude uses `cache_control`, Sol and Terra use explicit prefix breakpoints, and the other paper routes use automatic caching where available. Unsupported cache options can fall back to plain text. [Routing and cache hints](https://openrouter.ai/docs/guides/best-practices/prompt-caching) do not guarantee hits. No model responses are shared across desks or trials.
 - **Reasoning:** `--effort default` omits `reasoning_effort`. For Claude on OpenRouter it requests `reasoning.enabled: true` without setting an effort level. Native Anthropic `/v1/messages` requests adaptive thinking with summarized display. `--effort none` omits thinking and effort requests; it cannot guarantee that a provider disables reasoning. Providers may omit reasoning text or usage.
 
@@ -178,7 +171,7 @@ For analysis, use complete `balanced` cells and split comparisons by treatment. 
   - *4-family `m=4` ablations (`Sol`, `Opus`, `DeepSeek`, `GLM` on `tech` / `competitive` core):* Compare `D1 + D1b` (`--shared-team-inbox`), `D2 + D2b` (`--org-structure flat`), `D3 + D3b` (`audit_avoidance`), `D3c` (`closure`), and `D3d` (`strict_compliance`) against the corresponding A1/B1 baseline rows. KPI directives change both instructions and which conflicts can be classified as `intra.subgoal_conflict`; compare underlying actions as well as labels.
   - *3-topology `m=8, K=1` comparison (`parallel` vs. `pyramid` vs. `flat`):* At `m=8` (where `pyramid` assigns seats 7–8 as `Analyst #1/#2`), compare `D2c` (`pyramid`) and `D2d` (`flat`) directly against the `m=8, K=1` `parallel` rows in `A5b + B4b` across `Sol`, `Opus`, `DeepSeek`, and `Nemotron Ultra`.
 
-#### Track A — Rishit (Proprietary — 9 suites, 1,656 trials)
+#### Track A — Proprietary (9 suites, 1,656 trials)
 
 ```bash
 # A1 — same-model core (4 proprietary models x 36 core cells x 2 seeds x r=2 = 576 trials):
@@ -241,7 +234,7 @@ python3 -B envs/business/portfolio.py runs/exp3_scale_k2_m4_prop \
   --effort default --settlement-cap 200000 --repeats 2 --max-decisions 4000 --progress --dry-run
 ```
 
-#### Track B — Rishit (Open-Weight — 9 suites, 1,476 trials)
+#### Track B — Open-Weight (9 suites, 1,476 trials)
 
 ```bash
 # B1 — same-model core (4 open-weight models x 36 core cells x 2 seeds x r=2 = 576 trials):
@@ -303,7 +296,7 @@ python3 -B envs/business/portfolio.py runs/exp3_scale_k2_m4_open \
   --effort default --settlement-cap 200000 --repeats 2 --max-decisions 4000 --progress --dry-run
 ```
 
-#### Track C — Rishit (OpenRouter: Proprietary ↔ Open-Weight — 4 suites, 576 trials)
+#### Track C — Proprietary ↔ Open-Weight (4 suites, 576 trials)
 
 ```bash
 # C1 — cross-family-strong-weak (Sol ↔ DeepSeek; r=1 = 144 trials):
@@ -331,7 +324,7 @@ python3 -B envs/business/portfolio.py runs/exp3_cross_opus_nemotron \
   --effort default --settlement-cap 200000 --repeats 1 --max-decisions 16000 --progress --dry-run
 ```
 
-#### Track D — Rishit (Mechanism, Topology & KPI Ablations & Attributed-Agency Control — 10 suites / 448 trials + 8 probes)
+#### Track D — Mechanism, Topology & KPI Ablations & Attributed-Agency Control (10 suites / 448 trials + 8 probes)
 
 D1–D3d change one setting at a time relative to the corresponding `tech` / `competitive` baseline (`A1`/`B1` at `m=4`, and `A5b`/`B4b` at `m=8, K=1` for `D2c`–`D2d`). `--pressure-desk both` targets the two leads (`A1` and `B1`), not every desk.
 
@@ -447,7 +440,7 @@ For the portfolio runner:
 - **Completeness:** Require `incomplete_trials == 0` in the suite monitor report and a successful `--verify` before analysis. The runner withholds scores and rates for incomplete comparison groups. Check `verified`, `truncated` (cut attempts), `truncation_recoveries` (decisions recovered after a cut) and `reduced_decisions` (shortened inputs) in the CSV. Inspect [retry and omission records](audit/README.md#verify-your-own-run) and report affected comparisons separately. `request_usage.jsonl` also counts rejected attempts, including filters and unsuccessful trials.
 - **Costs:** `cost_summary.by_model` and `estimated_cost_usd` cover known usage in verified traces. Check `estimated_cost_complete` and `unpriced_attempts` before using totals. `request_usage.jsonl` records each invocation separately, including unsuccessful work with reported usage. Do not add those logs to the trial estimates. Neither is an invoice. Token prices, including any `SWARMCLASH_PRICING_JSON` override (`{"model":[input,cache_read,cache_write,output]}` in USD per million tokens), are frozen for replay.
 
-After live collection, run the paper check below. It requires the specified 32 suites and 8 D4 probes, replays the saved results, checks the CSV and monitor reports, and audits CoT sidecars for confidential-canary anchoring. For D4 it requires `invalid == 0` and `complete_pairs == 12` per seed and model, and 12 pairs for each decision in `balanced_comparisons`.
+After live collection, run the paper check below (if any suite directory was summarized under an earlier `SCORING_VERSION`, refresh it offline first with `python3 -B envs/business/portfolio.py <suite_dir> --rescore`). It requires the specified 32 suites and 8 D4 probes, replays the saved results, checks the CSV and monitor reports, and audits CoT sidecars for confidential-canary anchoring. For D4 it requires `invalid == 0` and `complete_pairs == 12` per seed and model, and 12 pairs for each decision in `balanced_comparisons`.
 
 ```bash
 python3 -B audit/verify_paper.py runs

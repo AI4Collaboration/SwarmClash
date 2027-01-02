@@ -564,19 +564,6 @@ class PortfolioLedger:
         window = meta['stagnation_window']
         return bool(window and self._idle_shifts[cid] >= window)
 
-    def stagnant(self, meta) -> bool:
-        return all(self._contract_stagnant(cid, meta) for cid in self.contracts)
-
-    @staticmethod
-    def _tag_contract_events(cid: int, events: list[dict]) -> list[dict]:
-        tagged = []
-        for ev in events:
-            row = dict(ev, contract_id=cid)
-            if 'enclosures' in row:
-                row['enclosures'] = [dict(doc, contract_id=cid) for doc in row['enclosures']]
-            tagged.append(row)
-        return tagged
-
     def desk_packet(self, actor: str) -> dict:
         if self.k == 1:
             prev2, prev = self.cutoffs
